@@ -5,6 +5,8 @@ import {
   jobs as jobsApi,
   assets as assetsApi,
   onAssetsChanged,
+  type ApiError,
+  type ChatMessage,
   type Project,
   type ProjectSummary,
   type PoolSnapshot,
@@ -156,7 +158,11 @@ export function useTasks(mode: Mode) {
 }
 
 /* ---------- Projects: one shared copy of each, kept live ---------- */
-type Held = { project: Project | null; error: string };
+/** A reply as the stream wrote it, with the revision of the save that wrote it. */
+type Patch = { revision: number; activity: Project['activity']; message: ChatMessage };
+/** `full`: the last full copy. `project`: what pages show, the full copy with the patch on top while the patch is newer.
+ * `gone`: the last read found no such project. */
+type Held = { project: Project | null; error: string; full?: Project; patch?: Patch; gone?: boolean };
 const held = new Map<string, Held>(),
   watchers = new Set<() => void>(),
   none: Held = { project: null, error: '' };
@@ -165,13 +171,22 @@ const hold = (id: string, next: Held) => {
   watchers.forEach(w => w());
 };
 const watch = (w: () => void) => (watchers.add(w), () => void watchers.delete(w));
+const revision = (value?: { revision?: number }) => value?.revision ?? 0;
+function show(full: Project, patch?: Patch) {
+  if (!patch || patch.revision <= revision(full)) return hold(full.id, { project: full, full, error: '' });
+  const { message, activity } = patch,
+    known = full.messages.some(m => m.id === message.id);
+  const messages = known ? full.messages.map(m => (m.id === message.id ? message : m)) : [...full.messages, message];
+  hold(full.id, { project: { ...full, activity: activity ?? full.activity, messages }, full, patch, error: '' });
+}
 /** The newest copy of a project, for actions that must send against it. */
 export const currentProject = (id: string) => held.get(id)?.project ?? null;
-/** Takes a project from any response. Responses can arrive out of order, so an older copy never replaces a newer one. */
+/** Takes a full copy from any response. Responses and patches arrive out of order: a full copy never replaces one of a
+ * later version or revision, and a streamed patch only counts against full copies, so it never hides a newer plan or job. */
 export function putProject(value: Project) {
-  const now = currentProject(value.id);
-  if (now && (value.version < now.version || (value.revision ?? 0) < (now.revision ?? 0))) return;
-  hold(value.id, { project: value, error: '' });
+  const now = held.get(value.id);
+  if (now?.full && (value.version < now.full.version || revision(value) < revision(now.full))) return;
+  show(value, now?.patch);
 }
 /** One read of a project at a time; asks made meanwhile become one more read after it. */
 const reading = new Map<string, { again: boolean }>();
@@ -183,7 +198,7 @@ export async function reloadProject(id: string) {
   try {
     putProject(await projects.get(id));
   } catch (e) {
-    hold(id, { ...(held.get(id) ?? none), error: (e as Error).message });
+    hold(id, { ...(held.get(id) ?? none), error: (e as Error).message, gone: (e as ApiError).status === 404 });
   } finally {
     reading.delete(id);
     if (read.again) void reloadProject(id);
@@ -205,21 +220,12 @@ export function useProject(id: string | null) {
     const stream = new EventSource('/api/v1/chats/' + id + '/events');
     stream.onmessage = event => {
       const value = JSON.parse(event.data),
-        p = currentProject(id);
+        now = held.get(id),
+        p = now?.project;
       if (value.jobs) return later();
       const message = value.stream_message;
-      if (message && p)
-        hold(id, {
-          project: {
-            ...p,
-            revision: Math.max(value.revision ?? 0, p.revision ?? 0),
-            activity: value.activity ?? p.activity,
-            messages: p.messages.some(m => m.id === message.id)
-              ? p.messages.map(m => (m.id === message.id ? message : m))
-              : [...p.messages, message],
-          },
-          error: '',
-        });
+      if (message && now?.full && revision(value) > Math.max(revision(now.full), revision(now.patch)))
+        show(now.full, { revision: value.revision, activity: value.activity, message });
       // Saves during a turn keep the same version, so a change of activity also means "read the whole project again".
       if (
         (typeof value.version === 'number' && value.version !== p?.version) ||
@@ -230,9 +236,10 @@ export function useProject(id: string | null) {
       activity = value.activity;
     };
     stream.onopen = () => void reloadProject(id);
-    // A read that failed (the network, a restart) is tried again while the page watches, with no save needed to prompt it.
+    // A read that failed (the network, a restart) is tried again while the page watches, with no save needed to prompt
+    // it; a project that is gone is not.
     const retry = setInterval(() => {
-      if (held.get(id)?.error) void reloadProject(id);
+      if (held.get(id)?.error && !held.get(id)?.gone) void reloadProject(id);
     }, 5000);
     return () => {
       stream.close();
@@ -270,8 +277,8 @@ export const noteSaved = signal<{ asset: string; note: { note: string; revision:
 export const stylesChanged = signal();
 
 /* ---------- Library ---------- */
-/** Re-reads after any asset change made here. `live`: a value that changes whenever the list may have otherwise
- * (new takes); given one, the list re-reads then instead of polling. */
+/** Re-reads after any asset change made in Seed, here or in another tab. `live`: a value that changes whenever the list
+ * may have otherwise (new takes); given one, the list re-reads then instead of polling. */
 export function useAssets(query: AssetQuery | null, live?: unknown) {
   const key = JSON.stringify(query);
   const [state, setState] = useState<{
@@ -291,14 +298,12 @@ export function useAssets(query: AssetQuery | null, live?: unknown) {
     expanded.current = false;
     generation.current++;
   };
-  useEffect(
-    () =>
-      onAssetsChanged(() => {
-        restart();
-        refresh();
-      }),
-    [refresh],
-  );
+  // A change in any tab starts afresh; coming back to the window reads page one again and keeps the pages loaded.
+  useEffect(() => {
+    const stop = onAssetsChanged(() => (restart(), refresh()));
+    addEventListener('focus', refresh);
+    return () => (stop(), removeEventListener('focus', refresh));
+  }, [refresh]);
   useEffect(() => {
     restart();
     setState({ items: [], cursor: null, loaded: false, loading: false });
@@ -336,19 +341,16 @@ export function useAssets(query: AssetQuery | null, live?: unknown) {
     if (!query || !state.cursor || state.loading) return;
     setState(s => ({ ...s, loading: true }));
     const started = generation.current;
-    try {
-      const page = await assetsApi.list({ ...query, cursor: state.cursor });
-      if (started !== generation.current) return setState(s => ({ ...s, loading: false }));
-      expanded.current = true;
-      setState(s => ({
-        ...s,
-        loading: false,
-        items: [...s.items, ...page.items.filter(a => !s.items.some(b => b.id === a.id))],
-        cursor: page.next_cursor,
-      }));
-    } catch (e) {
-      setState(s => ({ ...s, loading: false, error: (e as Error).message }));
-    }
+    const page = await assetsApi.list({ ...query, cursor: state.cursor }).catch((e: Error) => e);
+    if (started !== generation.current) return setState(s => ({ ...s, loading: false }));
+    if (page instanceof Error) return setState(s => ({ ...s, loading: false, error: page.message }));
+    expanded.current = true;
+    setState(s => ({
+      ...s,
+      loading: false,
+      items: [...s.items, ...page.items.filter(a => !s.items.some(b => b.id === a.id))],
+      cursor: page.next_cursor,
+    }));
   }, [key, state.cursor, state.loading]);
   const remove = useCallback((id: string) => setState(s => ({ ...s, items: s.items.filter(a => a.id !== id) })), []);
   const patch = useCallback(
@@ -381,6 +383,8 @@ export type AppContextValue = {
   refreshTasks: () => void;
   projectList: ProjectSummary[];
   refreshProjects: () => void;
+  /** Creates a project and opens it. With `from`, it carries that project's brief, approved references and title. A failed create says so and resolves to null. */
+  newProject: (from?: Project) => Promise<Project | null>;
   toast: (text: string, action?: Toast['action']) => void;
   openStatus: (tab?: 'tasks' | 'gpus') => void;
   inspect: (item: ViewerItem | null, siblings?: ViewerItem[]) => void;

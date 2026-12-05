@@ -265,7 +265,7 @@ export function Draft({
               Edit with Seed
             </button>
             <button className="btn small" onClick={dismiss()}>
-              It’s right as it is
+              It's right as it is
             </button>
           </div>
         </div>

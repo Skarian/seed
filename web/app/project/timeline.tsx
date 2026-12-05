@@ -50,7 +50,7 @@ export function buildTimeline(project: Project): TimelineItem[] {
           message: {
             ...m,
             role: 'event',
-            text: 'Seed couldn’t finish a reply, so you tried again. Nothing was made.',
+            text: "Seed couldn't finish a reply, so you tried again. Nothing was made.",
           } as ChatMessage,
           groupsAfter: [],
         });
@@ -152,8 +152,8 @@ export function buttonAction(text: string): string | null {
   if ((x = m(/^Draft one plan with a reference for each of (.+?) from the brief/)))
     return 'Draft references for ' + x[1];
   if ((x = m(/^Draft a (?:character|place|prop) reference for (.+?) from the brief/)))
-    return `Draft ${x[1]}’s reference`;
-  if ((x = m(/^Draft a reference sheet for (.+?) as an edit/))) return `Draft ${x[1]}’s reference sheet`;
+    return `Draft ${x[1]}'s reference`;
+  if ((x = m(/^Draft a reference sheet for (.+?) as an edit/))) return `Draft ${x[1]}'s reference sheet`;
   if (/^I changed the brief\. Update every open draft/.test(text)) return 'Update the drafts to match the brief';
   if (/^Continue where you stopped/.test(text)) return 'Continue';
   return null;

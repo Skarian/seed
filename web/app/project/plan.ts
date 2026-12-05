@@ -55,18 +55,21 @@ export function revisionSummary(cards: ChatCard[]) {
 }
 
 /**
- * A warning every draft shares (same code and id) is said once, for the whole plan; each draft keeps only its own.
- * `each` holds every draft's own copy of a plan-wide warning: its fixes close over that draft's inputs.
+ * A warning every draft shares (same id, which starts with its code) is said once, for the whole plan; each draft keeps
+ * only its own. `each` holds every draft's own copy of it, whose fixes close over that draft's inputs; `fixes` are the
+ * ones every copy has, so a plan-wide fix always has a copy for each draft.
  */
 export function splitWarnings(raw: Check[][]) {
-  const same = (a: Check) => (b: Check) => a.code === b.code && a.id === b.id;
   const planWide =
     raw.length > 1
       ? (raw[0] ?? [])
-          .filter(w => !w.soft && raw.every(ws => ws.some(same(w))))
-          .map(check => ({ check, each: raw.map(ws => ws.find(same(check))!) }))
+          .filter(w => !w.soft && raw.every(ws => ws.some(x => x.id === w.id)))
+          .map(check => {
+            const each = raw.map(ws => ws.find(x => x.id === check.id)!);
+            return { check, each, fixes: check.fixes.filter(f => each.every(c => c.fixes.some(x => x.id === f.id))) };
+          })
       : [];
-  return { planWide, warnings: raw.map(ws => ws.filter(w => !planWide.some(p => same(p.check)(w)))) };
+  return { planWide, warnings: raw.map(ws => ws.filter(w => !planWide.some(p => p.check.id === w.id))) };
 }
 
 /**

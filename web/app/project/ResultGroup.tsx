@@ -18,6 +18,7 @@ import { useApp, type ViewerItem } from '../data.js';
 import { styleName, type StyleEntry } from './readiness.js';
 import { readablePrompt } from './checks.js';
 import { roleLabels } from './requests.js';
+import type { Remake } from './drafts.js';
 import { castOf } from '../../../shared/cast.js';
 import { approvedReference } from '../../../shared/choices.js';
 import { shotFromTitle } from '../../../shared/shots.js';
@@ -25,12 +26,9 @@ import { jobActive, jobPhase } from '../../../shared/jobs.js';
 import { planOpen } from '../../../shared/plan.js';
 
 type Actions = {
-  onVariations: (card: ChatCard) => void;
-  onRetryFailed: (card: ChatCard) => void;
-  onBringBack: (card: ChatCard) => void;
-  onBringBackAll: (cards: ChatCard[]) => void;
-  onRedoCancelled: (card: ChatCard) => void;
-  onMakeAgain: (card: ChatCard) => void;
+  onRemake: (card: ChatCard, how: Remake) => void;
+  /** Brings set-aside drafts back; several come back together as one plan. */
+  onBringBack: (cards: ChatCard[]) => void;
   onReuse: (card: ChatCard) => void;
   onPrepare: (card: ChatCard) => void;
   /** Approves (or clears) an image as the reference for a character, place or prop of the brief. */
@@ -62,7 +60,7 @@ export function ResultGroup({ flash, ...shared }: Shared & { flash?: string }) {
         {group.submission_error ??
           'Nothing was made. If you started a cloud GPU for it, it bills until you release it.'}
         <div className="actions">
-          <button className="btn small" onClick={() => actions.onMakeAgain(group.cards[0]!)}>
+          <button className="btn small" onClick={() => actions.onRemake(group.cards[0]!, 'again')}>
             Try again
           </button>
         </div>
@@ -82,7 +80,7 @@ export function ResultGroup({ flash, ...shared }: Shared & { flash?: string }) {
           {group.cards.map(c => (
             <span key={c.id}>
               <b>{cardTitle(c)}</b>{' '}
-              <button className="link" onClick={() => actions.onBringBack(c)}>
+              <button className="link" onClick={() => actions.onBringBack([c])}>
                 Bring back
               </button>
             </span>
@@ -201,7 +199,7 @@ function CardResults({
             {
               label: 'Make another now',
               hint: 'Same settings, a new seed. Starts right away on the GPU.',
-              onSelect: () => actions.onVariations(card),
+              onSelect: () => actions.onRemake(card, 'more'),
             },
             {
               label: 'Prepare a variation',
@@ -218,7 +216,7 @@ function CardResults({
                   {
                     label: `Retry ${failed.length} failed`,
                     hint: 'Only the failed outputs, same settings.',
-                    onSelect: () => actions.onRetryFailed(card),
+                    onSelect: () => actions.onRemake(card, 'retry'),
                   },
                 ]
               : []),
@@ -256,14 +254,14 @@ function CardResults({
     <div className="notnow">
       {waiting.length > 0 && <span>Not run · kept as drafts:</span>}
       {waiting.length > 1 && (
-        <button className="btn small" onClick={() => actions.onBringBackAll(waiting)}>
+        <button className="btn small" onClick={() => actions.onBringBack(waiting)}>
           Bring back all {waiting.length}
         </button>
       )}
       {waiting.map(c => (
         <span key={c.id}>
           <b>{cardTitle(c)}</b>{' '}
-          <button className="link" onClick={() => actions.onBringBack(c)} aria-label={'Bring back: ' + cardTitle(c)}>
+          <button className="link" onClick={() => actions.onBringBack([c])} aria-label={'Bring back: ' + cardTitle(c)}>
             Bring back
           </button>
         </span>
@@ -280,7 +278,7 @@ function CardResults({
               {!broughtBack(c) && (
                 <button
                   className="link"
-                  onClick={() => actions.onBringBack(c)}
+                  onClick={() => actions.onBringBack([c])}
                   aria-label={'Make this earlier version of ' + cardTitle(c)}
                 >
                   Make this version instead
@@ -302,7 +300,7 @@ function CardResults({
           {remade ? (
             <span className="faint">made again below</span>
           ) : (
-            <button className="link" onClick={() => actions.onMakeAgain(card)}>
+            <button className="link" onClick={() => actions.onRemake(card, 'again')}>
               Make again
             </button>
           )}
@@ -362,7 +360,7 @@ function CardResults({
           <span>
             {outputNoun(r, cancelled.length)} cancelled before {cancelled.length === 1 ? 'it was' : 'they were'} made
           </span>
-          <button className="link" onClick={() => actions.onRedoCancelled(card)}>
+          <button className="link" onClick={() => actions.onRemake(card, 'cancelled')}>
             {cancelled.length === 1 ? 'Make that one again' : `Make those ${cancelled.length} again`}
           </button>
         </div>
@@ -373,10 +371,22 @@ function CardResults({
   );
 }
 
+/** The offer to release an idle GPU: kept dismisses it; a release is claimed only once the request went through. */
+export type ReleaseOffer = 'offered' | 'kept' | 'releasing' | 'released' | 'failed';
+export async function releaseGpu(act: () => Promise<unknown>, set: (state: ReleaseOffer) => void) {
+  set('releasing');
+  try {
+    await act();
+    set('released');
+  } catch {
+    set('failed');
+  }
+}
+
 /** After a cancel, say plainly whether a GPU is still billing, and offer to release it right here. */
 function IdleAfterCancel({ role, show, jobs }: { role: 'image' | 'video'; show: boolean; jobs: JobRecord[] }) {
   const app = useApp();
-  const [done, setDone] = useState(false);
+  const [offer, setOffer] = useState<ReleaseOffer>('offered');
   const note = React.useRef<HTMLDivElement>(null);
   // Only the cloud GPU that ran this group's work is offered; work made on Seed PC rents nothing.
   const served = new Set(jobs.filter(j => j.worker?.executor === 'cloud' && j.worker.id).map(j => j.worker!.id!));
@@ -384,30 +394,33 @@ function IdleAfterCancel({ role, show, jobs }: { role: 'image' | 'video'; show: 
     x => served.has(x.id) && x.worker_class === role && x.state === 'ready' && !x.current_job_id && !x.quit_mode,
   );
   const busyElsewhere = app.tasks.some(j => ['queued', 'starting', 'running'].includes(jobPhase(j)));
-  if (!show || (!w && !done) || busyElsewhere) return null;
-  if (done)
+  // Offered and failed need the GPU still idle and rented; releasing and released follow it after it changes.
+  if (!show || offer === 'kept' || (!w && (offer === 'offered' || offer === 'failed')) || busyElsewhere) return null;
+  if (offer === 'releasing' || offer === 'released')
     return (
       <div className="notnow" ref={note} tabIndex={-1}>
-        <span>Releasing the {role} GPU. Results stay in your Library.</span>
+        <span>
+          {offer === 'releasing'
+            ? `Releasing the ${role} GPU…`
+            : `The ${role} GPU is being released. Results stay in your Library.`}
+        </span>
       </div>
     );
+  const release = () => {
+    requestAnimationFrame(() => note.current?.focus());
+    return releaseGpu(() => poolApi.act(w!.id, 'finish').then(() => app.refreshPool()), setOffer);
+  };
   return (
     <div className="notnow">
       <span>
-        The {role} GPU that made these is still rented ({`$${w!.hourly.toFixed(2)}/h`})
-        {w!.idle_release_minutes ? `, and releases after ${w!.idle_release_minutes} idle minutes` : ''}.
+        {offer === 'failed'
+          ? `Couldn't release the ${role} GPU. It's still rented (${'$' + w!.hourly.toFixed(2)}/h).`
+          : `The ${role} GPU that made these is still rented (${'$' + w!.hourly.toFixed(2)}/h)${w!.idle_release_minutes ? `, and releases after ${w!.idle_release_minutes} idle minutes` : ''}.`}
       </span>
-      <button
-        className="link"
-        onClick={() => {
-          void poolApi.act(w!.id, 'finish').then(() => app.refreshPool());
-          setDone(true);
-          requestAnimationFrame(() => note.current?.focus());
-        }}
-      >
-        Release it now
+      <button className="link" onClick={() => void release()}>
+        {offer === 'failed' ? 'Try again' : 'Release it now'}
       </button>
-      <button className="link" onClick={() => setDone(true)}>
+      <button className="link" onClick={() => setOffer('kept')}>
         Keep it for the next make
       </button>
     </div>
@@ -512,7 +525,7 @@ function ResultTile({
               {state.retained && (
                 <>
                   <small className="wait-reason">
-                    The {video ? 'clip' : 'image'} was made but didn’t reach this PC.
+                    The {video ? 'clip' : 'image'} was made but didn't reach this PC.
                   </small>
                   <button
                     className="btn small"
@@ -547,7 +560,7 @@ function ResultTile({
                       ? void jobsApi.recover(job.id).catch(() => undefined)
                       : rejected
                         ? actions.onReuse(card)
-                        : actions.onRetryFailed(card)
+                        : actions.onRemake(card, 'retry')
                   }
                 >
                   {jobPhase(job) === 'uncertain' ? 'Check again' : rejected ? 'Change settings' : 'Make it again'}
@@ -561,7 +574,7 @@ function ResultTile({
               {madeAgain(project, title.replace(/, \d+ of \d+$/, ''), [job], [job]) ? (
                 <small className="faint">Made again below</small>
               ) : (
-                <button className="btn small" style={{ marginTop: 8 }} onClick={() => actions.onMakeAgain(card)}>
+                <button className="btn small" style={{ marginTop: 8 }} onClick={() => actions.onRemake(card, 'again')}>
                   Make again
                 </button>
               )}
@@ -610,7 +623,7 @@ function ResultTile({
           .map(e => {
             const on = approvedReference(project.choices, e.name) === asset;
             return {
-              label: on ? `${e.name}’s reference` : `Use as ${e.name}’s reference`,
+              label: on ? `${e.name}'s reference` : `Use as ${e.name}'s reference`,
               checked: on,
               onSelect: () => actions.onApproveReference!(e.name, on ? null : asset),
             };
@@ -652,7 +665,11 @@ function ResultTile({
             hint: video ? 'Describe a change; Seed drafts a new take' : 'Describe a change to this image',
             onSelect: () => app.useResult(item, 'refine'),
           },
-          { label: 'Make another now', hint: 'Same settings, a new seed', onSelect: () => actions.onVariations(card) },
+          {
+            label: 'Make another now',
+            hint: 'Same settings, a new seed',
+            onSelect: () => actions.onRemake(card, 'more'),
+          },
           ...(!video
             ? [{ label: 'Animate', hint: 'Use it as a start frame', onSelect: () => app.useResult(item, 'animate') }]
             : []),
@@ -671,7 +688,7 @@ function ResultTile({
         </button>
         <button
           className="pill"
-          onClick={() => actions.onVariations(card)}
+          onClick={() => actions.onRemake(card, 'more')}
           title="Same settings, a new seed. Starts right away."
         >
           Make another now

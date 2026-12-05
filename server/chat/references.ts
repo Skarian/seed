@@ -55,7 +55,7 @@ export function validateCastReferences(
     if (other && !warned.has(label)) {
       warned.add(label);
       throw Error(
-        `[[${ref.id ?? ref.asset_id}]] is ${owner.name}’s approved reference, but the prompt describes it as ${other.name}. Each [[token]] is the handle of one picture: write “${owner.name}, the … from [[${ref.id ?? ref.asset_id}]]”, and put ${other.name} beside their own picture’s token.`,
+        `[[${ref.id ?? ref.asset_id}]] is ${owner.name}'s approved reference, but the prompt describes it as ${other.name}. Each [[token]] is the handle of one picture: write “${owner.name}, the … from [[${ref.id ?? ref.asset_id}]]”, and put ${other.name} beside their own picture's token.`,
       );
     }
     // Otherwise name the picture in place, so the image model knows whose picture it is.
@@ -99,7 +99,7 @@ export function withCastLooks(request: ImageRequest, cast: CastEntry[], choices:
       .map(p =>
         /^\p{Lu}\p{Ll}/u.test(p) && !/^\p{Lu}\p{Ll}+\s+\p{Lu}/u.test(p) ? p[0]!.toLowerCase() + p.slice(1) : p,
       );
-    if (missing.length) add.push(`${e.name}’s look: ${missing.join(', ')}.`);
+    if (missing.length) add.push(`${e.name}'s look: ${missing.join(', ')}.`);
   }
   return add.length ? request.prompt.replace(/\s*$/, '') + ' ' + add.join(' ') : request.prompt;
 }

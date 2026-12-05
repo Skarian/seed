@@ -13,7 +13,7 @@ import {
   type Toast,
   type ViewerItem,
 } from './data.js';
-import { projects as projectsApi } from './api.js';
+import { projects as projectsApi, type Project } from './api.js';
 import { Icon } from './icons.js';
 import { rate } from './format.js';
 import { jobActive, jobNeedsAttention, jobPhase, type JobRecord } from '../../shared/jobs.js';
@@ -115,12 +115,29 @@ export function App() {
     }
     const recent = list.items.find(p => p.id === lastProject) ?? list.items[0];
     if (recent) go({ name: 'project', id: recent.id, view: 'conversation' }, true);
-    else
-      void projectsApi.create(mode).then(p => {
-        list.refresh();
-        go({ name: 'project', id: p.id, view: 'conversation' }, true);
-      });
+    else void newProject();
   }, [route.name, list.loaded, narrow]);
+
+  /** Creates a project and opens it. From another project it carries that project's brief, approved references and
+   * title, so the work goes on there. A failed create says so. */
+  async function newProject(from?: Project) {
+    try {
+      let p = await projectsApi.create(mode);
+      if (from?.brief) p = await projectsApi.setBrief(p, from.brief);
+      // The cast's approved references come along, so new shots are drafted from the same pictures.
+      for (const [name, asset] of approvedReferences(from?.choices))
+        p = await projectsApi.choose(p.id, { reference: name, asset }).catch(() => p);
+      if (from?.title) p = await projectsApi.rename(p, from.title + ' · continued').catch(() => p);
+      // From the empty home page, the new project takes its place in history.
+      go({ name: 'project', id: p.id, view: 'conversation' }, route.name === 'home');
+      return p;
+    } catch (e) {
+      toast(`Couldn't start a new project: ${(e as Error).message}`);
+      return null;
+    } finally {
+      list.refresh();
+    }
+  }
   useEffect(() => {
     if (route.name === 'projects' && !narrow) go({ name: 'home' }, true);
   }, [route.name, narrow]);
@@ -137,6 +154,7 @@ export function App() {
     projectList: list.items,
     refreshProjects: list.refresh,
     toast,
+    newProject,
     openStatus: tab => setStatus(tab ?? 'tasks'),
     inspect: (item, siblings = []) =>
       item
@@ -172,15 +190,21 @@ export function App() {
     narrow,
     split,
   };
-  function handTo(item: ViewerItem, intent: Intent, projectId: string) {
+  function handTo(item: ViewerItem, intent: Intent, projectId: string, opened = false) {
     setPendingUse({ item: { ...item, project: projectId }, intent, nonce: Date.now() });
-    if (!(route.name === 'project' && route.id === projectId && route.view === 'conversation'))
+    if (!opened && !(route.name === 'project' && route.id === projectId && route.view === 'conversation'))
       go({ name: 'project', id: projectId, view: 'conversation' });
   }
   /** Closes the "which project?" question and hands the result to the chosen project. */
   function sendTo(projectId: string) {
     setDestination(null);
     if (destination) handTo(destination.item, destination.intent, projectId);
+  }
+  /** Closes the "which project?" question and hands the result to a new project, which `newProject` opens. */
+  async function sendToNew(from?: Project | null) {
+    setDestination(null);
+    const p = await newProject(from ?? undefined);
+    if (p && destination) handTo(destination.item, destination.intent, p.id, true);
   }
   const top = route.name !== 'project';
   return (
@@ -285,16 +309,7 @@ export function App() {
               </button>
             ) : null;
           })}
-          <button
-            className="option"
-            onClick={() => {
-              setDestination(null);
-              void projectsApi.create(mode).then(p => {
-                list.refresh();
-                sendTo(p.id);
-              });
-            }}
-          >
+          <button className="option" onClick={() => void sendToNew()}>
             <span>
               <b>A new project</b>
               <small>Start fresh with this result attached</small>
@@ -303,20 +318,7 @@ export function App() {
           {destination.item.project && (
             <button
               className="option"
-              onClick={() => {
-                setDestination(null);
-                void (async () => {
-                  let p = await projectsApi.create(mode);
-                  const source = await projectsApi.get(destination.item.project!).catch(() => null);
-                  if (source?.brief) p = await projectsApi.setBrief(p, source.brief);
-                  // The cast's approved references come along, so new shots are drafted from the same pictures.
-                  for (const [name, asset] of approvedReferences(source?.choices))
-                    p = await projectsApi.choose(p.id, { reference: name, asset }).catch(() => p);
-                  if (source?.title) p = await projectsApi.rename(p, source.title + ' · continued').catch(() => p);
-                  list.refresh();
-                  sendTo(p.id);
-                })();
-              }}
+              onClick={() => void projectsApi.get(destination.item.project!).then(sendToNew, () => sendToNew())}
             >
               <span>
                 <b>A new project with the same brief</b>
@@ -460,7 +462,7 @@ export function StatusControl() {
 }
 
 function Rail() {
-  const { route, go, projectList, mode, refreshProjects, pool, tasks } = useApp();
+  const { route, go, projectList, newProject, pool, tasks } = useApp();
   const [query, setQuery] = useState('');
   const [drawer, setDrawer] = useState(false);
   const shown = useMemo(
@@ -468,11 +470,6 @@ function Rail() {
     [projectList, query],
   );
   const activeChats = new Set(tasks.filter(jobActive).map(j => j.source?.chat_id));
-  async function create() {
-    const p = await projectsApi.create(mode);
-    refreshProjects();
-    go({ name: 'project', id: p.id, view: 'conversation' });
-  }
   const hourly = pool?.summary.hourly ?? 0,
     active = pool?.summary.active ?? 0;
   return (
@@ -481,7 +478,7 @@ function Rail() {
         <Icon.Seed />
         <span>seed</span>
       </div>
-      <button className="nav new" onClick={() => void create()} title="New project">
+      <button className="nav new" onClick={() => void newProject()} title="New project">
         <Icon.Plus />
         <span className="txt">New project</span>
       </button>

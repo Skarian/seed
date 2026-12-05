@@ -298,3 +298,51 @@ test('the Library picker fits a phone screen and its Attach button is reachable'
   const a = await attach.boundingBox();
   expect(a!.x + a!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
+
+test('Refine from the Library hands the result to its project as the source, ready to describe the change', async ({ page }) => {
+  await ensureIdleImageGpu(page);
+  const tag = word(), title = `Refine heron ${tag}`, project = await apiProject(page);
+  await makeImages(page, project, title, `Synthetic test frame of a grey heron ${tag}`);
+  await allCompleted(page, project, 1);
+
+  await page.goto('/library');
+  await page.getByRole('searchbox', { name: 'Search the Library' }).fill(tag);
+  await page.getByRole('button', { name: new RegExp(`^Open ${title}`) }).first().click();
+  await page.getByRole('button', { name: 'Refine', exact: true }).first().click();
+  // Outside a project, Seed asks where the result goes; the project it was made in is offered.
+  const where = page.getByRole('dialog', { name: 'Refine in which project?' });
+  await where.getByRole('button', { name: /Where this result was made/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${project}`));
+
+  // The composer holds the result as its source, and the box asks what should change.
+  const chip = page.locator('.composer .att.source');
+  await expect(chip).toContainText(title);
+  await expect(chip).toContainText('Source');
+  const box = page.getByRole('textbox', { name: 'Message to Seed' });
+  await expect(box).toHaveAttribute('placeholder', 'What should change in this picture?');
+  // The handoff happens once: a reload keeps the source with the words, and nothing is sent on its own.
+  await page.reload();
+  await expect(page.locator('.composer .att.source')).toContainText(title);
+  expect((await call(page, 'GET', `/api/v1/chats/${project}`)).messages.filter((m: any) => m.role === 'user')).toHaveLength(0);
+  // On a phone the resting composer is one row; tapping the box brings the chip's Remove back.
+  await box.click();
+  await page.locator('.composer .att.source').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.locator('.composer .att.source')).toHaveCount(0);
+});
+
+test('closing the full-screen viewer with Escape puts focus back on the result that opened it', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'desktop', 'on wide screens a result opens the side panel, not the full-screen viewer');
+  await ensureIdleImageGpu(page);
+  const tag = word(), title = `Focus pier ${tag}`, project = await apiProject(page);
+  await makeImages(page, project, title, `Synthetic test frame of a wooden pier ${tag}`);
+  await allCompleted(page, project, 1);
+
+  await page.goto(`/projects/${project}`);
+  const tile = page.getByRole('button', { name: new RegExp(`^Open ${title}`) }).first();
+  await tile.click();
+  const viewer = page.getByRole('dialog', { name: new RegExp(`^${title}`) });
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(tile).toBeFocused();
+});

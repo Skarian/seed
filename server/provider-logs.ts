@@ -16,7 +16,7 @@ export class ProviderLogs {
   constructor(private paths: StudioPaths, private diagnostics: Diagnostics, private fetcher: typeof fetch = fetch) {}
   async collect(w: RentalRecord, signal: AbortSignal, cursor?: string): Promise<ProviderStartupLog> {
     const key = credential(this.paths, w.provider === 'vast' ? 'vastApiKey' : 'runpodApiKey');
-    if (!key) throw new LogCollectionError('Add the provider key in Admin to read startup logs.', true);
+    if (!key) throw new LogCollectionError('Add the provider key in Settings → API keys to read startup logs.', true);
     this.diagnostics.registerSecret(key);
     try { this.diagnostics.registerSecret(JSON.parse(readFileSync(path.join(this.paths.config, 'workers', w.id, 'bootstrap.json'), 'utf8')).pairing_secret); } catch {}
     const result = w.provider === 'runpod'
@@ -34,7 +34,7 @@ export class ProviderLogs {
     const date = Date.parse(response.headers.get('retry-after') ?? '');
     const retry = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : Number.isFinite(date) ? date - Date.now() : 30000;
     throw new LogCollectionError([401, 403].includes(response.status)
-      ? 'The provider denied access to startup logs. Check its key in Admin.'
+      ? 'The provider denied access to startup logs. Check its key in Settings → API keys.'
       : response.status === 404 ? 'The provider has no startup logs available yet.'
       : response.status === 429 ? 'The provider limited log updates. Updates will retry shortly.'
       : `Provider startup logs are temporarily unavailable (HTTP ${response.status}).`,

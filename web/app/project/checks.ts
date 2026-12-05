@@ -23,10 +23,12 @@ export const cropShapes = [
   ['2.39:1', 2.39],
 ] as const;
 type Aspect = '16:9' | '9:16' | '1:1' | '4:5';
+/** What a fix does, whatever its label says: the same fix on several drafts has the same id. */
+export type FixId =
+  'keep' | 'size' | 'length' | 'silent' | 'sound' | 'use-approved' | 'add-details' | 'edit-myself' | `aspect:${Aspect}`;
 export type Fix = {
-  /** What the fix does, whatever its label says: the same fix on several drafts has the same id. 'edit-myself' opens
-   * Edit on the attached `assets` instead of patching the draft. */
-  id: string;
+  /** 'edit-myself' opens Edit on the attached `assets` instead of patching the draft. */
+  id: FixId;
   label: string;
   patch: (r: ImageRequest) => Record<string, unknown>;
   assets?: string[];
@@ -151,6 +153,8 @@ export function checkDraft(card: ChatCard, project: Project, siblings = 1): Chec
 }
 /** The owner's "keep it as drafted" on one check of one draft. A changed problem has a new id, so it asks again. */
 export const ackKey = (card: ChatCard, check: Check) => card.id + ':' + check.id;
+/** Kept checks by `ackKey`, each with the last turn the owner had seen when they kept it ('' if stored before turns). */
+export type Acks = ReadonlyMap<string, string>;
 function draftChecks(card: ChatCard, project: Project, siblings: number): Check[] {
   const r = latest(card).request,
     kind = kindOf[r.workflow],
@@ -168,29 +172,33 @@ function draftChecks(card: ChatCard, project: Project, siblings: number): Check[
   const asked: ReturnType<typeof askedFor> = trigger && forAll ? askedFor([trigger]) : {};
   // An input that is an older reference of a cast member (approved since, or replaced) is swapped for the approved one.
   const cast = castOf(project);
+  // Every older input of one cast member, by name: one check, whose fix swaps them all.
+  const old = new Map<string, { approved: string; inputs: string[] }>();
   for (const ref of r.references ?? []) {
     const made = project.jobs.find(j => j.outputs.includes(ref.asset_id));
     const who = made?.request.title?.match(/^Reference:\s*(.+)$/i)?.[1];
     const entry = who ? cast.find(e => sameCast(e.name, who)) : undefined;
     const approved = entry ? approvedReference(project.choices, entry.name) : undefined;
     if (!entry || !approved || approved === ref.asset_id) continue;
-    // Drafts holding different inputs share the check; approving another picture makes it a new one.
+    old.set(entry.name, { approved, inputs: [...(old.get(entry.name)?.inputs ?? []), ref.id] });
+  }
+  // Drafts holding different inputs share the check; approving another picture makes it a new one.
+  for (const [name, { approved, inputs }] of old)
     out.push({
-      id: `old-reference|${entry.name}|${approved}`,
+      id: `old-reference|${name}|${approved}`,
       code: 'old-reference',
-      text: `This draft uses an older picture of ${entry.name}, not the approved reference.`,
+      text: `This draft uses an older picture of ${name}, not the approved reference.`,
       fixes: [
         {
           id: 'use-approved',
-          label: `Use ${entry.name}’s approved reference`,
+          label: `Use ${name}'s approved reference`,
           patch: x => ({
             ...revisable(x),
-            references: (x.references ?? []).map(y => (y.id === ref.id ? { ...y, asset_id: approved } : y)),
+            references: (x.references ?? []).map(y => (inputs.includes(y.id) ? { ...y, asset_id: approved } : y)),
           }),
         },
       ],
     });
-  }
   // A delivery ratio Seed cannot make (2.39:1) belongs to the whole film, not to one message: the project's delivery
   // frame, or else the latest message that names one, applies to every draft alike (so revising one shot cannot move it).
   if (!asked.other && !video) {
@@ -215,7 +223,7 @@ function draftChecks(card: ChatCard, project: Project, siblings: number): Check[
       id: 'no-style|references',
       code: 'no-style',
       soft: true,
-      text: 'You asked for a style. Styles can’t be used on pictures made from references (FLUX 3 Image Klein), so this draft has none and its look comes from the prompt and the references. A picture from words (Krea 2) can use the style.',
+      text: "You asked for a style. Styles can't be used on pictures made from references (FLUX 3 Image Klein), so this draft has none and its look comes from the prompt and the references. A picture from words (Krea 2) can use the style.",
       fixes: [],
     });
   // A draft that can carry a style, asked for one in the message that made it, and has none: say so plainly.
@@ -260,7 +268,7 @@ function draftChecks(card: ChatCard, project: Project, siblings: number): Check[
           text: `You asked for ${names[want]}, which video can't make, and Seed can't crop a video afterwards. This draft is ${names[aspect]}.`,
           fixes: (['16:9', '9:16'] as const)
             .filter(a => a !== aspect)
-            .map((a): Fix => ({ id: 'aspect:' + a, label: 'Use ' + names[a], patch: withOutput({ aspect: a }) }))
+            .map((a): Fix => ({ id: `aspect:${a}`, label: 'Use ' + names[a], patch: withOutput({ aspect: a }) }))
             .concat([{ id: 'keep', label: 'Keep ' + names[aspect], patch: () => ({}) }]),
         });
       else
@@ -268,7 +276,7 @@ function draftChecks(card: ChatCard, project: Project, siblings: number): Check[
           id: `shape|${want}|${aspect}`,
           code: 'shape',
           text: `You asked for ${names[want]}; this draft is ${names[aspect]}.`,
-          fixes: [{ id: 'aspect:' + want, label: 'Make it ' + names[want], patch: withOutput({ aspect: want }) }],
+          fixes: [{ id: `aspect:${want}`, label: 'Make it ' + names[want], patch: withOutput({ aspect: want }) }],
         });
     }
   }
@@ -283,7 +291,7 @@ function draftChecks(card: ChatCard, project: Project, siblings: number): Check[
     )[0]!;
     const fixes: Fix[] =
       closest !== aspect
-        ? [{ id: 'aspect:' + closest, label: 'Use ' + names[closest], patch: withOutput({ aspect: closest }) }]
+        ? [{ id: `aspect:${closest}`, label: 'Use ' + names[closest], patch: withOutput({ aspect: closest }) }]
         : [];
     // Promise a crop only to a shape Crop actually offers.
     const croppable = !video && cropShapes.some(([s]) => s === asked.other);
@@ -372,7 +380,7 @@ function draftChecks(card: ChatCard, project: Project, siblings: number): Check[
     out.push({
       id: 'added-sound',
       code: 'added-sound',
-      text: 'Seed added sound to this clip, which you didn’t ask for.',
+      text: "Seed added sound to this clip, which you didn't ask for.",
       fixes: [
         {
           id: 'silent',
@@ -409,7 +417,7 @@ function draftChecks(card: ChatCard, project: Project, siblings: number): Check[
           .filter(g => g.who === w)
           .map(g => g.text)
           .join(', ');
-        return actionVerb.test(details) ? `${nameCase(w!)} ${details}` : `${nameCase(w!)}’s ${details}`;
+        return actionVerb.test(details) ? `${nameCase(w!)} ${details}` : `${nameCase(w!)}'s ${details}`;
       }),
       ...gaps.filter(g => !g.who).map(g => `“${g.text}”`),
     ];

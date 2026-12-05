@@ -167,10 +167,17 @@ export type AssetQuery = {
   approved?: boolean;
   cursor?: string;
 };
-/** Every change to an asset (favorite, delete, crop, frame, collection) tells the lists that show assets. */
-const assetWatchers = new Set<() => void>();
-export const onAssetsChanged = (watch: () => void) => (assetWatchers.add(watch), () => void assetWatchers.delete(watch));
-const changes = <T>(done: Promise<T>) => done.then(value => (assetWatchers.forEach(w => w()), value));
+/** Every change to an asset (favorite, delete, crop, frame, collection) tells the lists that show assets, in every tab. */
+const assetWatchers = new Set<() => void>(),
+  assetsChanged = () => assetWatchers.forEach(w => w());
+let tabs: BroadcastChannel | undefined;
+const otherTabs = () => (tabs ??= Object.assign(new BroadcastChannel('seed.assets'), { onmessage: assetsChanged }));
+export function onAssetsChanged(watch: () => void) {
+  otherTabs();
+  assetWatchers.add(watch);
+  return () => void assetWatchers.delete(watch);
+}
+const changes = <T>(done: Promise<T>) => done.then(value => (assetsChanged(), otherTabs().postMessage(0), value));
 export const assets = {
   list: (query: AssetQuery, signal?: AbortSignal) => {
     const params = new URLSearchParams();

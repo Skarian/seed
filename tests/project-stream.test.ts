@@ -33,6 +33,7 @@ class FakeStream {
 }
 vi.stubGlobal('EventSource', FakeStream);
 const { useProject } = await import('../web/app/data.js');
+const { ApiError } = await import('../web/app/api.js');
 
 const copy = (id: string, revision: number, messages: unknown[] = []) =>
   ({ id, version: 1, revision, messages, jobs: [] }) as any;
@@ -68,20 +69,47 @@ it('reads a project again after a failed read, with no save to prompt it', async
   expect(reads).toHaveLength(0);
 });
 
-it('keeps a streamed reply when an older read lands after it', async () => {
+it('shows a job change from a read that started before a streamed reply, and keeps the reply', async () => {
   const stream = await watch('b');
   stream.onopen!();
   expect(reads).toHaveLength(1);
   const reply = { id: 'm1', role: 'assistant', text: 'Drafting', transcript: { state: 'running' } };
-  stream.send({ version: 1, revision: 3, activity: 'replying', stream_message: reply });
-  expect(snapshot().project).toMatchObject({ revision: 3, messages: [reply] });
-  // The read started before the patch answers with the project as it was then.
-  reads.shift()!.resolve(copy('b', 2));
+  stream.send({ version: 1, revision: 3, activity: 'thinking', stream_message: reply });
+  expect(snapshot().project).toMatchObject({ activity: 'thinking', messages: [reply] });
+  // The read started before the patch answers with the project as it was then: its job moved on, its reply is older.
+  reads.shift()!.resolve({ ...copy('b', 2, [{ ...reply, text: '' }]), jobs: [{ id: 'j', progress: 0.5 }] });
   await vi.advanceTimersByTimeAsync(0);
-  expect(snapshot().project).toMatchObject({ revision: 3, messages: [reply] });
+  expect(snapshot().project).toMatchObject({ revision: 2, messages: [reply], jobs: [{ progress: 0.5 }] });
   // The change of activity asked for one more read, made after the one in flight.
   await vi.advanceTimersByTimeAsync(120);
   expect(reads.map(r => r.id)).toEqual(['b']);
+});
+
+it('ignores a streamed reply older than the full copy it reaches', async () => {
+  const done = { id: 'm1', role: 'assistant', text: 'Done', transcript: { state: 'completed' } };
+  const stream = await watch('d', copy('d', 5, [done]));
+  stream.send({ version: 1, revision: 4, activity: 'thinking', stream_message: { ...done, text: 'Dra' } });
+  expect(snapshot().project.messages).toEqual([done]);
+});
+
+it('keeps a full copy that lands between two streamed replies, under the newer reply', async () => {
+  const stream = await watch('e');
+  stream.onopen!();
+  const reply = (text: string) => ({ id: 'm1', role: 'assistant', text, transcript: { state: 'running' } });
+  stream.send({ version: 1, revision: 3, activity: 'thinking', stream_message: reply('A') });
+  reads.shift()!.resolve({ ...copy('e', 2, [reply('')]), groups: [{ id: 'plan' }] });
+  await vi.advanceTimersByTimeAsync(0);
+  stream.send({ version: 1, revision: 4, activity: 'thinking', stream_message: reply('AB') });
+  // A late copy of the first reply never replaces the second.
+  stream.send({ version: 1, revision: 3, activity: 'thinking', stream_message: reply('A') });
+  expect(snapshot().project).toMatchObject({ groups: [{ id: 'plan' }], messages: [reply('AB')] });
+});
+
+it('stops reading a project that is gone', async () => {
+  useProject('f');
+  reads.shift()!.reject(new ApiError('This project was deleted.', 404));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(reads).toHaveLength(0);
 });
 
 it('reads the project again shortly after job progress', async () => {

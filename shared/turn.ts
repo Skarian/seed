@@ -29,14 +29,15 @@ type Drafted = { request: { title?: string; duration_seconds?: number } };
 export interface ToolResults extends Record<ToolName, object> {
   create_request: Drafted;
   edit_request: Drafted;
-  update_brief: { cast_added?: string[] };
+  /** Always present, empty when the brief named no one new, so the receipt can never silently lose it. */
+  update_brief: { cast_added: string[] };
 }
 /** A succeeded step's result, narrowed by its tool's name. Stored turns may lack fields, so every one is optional. */
 type Succeeded = { [N in ToolName]: { name: N; result?: Partial<ToolResults[N]> } }[ToolName];
 /** The words for a tool by the name a step recorded, if it is one of Seed's tools. */
 export const toolLabel = (name: string | undefined): { doing: string; failed: string; saves?: true } | undefined =>
   name && Object.hasOwn(toolLabels, name) ? toolLabels[name as ToolName] : undefined;
-const internalReason = 'Seed couldn’t finish this step. Nothing was lost; ask again to retry it.';
+const internalReason = "Seed couldn't finish this step. Nothing was lost; ask again to retry it.";
 
 /**
  * A failed tool's text result as one failure. Seed's tools send JSON ({error, internal?, fields?}); plain text is a
@@ -57,10 +58,11 @@ const resultText = (step: TurnStep) =>
     ?.find(p => p.type === 'text')
     ?.text?.trim() ?? '';
 /**
- * A failed step of a turn saved before failures were stored on the step: field problems came as `errors`, and Seed's
- * own slips were named only in words.
+ * Why a step that did not succeed failed: stored on the step since failures were, else read from the result text of
+ * an older turn, where field problems came as `errors` and Seed's own slips were named only in words.
  */
-function legacyFailure(step: TurnStep): StepFailure {
+export function stepFailure(step: TurnStep): StepFailure {
+  if (step.failure) return step.failure;
   const text = resultText(step);
   try {
     const old = JSON.parse(text) as { error?: string; errors?: Array<{ message?: string }>; internal?: boolean };
@@ -97,7 +99,7 @@ export function turnOutcome(
       const madeGood = tools
         .slice(i + 1)
         .some(t => t.name === name && t.state === 'succeeded' && (anything || target(t) === target(s)));
-      const { error, internal } = s.failure ?? legacyFailure(s);
+      const { error, internal } = stepFailure(s);
       // Seed's own slip on a step that saves nothing stays quiet once the turn saved something.
       if (madeGood || (internal && progressed && !toolLabel(name)?.saves)) return;
       const label = toolLabel(name)?.failed ?? 'A step',
@@ -133,7 +135,7 @@ function done(tools: TurnStep[]) {
     } else if (step.name === 'update_brief') {
       const added = step.result?.cast_added ?? [];
       out.push(added.length ? `Saved the brief (added ${added.join(', ')} to the cast)` : 'Saved the brief');
-    } else if (s.name === 'approve_reference') out.push(`Approved ${String(input.name ?? 'a')}’s reference`);
+    } else if (s.name === 'approve_reference') out.push(`Approved ${String(input.name ?? 'a')}'s reference`);
     else if (s.name === 'choose_take') out.push('Chose a take' + (input.shot ? ' for shot ' + String(input.shot) : ''));
     else if (s.name === 'leave_out_request') out.push('Left a draft out of the plan');
   }

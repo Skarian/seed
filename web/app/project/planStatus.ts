@@ -5,7 +5,7 @@ import { cleanReply } from '../ui.js';
 import { latest, outputNoun, plural, estimateSeconds } from '../format.js';
 import { ticked, type Selection } from './plan.js';
 import type { Readiness } from './readiness.js';
-import { ackKey, checkDraft } from './checks.js';
+import { ackKey, checkDraft, type Acks } from './checks.js';
 
 /** GPU time for some drafts, summed per workflow. Null when any of them has no comparable past job. */
 export function planSeconds(jobs: JobRecord[], cards: ChatCard[]) {
@@ -29,7 +29,7 @@ export function planStatus(
   project: Project,
   plan: ChatGroup,
   selection: Selection,
-  acknowledged: Set<string>,
+  acknowledged: Acks,
   ready: (card: ChatCard) => Readiness,
 ) {
   const selectedCards = plan.cards.filter(c => ticked(selection, c) && !ready(c).blocked);
@@ -80,11 +80,11 @@ export function planStatus(
   );
   // Seed changed the plan and also asked something (often about an unsupported setting): quote it next to Make.
   // Only for a real decision (a substitution or limit), not a polite "anything else?". The owner answers it on a draft
-  // that turn changed: by editing it since, or with a button (a fix, or keeping a setting) on one of its checks.
+  // that turn changed: by editing it since, or by keeping one of its checks after that turn (not before it).
   const answered = askedOn.some(
     c =>
       latest(c).run_id !== lastTurn!.id ||
-      checkDraft(c, project, plan.cards.length).some(x => acknowledged.has(ackKey(c, x))),
+      checkDraft(c, project, plan.cards.length).some(x => acknowledged.get(ackKey(c, x)) === lastTurn!.id),
   );
   const question =
     askedOn.length > 0 &&
@@ -105,7 +105,19 @@ export function planStatus(
           .slice(0, 220)
       : '';
   const need = selectedCards.map(ready).find(r => r.needs || r.billing);
-  return { selectedCards, images, clips, makeNoun, unresolved, anyway, planStale, question, need };
+  // `turn` is the turn on screen: a check kept now is stored with it, and `answered` compares it with the asking turn.
+  return {
+    selectedCards,
+    images,
+    clips,
+    makeNoun,
+    unresolved,
+    anyway,
+    planStale,
+    question,
+    need,
+    turn: lastTurn?.id ?? '',
+  };
 }
 
 /** Seed revised, closed or reshaped the plan since these decisions were taken (for example while a GPU question was

@@ -39,7 +39,7 @@ try {
     } else if (command === 'loras') {
       const { Loras }=await import('./loras.js');const catalog=new Loras(paths);
       if(!args[0]||args[0]==='list')say(JSON.stringify(catalog.list(),null,2));
-      else throw Error('Add and map LoRAs in Admin → LoRAs.');
+      else throw Error('Add and map styles in Settings → Styles.');
     } else if(command==='setup') {
       const current=settings(paths),value=(flag:string)=>args.includes(flag)?args[args.indexOf(flag)+1]:undefined;
       if(!args.includes('--chat-only')&&await control(paths,'status'))throw Error('Stop seed before changing setup: seed stop.');

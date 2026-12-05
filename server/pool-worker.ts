@@ -54,7 +54,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       throw new PoolError({
         code: "ssh_missing",
         message:
-          "Install the OpenSSH client on this PC before starting workers.",
+          "Install the OpenSSH client on this PC before renting a GPU.",
         retryable: false,
       });
     }

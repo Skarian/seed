@@ -1,6 +1,7 @@
 import { Type } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { ToolAsset } from './request-tools.js';
+import { toolLabels } from '../../shared/turn.js';
 import { visualContext } from './visual-context.js';
 
 type MediaAsset = { id: string; kind: string; relative_path: string; metadata?: { duration?: number } };
@@ -15,7 +16,7 @@ export function createReadInputTool(options: ReadInputOptions): AgentTool {
     returnedFrames = 0;
   return {
     name: 'read_input',
-    label: 'Inspect input',
+    label: toolLabels.read_input.doing,
     description:
       'Inspect an attached image or sample a specific video clip when the overview frames are not enough to understand the requested scene or action. Optional; do not call before every request. Returns a few timestamped frames, not continuous video or audio. At most three inspections per turn.',
     parameters: Type.Object(

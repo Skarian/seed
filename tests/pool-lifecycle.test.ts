@@ -293,7 +293,7 @@ it("validates provider replacements against owned workers and prevents credentia
     await f.ready();
     await expect(
       f.pool.beforeCredentialChange("vastApiKey", null, "working"),
-    ).rejects.toThrow("Quit all workers");
+    ).rejects.toThrow("Release every GPU from this provider");
     await f.pool.beforeCredentialChange("vastApiKey", "replacement", "working");
     expect(f.providers.vast.validateCredential).toHaveBeenCalledWith(
       "replacement",
@@ -485,7 +485,7 @@ it("stops assigning work after engine readiness is lost while keeping adapter in
       canRun(worker, gpuNeed({ workflow: "text-to-image" }, [], worker.created_at), "claim"),
     ).toBe(false);
     await expect(f.pool.action(id, "retry_preparation")).rejects.toThrow(
-      "frozen",
+      "styles are fixed once it's ready",
     );
   }));
 it("does not advertise a worker as available while a foreign execution is running", async () =>

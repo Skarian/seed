@@ -1,5 +1,6 @@
 import type { TurnStep } from '../../shared/chat.js';
 import { castOf } from '../../shared/cast.js';
+import { stepFailure } from '../../shared/turn.js';
 import { approvedReference, referenceSkipped } from '../../shared/choices.js';
 import { agentMentionContext } from './mentions.js';
 import { agentRequest, chatKinds, latest, openGroup, referenceMode, type StoredChat } from './model.js';
@@ -82,19 +83,7 @@ function lastAttempt(chat: StoredChat, runId: string) {
     if (attempt || was.source_assets?.length) break;
   }
   if (!attempt || attempt.state === 'succeeded') return undefined;
-  const text = (attempt.result as { content?: Array<{ type: string; text?: string }> } | undefined)?.content
-    ?.filter(p => p.type === 'text')
-    .map(p => p.text)
-    .join('\n');
-  let result: unknown = attempt.result;
-  if (text) {
-    try {
-      result = JSON.parse(text);
-    } catch {
-      result = { message: text.slice(0, 3000), truncated: text.length > 3000 };
-    }
-  }
-  return { tool: attempt.name, input: attempt.input, saved: false, result };
+  return { tool: attempt.name, input: attempt.input, saved: false, result: stepFailure(attempt) };
 }
 
 /** Everything the agent is told about the project for one turn, as the data part of its prompt. */
@@ -126,7 +115,7 @@ export function agentContext(turn: {
         kind: e.kind,
         // The exact token of the approved picture, so the model never guesses which handle is whose.
         reference: handle
-          ? `approved: [[${handle}]] is ${e.name}; write ${e.name}’s name beside [[${handle}]]`
+          ? `approved: [[${handle}]] is ${e.name}; write ${e.name}'s name beside [[${handle}]]`
           : approved
             ? `approved: the input whose chosen_for is “approved reference for ${e.name}”`
             : referenceSkipped(chat.choices, e.name)

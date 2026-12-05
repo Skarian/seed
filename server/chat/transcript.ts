@@ -2,13 +2,13 @@ import type { AgentEvent } from '@earendil-works/pi-agent-core';
 import type { TurnEnd, TurnTranscript } from '../../shared/chat.js';
 import { toolFailure } from '../../shared/turn.js';
 
-/** A turn that stopped early, and why; `detail` is the model service's own words, if it gave any. */
+/** A turn that stopped early, and why; the message (the model service's own words, if any) is for diagnostics only. */
 export class TurnStopped extends Error {
   constructor(
     readonly end: TurnEnd,
-    readonly detail?: string,
+    message: string = end,
   ) {
-    super(detail ?? end);
+    super(message);
   }
 }
 // Keep display data structured; never persist binary media from tool output here.

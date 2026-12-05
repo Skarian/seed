@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { projects, type ChatMessage, type Project } from '../api.js';
+import type { ChatMessage, Project } from '../api.js';
 import type { TurnEnd, TurnTranscript } from '../../../shared/chat.js';
 import { useApp, useNow } from '../data.js';
 import { Markdown, Thumb, cleanReply } from '../ui.js';
@@ -31,13 +31,8 @@ export function Message({
     running = turn?.state === 'running';
   const [open, setOpen] = useState(false);
   const now = useNow(1000, running),
-    { tasks, go, mode, refreshProjects } = useApp();
+    { tasks, newProject } = useApp();
   const stop = turn?.state === 'failed' ? turnStop(turn) : undefined;
-  async function newProject() {
-    const p = await projects.create(mode);
-    refreshProjects();
-    go({ name: 'project', id: p.id, view: 'conversation' });
-  }
   if (message.role === 'event') return <div className="sys">{message.text}</div>;
   if (message.role === 'user') {
     const names = new Map((project.asset_manifest ?? []).map(a => [a.id, a]));
@@ -188,8 +183,8 @@ export function Message({
           <strong>
             {receipt.length
               ? unfinished.length === 1
-                ? 'One step didn’t work'
-                : `${unfinished.length} steps didn’t work`
+                ? "One step didn't work"
+                : `${unfinished.length} steps didn't work`
               : 'Not done in this reply'}
           </strong>
           <ul style={{ margin: '4px 0 0', paddingLeft: '1.2em' }}>
@@ -211,15 +206,15 @@ export function Message({
       )}
       {!running && turn?.state === 'failed' && !(unfinished.length && text && !stop) && (
         <div className="notice error">
-          {stop?.says ?? 'Seed couldn’t finish that. Drafts without a new version are unchanged, and nothing was made.'}
+          {stop?.says ?? "Seed couldn't finish that. Drafts without a new version are unchanged, and nothing was made."}
           <div className="actions">
             {stop?.action === 'continue' ? (
               <button className="btn small primary" onClick={onContinue}>
                 Continue
               </button>
             ) : stop?.action === 'new' ? (
-              <button className="btn small primary" onClick={() => void newProject()}>
-                Start a new project
+              <button className="btn small primary" onClick={() => void newProject(project)}>
+                Start a new project with this brief and cast
               </button>
             ) : (
               <button className="btn small" onClick={onRetry}>
@@ -281,17 +276,23 @@ export function Message({
 }
 /** Why a turn stopped early, in words that say what happened to the owner's work, and the one action that helps. */
 const ends: Record<TurnEnd, { says: string; action: 'continue' | 'retry' | 'new' }> = {
-  length: { says: 'Seed’s reply reached its length limit. Anything it saved is above.', action: 'continue' },
+  length: { says: "Seed's reply reached its length limit. Anything it saved is above.", action: 'continue' },
   turn_limit: { says: 'Seed ran out of steps before finishing. Anything it saved is above.', action: 'continue' },
   restart: { says: 'Seed restarted while replying. Anything it saved is above.', action: 'continue' },
-  timeout: { says: 'Seed couldn’t finish this reply in time. Nothing was made.', action: 'retry' },
+  timeout: { says: "Seed couldn't finish this reply in time. Nothing was made.", action: 'retry' },
   summary: {
-    says: 'Seed couldn’t summarise the earlier conversation, so it didn’t reply. Nothing was made.',
+    says: "Seed couldn't summarize the earlier conversation, so it didn't reply. Nothing was made.",
     action: 'retry',
   },
-  provider: { says: 'The model service stopped Seed’s reply. Nothing was made.', action: 'retry' },
+  busy: { says: 'OpenRouter is busy right now, so wait a minute and try again.', action: 'retry' },
+  credit: {
+    says: 'Your OpenRouter account is out of credit, so add credit on OpenRouter and try again.',
+    action: 'retry',
+  },
+  provider: { says: "The model service stopped Seed's reply. Nothing was made.", action: 'retry' },
+  error: { says: 'Seed hit a problem and stopped replying.', action: 'retry' },
   too_large: {
-    says: 'This project’s conversation, drafts and inputs are too much for Seed to read at once. Nothing was made.',
+    says: "This project's conversation, drafts and inputs are too much for Seed to read at once. Nothing was made.",
     action: 'new',
   },
 };
@@ -300,8 +301,7 @@ export function turnStop(turn: TurnTranscript) {
   // Turns saved before `end` was stored say why only in words, written for the owner.
   const end = turn.end ?? (/turn limit/i.test(turn.error ?? '') ? 'turn_limit' : undefined);
   if (!end) return turn.error ? { says: turn.error, action: 'retry' as const } : undefined;
-  const detail = end === 'provider' && turn.error ? ` It said: “${turn.error.replace(/\.+$/, '')}”.` : '';
-  return { says: ends[end].says + detail, action: ends[end].action };
+  return ends[end];
 }
 /** What Seed is doing now, and how many of its steps are done, so a long turn has something to watch. */
 export function stageOf(turn: NonNullable<ChatMessage['transcript']>) {
@@ -309,7 +309,7 @@ export function stageOf(turn: NonNullable<ChatMessage['transcript']>) {
   const done = tools.filter(s => s.state === 'succeeded').length,
     failed = tools.filter(s => s.state === 'failed').length;
   const tally =
-    done || failed ? ` · ${done} ${done === 1 ? 'step' : 'steps'} done${failed ? `, ${failed} didn’t work` : ''}` : '';
+    done || failed ? ` · ${done} ${done === 1 ? 'step' : 'steps'} done${failed ? `, ${failed} didn't work` : ''}` : '';
   return stageNow(turn) + tally;
 }
 function stageNow(turn: NonNullable<ChatMessage['transcript']>) {

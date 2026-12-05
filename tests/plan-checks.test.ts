@@ -94,7 +94,7 @@ it('lists brief details a draft leaves out, and adds them in one step', () => {
   expect(briefGaps('An empty stormy sea at dawn, soft film grain.', brief)).toEqual([]);
   const request = { workflow: 'text-to-image', prompt, output: { aspect: '16:9', size: 'image-768' }, count: 1, seed: 'random', mode: 'sfw' };
   const check = checkDraft(card(request) as any, project([message('user', 'Shot 1'), message('assistant', 'Ready', 'run')], { brief })).find(c => c.code === 'continuity')!;
-  expect(check.text).toBe('Missing from this prompt: Mara’s small scar through her left eyebrow; “soft film grain”.');
+  expect(check.text).toBe("Missing from this prompt: Mara's small scar through her left eyebrow; “soft film grain”.");
   expect(check.soft).toBe(true);
   expect((check.fixes[0]!.patch(request as any) as any).prompt).toBe(prompt.replace('Mara,', 'Mara, with small scar through her left eyebrow,') + ' Soft film grain.');
 });
@@ -290,7 +290,7 @@ it('does not ask for a look that an approved reference image of the draft alread
   const prompt = 'Medium shot of the woman from <image1> at the lighthouse.';
   const request = { workflow: 'image-to-image', engine: 'klein', prompt, output: { aspect: '16:9', size: 'image-768' }, count: 1, seed: 'random', mode: 'sfw', references: [{ id: 'input1', asset_id: 'mara-ref', kind: 'image', role: 'source' }], shot: { number: 2, name: 'The Door', cast: ['Mara'], framing: 'medium' } };
   const chat = (references: Record<string, string>) => project([message('user', 'Shot 2'), message('assistant', 'Ready', 'run')], { brief, choices: { references, takes: {} } });
-  expect(checkDraft(card(request) as any, chat({})).find(c => c.code === 'continuity')!.text).toContain('Mara’s');
+  expect(checkDraft(card(request) as any, chat({})).find(c => c.code === 'continuity')!.text).toContain("Mara's");
   expect(checkDraft(card(request) as any, chat({ Mara: 'mara-ref' })).find(c => c.code === 'continuity')!.text).toBe('Missing from this prompt: “soft film grain”.');
 });
 
@@ -371,4 +371,11 @@ it('says a check once for the plan when drafts hold it on different inputs, and 
   const fix = planWide[0]!.check.fixes[0]!;
   const patched = planWide[0]!.each.map((check, i) => check.fixes.find(f => f.id === fix.id)!.patch(requests[i] as any) as any);
   expect(patched.map(x => x.references[0].asset_id)).toEqual(['new-pic', 'new-pic']);
+});
+
+it('makes one check for every older picture of a cast member in a draft, and its fix replaces them all', () => {
+  const request = { ...fromOld('input-a'), references: [...fromOld('input-a').references, ...fromOld('input-b').references] };
+  const checks = checkDraft(card(request) as any, lighthouse('new-pic')).filter(c => c.code === 'old-reference');
+  expect(checks).toHaveLength(1);
+  expect((checks[0]!.fixes[0]!.patch(request as any) as any).references.map((r: any) => r.asset_id)).toEqual(['new-pic', 'new-pic']);
 });

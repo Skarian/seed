@@ -159,7 +159,6 @@ export class Chats {
         }
       }
       if (chat.activity === 'thinking' || chat.activity === 'preparing') {
-        if (chat.activity === 'thinking') chat.error = 'Seed restarted while replying. Send a message to continue.';
         chat.activity = 'idle';
         settlePlan(chat);
         changed = true;
@@ -194,7 +193,6 @@ export class Chats {
       version: chat.version,
       revision,
       activity: this.activityOf(chat),
-      error: chat.error,
       stream_message: [...chat.messages].reverse().find(m => m.transcript),
     }));
   }
@@ -274,24 +272,51 @@ export class Chats {
       accounting: [...accounting, ...(chat.title_accounting ?? [])],
     };
   }
+  /**
+   * A summary of each project, polled by the list: only the fields it shows are read from each project, and the jobs
+   * of every project are read at once (the few still unfinished in full, the failed ones by project only).
+   */
   list(mode: ChatMode) {
-    return (this.db.prepare('SELECT body_json FROM chats WHERE mode=?').all(mode) as { body_json: string }[])
-      .map(row => {
-        // A summary only: the list never builds a project's assets, notes or accounting.
-        const c = JSON.parse(row.body_json) as StoredChat,
-          jobs = this.chatJobs(c),
-          activity = this.activityOf(c, jobs);
-        return {
-          id: c.id,
-          title: c.title,
-          activity,
-          ready_to_review: activity === 'idle' && c.groups.some(g => g.state === 'reviewing' && g.cards.length > 0),
-          failed: jobs.some(j => j.state === 'failed'),
-          created_at: c.created_at,
-          updated_at: c.updated_at,
-        };
-      })
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const unfinished = this.db
+      .prepare(
+        `SELECT id FROM jobs WHERE state NOT IN ('completed','failed','cancelled') AND id NOT IN (SELECT id FROM job_cancel_intents)`,
+      )
+      .pluck()
+      .all() as string[];
+    const generating = new Set(
+      this.jobs.many(unfinished).flatMap(job => (jobActive(job) ? [job.source?.chat_id] : [])),
+    );
+    const failed = new Set(
+      this.db
+        .prepare(`SELECT DISTINCT json_extract(snapshot_json,'$.source.chat_id') FROM jobs WHERE state='failed'`)
+        .pluck()
+        .all(),
+    );
+    const rows = this.db
+      .prepare(
+        `SELECT id, json_extract(body_json,'$.title') AS title, json_extract(body_json,'$.activity') AS activity,
+          json_extract(body_json,'$.created_at') AS created_at, json_extract(body_json,'$.updated_at') AS updated_at,
+          EXISTS (SELECT 1 FROM json_each(body_json,'$.groups') AS g WHERE json_extract(g.value,'$.state')='reviewing'
+            AND json_array_length(g.value,'$.cards')>0) AS reviewing
+        FROM chats WHERE mode=? ORDER BY updated_at DESC`,
+      )
+      .all(mode) as Array<
+      Pick<ChatView, 'id' | 'title' | 'activity' | 'created_at' | 'updated_at'> & { reviewing: 0 | 1 }
+    >;
+    return rows.map(({ reviewing, ...project }) => {
+      const activity =
+        project.activity === 'thinking' || project.activity === 'preparing'
+          ? project.activity
+          : generating.has(project.id)
+            ? 'generating'
+            : 'idle';
+      return {
+        ...project,
+        activity,
+        ready_to_review: activity === 'idle' && reviewing === 1,
+        failed: failed.has(project.id),
+      };
+    });
   }
   create(mode: ChatMode) {
     const id = randomUUID();
@@ -308,7 +333,6 @@ export class Chats {
       assets: [],
       accounting: [],
       activity: 'idle',
-      error: null,
       created_at: now(),
       updated_at: now(),
     });
@@ -425,7 +449,7 @@ export class Chats {
     if (this.agentBusy(chat) || this.generating(chat))
       throw Error('Stop Seed and the takes being made before deleting this project.');
     if (this.chatJobs(chat).some(job => !isTerminal(job.state)))
-      throw Error('A GPU is still stopping or saving this project’s takes. Delete it again once that finishes.');
+      throw Error("A GPU is still stopping or saving this project's takes. Delete it again once that finishes.");
     this.titles.get(id)?.agent.abort();
     this.db.prepare('DELETE FROM chats WHERE id=?').run(id);
   }
@@ -518,7 +542,7 @@ export class Chats {
   }
   private request(chat: StoredChat, workflow: ChatWorkflow, raw: unknown, previous?: ImageRequest): ImageRequest {
     const value = raw as Record<string, unknown>;
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Provide the draft’s settings.');
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error("Provide the draft's settings.");
     if (chat.mode === 'sfw' && Object.hasOwn(value, 'mode'))
       throw Error('A draft in this project cannot set a mode field.');
     let request = imageRequest({ ...value, workflow, mode: chat.mode === 'sfw' ? 'sfw' : (value.mode ?? 'nsfw') });
@@ -684,7 +708,6 @@ export class Chats {
       throw Error('Choose either a draft to revise or talk without changing the plan.');
     if (group && !input.keep_plan) movePlan(group, 'revising');
     chat.activity = 'thinking';
-    chat.error = null;
     chat.version++;
     const run = { id: randomUUID() };
     chat.messages.push({
@@ -722,10 +745,14 @@ export class Chats {
       try {
         this.generateTitle(id, input.text, key);
       } catch (error) {
-        this.updateIfPresent(id, chat => (chat.title_error = (error as Error).message));
+        this.diagnose('chat.title', error);
       }
     }
     return this.view(id);
+  }
+  /** A failure the owner need not read (a title, the cause of a failed turn) goes to diagnostics, not the project. */
+  private diagnose(operation: string, error: unknown) {
+    this.jobs.pool.diagnostics?.error(operation, error);
   }
   /** Changes a project that may have been deleted meanwhile, as a late title or its accounting can find it. */
   private updateIfPresent(id: string, change: (chat: StoredChat) => void) {
@@ -739,11 +766,11 @@ export class Chats {
   }
   /** Project names stay distinguishable: a repeated name gets a number ("The Last Lamp 2"). */
   private uniqueTitle(chat: StoredChat, title: string) {
-    const taken = new Set(
-      (this.db.prepare('SELECT id FROM chats WHERE mode=? AND id<>?').all(chat.mode, chat.id) as { id: string }[]).map(
-        r => this.get(r.id).title.toLowerCase(),
-      ),
-    );
+    const titles = this.db
+      .prepare(`SELECT json_extract(body_json,'$.title') FROM chats WHERE mode=? AND id<>?`)
+      .pluck()
+      .all(chat.mode, chat.id) as Array<string | null>;
+    const taken = new Set(titles.map(t => String(t ?? '').toLowerCase()));
     if (!taken.has(title.toLowerCase())) return title;
     for (let n = 2; n < 100; n++) if (!taken.has(`${title} ${n}`.toLowerCase())) return `${title} ${n}`;
     return title;
@@ -774,7 +801,7 @@ export class Chats {
           this.save(chat);
         }
       } catch (error) {
-        this.updateIfPresent(id, chat => (chat.title_error = (error as Error).message));
+        this.diagnose('chat.title', error);
       } finally {
         this.titles.delete(id);
       }
@@ -860,6 +887,8 @@ export class Chats {
       ];
       // Talking without changing the plan: no request tools, so the open plan cannot change in this turn.
       const tools = discussOnly ? [] : turnTools(chat.workflow);
+      // The model service's last HTTP status: a rate limit (429) or an account out of credit (402) has its own end.
+      let status = 0;
       const agent = createChatAgent({
         apiKey: key,
         systemPrompt: discussOnly
@@ -868,7 +897,11 @@ export class Chats {
           : snapshot.system,
         tools,
         reasoning: chat.reasoning,
-        fetch: this.transport,
+        fetch: async (input, init) => {
+          const response = await (this.transport ?? fetch)(input, init);
+          status = response.status;
+          return response;
+        },
         onAccounting: account,
         nextTurn: () => {
           const value = nextTurn;
@@ -900,15 +933,19 @@ export class Chats {
         if (final?.role === 'assistant' && ['error', 'aborted', 'length'].includes(final.stopReason)) {
           this.save(current);
           // The turn limit (a TurnStopped in the agent's stream) reaches here as its message alone.
-          const end =
+          const end: TurnStopped['end'] =
             final.stopReason === 'length'
               ? 'length'
               : final.errorMessage === 'turn_limit'
                 ? 'turn_limit'
-                : final.errorMessage?.includes('timed out')
-                  ? 'timeout'
-                  : 'provider';
-          throw new TurnStopped(end, end === 'provider' ? final.errorMessage : undefined);
+                : status === 429
+                  ? 'busy'
+                  : status === 402
+                    ? 'credit'
+                    : final.errorMessage?.includes('timed out')
+                      ? 'timeout'
+                      : 'provider';
+          throw new TurnStopped(end, final.errorMessage);
         }
         const toolResults = agent.state.messages.filter(m => m.role === 'toolResult');
         const message = current.messages.find(m => m.id === runId)!;
@@ -933,11 +970,9 @@ export class Chats {
         const message = current.messages.find(m => m.id === runId);
         if (message?.transcript) {
           finishTurn(message.transcript, 'failed');
-          if (error instanceof TurnStopped) message.transcript.end = error.end;
-          const detail = error instanceof TurnStopped ? error.detail : (error as Error).message;
-          if (detail) message.transcript.error = detail;
+          message.transcript.end = error instanceof TurnStopped ? error.end : 'error';
         }
-        current.error = (error as Error).message;
+        this.diagnose('chat.turn', error);
         current.activity = 'idle';
         settlePlan(current);
       }

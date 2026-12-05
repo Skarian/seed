@@ -74,8 +74,10 @@ export function settingsForMake(context: ComposerContext, settings: MakeSettings
   return null;
 }
 
+/** How a made draft runs again at once: more like it, a retry of what failed, the cancelled takes, or the same again. */
+export type Remake = 'more' | 'retry' | 'cancelled' | 'again';
 /** More like this, Retry, Redo cancelled and Make again as a direct make of the card's latest request. */
-export function remakeRequest(project: Project, card: ChatCard, how: 'more' | 'retry' | 'cancelled' | 'again') {
+export function remakeRequest(project: Project, card: ChatCard, how: Remake) {
   const r = latest(card).request;
   // Retry and redo-cancelled replace only the takes that did not finish, with their own seeds.
   const redo = how === 'retry' || how === 'cancelled';

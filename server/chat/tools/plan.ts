@@ -9,7 +9,6 @@ export function planTools(session: ToolSession) {
   const { host } = session;
   const leaveOut = defineTool({
     name: 'leave_out_request',
-    label: 'Leave out request',
     description:
       'Leave a draft out of the open plan (left_out true), or put it back (left_out false). Use it whenever the user narrows the plan, drops a direction or asks for fewer drafts, so the plan matches what you say. The draft stays visible to the user, unselected, and is not deleted. Copy request_id from the current review.',
     properties: { request_id: { type: 'string' }, left_out: { type: 'boolean' } },
@@ -41,7 +40,6 @@ export function planTools(session: ToolSession) {
   // The order of drafts in the plan is the order of the film or book: the agent can set it.
   const order = defineTool({
     name: 'order_requests',
-    label: 'Order drafts',
     description:
       'Put the drafts of the open plan in a new order (for example story or page order). Send every request_id of the current review once, in the new order.',
     properties: { request_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 16 } },
@@ -68,7 +66,6 @@ export function planTools(session: ToolSession) {
   // The owner's choice of take for a shot, made by Seed when the owner asks in words ("use take 2 for shot 2").
   const chooseTake = defineTool({
     name: 'choose_take',
-    label: 'Choose take',
     description:
       'Mark a made result as the chosen take for a numbered shot, when the user asks (for example "use take 2 for shot 2"). Give the shot number and the input handle of the result (an image is the chosen keyframe, a video the chosen clip). Use it once per shot the user names.',
     properties: { shot: { type: 'string', maxLength: 8 }, input: { type: 'string', maxLength: 20 } },
@@ -102,7 +99,6 @@ export function planTools(session: ToolSession) {
   // The owner's approval of a reference image for a character, place or prop of the brief, when they ask in words.
   const approveReference = defineTool({
     name: 'approve_reference',
-    label: 'Approve reference',
     description:
       'Approve a made image as the reference for a character, place or prop listed in cast_and_places, when the user asks (for example "approve take 3 as Ines\'s reference"). Give the name exactly as cast_and_places lists it and the input handle of the image. Shots that include that name are then drafted from it. Use it once per name.',
     properties: { name: { type: 'string', maxLength: 60 }, input: { type: 'string', maxLength: 20 } },

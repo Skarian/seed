@@ -33,7 +33,7 @@ class ProviderApi {
     if (!key)
       throw new PoolError({
         code: "missing_credentials",
-        message: "Add the provider key in Admin.",
+        message: "Add the provider key in Settings → API keys.",
         provider: this.provider,
         retryable: false,
       });

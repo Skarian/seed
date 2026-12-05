@@ -32,7 +32,7 @@ it('lists failed steps that a later step did not make good', () => {
   expect(turnOutcome({ ...turn, state: 'running' }).unfinished).toEqual([]);
 });
 
-it('reads a step’s stored failure, and names every tool, ordering included', () => {
+it("reads a step's stored failure, and names every tool, ordering included", () => {
   const failed = (name: string, input: unknown, failure: { error: string; internal: boolean }) => ({
     ...tool(name, 'failed', input),
     result: { content: [] },
@@ -90,7 +90,7 @@ it('keeps a swapped-out character as a reference and repoints the prompt', async
   expect(plain.kept).toBe(false);
 });
 
-it('reads someone’s portrait as a picture, not a portrait shape', async () => {
+it("reads someone's portrait as a picture, not a portrait shape", async () => {
   const { askedFor } = await import('../web/app/project/checks.js');
   const m = (text: string) => [{ id: 'm', role: 'user', text, assets: [], created_at: '' }] as any;
   expect(askedFor(m("Use The Pier as the base instead of Noor's portrait.")).aspect).toBeUndefined();
@@ -142,7 +142,7 @@ it('hides a draft failure a later try made good, and never shows raw JSON', () =
       { ...tool('create_request', 'failed', { title: 'Watercolor study' }), result: { content: [{ type: 'text', text: 'Validation failed for tool "create_request": - root: must not have additional properties' }] } },
     ],
   };
-  expect(turnOutcome(turn).unfinished).toEqual([{ label: 'Write a draft: Watercolor study', reason: 'Seed couldn’t finish this step. Nothing was lost; ask again to retry it.' }]);
+  expect(turnOutcome(turn).unfinished).toEqual([{ label: 'Write a draft: Watercolor study', reason: "Seed couldn't finish this step. Nothing was lost; ask again to retry it." }]);
 });
 
 it('keeps a slip on one real draft listed when only another draft was changed afterwards', () => {

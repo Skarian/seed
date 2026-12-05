@@ -44,7 +44,6 @@ export const styleCatalog = (jobs: Jobs, mode: ChatMode, workflow: ChatWorkflow 
 export function kindTool(session: ToolSession, chosen: (workflow: ChatWorkflow) => void) {
   return defineTool({
     name: 'choose_kind',
-    label: 'Choose kind',
     description:
       'Choose what kind of media to prepare before creating requests: image (a new still from words), edit (change an existing image; needs an image input), video (a new clip from words only), animate (a clip guided by image, video or audio inputs, such as a start frame). Call it on its own, wait for its result, and only then call create_request, whenever the needed kind differs from the active kind. It does not generate media.',
     properties: { kind: { type: 'string', enum: Object.keys(chatKinds) } },

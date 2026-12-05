@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useApp } from '../data.js';
-import { projects as projectsApi } from '../api.js';
 import { Icon } from '../icons.js';
 import { relativeTime } from '../format.js';
 import { Thumb } from '../ui.js';
@@ -10,21 +9,15 @@ import { StatusControl } from '../App.js';
 
 /** Every project, newest first. The phone's top level, and the tablet drawer. */
 export function ProjectsList({ compact = false, onChosen }: { compact?: boolean; onChosen?: () => void }) {
-  const { projectList, go, mode, refreshProjects, tasks } = useApp();
+  const { projectList, go, newProject, tasks } = useApp();
   const [query, setQuery] = useState('');
   const active = new Set(tasks.filter(jobActive).map(j => j.source?.chat_id));
   const made = (id: string) =>
     tasks.filter(j => j.source?.chat_id === id && jobPhase(j) === 'completed' && j.outputs.length);
   const shown = projectList.filter(p => p.title.toLowerCase().includes(query.trim().toLowerCase()));
-  async function create() {
-    const p = await projectsApi.create(mode);
-    refreshProjects();
-    onChosen?.();
-    go({ name: 'project', id: p.id, view: 'conversation' });
-  }
   const body = (
     <div className="plist">
-      <button className="btn primary" onClick={() => void create()}>
+      <button className="btn primary" onClick={() => void newProject().then(p => p && onChosen?.())}>
         <Icon.Plus />
         New project
       </button>

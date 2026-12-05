@@ -12,7 +12,7 @@ const oldReference = (ref: string): Check => ({
   fixes: [
     {
       id: 'use-approved',
-      label: 'Use Mara’s approved reference',
+      label: "Use Mara's approved reference",
       patch: x => ({
         references: (x.references ?? []).map(y => (y.id === ref ? { ...y, asset_id: 'approved' } : y)),
       }),
@@ -30,10 +30,18 @@ it('applies each draft its own copy of a plan-wide fix', () => {
   expect(fixed.map(p => p.references[0]!.asset_id)).toEqual(['approved', 'approved']);
 });
 
-it('keeps checks with the same words but different codes apart', () => {
-  const other: Check = { ...oldReference('in-b'), code: 'unused-input' };
+it('keeps checks with the same words but different ids apart', () => {
+  const other: Check = { ...oldReference('in-b'), id: 'old-reference|Mara|newer' };
   const { planWide } = splitWarnings([[oldReference('in-a')], [other]]);
   expect(planWide).toEqual([]);
+});
+
+it('offers a plan-wide fix only when every draft has its own copy of it', () => {
+  const keep = { id: 'keep' as const, label: 'Keep it', patch: () => ({}) };
+  const withKeep: Check = { ...oldReference('in-b'), fixes: [...oldReference('in-b').fixes, keep] };
+  const { planWide } = splitWarnings([[oldReference('in-a')], [withKeep]]);
+  expect(planWide[0]!.fixes.map(f => f.id)).toEqual(['use-approved']);
+  expect(planWide[0]!.each[1]!.fixes.map(f => f.id)).toEqual(['use-approved', 'keep']);
 });
 
 it('lets Seed decide again once it changes what it left out', () => {

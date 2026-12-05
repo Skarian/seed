@@ -81,9 +81,10 @@ it('says where a draft runs without the caller reading its label', () => {
   const pool = (workers: PoolWorker[]) =>
     ({ workers, local: { enabled: true, paused: false, workflows: ['text-to-image'] } }) as unknown as PoolSnapshot;
   const styled = gpu({ installed_loras: [installed], hourly: 1 } as Partial<PoolWorker>);
-  expect(readiness(request, pool([styled]), [])).toMatchObject({ where: 'either', billing: true });
+  const catalog = [{ ...installed, source_status: 'ready' as const }];
+  expect(readiness(request, pool([styled]), catalog)).toMatchObject({ where: 'either', billing: true });
   // A running GPU without the draft's style would never take it, so Seed PC runs it.
-  expect(readiness(request, pool([gpu({ hourly: 1 } as Partial<PoolWorker>)]), [])).toMatchObject({ where: 'local' });
-  expect(readiness({ ...request, target: 'cloud' }, pool([gpu()]), [])).toMatchObject({ where: 'cloud', needs: 'image' });
-  expect(readiness({ ...request, target: 'cloud' }, pool([styled]), [])).toMatchObject({ where: 'cloud', label: 'Image GPU ready' });
+  expect(readiness(request, pool([gpu({ hourly: 1 } as Partial<PoolWorker>)]), catalog)).toMatchObject({ where: 'local' });
+  expect(readiness({ ...request, target: 'cloud' }, pool([gpu()]), catalog)).toMatchObject({ where: 'cloud', needs: 'image' });
+  expect(readiness({ ...request, target: 'cloud' }, pool([styled]), catalog)).toMatchObject({ where: 'cloud', label: 'Image GPU ready' });
 });

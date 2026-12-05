@@ -24,7 +24,6 @@ export function draftTools(session: ToolSession, workflow: ChatWorkflow) {
   return (['create', 'edit'] as const).map(operation =>
     defineTool({
       name: `${operation}_request` as const,
-      label: operation === 'create' ? 'Create request' : 'Edit request',
       description:
         (operation === 'create'
           ? 'Prepare one new request for user review. Does not generate media.'
@@ -258,7 +257,7 @@ function receipt(
       ? {
           brief_shot: `${line.n}. ${line.name}: ${line.action}`,
           brief_shot_note:
-            'This is how the brief’s shot list still describes this shot. If the user’s change replaces any of it, call update_brief with that line rewritten (and its name, when the name no longer fits), and give the draft the same “Shot N: Name” title; otherwise leave the brief as it is.',
+            "This is how the brief's shot list still describes this shot. If the user's change replaces any of it, call update_brief with that line rewritten (and its name, when the name no longer fits), and give the draft the same “Shot N: Name” title; otherwise leave the brief as it is.",
         }
       : {}),
     request_id: saved.id,

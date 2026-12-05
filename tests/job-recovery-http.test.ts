@@ -39,7 +39,7 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
     expect(listed.recovery.pending).toBe(true);expect(single.recovery.pending).toBe(true);
     expect(jobNeedsAttention(single)).toBe(true);
     expect((await app.inject({url:'/api/v1/studio',headers})).json().activity.needs_attention).toBe(1);
-    expect((await app.inject({url:'/api/v1/pool',headers})).json().workers[0]).toMatchObject({state:'needs_attention',current_activity:'Checking request…'});
+    expect((await app.inject({url:'/api/v1/pool',headers})).json().workers[0]).toMatchObject({state:'needs_attention',current_activity:'Checking the take…'});
     expect(fake.worker.submit).toHaveBeenCalledTimes(1);
     release();
     let completed=single;

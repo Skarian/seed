@@ -12,7 +12,6 @@ import { toolPromptBindings, toolPromptReferencePattern, type ToolAsset } from '
 export interface StoredChat extends ChatView {
   title_manual?: boolean;
   title_accounting?: ChatAccounting[];
-  title_error?: string;
   summary?: ConversationSummary;
   /** Model usage of every turn (each turn's own scope and state live on its transcript). */
   accounting: ChatAccounting[];

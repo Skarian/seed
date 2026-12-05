@@ -1,4 +1,4 @@
-import type { PoolIssue, Provider } from "../shared/pool.js";
+import type { IssueCode, PoolIssue, Provider } from "../shared/pool.js";
 /** A bounded initial transport wait; retain evidence without declaring a fault. */
 export class WorkerStarting extends Error {}
 export class PoolError extends Error {
@@ -66,7 +66,7 @@ export function providerFailure(status: number, provider: Provider, detail?:unkn
                 ];
   return new PoolError(
     {
-      code: String(code),
+      code: code as IssueCode,
       message: String(message),
       action: String(action),
       retryable: Boolean(retryable),

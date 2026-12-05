@@ -148,7 +148,7 @@ export class LocalWorker {
           }catch(error){
             if(this.cancelled(record.current_job_id)||this.closing||this.get()?.quit_mode==='now')return;
             updateAssignment(value=>{value.ready=false;value.state='needs_attention';value.issue={code:'local_adapter_failed',
-              message:error instanceof Error?error.message:'LoRA preparation failed. Retry the download.',retryable:true};});
+              message:error instanceof Error?error.message:'LoRA preparation failed. Retry the download.',retryable:true,style:(error as {style?:string}).style};});
             return;
           }
           if(this.closing||this.get()?.quit_mode==='now'||this.cancelled(record.current_job_id)||!stillAssigned())return;

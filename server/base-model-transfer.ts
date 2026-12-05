@@ -6,9 +6,10 @@ import type {ModelSource} from './pool-contracts.js';
 import type {StudioPaths} from './storage.js';
 import type {WorkerConnection} from './worker.js';
 import {PoolError} from './pool-errors.js';
+import type {IssueCode} from '../shared/pool.js';
 
 const writers=new Map<string,Promise<void>>();
-function fault(message:string,code='model_transfer_failed',retryable=true){
+function fault(message:string,code:IssueCode='model_transfer_failed',retryable=true){
   const action=code==='model_access_denied'?'Update credentials':code==='local_storage_full'?'Free local storage':retryable?'Retry transfer':'Check worker release';
   return new PoolError({code,message,retryable,action});
 }
@@ -76,7 +77,7 @@ async function acquire(item:ModelSource,directory:string,token:string,signal?:Ab
     if(![200,206].includes(response.status)||!response.body){
       await response.body?.cancel();
       const auth=[401,403].includes(response.status);
-      throw fault(auth?'Hugging Face rejected the model download. Check its access and your Admin credential.':`Model download failed (HTTP ${response.status}).`,auth?'model_access_denied':'model_source_unavailable',!auth);
+      throw fault(auth?'Hugging Face rejected the model download. Check its access and your Hugging Face key in Settings → API keys.':`Model download failed (HTTP ${response.status}).`,auth?'model_access_denied':'model_source_unavailable',!auth);
     }
     if(response.status===200)offset=0;
     if(response.status===206&&response.headers.get('Content-Range')!==`bytes ${offset}-${item.size-1}/${item.size}`){await response.body.cancel();throw fault('The model source returned an invalid resume range.','model_integrity_failed',false);}

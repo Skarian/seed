@@ -23,7 +23,7 @@ export interface ChatView {
   choices?:import('./choices.js').ProjectChoices;
   /** The shape the owner will deliver ("2.39:1"), when it differs from what the models make; results show its guides and Crop starts there. */
   frame?:string;
-  activity:'idle'|'thinking'|'preparing'|'generating';error:string|null;
+  activity:'idle'|'thinking'|'preparing'|'generating';
   created_at:string;updated_at:string;
 }
 
@@ -37,10 +37,11 @@ export interface TurnStep {id:string;kind:'reasoning'|'text'|'tool';text?:string
   failure?:StepFailure;
   started_at:string;ended_at?:string}
 /** Why a turn stopped early: its reply or step budget ran out, it timed out, the project was too large to read, its
- * earlier conversation could not be summarised, Seed restarted, or the model service failed. */
-export type TurnEnd='length'|'turn_limit'|'timeout'|'too_large'|'summary'|'restart'|'provider';
+ * earlier conversation could not be summarized, Seed restarted, the model service was busy (HTTP 429), out of credit
+ * (402) or failed otherwise, or Seed itself hit an unexpected error (its text goes to diagnostics, never here). */
+export type TurnEnd='length'|'turn_limit'|'timeout'|'too_large'|'summary'|'restart'|'busy'|'credit'|'provider'|'error';
 export interface TurnTranscript {started_at:string;ended_at?:string;state:'running'|'completed'|'failed'|'stopped';steps:TurnStep[];
-  /** Set when the turn stopped early; `error` then holds the model service's own words, if any. Older turns have only `error`. */
+  /** Set on every failed turn that stopped early. `error` is read only from turns saved before `end` existed. */
   end?:TurnEnd;error?:string;
   /** What the turn was asked to work on: the kind of work then, the attached inputs, and the draft it revised. */
   scope?:{workflow?:ChatWorkflow|null;source_assets?:string[];target_request_id?:string}}

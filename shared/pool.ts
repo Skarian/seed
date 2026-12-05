@@ -21,8 +21,17 @@ export type PoolAction =
   | "local_fallback"
   | "finish"
   | "quit";
+/** Every reason the server gives for a GPU or provider problem. */
+export type IssueCode =
+  | "missing_credentials" | "invalid_credentials" | "access_denied" | "insufficient_funds" | "rate_limited"
+  | "capacity_unavailable" | "quote_changed" | "availability_unavailable" | "provider_unavailable"
+  | "invalid_provider_request" | "release_unavailable" | "launch_uncertain" | "release_pending"
+  | "termination_unconfirmed" | "rental_gone" | "connection_failed" | "ssh_missing" | "ssh_failed"
+  | "incompatible_worker" | "worker_busy" | "preparation_failed" | "take_unconfirmed"
+  | "invalid_base_model" | "invalid_model_redirect" | "model_access_denied" | "model_source_unavailable"
+  | "model_integrity_failed" | "model_transfer_failed" | "local_storage_full";
 export type PoolIssue = {
-  code: string;
+  code: IssueCode;
   message: string;
   retryable: boolean;
   action?: string;
@@ -179,6 +188,18 @@ export const workerStateLabels: Record<WorkerState, string> = {
   released: "Released",
   needs_attention: "Needs attention",
 };
+/**
+ * How a stored rental may move. A health check re-reads what the GPU is doing, so a live rental may move to any live
+ * state; a releasing one only finishes releasing, and a released one never changes. `finishing` is shown, never stored.
+ */
+const live: WorkerState[] = ["starting", "preparing", "ready", "generating", "saving", "reconnecting", "needs_attention", "releasing", "released"];
+export const rentalMoves: Record<WorkerState, WorkerState[]> = {
+  starting: live, preparing: live, ready: live, generating: live, saving: live, reconnecting: live, needs_attention: live,
+  releasing: ["released"],
+  finishing: [],
+  released: [],
+};
+export const rentalCanMove = (from: WorkerState, to: WorkerState) => from === to || rentalMoves[from].includes(to);
 export function workerClassFor(workflow: string): WorkerClass {
   return workflow === "text-to-image" || workflow === "image-to-image" ? "image" : "video";
 }

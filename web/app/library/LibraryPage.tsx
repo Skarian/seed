@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  assets as assetsApi,
-  collections as collectionsApi,
-  projects as projectsApi,
-  type AssetCollection,
-  type LibraryAsset,
-} from '../api.js';
+import { assets as assetsApi, collections as collectionsApi, type AssetCollection, type LibraryAsset } from '../api.js';
 import { collectionsChanged, useApp, useAssets, useStoredState, type ViewerItem } from '../data.js';
 import { Icon } from '../icons.js';
 import { Media, MenuButton, Confirm, Dialog, downloadAsset } from '../ui.js';
 import { dayLabel } from '../format.js';
 import { StatusControl } from '../App.js';
+import { NewCollection } from '../viewer/Organize.js';
 
 type Filters = {
   kind: '' | 'image' | 'video' | 'audio';
@@ -309,15 +304,7 @@ export function LibraryPage({ collection, project }: { collection?: string; proj
                         </button>
                       </span>
                     ) : (
-                      <button
-                        className="btn primary"
-                        onClick={() =>
-                          void projectsApi.create(app.mode).then(p => {
-                            app.refreshProjects();
-                            app.go({ name: 'project', id: p.id, view: 'conversation' });
-                          })
-                        }
-                      >
+                      <button className="btn primary" onClick={() => void app.newProject()}>
                         Start a project
                       </button>
                     )}
@@ -586,6 +573,7 @@ export function LibraryPage({ collection, project }: { collection?: string; proj
             </button>
           ))}
           <NewCollection
+            action="Create and add"
             onCreate={async name => {
               const c = await collectionsApi.create(app.mode, name);
               setToCollection(false);
@@ -619,13 +607,18 @@ export function LibraryPage({ collection, project }: { collection?: string; proj
 /** A one-line way to start a new collection from the shelf row. */
 function NewShelf({ onCreate, compact }: { onCreate: (name: string) => Promise<void>; compact?: boolean }) {
   const [open, setOpen] = useState(false),
-    [name, setName] = useState('');
+    [name, setName] = useState(''),
+    [error, setError] = useState('');
   const create = () => {
     if (name.trim())
-      void onCreate(name.trim()).then(() => {
-        setOpen(false);
-        setName('');
-      });
+      void onCreate(name.trim()).then(
+        () => {
+          setOpen(false);
+          setName('');
+          setError('');
+        },
+        (e: Error) => setError(`Couldn't create “${name.trim()}”: ${e.message}`),
+      );
   };
   // Once collections exist, the add button shrinks so the collections themselves stay in view.
   return (
@@ -660,33 +653,14 @@ function NewShelf({ onCreate, compact }: { onCreate: (name: string) => Promise<v
               if (e.key === 'Enter') create();
             }}
           />
+          {error && (
+            <p className="changed" role="alert">
+              {error}
+            </p>
+          )}
         </Dialog>
       )}
     </>
-  );
-}
-
-function NewCollection({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
-  const [name, setName] = useState('');
-  return (
-    <form
-      style={{ display: 'flex', gap: 8 }}
-      onSubmit={e => {
-        e.preventDefault();
-        if (name.trim()) void onCreate(name.trim());
-      }}
-    >
-      <input
-        className="input"
-        placeholder="New collection"
-        aria-label="New collection name"
-        value={name}
-        onChange={e => setName(e.target.value)}
-      />
-      <button className="btn" disabled={!name.trim()}>
-        Create and add
-      </button>
-    </form>
   );
 }
 

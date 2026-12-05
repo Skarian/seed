@@ -39,24 +39,30 @@ export type Job = import("../shared/jobs.js").JobRecord & {
     quit_now?: boolean;
   };
   prepared?: PreparedReference[];
+  /** The stored state this release does not know. Set by readJob only; never written. */
+  stored_state?: string;
 };
 const executionId=(job:Job)=>job.worker?.execution_id??job.id;
 const ACK_TRIES = 5;
 const media = (job: Job) => (isVideoWorkflow(job.request.workflow) ? 'clip' : 'image');
 const notSaved = (job: Job) => `The ${media(job)} was made but did not reach this PC. Try saving again, or cancel it.`;
 /** What leaves the server about a job: no ComfyUI graph, prepared paths, receipts or retired-provider records. */
-function jobView({ worker, prepared: _p, fal: _f, input_snapshot: _i, ...job }: Job): JobRecord {
+function jobView({ worker, prepared: _p, fal: _f, input_snapshot: _i, stored_state: _s, ...job }: Job): JobRecord {
   return worker ? { ...job, worker: { id: worker.id, executor: worker.executor } } : job;
 }
 /**
- * A stored job, read once at the boundary. A state this release does not know (a newer or damaged record) is never
- * resumed or resubmitted automatically: it reads as needing attention, naming the state it had.
+ * A stored job, read once at the boundary. A state this release does not know (a newer or damaged record) reads as
+ * needing attention and keeps the original in `stored_state`. Reconcile leaves it alone, and save() keeps the original
+ * on disk, until the owner cancels the take or tries it again.
  */
 function readJob(json: string): Job {
   const job = JSON.parse(json) as Job;
   if (isJobState(job.state)) return job;
-  return { ...job, state: "needs_attention", error: `Seed can't read this take's saved state (${String(job.state)}). Check its GPU before trying again.` };
+  return { ...job, state: "needs_attention", stored_state: String(job.state), error: `Seed can't read this take's saved state (${String(job.state)}). Check its GPU before trying again.` };
 }
+const NO_RETRY = "This take can't be tried again from here. Make the draft again.";
+/** A GPU without one of the take's styles; the owner sees its own sentence, naming the style. */
+class MissingStyle extends Error {}
 export class Jobs {
   private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
@@ -77,7 +83,7 @@ export class Jobs {
     this.loras = new Loras(paths);
     pool.bindJobs({
       pending: (w) =>
-        this.all().some(
+        this.open().some(
           (j) =>
             j.state === "queued" && j.request.target !== 'local' && !!j.worker &&
             canRun(w, gpuNeed(j.request, j.worker.loras, j.created_at), 'wait'),
@@ -85,13 +91,19 @@ export class Jobs {
       cancel: (id) => this.quitJobs(id),
       assigned: (id) => ({ unknown: this.get(id)?.state === 'needs_attention', recovering: this.inFlight.get(id)?.recovery ?? false }),
     });
-    // Historical fal receipts remain readable; never submit them to a new executor.
-    for (const job of this.all().filter(
-      (j) => !j.worker && !isTerminal(j.state),
-    )) {
-      job.state = "needs_attention";
-      job.error =
-        "This take was sent to an online service Seed no longer uses. Its history is kept; make the draft again to use a GPU.";
+    for (const job of this.all()) {
+      // Historical fal receipts remain readable; never submit them to a new executor.
+      if (!job.worker && !isTerminal(job.state)) {
+        job.state = "needs_attention";
+        job.error =
+          "This take was sent to an online service Seed no longer uses. Its history is kept; make the draft again to use a GPU.";
+      }
+      // An older release marked a failed acknowledgement as a failed save: the take is here, so clear that and let
+      // reconcile send the acknowledgement again.
+      else if (job.recovery_blocked && job.state === "completed" && job.outputs.length) {
+        job.recovery_blocked = false;
+        job.error = null;
+      } else continue;
       this.save(job);
     }
   }
@@ -227,7 +239,7 @@ export class Jobs {
     const workerId = current.worker.id;
     await this.pool.executionDriver({ ...current.worker, session_id: probe.session_id }).submit(body, { beforePost: () => {
       if (this.recoveryWorker(id)?.worker.id !== workerId)
-        throw Error('Recovery was stopped before submission.');
+        throw Error('This take was stopped before Seed sent it again.');
     } });
     current = this.recoveryWorker(id);
     if (!current) return;
@@ -238,7 +250,7 @@ export class Jobs {
     await this.advance(current.job, current.worker);
   }
   private submission(job: Job, worker: ExecutionWorker) {
-    if (!job.worker?.graph) throw Error('The original submission is unavailable.');
+    if (!job.worker?.graph) throw Error(NO_RETRY);
     let metadata = job.worker.submission;
     if (!metadata) {
       // Compatibility for known saved graphs from before envelope persistence. No catalog lookups.
@@ -247,12 +259,12 @@ export class Jobs {
       const model = route === 'image' ? 'krea2_turbo_int8_convrot.safetensors' : route === 'image-edit' ? 'qwen_image_2.1_int8_convrot.safetensors' : route === 'image-klein' ? 'flux3-image-klein-int8-convrot.safetensors' : `minimax_h3_${route}2va_pruned_int8_convrot.safetensors`;
       if (graph['1']?.class_type !== 'UNETLoader' || graph['1']?.inputs?.unet_name !== model ||
         output?.class_type !== (video ? 'SeedVideoSave' : 'SaveImage') || output.inputs?.filename_prefix !== `seed/${executionId(job)}/${video ? 'video' : 'image'}`)
-        throw Error('The saved submission format is not supported.');
+        throw Error(NO_RETRY);
       const loras = this.selections(job, worker);
       if (Object.values(graph).filter(node => node.class_type === 'LoraLoaderModelOnly').length !== loras.length ||
         loras.some((lora, i) => graph[String(30 + i)]?.class_type !== 'LoraLoaderModelOnly' ||
           graph[String(30 + i)]?.inputs?.lora_name !== lora.filename || graph[String(30 + i)]?.inputs?.strength_model !== lora.strength_model))
-        throw Error('The saved adapter mapping is unavailable.');
+        throw Error(NO_RETRY);
       metadata = { route, loras };
     }
     return { prompt_id: executionId(job), prompt: job.worker.graph, ...metadata };
@@ -307,6 +319,16 @@ export class Jobs {
         .all(cursor, cursor, limit) as { snapshot_json: string }[]
     ).map((r) => readJob(r.snapshot_json));
   }
+  /** Jobs reconcile still has work for: not finished, or finished with a receipt the GPU has not had confirmed. */
+  private open(): Job[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT snapshot_json FROM jobs WHERE state NOT IN ('completed','failed','cancelled') OR (json_extract(snapshot_json,'$.worker.receipt') IS NOT NULL AND json_extract(snapshot_json,'$.worker.acknowledged') IS NOT 1) ORDER BY created_at, submission_index",
+        )
+        .all() as { snapshot_json: string }[]
+    ).map((r) => readJob(r.snapshot_json));
+  }
   all(): Job[] {
     return (
       this.db
@@ -343,8 +365,10 @@ export class Jobs {
       } else if (["uploading", "submitting", "running", "needs_attention"].includes(job.state))
         job.state = "cancel_requested";
     }
-    if (latest && !jobCanMove(latest.state, job.state))
-      throw Error(`A request cannot go from ${latest.state} to ${job.state}.`);
+    if (latest && !jobCanMove(latest.state, job.state)) {
+      this.pool.diagnostics?.event({ category: 'job', operation: 'move_refused', level: 'warn', data: { job_id: job.id, from: latest.state, to: job.state } });
+      throw Error("This take has already moved on, so Seed can't change it that way. Reload to see where it stands.");
+    }
     if (
       job.metrics &&
       isTerminal(job.state) &&
@@ -371,11 +395,14 @@ export class Jobs {
       category:'job',operation:'state_changed',worker_id:job.worker?.id,level:job.error?'warn':'info',
       data:{job_id:job.id,workflow:job.request.workflow,state:job.state,error:job.error,metrics:job.metrics,outputs:job.outputs}
     });
+    // A take in a state this release does not know keeps that state on disk until it moves on.
+    if (job.state !== 'needs_attention') delete job.stored_state;
+    const { stored_state, ...record } = job, state = stored_state ?? job.state;
     this.db
       .prepare(
         "UPDATE jobs SET state=?, snapshot_json=?, updated_at=? WHERE id=?",
       )
-      .run(job.state, JSON.stringify(job), job.updated_at, job.id);
+      .run(state, JSON.stringify({ ...record, state }), job.updated_at, job.id);
     this.onSaved(job);
   }
   async submit(raw: unknown, key: string) {
@@ -536,7 +563,7 @@ export class Jobs {
     return this.get(id)!;
   }
   private quitJobs(workerId?: string) {
-    for (const job of this.all().filter(
+    for (const job of this.open().filter(
       (j) =>
         !isTerminal(j.state) && (workerId ? j.worker?.id===workerId :
           j.request.target!=='local'&&(!j.worker?.id||this.pool.local?.get()?.id!==j.worker.id)),
@@ -562,16 +589,10 @@ export class Jobs {
     await this.reconcile(true);
   }
   async reconcile(background = false) {
-    for (const job of this.all()) {
-      // Saved before an older release marked a failed acknowledgement as a failed save: the take is here, so clear that
-      // and let the acknowledgement be sent again below.
-      if (job.recovery_blocked && job.state === "completed" && job.outputs.length) {
-        job.recovery_blocked = false;
-        job.error = null;
-        this.save(job);
-      }
+    for (const job of this.open()) {
       if (
         !job.worker ||
+        job.stored_state || // Quarantined until the owner cancels it or tries it again.
         this.inFlight.has(job.id) ||
         job.recovery_blocked ||
         job.worker.quit_now
@@ -587,8 +608,11 @@ export class Jobs {
           this.pool.assignedExecutor(job.id) ??
           this.pool.claimExecutor(job.id,job.request,job.worker.loras,job.created_at);
         if (!w) {
-          job.waiting_reason = this.waitingReason(job);
-          this.save(job);
+          const reason = this.waitingReason(job);
+          if (reason !== job.waiting_reason) {
+            job.waiting_reason = reason;
+            this.save(job);
+          }
           continue;
         }
         job.worker.id = w.id;
@@ -619,8 +643,7 @@ export class Jobs {
       if(localExecutor(worker)&&worker.issue){
         // A style that cannot be downloaded fails only this job; Seed PC is freed for everything else.
         if(worker.issue.code==='local_adapter_failed'&&!job.worker.submitted&&!job.submission_pending){
-          // The style's own name in plain words: no nested brackets or HTTP codes.
-          const style=worker.issue.message.match(/(?:download or verify|get) (.+?)(?: \(HTTP|\.|$)/)?.[1]?.trim();
+          const style=worker.issue.style;
           job.state='failed';
           job.error=`Seed PC couldn't download ${style?'the '+style+' style':"this draft's style"}. Make it without the style, or check your Civitai key in Settings.`;
           this.save(job);this.pool.complete(job.id);continue;
@@ -682,7 +705,7 @@ export class Jobs {
             job.error =
               "The GPU hasn't confirmed it started this take. Seed will check again without making it twice.";
           } else {
-            job.error =
+            job.error = error instanceof MissingStyle ? error.message :
               localExecutor(worker)?"Can't reach Seed PC. Open the GPUs page for recovery options.":"Can't reach this take's GPU. Reconnect or release it on the GPUs page; Seed won't start another GPU on its own.";
           }
           this.save(job);
@@ -707,7 +730,7 @@ export class Jobs {
       return `Waiting for ${cls === 'image' ? 'an image' : 'a video'} GPU with this draft's styles. Start a new GPU if you added them after the running one started.`;
     if (usesKlein(request))
       return this.pool.cloudWorkflows().includes(KLEIN_CAPABILITY) ? 'Waiting for a ready image GPU that has FLUX 3 Image Klein. Start an image GPU to make this.'
-        : local?.supports(request) ? 'Cloud GPUs here cannot run FLUX 3 Image Klein. Cancel and make it again with Runs on: Seed PC.'
+        : local?.supports(request) ? "Cloud GPUs here can't run FLUX 3 Image Klein. Cancel and make it again with Runs on: Seed PC."
         : 'No GPU here can run FLUX 3 Image Klein: cloud GPUs do not have it, and Seed PC needs it installed (GPUs → Seed PC → Add Klein).';
     if (request.workflow === 'image-to-image')
       return 'Waiting for an image GPU that can edit images. Start a new image GPU if the running one is on an older release.';
@@ -729,8 +752,10 @@ export class Jobs {
           i.revision === l.revision &&
           i.route === loraRoute(job.request),
       );
-      if (!installed)
-        throw Error("The assigned worker is missing a selected adapter.");
+      if (!installed) {
+        const name = this.loras.all().find((entry) => entry.id === l.id)?.name;
+        throw new MissingStyle(`This take's GPU doesn't have ${name ? `the ${name} style` : "one of its styles"}. Start a new GPU so it downloads the style, then make the draft again.`);
+      }
       return {
         filename: installed.filename,
         sha256: installed.sha256,

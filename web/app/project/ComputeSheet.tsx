@@ -182,8 +182,8 @@ export function ComputeSheet({
               <>
                 <span>Makes</span>
                 <div>
-                  Pictures from words (Krea 2). Edits and pictures made from references (FLUX 3 Image Klein) run on
-                  the Seed PC only for now.
+                  Pictures from words (Krea 2). Edits and pictures made from references (FLUX 3 Image Klein) run on the
+                  Seed PC only for now.
                 </div>
               </>
             )}
@@ -348,11 +348,11 @@ export function ComputeSheet({
             .
           </p>
           <p>
-            Prices are the provider’s current quote. Billing starts when the provider accepts the rental.{' '}
+            Prices are the provider's current quote. Billing starts when the provider accepts the rental.{' '}
             {idle
               ? `If the GPU then sits idle until it is released, that idle time costs about ${money((selected.hourly * idle) / 60)}.`
               : 'With no idle release it bills until you release it.'}{' '}
-            Seed releases it while the Seed server is running; if the server is off, release it from the provider’s
+            Seed releases it while the Seed server is running; if the server is off, release it from the provider's
             console.
           </p>
         </details>

@@ -50,3 +50,34 @@ it('moves string-keyed choices into the typed record and folds each run into its
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('folds each run into its turn for a project saved at version 11, keeping its typed choices, after a backup', () => {
+  mkdirSync('.local/tests', { recursive: true });
+  const root = mkdtempSync(path.resolve('.local/tests/migration-v11-'));
+  try {
+    let db = openDatabase(root);
+    const choices = { references: { Noor: 'a' }, takes: { 'the walk': { image: 'b' } } };
+    const v11 = {
+      id: 'c1',
+      choices,
+      accounting: [{ id: 'u0', cost: 0.02 }],
+      messages: [{ id: 'r1', role: 'assistant', text: '', assets: [], transcript: { started_at: 'x', state: 'completed', steps: [] } }],
+      runs: [{ id: 'r1', workflow: 'image-to-image', source_assets: [], accounting: [{ id: 'u1', cost: 0.01 }], state: 'completed' }],
+    };
+    db.prepare("INSERT INTO chats (id, mode, body_json) VALUES ('c1', 'sfw', ?)").run(JSON.stringify(v11));
+    db.prepare('DELETE FROM schema_migrations WHERE version >= 12').run();
+    db.close();
+    db = openDatabase(root);
+    const chat = JSON.parse((db.prepare("SELECT body_json FROM chats WHERE id = 'c1'").get() as { body_json: string }).body_json);
+    expect(chat.choices).toEqual(choices);
+    expect(chat.runs).toBeUndefined();
+    expect(chat.accounting).toEqual([{ id: 'u0', cost: 0.02 }, { id: 'u1', cost: 0.01 }]);
+    expect(chat.messages[0].transcript.scope).toEqual({ workflow: 'image-to-image', source_assets: [] });
+    expect(existsSync(path.join(root, 'studio-before-chat-v12.sqlite'))).toBe(true);
+    expect(existsSync(path.join(root, 'studio-before-chat-v11.sqlite'))).toBe(false);
+    expect(db.prepare('SELECT version FROM schema_migrations WHERE version >= 11 ORDER BY version').all()).toEqual([{ version: 11 }, { version: 12 }]);
+    db.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

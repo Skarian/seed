@@ -5,7 +5,7 @@ import type { ImageRequest } from '../../workflows.js';
 import type { Jobs } from '../../jobs.js';
 import type { StoredChat } from '../model.js';
 import type { ToolAsset } from '../request-tools.js';
-import type { ToolName, ToolResults } from '../../../shared/turn.js';
+import { toolLabels, type ToolName, type ToolResults } from '../../../shared/turn.js';
 
 type Result<N extends ToolName> = ToolResults[N] & Record<string, unknown>;
 /**
@@ -77,7 +77,6 @@ export const namedInput = (session: ToolSession, handle: unknown) =>
  */
 export function defineTool<N extends ToolName>(spec: {
   name: N;
-  label: string;
   description: string;
   properties?: Record<string, unknown>;
   required?: string[];
@@ -90,7 +89,7 @@ export function defineTool<N extends ToolName>(spec: {
 }): AgentTool {
   return {
     name: spec.name,
-    label: spec.label,
+    label: toolLabels[spec.name].doing,
     description: spec.description,
     parameters: (spec.parameters ?? {
       type: 'object',

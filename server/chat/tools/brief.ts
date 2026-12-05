@@ -6,7 +6,6 @@ import { current, defineTool, ToolFailure, type ToolSession } from './define.js'
 export function briefTool(session: ToolSession, manifest: Array<{ id: string; name: string }>) {
   return defineTool({
     name: 'update_brief',
-    label: 'Update brief',
     description:
       'Replace the project brief with an updated version. Use it when the user settles something lasting: the story, characters (exact look and wardrobe), locations, the visual look, always/never rules, the deliverables and the shot list. Send the whole brief as short Markdown, with a "## " heading for each section that applies: Story, Characters, Locations, Look, Rules, Shots. Number the shots. Keep what the user decided; do not invent details. It does not change drafts or generate anything.',
     properties: { brief: { type: 'string', maxLength: 8000 } },
@@ -35,7 +34,7 @@ export function briefTool(session: ToolSession, manifest: Array<{ id: string; na
       session.host.save(chat);
       return {
         saved: true,
-        ...(added.length ? { cast_added: added.map(e => e.name) } : {}),
+        cast_added: added.map(e => e.name),
         ...(kept.length
           ? {
               cast_kept: kept.map(e => e.name),

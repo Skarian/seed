@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { ChatCard, ChatGroup, Project, PoolSnapshot } from '../api.js';
+import type { ChatCard, ChatGroup, Project } from '../api.js';
 import { Icon } from '../icons.js';
 import { MenuButton } from '../ui.js';
 import { chooseFrame, useApp } from '../data.js';
 import { latest, titleOf, settingChips, changesBetween, assetName } from '../format.js';
-import { readiness, styleName, type StyleEntry } from './readiness.js';
+import { styleName, type Readiness, type StyleEntry } from './readiness.js';
 import { sizeOptions } from './requests.js';
-import { ackKey, askedFor, checkDraft } from './checks.js';
+import { ackKey, askedFor, checkDraft, type Acks } from './checks.js';
 import {
   commonWords,
   preflight,
@@ -23,7 +23,7 @@ import { Draft, IncludeBox, ReadyBadge } from './Draft.js';
 type Props = {
   project: Project;
   group: ChatGroup;
-  snapshot: PoolSnapshot | null;
+  readyOf: (card: ChatCard) => Readiness;
   styles: StyleEntry[];
   busy: boolean;
   selection: Selection;
@@ -32,7 +32,7 @@ type Props = {
   onAskAbout: (card: ChatCard) => void;
   onSetAside: () => void;
   flash?: string;
-  acknowledged: Set<string>;
+  acknowledged: Acks;
   onAcknowledge: (key: string) => void;
   onEditMyself: (card: ChatCard, assets: string[]) => void;
 };
@@ -41,7 +41,7 @@ type Props = {
 export function PlanCard({
   project,
   group,
-  snapshot,
+  readyOf,
   styles,
   busy,
   selection,
@@ -59,7 +59,7 @@ export function PlanCard({
   const chips = cards.map(c => settingChips(latest(c).request, name));
   const shared = sharedChips(chips);
   const sharedKeys = new Set(shared.map(([k]) => k));
-  const ready = cards.map(c => readiness(latest(c).request, snapshot, styles));
+  const ready = cards.map(readyOf);
   const sharedReady = ready.every(r => r.label === ready[0]?.label) ? ready[0] : undefined;
   const [compact, setCompact] = useState(cards.length > 2 && innerWidth < 700);
   const [open, setOpen] = useState<string | null>(null);
@@ -145,7 +145,7 @@ export function PlanCard({
           </MenuButton>
         </span>
       </div>
-      {planWide.map(({ check: c, each }) => (
+      {planWide.map(({ check: c, each, fixes }) => (
         <div className="check-note plan-wide" key={c.id}>
           <span>
             ⚠ All drafts:{' '}
@@ -154,7 +154,7 @@ export function PlanCard({
               (_m, t: string) => (t === 'T' ? 'These' : 'these') + ' drafts are',
             )}
           </span>
-          {c.fixes
+          {fixes
             .filter(f => f.id !== 'edit-myself')
             .map(f => (
               <button
@@ -163,13 +163,12 @@ export function PlanCard({
                 disabled={busy || working}
                 onClick={() => {
                   if (f.cropTo) void chooseFrame(project.id, f.cropTo);
-                  // Each draft takes its own copy of the fix (it may name that draft's inputs); a draft it does not
-                  // change just stops showing the warning.
+                  // Each draft takes its own copy of the fix (it may name that draft's inputs; `splitWarnings` offers
+                  // only fixes every draft has); a draft it does not change just stops showing the warning.
                   void reviseEach(
                     cards,
                     (card, i) => {
-                      const own = each[i]!.fixes.find(x => x.id === f.id);
-                      const patch = own ? own.patch(latest(card).request) : {};
+                      const patch = each[i]!.fixes.find(x => x.id === f.id)!.patch(latest(card).request);
                       if (Object.keys(patch).length) return patch;
                       onAcknowledge(ackKey(card, c));
                       return null;

@@ -145,9 +145,10 @@ it('downloads selected LoRAs added after enablement, including additions while t
   expect(f.local.get().installed_loras).toHaveLength(3);
 }));
 it('fails only the job whose style cannot download, and frees Seed PC for other work',()=>jobsFixture(async f=>{
-  const loras=catalog(f.paths,['a']);f.runtime.prepareAdapters.mockRejectedValueOnce(Error('HTTP 401: check the Civitai key'));
+  // The style's name comes with the failure, never out of its message.
+  const loras=catalog(f.paths,['a']);f.runtime.prepareAdapters.mockRejectedValueOnce(Object.assign(Error('HTTP 401: check the Civitai key'),{style:'Synthetic Ink'}));
   const {jobs:[job]}=await f.jobs.submit({...f.request,target:'local',loras},'retry-local-lora');await f.settle();
-  expect(f.jobs.get(job.id)).toMatchObject({state:'failed',error:expect.stringMatching(/^Seed PC couldn't download (?:the .+ style|this draft's style)\. Make it without the style/)});
+  expect(f.jobs.get(job.id)).toMatchObject({state:'failed',error:"Seed PC couldn't download the Synthetic Ink style. Make it without the style, or check your Civitai key in Settings."});
   expect(f.jobs.get(job.id).error).toContain('without the style');
   expect(f.runtime.start).not.toHaveBeenCalled();expect(f.worker.submit).not.toHaveBeenCalled();
   expect(f.local.get().issue).toBeUndefined();expect(f.local.get().current_job_id).toBeUndefined();

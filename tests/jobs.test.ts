@@ -49,19 +49,67 @@ it('keeps a saved result when only the worker acknowledgement fails, and acknowl
   const saved=f.jobs.get(job!.id)!;expect(saved.state).toBe('completed');expect(saved.outputs).toHaveLength(1);expect(saved.recovery_blocked).toBeFalsy();expect(saved.error).toBeNull();
   await f.jobs.reconcile();expect(f.worker.acknowledge).toHaveBeenCalledTimes(2);expect(f.jobs.get(job!.id)!.worker!.acknowledged).toBe(true);
 }));
-it('reads a stored job whose state this release does not know as needing attention, never as work to resume',async()=>fixture(async f=>{
-  await f.ready();const {jobs:[job]}=await f.jobs.submit(f.request,'unknown-state-fixture');await f.settle();
-  const stored=f.jobs.get(job!.id)!;f.db.prepare('UPDATE jobs SET snapshot_json=? WHERE id=?').run(JSON.stringify({...stored,state:'toString'}),stored.id);
-  const read=f.jobs.get(job!.id)!;expect(read.state).toBe('needs_attention');expect(read.error).toContain('toString');
-  expect(f.jobs.many([job!.id])[0]!.state).toBe('needs_attention');
+/** A take running on its GPU whose stored state is then replaced by one this release does not know. */
+async function unknownStateTake(f:JobsFixture,receipt:'running'|'completed'){
+  await f.ready();const submit=f.worker.submit.getMockImplementation()!;
+  f.worker.submit.mockImplementation(async(worker,body)=>{await submit(worker,body);if(receipt==='running')f.receipts.set(String(body.prompt_id),{submission:{graph_digest:'fixture'}});});
+  const {jobs:[created]}=await f.jobs.submit(f.request,'unknown-state-'+receipt);
+  // Assigned and submitted, but stopped before this release read the receipt.
+  f.worker.receipt.mockResolvedValueOnce({submission:{graph_digest:'fixture'}});await f.jobs.reconcile();
+  const stored=f.jobs.get(created!.id)!;expect(stored.state).toBe('running');
+  const raw=JSON.stringify({...stored,state:'future_hold'});
+  f.db.prepare("UPDATE jobs SET state='future_hold',snapshot_json=? WHERE id=?").run(raw,stored.id);await f.jobs.close();
+  return {id:stored.id,raw,worker:stored.worker!.id!};
+}
+it.each(['running','completed'] as const)('quarantines a stored state this release does not know, with a %s receipt, across restart',async receipt=>fixture(async f=>{
+  const {id,raw,worker}=await unknownStateTake(f,receipt);
+  const restarted=new Jobs(f.db,f.paths,f.pool);
+  try{
+    for(let i=0;i<3;i++)await restarted.reconcile();
+    expect(restarted.get(id)).toMatchObject({state:'needs_attention',outputs:[],stored_state:'future_hold'});
+    expect(restarted.get(id)!.error).toContain('future_hold');
+    expect(f.db.prepare('SELECT state,snapshot_json FROM jobs WHERE id=?').get(id)).toEqual({state:'future_hold',snapshot_json:raw});
+    expect(f.worker.submit).toHaveBeenCalledTimes(1);expect(f.worker.download).not.toHaveBeenCalled();expect(f.worker.acknowledge).not.toHaveBeenCalled();
+    expect(f.pool.get(worker)!.current_job_id).toBe(id);
+    // The owner's acknowledgement keeps the original too; only cancelling or recovering it moves the take on.
+    restarted.acknowledge(id);await restarted.reconcile();
+    expect((f.db.prepare('SELECT state FROM jobs WHERE id=?').get(id) as {state:string}).state).toBe('future_hold');
+    restarted.stopJobs([id]);await restarted.reconcile();
+    expect(restarted.get(id)!.state).toMatch(/^cancel/);expect(restarted.get(id)!.stored_state).toBeUndefined();
+    expect(f.worker.submit).toHaveBeenCalledTimes(1);
+  }finally{await restarted.close();await restarted.media.close();}
 }));
-it('acknowledges a saved take that an older release left marked as unsaved',async()=>fixture(async f=>{
-  await f.ready();f.worker.acknowledge.mockRejectedValueOnce(Error('worker gone'));const {jobs:[job]}=await f.jobs.submit(f.request,'legacy-blocked-fixture');await f.settle();
-  // The record as the old catch left it: completed, saved, unacknowledged and blocked.
-  const stored=f.jobs.get(job!.id)!;stored.recovery_blocked=true;stored.error='The picture was made but did not reach this PC.';
-  f.db.prepare('UPDATE jobs SET snapshot_json=? WHERE id=?').run(JSON.stringify(stored),stored.id);
+it('acknowledges after restart a saved take that an older release left marked as unsaved, and frees its GPU',async()=>fixture(async f=>{
+  await f.ready();f.worker.acknowledge.mockRejectedValueOnce(Error('worker gone'));const {jobs:[job]}=await f.jobs.submit(f.request,'legacy-blocked-fixture');await f.jobs.reconcile();
+  // The record as the old catch left it: completed, saved, unacknowledged, blocked, and still holding its GPU.
+  const stored=f.jobs.get(job!.id)!,gpu=stored.worker!.id!;
+  expect(stored).toMatchObject({state:'completed',outputs:[expect.any(String)]});expect(stored.worker!.acknowledged).toBeUndefined();
+  expect(f.pool.get(gpu)!.current_job_id).toBe(job!.id);expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
+  stored.recovery_blocked=true;stored.error='The picture was made but did not reach this PC.';
+  f.db.prepare('UPDATE jobs SET snapshot_json=? WHERE id=?').run(JSON.stringify(stored),stored.id);await f.jobs.close();
+  const restarted=new Jobs(f.db,f.paths,f.pool);
+  try{
+    await restarted.reconcile();
+    expect(restarted.get(job!.id)).toMatchObject({state:'completed',recovery_blocked:false,error:null,outputs:stored.outputs,worker:{acknowledged:true}});
+    expect(f.worker.acknowledge).toHaveBeenCalledTimes(2);expect(f.worker.submit).toHaveBeenCalledTimes(1);
+    expect(f.pool.get(gpu)!.current_job_id).toBeUndefined();
+  }finally{await restarted.close();await restarted.media.close();}
+}));
+it('names the style a GPU is missing instead of saying it cannot be reached',async()=>fixture(async f=>{
+  f.jobs.loras.applySources('synthetic-missing-style',[{name:'style.safetensors',route:'image',source:{provider:'civitai',model_id:5,version_id:10,file_id:20,url:'https://civitai.com/api/download/models/10',sha256:'c'.repeat(64),size_bytes:1000}}],{name:'Synthetic Ink',description:'Synthetic test style',default_scale:1,trigger_words:[],availability:'all',enabled:true});
+  const lora=f.jobs.loras.all()[0]!;await f.ready();
+  const {jobs:[job]}=await f.jobs.submit({...f.request,loras:[{id:lora.id,revision:lora.revision,scale:1}]},'missing-style-fixture');
+  const gpu=f.pool.claim(job!.id,gpuNeed(job!.request,[lora],job!.created_at))!;
+  f.db.prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?').run(JSON.stringify({...gpu,installed_loras:[]}),gpu.id);
   await f.jobs.reconcile();
-  const fixed=f.jobs.get(job!.id)!;expect(fixed.recovery_blocked).toBe(false);expect(fixed.error).toBeNull();expect(fixed.state).toBe('completed');expect(fixed.worker!.acknowledged).toBe(true);
+  expect(f.jobs.get(job!.id)!.error).toBe(`This take's GPU doesn't have the Synthetic Ink style. Start a new GPU so it downloads the style, then make the draft again.`);
+  expect(f.worker.submit).not.toHaveBeenCalled();
+}));
+it('saves a waiting take only when its waiting reason changes',async()=>fixture(async f=>{
+  const {jobs:[job]}=await f.jobs.submit({...f.request,target:'local'},'waiting-once-fixture');
+  const saves:string[]=[];f.jobs.onSaved=saved=>saves.push(saved.id);
+  await f.jobs.reconcile();await f.jobs.reconcile();await f.jobs.reconcile();
+  expect(saves).toEqual([job!.id]);expect(f.jobs.get(job!.id)!.waiting_reason).toBe('Turn on Seed PC on the GPUs page to make this here.');
 }));
 it('cancels unsent work without contacting the worker or changing other requests',async()=>fixture(async f=>{
   const first=await f.jobs.submit(f.request,'cancel-first-fixture'),second=await f.jobs.submit(f.request,'cancel-second-fixture');
@@ -101,7 +149,7 @@ function gate(){let release!:()=>void;const promise=new Promise<void>(resolve=>r
 it('refuses a move the job table forbids, and a cancellation outlasts a stale save',async()=>fixture(async f=>{
   await f.ready();const {jobs:[done]}=await f.jobs.submit(f.request,'save-refuses-done-fixture');await f.settle();
   expect(f.jobs.get(done!.id)!.state).toBe('completed');
-  expect(()=>f.jobs.save({...f.jobs.get(done!.id)!,state:'running'})).toThrow('cannot go from completed to running');
+  expect(()=>f.jobs.save({...f.jobs.get(done!.id)!,state:'running'})).toThrow("This take has already moved on, so Seed can't change it that way.");
   expect(f.jobs.get(done!.id)!.state).toBe('completed');
   const {jobs:[job]}=await f.jobs.submit({...f.request,prompt:'Another'},'save-cancel-fence-fixture');
   const stale=f.jobs.get(job!.id)!;stale.state='running';f.jobs.save(stale);

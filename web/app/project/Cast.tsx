@@ -113,7 +113,7 @@ export function CastStrip({
                 className="cast-thumb"
                 disabled={!item}
                 onClick={() => item && onOpen(item)}
-                aria-label={id ? `Open ${e.name}’s reference` : `${e.name} has no reference yet`}
+                aria-label={id ? `Open ${e.name}'s reference` : `${e.name} has no reference yet`}
               >
                 {id ? <Media id={id} kind="image" alt="" /> : <span className="faint">No reference</span>}
               </button>
@@ -169,7 +169,7 @@ export function CastStrip({
                   {options.length > 0 && (
                     <button
                       className="btn small"
-                      aria-label={id ? `Change ${e.name}’s reference` : `Approve a picture as ${e.name}’s reference`}
+                      aria-label={id ? `Change ${e.name}'s reference` : `Approve a picture as ${e.name}'s reference`}
                       onClick={() => setPicking(e)}
                     >
                       {id ? 'Change' : 'Approve…'}
@@ -199,7 +199,7 @@ export function CastStrip({
               <button
                 className={'pick-tile' + (o.asset === id ? ' on' : '')}
                 aria-pressed={o.asset === id}
-                aria-label={`${o.title.replace(/^Reference:\s*/i, '') || 'Untitled picture'} as ${picking.name}’s reference`}
+                aria-label={`${o.title.replace(/^Reference:\s*/i, '') || 'Untitled picture'} as ${picking.name}'s reference`}
                 disabled={busy === picking.name}
                 onClick={() => {
                   onChoose(picking.name, o.asset);
@@ -215,7 +215,7 @@ export function CastStrip({
           );
           return (
             <Dialog
-              title={`${picking.name}’s reference`}
+              title={`${picking.name}'s reference`}
               wide
               onClose={() => setPicking(null)}
               footer={
@@ -234,7 +234,7 @@ export function CastStrip({
             >
               <p className="faint" style={{ marginTop: 0 }}>
                 Pick the picture that shows {picking.name} best. Drafts made from references (FLUX 3 Image Klein) use
-                it; drafts made from words use {picking.name}’s description.
+                it; drafts made from words use {picking.name}'s description.
               </p>
               {own.length > 0 && <ul className="pick-grid">{own.map(tile)}</ul>}
               {rest.length > 0 && (
@@ -500,7 +500,7 @@ function CastEditor({
           </label>
           {editing.from && approved && name && name !== editing.from && (
             <p className="faint" style={{ margin: 0 }}>
-              Renaming keeps {editing.from}’s approved picture and updates the brief.
+              Renaming keeps {editing.from}'s approved picture and updates the brief.
             </p>
           )}
           {problem && e.name && (

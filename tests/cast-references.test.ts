@@ -23,7 +23,7 @@ describe('who is who in reference drafts', () => {
   it('refuses a mix-up once a turn, then names the picture instead of refusing again', () => {
     const p = 'Pim, the boy from <image1>, and the woman from <image2> named Odile.';
     const warned = new Set<string>();
-    expect(() => validateCastReferences(request(p), cast, picks, warned)).toThrow('is Odile Brann’s approved reference, but the prompt describes it as Pim');
+    expect(() => validateCastReferences(request(p), cast, picks, warned)).toThrow("is Odile Brann's approved reference, but the prompt describes it as Pim");
     expect(validateCastReferences(request(p), cast, picks, warned)).toContain('<image1> (Odile Brann)');
   });
   it('names a reference that is only described, without refusing', () => {
@@ -42,10 +42,10 @@ describe('looks ride along with references', () => {
     const p = { references: { 'Ines Varga': 'ines', 'The Bell': 'bell' }, takes: {} };
     const r = (prompt: string, refs = ['ines']) => ({ workflow: 'image-to-image', prompt, references: refs.map((a, i) => ({ id: 'r' + i, asset_id: a, kind: 'image', role: i ? 'reference' : 'source' })) }) as any;
     expect(withCastLooks(r('Ines Varga, the mechanic from <image1>, in blue overalls that are oil-stained.'), c, p)).toBe(
-      'Ines Varga, the mechanic from <image1>, in blue overalls that are oil-stained. Ines Varga’s look: shaved head, brass goggles.',
+      "Ines Varga, the mechanic from <image1>, in blue overalls that are oil-stained. Ines Varga's look: shaved head, brass goggles.",
     );
     expect(withCastLooks(r('Ines with her shaved head, oil-stained blue overalls and brass goggles.'), c, p)).toBe('Ines with her shaved head, oil-stained blue overalls and brass goggles.');
-    expect(withCastLooks(r('A bell from <image1>.', ['bell']), c, p)).toBe('A bell from <image1>. The Bell’s look: tarnished brass ship’s bell.');
+    expect(withCastLooks(r('A bell from <image1>.', ['bell']), c, p)).toBe("A bell from <image1>. The Bell's look: tarnished brass ship’s bell.");
     expect(withCastLooks({ ...r('x'), workflow: 'text-to-image' }, c, p)).toBe('x');
   });
 });
@@ -69,7 +69,7 @@ describe('looks that belong to particular shots', () => {
     const r = { workflow: 'image-to-image', prompt: 'A market stall.', references: [{ id: 'input1', asset_id: 'lamp', kind: 'image', role: 'source' }] } as any;
     const out = withCastLooks(r, c, p);
     expect(out).not.toMatch(/shot 4|shots 1-3/i);
-    expect(out).toContain('Carp Lantern’s look: red paper carp lantern.');
+    expect(out).toContain("Carp Lantern's look: red paper carp lantern.");
   });
 });
 
@@ -87,7 +87,7 @@ describe('looks follow the shot record', () => {
     ];
     const r = (shot: object) => ({ workflow: 'image-to-image', prompt: 'Tomás in the storm.', references: refs, shot }) as any;
     const onlyTomas = withCastLooks(r({ cast: ['Tomás Reyes'] }), c, p);
-    expect(onlyTomas).toContain('Tomás Reyes’s look: curly black hair, navy jumper.');
+    expect(onlyTomas).toContain("Tomás Reyes's look: curly black hair, navy jumper.");
     expect(onlyTomas).not.toMatch(/Odile|dry|unsentimental/);
     expect(withCastLooks(r({ cast: ['Tomás Reyes', 'Odile Marchetti'], framing: 'close-up on hands' }), c, p)).toBe('Tomás in the storm.');
   });

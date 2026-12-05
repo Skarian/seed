@@ -5,6 +5,7 @@ import type { ChatGroup } from '../api.js';
 import { useStoredState } from '../data.js';
 import type { ComposerContext } from './Composer.js';
 import { pruneTicks, type Selection } from './plan.js';
+import type { Acks } from './checks.js';
 import { defaultMake, type Attachment, type MakeSettings } from './requests.js';
 
 export function useComposerState(id: string, plan: ChatGroup | undefined) {
@@ -37,9 +38,12 @@ export function useComposerState(id: string, plan: ChatGroup | undefined) {
   // Ticks and acknowledged warnings belong to the plan and survive a reload on this device. A tick keeps the
   // `left_out` it overrode, so when Seed narrows or widens the plan later, Seed's choice wins (see `ticked`).
   const [selection, setSelection] = useStoredState<Selection>('seed.plan.sel.' + plan?.id, {});
-  const [acks, setAcks] = useStoredState<string[]>('seed.plan.ack.' + plan?.id, []);
-  const acknowledged = useMemo(() => new Set(acks), [acks]);
-  const setAcknowledged = (change: (now: Set<string>) => Set<string>) => setAcks(a => [...change(new Set(a))]);
+  // Each kept check with the turn the owner had seen, so keeping it before Seed asks never answers the question.
+  // Older releases stored the keys alone (an array): those read as kept with no turn.
+  const [acks, setAcks] = useStoredState<Record<string, string> | string[]>('seed.plan.ack.' + plan?.id, {});
+  const entries = (a: typeof acks) => (Array.isArray(a) ? a.map(k => [k, ''] as const) : Object.entries(a));
+  const acknowledged: Acks = useMemo(() => new Map(entries(acks)), [acks]);
+  const acknowledge = (key: string, turn: string) => setAcks(a => ({ ...Object.fromEntries(entries(a)), [key]: turn }));
   const leftOut = plan?.cards.map(c => Boolean(c.left_out)).join();
   useEffect(() => {
     if (plan) setSelection(s => pruneTicks(s, plan.cards));
@@ -59,6 +63,6 @@ export function useComposerState(id: string, plan: ChatGroup | undefined) {
     selection,
     setSelection,
     acknowledged,
-    setAcknowledged,
+    acknowledge,
   };
 }

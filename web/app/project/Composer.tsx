@@ -321,7 +321,7 @@ export function Composer(p: Props) {
       )}
       {p.mode === 'make' && p.castApproved && !p.attachments?.length && (
         <p className="faint make-note" role="note">
-          Make now works from these words only; your approved cast pictures aren’t used. Plan with Seed to draw from
+          Make now works from these words only; your approved cast pictures aren't used. Plan with Seed to draw from
           them.
         </p>
       )}

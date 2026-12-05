@@ -129,7 +129,7 @@ export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLo
     aspect_ratio: enumOf(
       editingImage ? ['source', ...imageAspects] : workflow === 'text-to-image' ? [...imageAspects] : ['16:9', '9:16'],
       editingImage
-        ? 'source keeps the source image’s shape. With engine klein, a new shape (16:9, 9:16, 1:1, 4:5) makes a new picture that uses the images as references; with engine qwen only source is allowed.'
+        ? "source keeps the source image's shape. With engine klein, a new shape (16:9, 9:16, 1:1, 4:5) makes a new picture that uses the images as references; with engine qwen only source is allowed."
         : workflow === 'text-to-image'
           ? '16:9 is landscape; 9:16 is tall portrait; 1:1 is square; 4:5 is portrait (posters, social).'
           : '16:9 is landscape; 9:16 is portrait.',
@@ -144,13 +144,12 @@ export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLo
       : {}),
     runs_on: enumOf(
       ['auto', 'seed_pc', 'cloud'],
-      'Where it is made: seed_pc is the owner’s own PC (no rental), cloud is a rented cloud GPU, auto picks whichever is ready. Set it only when the user says where to run.',
+      "Where it is made: seed_pc is the owner's own PC (no rental), cloud is a rented cloud GPU, auto picks whichever is ready. Set it only when the user says where to run.",
     ),
     title: Type.String({
       minLength: 1,
       maxLength: 80,
-      description:
-        'A short name for this draft in the user’s own words, 2-6 words, e.g. "Cat on the sill". Always include it; it is shown on the draft and its results.',
+      description: `A short name for this draft in the user's own words, 2-6 words, e.g. "Cat on the sill". Always include it; it is shown on the draft and its results.`,
     }),
     note: Type.String({ maxLength: 4000, description: 'A note saved with generated assets. Empty text clears it.' }),
     shot: Type.Object(

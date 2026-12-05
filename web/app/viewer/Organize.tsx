@@ -82,7 +82,6 @@ export function CollectionsDialog({
 }) {
   const app = useApp();
   const [list, setList] = useState<AssetCollection[] | null>(null),
-    [name, setName] = useState(''),
     [inside, setInside] = useState<string[]>(detail?.collection_ids ?? []);
   useEffect(() => void collectionsApi.list(app.mode).then(setList), []);
   const changed = () => {
@@ -130,34 +129,56 @@ export function CollectionsDialog({
               </button>
             );
           })}
-          <form
-            style={{ display: 'flex', gap: 8 }}
-            onSubmit={e => {
-              e.preventDefault();
-              if (!name.trim()) return;
-              void collectionsApi.create(app.mode, name.trim()).then(c =>
-                assetsApi.inCollection(asset, c.id, true).then(() => {
-                  setList(l => [...l!, { ...c, count: 1 }]);
-                  setInside(s => [...s, c.id]);
-                  setName('');
-                  changed();
-                }),
-              );
+          <NewCollection
+            action="Create"
+            onCreate={async name => {
+              const c = await collectionsApi.create(app.mode, name);
+              await assetsApi.inCollection(asset, c.id, true);
+              setList(l => [...l!, { ...c, count: 1 }]);
+              setInside(s => [...s, c.id]);
+              changed();
             }}
-          >
-            <input
-              className="input"
-              placeholder="New collection"
-              aria-label="New collection name"
-              value={name}
-              onChange={e => setName(e.target.value)}
-            />
-            <button className="btn" disabled={!name.trim()}>
-              Create
-            </button>
-          </form>
+          />
         </>
       )}
     </Dialog>
+  );
+}
+
+/** Names a new collection and makes it (`onCreate` may also add to it). A failed create says so. */
+export function NewCollection({ action, onCreate }: { action: string; onCreate: (name: string) => Promise<void> }) {
+  const [name, setName] = useState(''),
+    [error, setError] = useState('');
+  return (
+    <>
+      <form
+        style={{ display: 'flex', gap: 8 }}
+        onSubmit={e => {
+          e.preventDefault();
+          if (!name.trim()) return;
+          setError('');
+          onCreate(name.trim()).then(
+            () => setName(''),
+            (e: Error) => setError(`Couldn't create “${name.trim()}”: ${e.message}`),
+          );
+        }}
+      >
+        <input
+          className="input"
+          placeholder="New collection"
+          aria-label="New collection name"
+          value={name}
+          onChange={e => setName(e.target.value)}
+        />
+        <button className="btn" disabled={!name.trim()}>
+          {action}
+        </button>
+      </form>
+      {error && (
+        <p className="changed" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }

@@ -15,7 +15,7 @@ import type {
   WorkerClass,
   Provider,
 } from "../shared/pool.js";
-import { canRun, gpuNeed, rentalState, type GpuNeed } from "../shared/pool.js";
+import { canRun, gpuNeed, rentalCanMove, rentalState, type GpuNeed } from "../shared/pool.js";
 import type {
   PoolDependencies,
   RentalRecord,
@@ -30,10 +30,12 @@ import {bindExecutor,localExecutor,LocalTransport,type ExecutionWorker} from './
 import type {ImageRequest} from './workflows.js';
 
 const stopped = (w: RentalRecord) => w.state === "released";
+/** Releasing or released: only the release itself may still change its state. */
+const ending = (w: RentalRecord) => !rentalCanMove(w.state, "ready");
 export class WorkerPool {
   local?:LocalWorker;
   async localAction(action:'enable'|'disable'|'pause'|'cancel'|'recover'|'unload'){
-    if(!this.local)throw Error('Local workers are unavailable.');
+    if(!this.local)throw Error("Seed PC isn't set up on this computer.");
     if(action==='enable'||action==='disable')await this.local.enable(action==='enable');
     else if(action==='pause')await this.local.pause();
     else if(action==='recover')await this.local.recover();
@@ -44,7 +46,7 @@ export class WorkerPool {
   executor(id:string):ExecutionWorker|null {const local=this.local?.get();return local?.id===id?local:this.get(id);}
   assignedExecutor(job:string):ExecutionWorker|null {const local=this.local?.get();return local?.current_job_id===job?local:this.assigned(job);}
   executionDriver(worker:ExecutionWorker){
-    if(localExecutor(worker)){if(!this.local)throw Error('Local worker is unavailable.');return bindExecutor(new LocalTransport(this.local.runtime),worker);}
+    if(localExecutor(worker)){if(!this.local)throw Error("Seed PC isn't set up on this computer.");return bindExecutor(new LocalTransport(this.local.runtime),worker);}
     return bindExecutor(this.dependencies.worker,worker);
   }
   claimExecutor(job:string,request:ImageRequest,loras:LoraSelection[],created_at:string):ExecutionWorker|null {
@@ -109,6 +111,10 @@ export class WorkerPool {
   }
   private save(w: RentalRecord) {
     const previous=this.get(w.id);
+    if (previous && !rentalCanMove(previous.state, w.state)) {
+      this.diagnostics?.event({category:'worker',operation:'move_refused',worker_id:w.id,provider:w.provider,level:'warn',data:{from:previous.state,to:w.state}});
+      throw Error("This GPU has already moved on, so Seed can't change it that way. Reload to see where it stands.");
+    }
     this.db
       .prepare(
         "INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json",
@@ -170,7 +176,7 @@ export class WorkerPool {
   private publicWorker(w: RentalRecord): PoolWorker {
     const assigned = w.current_job_id ? this.assignedJob(w.current_job_id) : null;
     if (assigned && (assigned.unknown || assigned.recovering) && !w.quit_mode && !w.issue && ['generating', 'saving'].includes(w.state))
-      w = { ...w, state: 'needs_attention', current_activity: assigned.recovering ? 'Checking request…' : 'Request status unknown' };
+      w = { ...w, state: 'needs_attention', current_activity: assigned.recovering ? 'Checking the take…' : "Not sure how the take stands" };
     const elapsed = w.create_sent
       ? Math.max(
           0,
@@ -260,7 +266,7 @@ export class WorkerPool {
       throw new PoolError({
         code: "release_unavailable",
         message:
-          "Worker images have not been published. Build and publish the image and video releases before renting a GPU.",
+          "GPU releases haven't been published. Build and publish the image and video releases before renting a GPU.",
         retryable: false,
       });
     }
@@ -268,7 +274,7 @@ export class WorkerPool {
       throw new PoolError({
         code: "release_unavailable",
         message:
-          "Worker images must have a published, pinned release before renting a GPU.",
+          "GPU releases must be published and pinned before renting a GPU.",
         retryable: false,
       });
     const extraBytes = [
@@ -287,7 +293,7 @@ export class WorkerPool {
   }
   async offers(role: WorkerClass): Promise<OffersResponse> {
     if (!["image", "video"].includes(role))
-      throw Error("Choose an image or video worker.");
+      throw Error("Choose an image or video GPU.");
     let release;
     try {
       release = this.release(role);
@@ -304,7 +310,7 @@ export class WorkerPool {
         if (!driver.configured())
           throw new PoolError({
             code: "missing_credentials",
-            message: `Add your ${provider === "vast" ? "Vast" : "RunPod"} key in Admin to see available GPUs.`,
+            message: `Add your ${provider === "vast" ? "Vast" : "RunPod"} key in Settings → API keys to see available GPUs.`,
             provider,
             retryable: false,
           });
@@ -356,7 +362,7 @@ export class WorkerPool {
       (input.idle_release_minutes !== undefined && (!Number.isInteger(input.idle_release_minutes) || input.idle_release_minutes < 0 || input.idle_release_minutes > 1440)) ||
       (input.max_minutes !== undefined && (!Number.isInteger(input.max_minutes) || input.max_minutes < 0 || input.max_minutes > 10080))
     )
-      throw Error("Choose workers and review the total hourly rate.");
+      throw Error("Choose GPUs and review the total hourly rate.");
     const body = JSON.stringify(input),
       prior = this.db
         .prepare("SELECT body_json FROM pool_launches WHERE idempotency_key=?")
@@ -378,7 +384,7 @@ export class WorkerPool {
       const row = this.db
         .prepare("SELECT snapshot_json FROM pool_offers WHERE id=?")
         .get(selection.offer_id) as { snapshot_json: string } | undefined;
-      if (!row) throw Error("Refresh available GPUs before starting workers.");
+      if (!row) throw Error("Refresh available GPUs before starting one.");
       const { offer, data } = JSON.parse(row.snapshot_json);
       if (!offer.available || Date.parse(offer.expires_at) <= this.now())
         throw Error("This quote expired. Refresh available GPUs.");
@@ -389,12 +395,12 @@ export class WorkerPool {
       )
         throw Error("Choose an available quantity.");
       count += selection.quantity;
-      if (count > 16) throw Error("Start at most 16 workers at a time.");
+      if (count > 16) throw Error("Start at most 16 GPUs at a time.");
       total += selection.quantity * offer.hourly;
       const release = this.release(offer.worker_class);
       if (release.image !== offer.image || release.disk_gb > offer.disk_gb)
         throw Error(
-          "Worker release or adapter storage changed. Refresh available GPUs.",
+          "The GPU release or the room it needs for styles changed. Refresh available GPUs.",
         );
       await this.dependencies.worker.preflight(offer.worker_class);
       const sources = this.loras.manifestSources(offer.worker_class),
@@ -505,7 +511,7 @@ export class WorkerPool {
           }
           this.diagnostics?.error('worker.advance',error,{worker_id:w.id,provider:w.provider});
           this.update(w.id, (current) => {
-            if (!stopped(current) && current.quit_mode !== "now") {
+            if (!ending(current)) {
               current.state = "needs_attention";
               current.issue = poolIssue(error, current.id);
             }
@@ -640,7 +646,8 @@ export class WorkerPool {
       this.releaseNow(id);
       return;
     }
-    if (w.quit_mode === "finish" && !w.current_job_id && !this.pending(w)) {
+    // A release that did not finish is tried again; a releasing GPU never takes work back.
+    if (w.state === "releasing" || (w.quit_mode === "finish" && !w.current_job_id && !this.pending(w))) {
       this.releaseNow(id);
       return;
     }
@@ -664,7 +671,7 @@ export class WorkerPool {
     }
     const health = await this.dependencies.worker.prepare(w);
     w = this.get(id)!;
-    if (stopped(w) || w.quit_mode === "now") return;
+    if (ending(w)) return;
     this.update(id, (current) => {
       current.preparation = health.preparation;
       if(current.current_job_id && health.active_job_id===current.current_job_id){current.current_activity=health.activity;if(health.phase)current.current_phase=health.phase;else delete current.current_phase;}
@@ -687,7 +694,7 @@ export class WorkerPool {
           JSON.stringify(installed) !== JSON.stringify(current.installed_loras)
         )
           throw Error(
-            "The worker adapter inventory changed. Reconnect to the original worker.",
+            "This GPU's styles changed after it was ready. Reconnect or release it.",
           );
         current.installed_loras = installed;
         current.adapters_frozen = true;
@@ -701,6 +708,9 @@ export class WorkerPool {
           health.active_job_id !== current.current_job_id);
       current.ready = health.ready && !failed && !foreignBusy;
       if (current.ready && !current.ready_at) current.ready_at = this.date();
+      // This check settles the issue that put the GPU in needs attention. Any other issue (a take it couldn't confirm)
+      // is not this check's to clear.
+      const kept = current.state === "needs_attention" ? undefined : current.issue;
       current.state =
         foreignBusy || failed
           ? "needs_attention"
@@ -715,7 +725,7 @@ export class WorkerPool {
         ? {
             code: "worker_busy",
             message:
-              "This worker is executing a request outside its recorded assignment. Reconnect or quit it before using it again.",
+              "This GPU is making something Seed didn't send it. Reconnect or release it before using it again.",
             retryable: true,
           }
         : failed
@@ -723,18 +733,16 @@ export class WorkerPool {
               code: "preparation_failed",
               message:
                 health.preparation.error ??
-                "Worker preparation needs attention. Check the file details below and choose a recovery action.",
+                "This GPU couldn't finish setting up. Check the files below and choose what to do.",
               retryable: true,
             }
-          : current.issue?.code === "take_unconfirmed"
-            ? current.issue
-            : undefined;
+          : kept;
     });
   }
   /** Change an active rental's idle release and time cap. 0 turns either off. */
   limits(id: string, input: { idle_release_minutes?: number; max_minutes?: number }) {
     const w = this.get(id);
-    if (!w || stopped(w)) throw Error("Worker not found.");
+    if (!w || stopped(w)) throw Error("GPU not found.");
     const bad = (v: number | undefined, max: number) => v !== undefined && (!Number.isInteger(v) || v < 0 || v > max);
     if (bad(input.idle_release_minutes, 1440) || bad(input.max_minutes, 10080)) throw Error("Invalid rental limits.");
     this.update(id, (current) => {
@@ -745,7 +753,7 @@ export class WorkerPool {
   }
   async action(id: string, action: PoolAction, paths?: string[]) {
     const w = this.get(id);
-    if (!w) throw Error("Worker not found.");
+    if (!w) throw Error("GPU not found.");
     if (action === 'dismiss_launch_failure') {
       if (!isRejectedLaunch(w) || w.resource)
         throw Error('Only a confirmed rejected launch can be dismissed.');
@@ -795,10 +803,10 @@ export class WorkerPool {
         )
       )
         throw Error(
-          "Local fallback is available only for failed base models before a worker becomes ready.",
+          "Downloading through this PC works only for failed base models, before a GPU is ready.",
         );
       if (this.inFlight.has(id))
-        throw Error("Wait for the current worker check to finish.");
+        throw Error("Wait for the current GPU check to finish.");
       this.update(id, (current) => {
         current.state = "preparing";
         current.current_activity = "Downloading base models through this PC";
@@ -809,15 +817,14 @@ export class WorkerPool {
         .then(() => {
           this.update(id, (current) => {
             delete current.current_activity;
-            if (!stopped(current) && current.quit_mode !== "now")
-              current.state = "preparing";
+            if (!ending(current)) current.state = "preparing";
           });
         })
         .catch((error) => {
           this.diagnostics?.error('worker.local_fallback',error,{worker_id:id,provider:w.provider});
           this.update(id, (current) => {
             delete current.current_activity;
-            if (!stopped(current) && current.quit_mode !== "now") {
+            if (!ending(current)) {
               current.state = "needs_attention";
               current.issue =
                 error instanceof PoolError
@@ -839,7 +846,7 @@ export class WorkerPool {
     } else if (action === "retry_preparation" || action === "omit_loras") {
       if ((w.adapters_frozen ?? w.ready) || w.current_job_id)
         throw Error(
-          "Adapter preparation is frozen after the worker becomes ready. Start a new worker for new LoRAs.",
+          "A GPU's styles are fixed once it's ready. Start a new GPU for new styles.",
         );
       if (
         action === "omit_loras" &&
@@ -851,16 +858,16 @@ export class WorkerPool {
               ),
           ))
       )
-        throw Error("Choose failed optional LoRAs to omit.");
+        throw Error("Choose the failed optional styles to leave out.");
       if (this.inFlight.has(id))
-        throw Error("Wait for the current worker check to finish.");
+        throw Error("Wait for the current GPU check to finish.");
       const task = (async () => {
         const health = await this.dependencies.worker.prepare(
           w,
           action === "retry_preparation" ? { retry: true } : { omit: paths },
         );
         this.update(id, (current) => {
-          if (stopped(current) || current.quit_mode === "now") return;
+          if (ending(current)) return;
           current.preparation = health.preparation;
       if(current.current_job_id && health.active_job_id===current.current_job_id){current.current_activity=health.activity;if(health.phase)current.current_phase=health.phase;else delete current.current_phase;}
       else{delete current.current_phase;if(current.current_activity!=='Downloading base models through this PC')delete current.current_activity;}
@@ -872,7 +879,7 @@ export class WorkerPool {
       this.inFlight.set(id, task);
       await task;
       void this.tick();
-    } else throw Error("Unknown worker action.");
+    } else throw Error("Unknown GPU action.");
     return this.snapshot();
   }
   async actionAll(action: "finish" | "quit") {
@@ -1009,7 +1016,7 @@ export class WorkerPool {
   saving(job: string) {
     if(this.local?.get()?.current_job_id===job){this.local.saving(job);return;}
     const w = this.assigned(job);
-    if (w && !stopped(w))
+    if (w && !ending(w))
       this.update(w.id, (current) => {
         current.state = "saving";
       });
@@ -1026,8 +1033,7 @@ export class WorkerPool {
         .run(job);
       this.update(w.id, (current) => {
         delete current.current_job_id;
-        if (!stopped(current) && current.quit_mode !== "now")
-          current.state = current.ready ? "ready" : "reconnecting";
+        if (!ending(current)) current.state = current.ready ? "ready" : "reconnecting";
       });
     })();
   }
@@ -1058,12 +1064,12 @@ export class WorkerPool {
     if (!workers.length) return;
     if (!next)
       throw Error(
-        "Quit all workers from this provider before removing its key.",
+        "Release every GPU from this provider before removing its key.",
       );
     const validate = this.dependencies.providers[provider].validateCredential;
     if (!validate)
       throw Error(
-        "This provider cannot verify replacement keys while workers are active. Quit those workers first.",
+        "This provider can't check a new key while its GPUs are running. Release them first.",
       );
     await validate.call(this.dependencies.providers[provider], next, workers);
   }

@@ -19,13 +19,13 @@ export async function prepareLocalAdapters(options:Options, spawnProcess:Spawn=s
   for(const source of sources){
     if(!/^[a-f0-9]{64}$/.test(source.sha256)||source.revision!==source.sha256||!['image','fl','ref'].includes(source.route)||
       source.path!==`loras/seed-${source.sha256}.safetensors`||!Number.isSafeInteger(source.size_bytes)||source.size_bytes<=0||source.size_bytes>8*1024**3)
-      throw Error('This LoRA needs a valid pinned source. Update it in Admin.');
+      throw Error('This style needs a valid pinned source. Update it in Settings → Styles.');
     const url=new URL(source.url);
     if(url.protocol!=='https:'||url.host!=='civitai.com'||url.username||url.password||url.hash||
       !/^\/api\/download\/models\/\d+$/.test(url.pathname)||[...url.searchParams.keys()].join(',')!=='fileId'||!/^\d+$/.test(url.searchParams.get('fileId')??''))
-      throw Error('This LoRA needs an exact Civitai file source. Update it in Admin.');
+      throw Error('This style needs an exact Civitai file source. Update it in Settings → Styles.');
     const prior=entries.get(source.path);
-    if(prior&&(prior.url!==source.url||prior.size!==source.size_bytes))throw Error('Conflicting LoRA file sources. Update them in Admin.');
+    if(prior&&(prior.url!==source.url||prior.size!==source.size_bytes))throw Error('Two styles point to different files at the same place. Update them in Settings → Styles.');
     entries.set(source.path,{path:source.path,url:source.url,sha256:source.sha256,size:source.size_bytes,routes:[...new Set([...(prior?.routes??[]),source.route])]});
   }
   await mkdir(options.workspace,{recursive:true});
@@ -41,7 +41,7 @@ export async function prepareLocalAdapters(options:Options, spawnProcess:Spawn=s
   const child=spawnProcess(options.python,['-m','worker.download_process'],{cwd:options.packageRoot,windowsHide:true,stdio:['pipe','pipe','pipe'],
     env:{...environment,PYTHONPATH:options.packageRoot,PYTHONUNBUFFERED:'1'}});
   return await new Promise<AdapterInventory>((resolve,reject)=>{
-    let buffer='',inventory:AdapterInventory|undefined,failure:string|undefined,aborted=false;
+    let buffer='',inventory:AdapterInventory|undefined,failure:string|undefined,failedStyle:string|undefined,aborted=false;
     const abort=()=>{aborted=true;child.kill();};
     signal?.addEventListener('abort',abort,{once:true});
     if(signal?.aborted)abort();
@@ -60,7 +60,7 @@ export async function prepareLocalAdapters(options:Options, spawnProcess:Spawn=s
             files.set(value.path,value);
             const source=sources.find(item=>item.path===value.path)!;
             report(`${value.state==='downloading'?'Downloading':value.state==='ready'?'Ready:':'Checking'} ${source.name}`);
-            if(value.state==='needs_source')failure=`Could not download or verify ${source.name}${value.http_status?` (HTTP ${value.http_status})`:''}. Check the Civitai key and source in Admin, then retry the download.`;
+            if(value.state==='needs_source'){failedStyle=source.name;failure=`Couldn't download or check ${source.name}${value.http_status?` (HTTP ${value.http_status})`:''}. Check the Civitai key and the style's source in Settings, then try the download again.`;}
           }
           if(value.error&&!value.path)failure='The local LoRA download stopped. Check credentials, source access and disk space, then retry the download.';
           if(value.complete===true&&Array.isArray(value.installed_loras))inventory=value.installed_loras;
@@ -70,7 +70,7 @@ export async function prepareLocalAdapters(options:Options, spawnProcess:Spawn=s
     child.on('close',code=>{
       signal?.removeEventListener('abort',abort);
       if(aborted){reject(Error('LoRA download cancelled. Downloaded files are kept for the next attempt.'));return;}
-      if(code!==0||!inventory||failure){reject(Error(failure??'LoRA preparation did not finish. Retry the download.'));return;}
+      if(code!==0||!inventory||failure){reject(Object.assign(Error(failure??'LoRA preparation did not finish. Retry the download.'),{style:failedStyle}));return;}
       if(sources.some(source=>!inventory!.some(item=>item.sha256===source.sha256&&item.filename===`seed-${source.sha256}.safetensors`&&item.routes?.includes(source.route)))){
         reject(Error('The downloader did not verify every selected LoRA. Retry the download.'));return;
       }

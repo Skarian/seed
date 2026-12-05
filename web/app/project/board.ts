@@ -358,7 +358,7 @@ export function boardStages(b: Board): Stage[] {
             ask:
               'Draft one plan with a keyframe for ' +
               shotWord(toDraft).toLowerCase() +
-              ' from the brief’s shot list, one draft per shot with 2 takes, titled "Shot N: Name", using the approved references of the cast and places in each shot. Leave the other drafts as they are. Do not run anything.',
+              ` from the brief's shot list, one draft per shot with 2 takes, titled "Shot N: Name", using the approved references of the cast and places in each shot. Leave the other drafts as they are. Do not run anything.`,
           }
         : undefined,
     },
@@ -379,7 +379,7 @@ export function boardStages(b: Board): Stage[] {
             ask:
               'Draft one plan with a clip for ' +
               shotWord(toAnimate).toLowerCase() +
-              ', each animating that shot’s chosen keyframe with the action from the brief’s shot list, titled "Shot N: Name". Leave the other drafts as they are. Do not run anything.',
+              `, each animating that shot's chosen keyframe with the action from the brief's shot list, titled "Shot N: Name". Leave the other drafts as they are. Do not run anything.`,
           }
         : undefined,
     },

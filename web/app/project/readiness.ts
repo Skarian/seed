@@ -28,17 +28,27 @@ export const classOf = (r: ImageRequest): WorkerClass => (isVideoKind(kindOf[r.w
 /**
  * Where a draft would run right now, and what it still needs. Seed PC and cloud GPUs are matched by the server's own
  * rules (`localCanRun` and `canRun`), and a new cloud GPU is offered only when cloud GPUs can make the draft.
+ * `styles` is null until the style list loads: a styled draft waits for it rather than guessing.
  */
-export function readiness(r: ImageRequest, snapshot: PoolSnapshot | null, styles: StyleEntry[]): Readiness {
+export function readiness(r: ImageRequest, snapshot: PoolSnapshot | null, styles: StyleEntry[] | null): Readiness {
   const cls = classOf(r),
     target = r.target ?? 'auto',
     loras = r.loras ?? [],
     need = gpuNeed(r, loras);
-  const missingSource = loras.map(l => styles.find(s => s.id === l.id)).find(s => s?.source_status === 'needs_source');
+  if (loras.length && !styles)
+    return { tone: 'warn', where: target === 'cloud' ? 'cloud' : 'local', label: 'Checking styles…', blocked: true };
+  // Why a style can't run anywhere: the exact style and revision the draft saved must be listed, ready, on its route.
+  const route = loras.length ? routeOf(r) : null;
+  const styleProblem = loras
+    .map(l => {
+      const s = styles!.find(x => x.id === l.id && x.route === route);
+      if (!s) return "a style this draft uses isn't available now · choose another in Edit";
+      if (s.revision !== l.revision) return `style “${s.name}” was updated · choose the current one in Edit`;
+      return s.source_status === 'ready' ? '' : `style “${s.name}” needs its source · Settings › Styles`;
+    })
+    .find(Boolean);
   const local = snapshot?.local;
-  const localFits =
-    !!local?.enabled &&
-    localCanRun(local, r, loras, l => styles.find(s => s.id === l.id)?.source_status !== 'needs_source');
+  const localFits = !!local?.enabled && localCanRun(local, r, loras, () => !styleProblem);
   // Why Seed PC, which could make this, can't take it now.
   const held = !localFits
     ? ''
@@ -67,23 +77,23 @@ export function readiness(r: ImageRequest, snapshot: PoolSnapshot | null, styles
   }
   // A paused Seed PC or one that needs attention is named when no cloud GPU can stand in for it.
   if (target === 'local' || (target === 'auto' && held && !cloudCan)) {
-    const why = missingSource
-      ? `style “${missingSource.name}” needs its source · Settings › Styles`
-      : usesKlein(r)
+    const why =
+      styleProblem ??
+      (usesKlein(r)
         ? "FLUX 3 Image Klein isn't installed · GPUs › Seed PC › Add Klein"
         : cls === 'video'
           ? 'video needs a cloud GPU'
-          : 'this kind needs a cloud GPU';
+          : 'this kind needs a cloud GPU');
     const label = !local?.enabled
       ? 'Seed PC is off · turn it on in GPUs, or run on Cloud'
       : held || `Can't run on Seed PC: ${why}`;
     return { tone: 'bad', where: 'local', label, blocked: true };
   }
-  if (missingSource)
+  if (styleProblem)
     return {
       tone: 'bad',
       where: 'cloud',
-      label: `Style “${missingSource.name}” needs its source before cloud use · Settings › Styles`,
+      label: styleProblem[0]!.toUpperCase() + styleProblem.slice(1),
       blocked: true,
     };
   // Never offer to rent a GPU that could not take the draft.
@@ -94,7 +104,7 @@ export function readiness(r: ImageRequest, snapshot: PoolSnapshot | null, styles
       label: !usesKlein(r)
         ? "Cloud GPUs can't make this kind yet"
         : localFits
-          ? 'Cloud GPUs here cannot run FLUX 3 Image Klein · choose Runs on: Seed PC'
+          ? "Cloud GPUs here can't run FLUX 3 Image Klein · choose Runs on: Seed PC"
           : 'No GPU here can run FLUX 3 Image Klein · install it on Seed PC: GPUs › Seed PC › Add Klein',
       blocked: true,
     };

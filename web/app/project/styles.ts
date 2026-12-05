@@ -4,9 +4,10 @@ import { stylesChanged } from '../data.js';
 import type { StyleEntry } from './readiness.js';
 
 const cache = new Map<string, StyleEntry[]>();
-/** Styles (LoRAs) available in this content mode. Refreshes when Settings changes them. */
-export function useStyles(mode: string) {
-  const [items, setItems] = useState<StyleEntry[]>(cache.get(mode) ?? []);
+const none: StyleEntry[] = [];
+/** Styles (LoRAs) available in this content mode, or null until they first load. Refreshes when Settings changes them. */
+export function useStyleList(mode: string) {
+  const [items, setItems] = useState<StyleEntry[] | null>(cache.get(mode) ?? null);
   const load = useCallback(
     () =>
       void api<{ items: Array<StyleEntry & { route: string }> }>('loras?mode=' + mode)
@@ -33,3 +34,5 @@ export function useStyles(mode: string) {
   stylesChanged.useHear(load, [load]);
   return items;
 }
+/** The styles to name and choose from: none until they load. */
+export const useStyles = (mode: string) => useStyleList(mode) ?? none;

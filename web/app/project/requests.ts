@@ -116,8 +116,8 @@ export function inputProblem(kind: Kind, list: Attachment[]) {
   if (kind === 'animate' && !list.length) return 'Animate needs at least one image, video or audio input.';
   if ((kind === 'image' || kind === 'video') && list.length)
     return kind === 'image'
-      ? 'A new image is made from words only, so it can’t use the attachment.'
-      : 'A new clip is made from words only, so it can’t use the attachment.';
+      ? "A new image is made from words only, so it can't use the attachment."
+      : "A new clip is made from words only, so it can't use the attachment.";
   if (list.some(a => a.progress || a.error || !a.asset_id)) return 'Wait for attachments to finish uploading.';
   return null;
 }
