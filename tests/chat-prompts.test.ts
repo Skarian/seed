@@ -51,3 +51,11 @@ it('makes request-editor resolution ownership an authoritative application rule'
   expect(snapshot.version).toBe(CHAT_PROMPT_VERSION);
  }
 });
+
+it('loads the shared base guide before the mode guide',()=>{
+ const paths=fixture(),system=chatPromptSnapshot(paths,'sfw','text-to-image').system;
+ const base=system.indexOf('You are the user\'s creative partner in Seed'),mode=system.indexOf('This is a Standard chat.');
+ expect(base).toBe(0);expect(mode).toBeGreaterThan(base);
+ expect(system.indexOf('Current application rules')).toBeGreaterThan(mode);
+ expect(system).toContain('Feedback is direction, not prompt text.');
+});

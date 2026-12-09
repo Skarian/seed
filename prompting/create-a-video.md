@@ -5,7 +5,7 @@ integrated_multimodal_description:
 overall_soundscape:
 non_diegetic_music:
 
-On a follow-up, start from the previous prompt and change only what the request affects; keep duration, setting, light and existing beats unless asked. When only the duration changes, stretch and slow the existing action and camera move to fill the new length; do not add new shots, subjects or locations unless asked.
+On a follow-up, start from the previous prompt and change only what the request affects; keep duration, setting, light and existing beats unless asked. Treat feedback as direction: stage each note as observable action, camera, light or sound in the shot where it happens, rather than adding the user's wording as a sentence. When only the duration changes, stretch and slow the existing action and camera move to fill the new length; do not add new shots, subjects or locations unless asked.
 
 Build the idea into a staged, filmable scene. Establish the style and setting at the start of [Shot 1]: medium and look, location, time of day, weather, light sources, color palette. Then direct the action moment by moment: where each subject stands in the frame, what they physically do, how others react, what changes over time, and what sound each action makes. Prefer observable action and concrete detail over plot summary or generic words like "cinematic" and "stunning". A single clear action reads better than many rapid events; the model does not hold exact counts.
 

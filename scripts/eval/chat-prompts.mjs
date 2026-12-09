@@ -1,6 +1,7 @@
 // Runs Standard-mode Chat scenarios through the real Chat service and Gemma 4 (OpenRouter),
 // in a throwaway profile, and writes the resulting request cards for evaluation.
-// Usage: node scripts/eval/chat-prompts.mjs [--prompts DIR] [--out FILE] [--only 1,2] [--holdout] [--concurrency 4]
+// Usage: node scripts/eval/chat-prompts.mjs [--scenarios FILE] [--prompts DIR] [--out FILE] [--only 1,2] [--holdout] [--concurrency 4]
+// A turn {text, feedback:true} is sent as card feedback on the newest card.
 // --prompts copies candidate prompt files (same relative names as prompting/) over the defaults.
 import {mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,cpSync,existsSync} from 'node:fs';
 import path from 'node:path';
@@ -43,12 +44,15 @@ async function runScenario(s){
   const started=Date.now();
   let chat=chats.create('sfw');chat=chats.settings(chat.id,chat.version,{workflow:s.workflow});
   const turns=[],answers=[...(s.ifAsked??[])];
-  async function say(text,scripted){
+  async function say(text,scripted,feedback=false){
     const before=new Set(chat.groups.flatMap(g=>g.cards.map(c=>c.id+':'+latest(c).number)));
-    chats.send(chat.id,{version:chat.version,text,assets:[]});chat=await idle(chat.id);
+    // Feedback turns target the newest card, as the card's feedback box does.
+    const target=feedback?chat.groups.flatMap(g=>g.cards).at(-1):undefined;
+    if(feedback&&!target)throw Error('Feedback turn has no card to target.');
+    chats.send(chat.id,{version:chat.version,text,assets:[],...(target?{card_id:target.id,revision:latest(target).number}:{})});chat=await idle(chat.id);
     const reply=chat.messages.filter(m=>m.role==='assistant').at(-1)?.text??'';
     const cards=chat.groups.flatMap(g=>g.cards).filter(c=>!before.has(c.id+':'+latest(c).number)).map(c=>({card:c.id.slice(0,8),revision:latest(c).number,workflow:c.workflow,...summarizeRequest(latest(c).request)}));
-    turns.push({user:text,...(scripted?{}:{answer:true}),reply,cards,error:chat.error??undefined});
+    turns.push({user:text,...(feedback?{feedback:true}:{}),...(scripted?{}:{answer:true}),reply,cards,error:chat.error??undefined});
     return cards.length>0;
   }
   for(const raw of s.turns){
@@ -59,7 +63,7 @@ async function runScenario(s){
       chat=chats.settings(chat.id,chat.version,{workflow:turn.workflow});
     }
     // When the agent asks instead of preparing a request, answer briefly like a real user (at most twice per turn).
-    let made=await say(turn.text,true);
+    let made=await say(turn.text,true,!!turn.feedback);
     for(let i=0;!made&&!turn.chat&&i<2&&answers.length;i++)made=await say(answers.shift(),false);
   }
   return {id:s.id,workflow:s.workflow,holdout:!!s.holdout,seconds:Math.round((Date.now()-started)/1000),turns};
