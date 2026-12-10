@@ -199,3 +199,60 @@ it('follows Vast after_token pagination and never mistakes a repeated page for c
     respond(() => json({ instances: [], next_token: 'same' }));
     await expect(providers.vast.find(w)).rejects.toThrow('Cannot finish verifying');
   }));
+it('finds and verifies Vast rentals beside unrelated odd instances, reading ports sent as text', () =>
+  fixture(async (providers, _requests, respond, quote) => {
+    const w = await quote('vast');
+    const owned = {
+      id: 42,
+      label: 'seed-recorded-worker',
+      actual_status: 'running',
+      machine_id: '7',
+      public_ipaddr: '192.0.2.10',
+      ports: { '22/tcp': [{ HostPort: '2222' }] },
+    };
+    const unrelated = [{ id: 'other', label: 9, ssh_port: { odd: true } }, 'not an instance'];
+    respond(() => json({ instances: [...unrelated, owned], next_token: null }));
+    expect(await providers.vast.find(w)).toMatchObject({
+      id: '42',
+      host_id: '7',
+      ssh: { host: '192.0.2.10', port: 2222, user: 'root' },
+    });
+    await expect(
+      providers.vast.validateCredential!('fixture-key', [
+        { ...w, resource: { id: '42', status: 'running' } },
+      ]),
+    ).resolves.toBeUndefined();
+    respond(() => json({ instances: [...unrelated, { ...owned, id: 'not a number' }] }));
+    await expect(providers.vast.find(w)).rejects.toThrow('Vast returned an invalid instance.');
+    w.resource = { id: '42', status: 'running' };
+    respond(() =>
+      json({ instances: { id: 42, actual_status: 'running', ssh_host: 'h', ssh_port: '2200' } }),
+    );
+    expect((await providers.vast.find(w))?.ssh).toEqual({ host: 'h', port: 2200, user: 'root' });
+  }));
+it('offers Vast hosts whose numbers arrive as text and ignores odd optional fields', () =>
+  fixture(async (providers, _requests, respond) => {
+    const odd = {
+      ...vastOffer,
+      gpu_ram: '96000',
+      cpu_ram: '128000',
+      reliability2: '0.999',
+      cuda_max_good: '13.0',
+      direct_port_count: '8',
+      cpu_cores_effective: 'many',
+      gpu_max_power: { watts: 600 },
+      geolocation: 5,
+      machine_id: '123',
+    };
+    respond(() => json({ offers: [odd] }));
+    const [result] = await providers.vast.offers('video', release);
+    expect(result?.offer).toMatchObject({
+      vram_gb: 96,
+      ram_gb: 128,
+      reliability: 0.999,
+      region: 'Unknown region',
+      machine_id: '123',
+    });
+    expect(result?.offer.cpu_cores).toBeUndefined();
+    expect(result?.offer.power_watts).toBeUndefined();
+  }));

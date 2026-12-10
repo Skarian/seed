@@ -370,10 +370,12 @@ it('reads early rentals with provider nulls and skips a damaged one without stop
     const save = f.db.prepare('INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?)');
     save.run('early', JSON.stringify(early));
     save.run('damaged', JSON.stringify({ id: 'damaged', state: 'unknown' }));
+    save.run('broken', '{broken');
     f.db.prepare('INSERT INTO worker_startup_logs VALUES (?,?)').run('early', '{damaged');
     await f.pool.tick();
     expect(f.pool.all().map((w) => w.id)).toEqual(['early']);
     expect(f.pool.snapshot().workers.map((w) => w.state)).toEqual(['released']);
     expect(() => f.pool.get('damaged')).toThrow('This saved worker record is damaged.');
+    expect(() => f.pool.get('broken')).toThrow('This saved worker record is damaged.');
     expect(f.pool.startupLogs.read('early')?.sealed_reason).toBe('not_captured');
   }));

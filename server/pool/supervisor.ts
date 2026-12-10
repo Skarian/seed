@@ -67,7 +67,6 @@ function applyHealth(w: RentalRecord, health: WorkerHealth, now: string) {
 
 /** Drives each rental through creation, preparation and release on the pool's tick. */
 export class RentalSupervisor {
-  pending: (w: RentalRecord) => boolean = () => false;
   private closing = false;
   private inFlight = new Map<string, Promise<void>>();
   private quitting = new Map<string, Promise<void>>();
@@ -79,23 +78,31 @@ export class RentalSupervisor {
   private store: RentalStore;
   private dependencies: PoolDependencies;
   private now: () => number;
+  /** Whether a queued job still waits for this rental, which delays Finish. */
+  private pending: (w: RentalRecord) => boolean;
   private diagnostics?: Diagnostics;
   constructor(
     store: RentalStore,
     dependencies: PoolDependencies,
     now: () => number,
+    pending: (w: RentalRecord) => boolean,
     diagnostics?: Diagnostics,
   ) {
     this.store = store;
     this.dependencies = dependencies;
     this.now = now;
+    this.pending = pending;
     this.diagnostics = diagnostics;
   }
   private date() {
     return new Date(this.now()).toISOString();
   }
-  async close() {
+  /** Starts no further ticks. */
+  stop() {
     this.closing = true;
+  }
+  async close() {
+    this.stop();
     try {
       await this.dependencies.worker.close();
     } finally {

@@ -6,6 +6,7 @@ import { StartupLogSnapshot } from '../../shared/contracts/pool.js';
 import { type ProviderDriver, type RentalRecord, rental } from '../worker/contracts.js';
 import { readRental } from './rentals.js';
 import { Diagnostics, sanitize } from '../core/diagnostics.js';
+import { matches } from '../core/storage.js';
 import { LogCollectionError, lastLines, plainText } from './provider-logs.js';
 
 const StartupRecord = Type.Object({
@@ -101,7 +102,7 @@ export class StartupLogs {
     } catch {
       // A damaged record reads as missing; `read` then reports it as not captured.
     }
-    return Value.Check(StartupRecord, value) ? value : null;
+    return matches(StartupRecord, value) ? value : null;
   }
   private clean(text: string) {
     const message = { message: text };
@@ -360,7 +361,7 @@ export class StartupLogs {
     const r = this.record(id);
     if (r) {
       const snapshot = Value.Clean(StartupLogSnapshot, r);
-      if (Value.Check(StartupLogSnapshot, snapshot)) return snapshot;
+      if (matches(StartupLogSnapshot, snapshot)) return snapshot;
     }
     return this.row('pool_workers', id)
       ? {

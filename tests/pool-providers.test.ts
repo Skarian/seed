@@ -163,6 +163,52 @@ it.each(['vast', 'runpod'] as const)(
       expect(requests.some((r) => r.method === 'PUT' || r.url.endsWith('/pods'))).toBe(false);
     }),
 );
+it.each(['vast', 'runpod'] as const)(
+  'classifies a %s revalidation without an offer list as unavailable',
+  (provider) =>
+    fixture(async (providers, requests, respond, quote) => {
+      const w = await quote(provider);
+      respond(() => json({}));
+      await expect(providers[provider].create(w, auth)).rejects.toMatchObject({
+        definitive: true,
+        issue: { code: 'capacity_unavailable' },
+      });
+      expect(requests.some((r) => r.method === 'PUT' || r.url.endsWith('/pods'))).toBe(false);
+    }),
+);
+it('finds and verifies RunPod pods beside unrelated odd pods, reading a port sent as text', () =>
+  fixture(async (providers, _requests, respond, quote) => {
+    const w = await quote('runpod');
+    const owned = {
+      id: 'owned',
+      name: 'seed-recorded-worker',
+      status: 'RUNNING',
+      machineId: 7,
+      cost: 'unknown',
+      ssh: { direct: { host: '192.0.2.10', port: '18918', username: 'root' } },
+    };
+    const unrelated = [{ id: 5, name: null, ssh: 'odd' }, null];
+    respond(() => json({ pods: [...unrelated, owned] }));
+    expect(await providers.runpod.find(w)).toEqual({
+      id: 'owned',
+      status: 'RUNNING',
+      ssh: { host: '192.0.2.10', port: 18918, user: 'root' },
+    });
+    await expect(
+      providers.runpod.validateCredential!('fixture-key', [
+        { ...w, resource: { id: 'owned', status: 'RUNNING' } },
+      ]),
+    ).resolves.toBeUndefined();
+    respond(() => json({ pods: [...unrelated, { ...owned, id: 5 }] }));
+    await expect(providers.runpod.find(w)).rejects.toThrow('RunPod returned an invalid pod.');
+  }));
+it('offers RunPod GPUs whose memory arrives as text and ignores an odd data center list', () =>
+  fixture(async (providers, _requests, respond) => {
+    respond(() => json({ gpus: [{ ...gpu, memory: '96', dataCenters: { A: 'LOW' } }] }));
+    const [result] = await providers.runpod.offers('video', release);
+    expect(result?.offer).toMatchObject({ vram_gb: 96, stock: 'HIGH' });
+    expect(result?.offer.locations).toBeUndefined();
+  }));
 it('creates independent single-GPU pods and reconciles only the unique recorded launch name', () =>
   fixture(async (providers, requests, respond) => {
     respond((url, method) =>

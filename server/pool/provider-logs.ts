@@ -1,8 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { StudioPaths } from '../core/storage.js';
+import { matches, type StudioPaths } from '../core/storage.js';
 import { stripVTControlCharacters } from 'node:util';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
 import type { ProviderStartupLog, RentalRecord } from '../worker/contracts.js';
 import { credential } from '../core/credential-store.js';
 import { Diagnostics } from '../core/diagnostics.js';
@@ -28,7 +27,7 @@ export function lastLines(text: string) {
 const Message = Type.Object({ message: Type.String() });
 /** The message of a sanitized `{ message }`, without terminal escapes or control characters. */
 export function plainText(cleaned: unknown) {
-  const text = Value.Check(Message, cleaned) ? cleaned.message : '';
+  const text = matches(Message, cleaned) ? cleaned.message : '';
   return stripVTControlCharacters(text).replace(/[^\P{Cc}\t\n]/gu, '');
 }
 const SystemLine = Type.Object({
@@ -139,7 +138,7 @@ export class ProviderLogs {
           .map((l) => l.slice(name.length + 1).trim());
       try {
         const data: unknown = JSON.parse(field('data').join('\n'));
-        if (!Value.Check(SystemLine, data)) continue;
+        if (!matches(SystemLine, data)) continue;
         const eventId = field('id')[0];
         if (eventId && eventId === cursor) continue;
         lines.push(`${typeof data.ts === 'string' ? data.ts + ' ' : ''}${data.line}`);
@@ -173,8 +172,7 @@ export class ProviderLogs {
     let url: URL;
     try {
       const result: unknown = JSON.parse(raw.text);
-      if (raw.truncated || !Value.Check(LogExport, result) || result.success === false)
-        throw Error();
+      if (raw.truncated || !matches(LogExport, result) || result.success === false) throw Error();
       url = new URL(result.result_url);
       if (
         url.protocol !== 'https:' ||

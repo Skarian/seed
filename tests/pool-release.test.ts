@@ -1,5 +1,7 @@
 import { it, expect, vi } from 'vitest';
-import { eventually, poolFixture as fixture } from './fake-pool.js';
+import { eventually, fakePool, poolFixture as fixture, rentalRecord } from './fake-pool.js';
+import { fixture as localFixture } from './local-fixture.js';
+import { publicWorker } from '../server/pool/rentals.js';
 import { poolError } from '../server/worker/errors.js';
 import { WorkerPool } from '../server/pool/pool.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
@@ -262,4 +264,50 @@ it('does not resurrect a released worker when preparation retry returns late', (
       resume();
       await retry;
     }
+  }));
+it('shows a rental with an unreadable date without changing its record or exposing other fields', () =>
+  fixture(async (f) => {
+    // Saved records can hold fields the public view does not name.
+    const issue = { code: 'fixture', message: 'Synthetic issue.', retryable: true, detail: 'kept' };
+    const odd = rentalRecord({
+      id: 'odd',
+      state: 'released',
+      create_sent: true,
+      released_at: 'not a date',
+      current_job_id: 'job',
+      current_phase: { phase: 'generating', percent: 5 },
+      issue,
+    });
+    f.db
+      .prepare('INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?)')
+      .run(odd.id, JSON.stringify(odd));
+    await f.pool.tick();
+    const shown: unknown = JSON.parse(JSON.stringify(f.pool.snapshot()));
+    expect(shown).toMatchObject({
+      workers: [{ id: 'odd', estimated_spend: null, elapsed_seconds: null }],
+    });
+    const before = structuredClone(odd),
+      view = publicWorker(odd, '2026-01-01T01:00:00.000Z', null, false);
+    expect(odd).toEqual(before);
+    expect(view).not.toHaveProperty('current_phase');
+    expect(view).not.toHaveProperty('offer');
+  }));
+it('starts no worker checks while This PC shuts down', () =>
+  localFixture(async ({ local, db, paths }) => {
+    const cloud = fakePool(db, paths);
+    cloud.pool.local = local;
+    await cloud.ready();
+    cloud.providers.vast.find.mockClear();
+    let finishLocal = () => {};
+    vi.spyOn(local, 'close').mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishLocal = resolve;
+      }),
+    );
+    const closed = cloud.pool.close();
+    cloud.advance(60_000);
+    await cloud.pool.tick();
+    expect(cloud.providers.vast.find).not.toHaveBeenCalled();
+    finishLocal();
+    await closed;
   }));

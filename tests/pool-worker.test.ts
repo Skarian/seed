@@ -2,13 +2,13 @@ import { it, expect, vi } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { Value } from 'typebox/value';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
+import type { Session, startSession } from '../server/pool/ssh-session.js';
 import { WorkerHttpError } from '../server/worker/transfer.js';
 import { resolvePaths, type StudioPaths } from '../server/core/storage.js';
-import { Status, WorkerConnection, type WorkerStatus } from '../server/worker/connection.js';
+import { WorkerConnection, type WorkerStatus } from '../server/worker/connection.js';
 import type { RentalRecord, WorkerOutput } from '../server/worker/contracts.js';
 import { rentalRecord, tempStudio } from './fake-pool.js';
 
@@ -61,7 +61,9 @@ function fakeConnection(paths: StudioPaths) {
   }
   return Object.assign(mocks, { connection: new Fake({ ...paths, config: paths.data }) });
 }
-/** Hands out the fake connection, or opens a real tunnel when it has none. */
+/** Opens the SSH tunnel sessions a test chooses. */
+const tunnels = vi.fn<typeof startSession>();
+/** Hands out the fake connection, or opens a tunnel session when it has none. */
 class FixtureDriver extends PoolWorkerDriver {
   fake?: WorkerConnection;
   readonly opened = vi.fn();
@@ -69,13 +71,17 @@ class FixtureDriver extends PoolWorkerDriver {
     this.opened(w.id);
     return this.fake ? Promise.resolve(this.fake) : super.connection(w);
   }
-  get open() {
-    return this.sessions;
-  }
-  get stopped() {
-    return this.retired;
-  }
 }
+const ssh = { host: '127.0.0.1', port: 22, user: 'root' };
+const tunnelled = { ...worker, resource: { id: 'rental', status: 'running', ssh } };
+/** A tunnel session over `child` that has already paired. */
+const pairedSession = (child: ChildProcess, connection: WorkerConnection): Session => ({
+  child,
+  connection,
+  origin: 'http://127.0.0.1:12345',
+  startedAt: Date.now(),
+  ready: true,
+});
 async function fixture(
   fn: (
     driver: FixtureDriver,
@@ -95,7 +101,8 @@ async function fixture(
     }),
   );
   const connection = fakeConnection(paths);
-  const driver = new FixtureDriver(paths);
+  tunnels.mockReset();
+  const driver = new FixtureDriver(paths, undefined, tunnels);
   driver.fake = connection.connection;
   try {
     await fn(driver, connection, root);
@@ -105,29 +112,18 @@ async function fixture(
   }
 }
 it('preserves authentication failure from an exited SSH process until reconnect', () =>
-  fixture(async (driver, c, root) => {
-    const paths = resolvePaths(root),
-      dir = path.join(paths.config, 'workers', worker.id);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      path.join(dir, 'bootstrap.json'),
-      JSON.stringify({ port: 12345, pairing_secret: 'fixture' }),
-    );
-    const ssh = { host: '127.0.0.1', port: 22, user: 'root' };
-    const record = { ...worker, resource: { id: 'rental', status: 'running', ssh } };
+  fixture(async (driver, c) => {
     const child = spawn(process.execPath, ['-e', 'process.exit(255)']);
     await once(child, 'exit');
-    driver.open.set(worker.id, {
-      child,
-      connection: c.connection,
-      origin: 'http://127.0.0.1:12345',
-      startedAt: Date.now(),
-      error: 'SSH authentication failed for this worker.',
-    });
+    const session = pairedSession(child, c.connection);
+    tunnels.mockReturnValue(session);
     driver.fake = undefined;
-    await expect(driver.prepare(record)).rejects.toMatchObject({
+    await driver.prepare(tunnelled);
+    session.error = 'SSH authentication failed for this worker.';
+    await expect(driver.prepare(tunnelled)).rejects.toMatchObject({
       issue: { code: 'ssh_failed', action: 'Reconnect' },
     });
+    expect(tunnels).toHaveBeenCalledOnce();
   }));
 it('probes the original engine freshly without preparing models or mutating the worker', () =>
   fixture(async (driver, c) => {
@@ -163,9 +159,6 @@ it('rejects recovery probes for mismatched worker identity, runtime or role', ()
       c.status.mockResolvedValue({ ...ready, ...change });
       await expect(driver.probe(worker)).rejects.toThrow('does not match');
     }
-    // Another protocol never becomes a status: the connection rejects its reply.
-    expect(Value.Check(Status, { ...ready, protocol_version: 1 })).toBe(false);
-    expect(Value.Check(Status, ready)).toBe(true);
     expect(c.json).not.toHaveBeenCalled();
   }));
 it('does not connect or pair when the original saved worker identity is missing or invalid', () =>
@@ -281,23 +274,33 @@ it('forwards only known active-file transfer report times, including stale repor
   }));
 it('reports missing status as a connection failure and retains rental identity when replacing a stalled tunnel', () =>
   fixture(async (driver, c) => {
-    c.status.mockResolvedValue(null);
+    c.status.mockResolvedValueOnce(null);
     await expect(driver.prepare(worker)).rejects.toMatchObject({
       issue: { code: 'connection_failed', retryable: true },
     });
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
     const kill = vi.spyOn(child, 'kill');
-    driver.open.set(worker.id, {
-      child,
-      connection: c.connection,
-      origin: 'http://127.0.0.1:12345',
-      startedAt: Date.now(),
-      ready: true,
-    });
-    await driver.reconnect(worker);
+    tunnels.mockReturnValue(pairedSession(child, c.connection));
+    driver.fake = undefined;
+    await driver.prepare(tunnelled);
+    await driver.reconnect(tunnelled);
     expect(kill).toHaveBeenCalledOnce();
-    expect(driver.open.has(worker.id)).toBe(false);
-    expect(driver.stopped.has(worker.id)).toBe(false);
+    // The stalled tunnel is gone and the rental is not retired: the next check opens a new one.
+    await driver.prepare(tunnelled);
+    expect(tunnels).toHaveBeenCalledTimes(2);
+  }));
+it('rejects disconnect and close when a tunnel cannot be stopped', () =>
+  fixture(async (driver, c) => {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
+    const kill = vi.spyOn(child, 'kill').mockImplementation(() => {
+      throw Error('Fixture tunnel cannot stop.');
+    });
+    tunnels.mockReturnValue(pairedSession(child, c.connection));
+    driver.fake = undefined;
+    await driver.prepare(tunnelled);
+    await expect(driver.disconnect(tunnelled)).rejects.toThrow('Fixture tunnel cannot stop.');
+    await expect(driver.close()).rejects.toThrow('Fixture tunnel cannot stop.');
+    kill.mockRestore();
   }));
 it('requires matching engine capability readiness, including the attention kernels', () =>
   fixture(async (driver, c) => {

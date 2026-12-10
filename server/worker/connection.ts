@@ -5,14 +5,14 @@ import { createHash } from 'node:crypto';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { transferFetch, tusUpload, WorkerHttpError, TransferIntegrityError } from './transfer.js';
-import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
+import { matches, readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { boundedText } from '../core/diagnostics.js';
 import { LoraFile, type ModelSource } from './contracts.js';
 import { maybe } from '../../shared/contracts/common.js';
 import { validateBaseModel } from './base-model.js';
 
 /** `/worker/v1/status`: the worker's identity and its engine's state. */
-export const Status = Type.Object({
+const Status = Type.Object({
   protocol_version: Type.Literal(2),
   worker_instance_id: Type.String(),
   workspace_id: Type.String(),
@@ -54,7 +54,16 @@ const Pairing = Type.Object({
   exchange_token: Type.String({ pattern: '^[\\w-]{32,256}$' }),
   endpoint: Type.Optional(Type.String()),
 });
+/** The worker's record of an uploaded reference image. */
+const StoredInput = Type.Object({
+  name: Type.String(),
+  subfolder: Type.String(),
+  type: Type.String(),
+  size: Type.Number(),
+  sha256: Type.String(),
+});
 const ModelUpload = Type.Object({ ready: maybe.boolean, upload_path: maybe.string });
+const Anything = Type.Unknown();
 const tooLarge = 'Worker response too large.';
 const tunnel = 'http://127.0.0.1:18080';
 const workerRoutes =
@@ -95,7 +104,7 @@ async function jsonRequest<T extends TSchema>(url: string, schema: T, init: Requ
   // Only the fields the schema names reach Seed; a worker's extra fields are dropped.
   const text = await boundedText(response, 64 * 1024, tooLarge);
   const reply = Value.Clean(schema, JSON.parse(text));
-  if (!Value.Check(schema, reply)) throw new TransferIntegrityError('Unexpected worker identity.');
+  if (!matches(schema, reply)) throw new TransferIntegrityError('Unexpected worker identity.');
   return reply;
 }
 export class WorkerConnection {
@@ -161,11 +170,15 @@ export class WorkerConnection {
       await response.body?.cancel();
       throw new WorkerHttpError(response.status);
     }
-    const stored = { name: filename, subfolder: 'seed/' + jobId, type: 'input', size, sha256 };
-    const expected = Type.Object(
-      Object.fromEntries(Object.entries(stored).map(([key, value]) => [key, Type.Literal(value)])),
-    );
-    if (!Value.Check(expected, await response.json()))
+    const stored: unknown = await response.json();
+    if (
+      !matches(StoredInput, stored) ||
+      stored.name !== filename ||
+      stored.subfolder !== 'seed/' + jobId ||
+      stored.type !== 'input' ||
+      stored.size !== size ||
+      stored.sha256 !== sha256
+    )
       throw new TransferIntegrityError('Worker could not verify the uploaded reference.');
   }
   /** A single resumable tus attempt, scoped to this worker's pinned base manifest. */
@@ -239,7 +252,7 @@ export class WorkerConnection {
   /** The JSON reply of a worker route, which must match `schema`. */
   async read<T extends TSchema>(route: string, schema: T, options?: Omit<RequestOptions, 'range'>) {
     const reply = await this.json(route, options);
-    if (!Value.Check(schema, reply))
+    if (!matches(schema, reply))
       throw new TransferIntegrityError('The worker returned an unexpected reply.');
     return reply;
   }
@@ -261,18 +274,14 @@ export class WorkerConnection {
         throw new Error('Invalid connection code.');
       }
       const now = Date.now() / 1000;
-      if (
-        !Value.Check(Pairing, payload) ||
-        payload.expires_at <= now ||
-        payload.expires_at > now + 330
-      )
+      if (!matches(Pairing, payload) || payload.expires_at <= now || payload.expires_at > now + 330)
         throw new Error('Connection code is invalid or expired. Create a fresh code.');
       const origin = validateWorkerEndpoint(endpoint ?? payload.endpoint, this.origin);
       if (origin !== tunnel && origin !== this.origin)
         throw new Error('Initial pairing requires the private SSH bootstrap.');
       let result;
       try {
-        result = await jsonRequest(origin + '/worker/v1/exchange', Type.Unknown(), {
+        result = await jsonRequest(origin + '/worker/v1/exchange', Anything, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ exchange_token: payload.exchange_token }),
@@ -282,7 +291,7 @@ export class WorkerConnection {
           'Could not exchange this code. Create a fresh code on the worker and try again.',
         );
       }
-      if (!Value.Check(Credentials, result))
+      if (!matches(Credentials, result))
         throw new Error(
           'Worker protocol is incompatible. Create a new code after updating the worker.',
         );
