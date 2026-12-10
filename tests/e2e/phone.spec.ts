@@ -103,6 +103,18 @@ test('every page and dialog fits a phone and has 44 px touch targets @phone', as
   await expectPhoneLayout(page, 'media preview');
 });
 
+test('the LoRA import form fits a phone @phone', async ({ page }) => {
+  await page.goto('/admin?section=loras');
+  await page.getByRole('button', { name: 'Add your first LoRA' }).click();
+  await expect(page.getByLabel('Civitai URL')).toBeVisible();
+  await expectPhoneLayout(page, 'LoRA import');
+  // A two-file video LoRA shows a workflow choice for each file and the guidance fields.
+  await page.getByLabel('Civitai URL').fill('https://civitai.com/models/6');
+  await page.getByRole('button', { name: 'Look up' }).click();
+  await expect(page.getByRole('combobox', { name: /tone-b/ })).toBeVisible();
+  await expectPhoneLayout(page, 'LoRA file mapping');
+});
+
 type Point = { x: number; y: number };
 /** One finger dragged across the screen, or two fingers moved apart, as the touch screen sends
  *  them. Each finger moves from its start to its end point in a few steps. */

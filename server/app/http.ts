@@ -22,7 +22,7 @@ import { registerJobs } from '../jobs/routes.js';
 import { sweepMediaCaches } from '../library/cache.js';
 import { Previews } from '../library/previews.js';
 import { registerLibrary } from '../library/routes.js';
-import { LocalSetup } from '../local/setup.js';
+import { LocalSetup, type LocalSetupService } from '../local/setup.js';
 import { LocalWorker } from '../local/worker.js';
 import { LoraImports } from '../loras/imports.js';
 import { Loras } from '../loras/loras.js';
@@ -111,6 +111,7 @@ export async function createApp(options: {
   poolDependencies?: PoolDependencies;
   providerFetch?: typeof fetch;
   chatFetch?: typeof fetch;
+  localSetup?: LocalSetupService;
 }) {
   const { paths } = options;
   const access = new HttpAccess(paths, options.host ?? '127.0.0.1', options.port);
@@ -133,7 +134,7 @@ export async function createApp(options: {
       worker: new PoolWorkerDriver(paths, diagnostics),
     };
     const pool = new WorkerPool(db, new Loras(paths), dependencies, diagnostics);
-    const localSetup = new LocalSetup(paths);
+    const localSetup = options.localSetup ?? new LocalSetup(paths);
     if (!options.poolDependencies) pool.local = new LocalWorker(db, paths, { diagnostics });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);

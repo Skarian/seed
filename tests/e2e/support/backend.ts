@@ -5,9 +5,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { createApp } from '../../../server/app/http.js';
+import { credential } from '../../../server/core/credential-store.js';
 import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
 import type { OffersResponse } from '../../../shared/contracts/pool.js';
-import { fakeGpu } from './fake-gpu.js';
+import { fakeGpu, fakeLocalSetup } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
 
 /** Hosts the server may reach. Anything else fails instead of reaching the internet. */
@@ -55,7 +56,11 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
   const keys = options.liveChat ? otherKeys : { ...otherKeys, openrouterApiKey };
   if (options.liveChat) allowed.add('openrouter.ai');
   writeFileSync(path.join(paths.config, 'credentials.json'), JSON.stringify(keys));
-  const gpu = await fakeGpu();
+  // A provider without a saved key offers nothing, as the real ones do.
+  const gpu = await fakeGpu((provider) =>
+    Boolean(credential(paths, provider === 'vast' ? 'vastApiKey' : 'runpodApiKey', {})),
+  );
+  const local = fakeLocalSetup();
   const chat = fakeChat();
   const port = options.port ?? (await freePort());
   const url = `http://127.0.0.1:${port}`;
@@ -67,6 +72,7 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       webRoot: path.resolve('dist/web'),
       poolDependencies: gpu.dependencies,
       providerFetch,
+      localSetup: local.setup,
       ...(options.liveChat ? {} : { chatFetch: chat.fetch }),
     });
     await app.listen({ host: '127.0.0.1', port });
@@ -78,6 +84,8 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
     root,
     paths,
     gpu,
+    /** This PC's setup status, which tests change to move setup along. */
+    local: local.control,
     chat,
     /** Same-origin JSON calls for test setup. Journeys assert through the UI. */
     async api<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', route: string, body?: unknown) {

@@ -27,6 +27,8 @@ function readValid<T extends TSchema>(file: string, schema: T) {
   }
 }
 const absent = { throwIfNoEntry: false };
+/** What the routes use of local setup; journey tests pass a fake instead of the installer. */
+export type LocalSetupService = Pick<LocalSetup, 'status' | 'start' | 'cleanup' | 'close'>;
 /** Explicit installation only; observing setup never starts a download or GPU. */
 export class LocalSetup {
   readonly root: string;

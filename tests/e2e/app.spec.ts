@@ -22,6 +22,29 @@ test('Activity lists generations and workers, and clears finished ones', async (
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
 });
 
+test('Activity lists LoRA imports and keeps them when clearing fails', async ({ page, seed }) => {
+  await seed.importLora();
+  await clickInSidebar(page, /^Activity/);
+  const activity = page.getByRole('dialog', { name: 'Activity' });
+  const lora = activity.getByRole('article').filter({ hasText: 'Watercolor study' });
+  await expect(lora).toContainText('LoRA import');
+  await expect(lora.getByRole('listitem')).toHaveText('watercolor.safetensors · ImagesReady');
+
+  await page.route(
+    '**/api/v1/activity/clear',
+    (route) =>
+      route.fulfill({ status: 500, json: { error: { message: 'Activity could not be saved.' } } }),
+    { times: 1 },
+  );
+  await activity.getByRole('button', { name: 'Clear activity' }).click();
+  await expect(activity.getByRole('alert')).toHaveText('Activity could not be saved.');
+  await expect(lora).toBeVisible();
+  await activity.getByRole('button', { name: 'Clear activity' }).click();
+  await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
+  await expect(activity.getByRole('alert')).toBeHidden();
+  await expect(lora).toBeHidden();
+});
+
 test('a request in progress survives a restart of Seed', async ({ page, seed }) => {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');

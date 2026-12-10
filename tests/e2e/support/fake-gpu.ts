@@ -1,5 +1,6 @@
-// In-memory RunPod/Vast providers and GPU workers for journey tests. Nothing here
-// can reach a real provider: every method answers from local state and fixture media.
+// In-memory RunPod/Vast providers, GPU workers and This PC's setup for journey tests. Nothing
+// here can reach a real provider or run the native installer: every method answers from local
+// state and fixture media.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, readFile } from 'node:fs/promises';
@@ -15,12 +16,19 @@ import type {
   WorkerHealth,
   WorkerReceipt,
 } from '../../../server/worker/contracts.js';
+import type { LocalSetupService } from '../../../server/local/setup.js';
 import { PoolError } from '../../../server/worker/errors.js';
-import type { Provider, WorkerClass } from '../../../shared/contracts/pool.js';
+import type {
+  LocalSetupStatus,
+  Provider,
+  WorkerClass,
+  WorkerOffer,
+} from '../../../shared/contracts/pool.js';
 
 /** What the fake cloud does next. Tests change these fields mid-journey. */
 type Scenario = {
-  offers: 'normal' | 'empty' | 'vast_error';
+  /** `two_gpus` adds an RTX 5090 to each provider, with host quality and stock that differ. */
+  offers: 'normal' | 'empty' | 'vast_error' | 'two_gpus';
   launch: 'ok' | 'vast_capacity';
   preparation: 'ready' | 'downloading' | 'lora_failure' | 'base_failure';
   generation: 'ok' | 'hold' | 'failure';
@@ -55,7 +63,8 @@ export async function fixtureMedia() {
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
-export async function fakeGpu() {
+/** `configured` says whether a provider has a key, as the server's own check would. */
+export async function fakeGpu(configured: (provider: Provider) => boolean = () => true) {
   const files = await fixtureMedia();
   const outputs = {
     image: { file: files.image, bytes: await readFile(files.image) },
@@ -77,7 +86,7 @@ export async function fakeGpu() {
   const now = () => Date.now() + offset;
 
   const provider = (name: Provider): ProviderDriver => ({
-    configured: () => true,
+    configured: () => configured(name),
     collectStartupLogs: async () => ({
       source: name === 'runpod' ? 'RunPod startup' : 'Vast startup',
       text: 'Downloading worker container\nLayer 83a7: download complete',
@@ -88,29 +97,45 @@ export async function fakeGpu() {
       if (scenario.offers === 'empty') return [];
       if (scenario.offers === 'vast_error' && name === 'vast')
         throw Error('Vast is temporarily unavailable.');
-      const hourly = name === 'vast' ? 0.92 : 1.24;
       const quoted = now();
-      return [
-        {
-          data: {},
-          offer: {
-            id: `${name}-${role}`,
-            provider: name,
-            worker_class: role,
-            gpu: 'RTX PRO 6000 Blackwell',
-            vram_gb: 96,
-            region: name === 'vast' ? 'US · Illinois' : 'US · Virginia',
-            hourly,
-            compute_hourly: hourly - 0.02,
-            storage_hourly: 0.02,
-            disk_gb: requirements.disk_gb,
-            max_quantity: name === 'vast' ? 1 : 4,
-            quoted_at: new Date(quoted).toISOString(),
-            expires_at: new Date(quoted + 600_000).toISOString(),
-            image: requirements.image,
-            available: true,
-          },
+      const quote = (
+        gpu: string,
+        vram_gb: number,
+        hourly: number,
+        extra: Partial<WorkerOffer> = {},
+      ) => ({
+        data: {},
+        offer: {
+          id: `${name}-${role}${gpu === 'RTX 5090' ? '-5090' : ''}`,
+          provider: name,
+          worker_class: role,
+          gpu,
+          vram_gb,
+          region: name === 'vast' ? 'US · Illinois' : 'US · Virginia',
+          hourly,
+          compute_hourly: hourly - 0.02,
+          storage_hourly: 0.02,
+          disk_gb: requirements.disk_gb,
+          max_quantity: name === 'vast' ? 1 : 4,
+          quoted_at: new Date(quoted).toISOString(),
+          expires_at: new Date(quoted + 600_000).toISOString(),
+          image: requirements.image,
+          available: true,
+          ...extra,
         },
+      });
+      const vast = name === 'vast';
+      if (scenario.offers !== 'two_gpus')
+        return [quote('RTX PRO 6000 Blackwell', 96, vast ? 0.92 : 1.24)];
+      // The cheaper 5090 has the less reliable host and the lower stock.
+      return [
+        quote(
+          'RTX PRO 6000 Blackwell',
+          96,
+          vast ? 0.92 : 1.24,
+          vast ? { reliability: 0.999 } : { stock: 'HIGH' },
+        ),
+        quote('RTX 5090', 32, vast ? 0.55 : 0.89, vast ? { reliability: 0.95 } : { stock: 'LOW' }),
       ];
     },
     create: async (worker) => {
@@ -313,4 +338,46 @@ export async function fakeGpu() {
       offset += seconds * 1000;
     },
   };
+}
+
+const gib = 1024 ** 3;
+
+/** This PC's setup. Tests move it along by changing `status` mid-journey. */
+export function fakeLocalSetup() {
+  const status: LocalSetupStatus = {
+    supported: true,
+    installed: false,
+    state: 'idle',
+    phase: 'Not set up',
+    disk_free_bytes: 500 * gib,
+    required_additional_bytes: 120 * gib,
+    bytes_done: 0,
+    bytes_total: 84 * gib,
+    files_done: 0,
+    files_total: 6,
+  };
+  const control = { status, unreadable: false };
+  const setup: LocalSetupService = {
+    status: async () => {
+      if (control.unreadable) throw Error('The local installation directory cannot be read.');
+      return { ...status };
+    },
+    start: async () => {
+      Object.assign(status, { state: 'running', phase: 'Installing native runtime' });
+      delete status.error;
+      return { ...status };
+    },
+    cleanup: async () => {
+      Object.assign(status, {
+        installed: false,
+        state: 'idle',
+        phase: 'Local files removed',
+        bytes_done: 0,
+        files_done: 0,
+      });
+      return { ...status };
+    },
+    close: async () => {},
+  };
+  return { setup, control };
 }
