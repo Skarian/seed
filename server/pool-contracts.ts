@@ -3,7 +3,6 @@ import type {
   PoolWorker,
   WorkerClass,
   WorkerOffer,
-  PreparationFile,
   InstalledLora,
   Provider,
 } from "../shared/pool.js";
