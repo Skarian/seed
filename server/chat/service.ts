@@ -308,7 +308,7 @@ export class Chats {
     if (!jobIds.length || jobIds.length > 16 || new Set(jobIds).size !== jobIds.length)
       throw Error('Choose one request to branch.');
     const originals = jobIds.map((id) => {
-      const job = this.jobs.get(id);
+      const job = this.jobs.open(id);
       if (!job) throw Error('Job no longer available.');
       return job;
     });

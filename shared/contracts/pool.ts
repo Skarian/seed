@@ -26,7 +26,7 @@ export const PoolIssue = Type.Object({
   worker_id: optional.string,
 });
 export type PoolIssue = Static<typeof PoolIssue>;
-const Stock = Type.Enum(['HIGH', 'MEDIUM', 'LOW']);
+export const Stock = Type.Enum(['HIGH', 'MEDIUM', 'LOW']);
 export const WorkerOffer = Type.Object({
   id: Type.String(),
   provider: Provider,

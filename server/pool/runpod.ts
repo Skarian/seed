@@ -5,7 +5,7 @@ import type {
   ProviderDriver,
   RentalResource,
 } from '../worker/contracts.js';
-import { type WorkerClass, WorkerOffer } from '../../shared/contracts/pool.js';
+import { Stock, type WorkerClass } from '../../shared/contracts/pool.js';
 import { maybe, Nullable } from '../../shared/contracts/common.js';
 import { isRecord, matches } from '../core/storage.js';
 import {
@@ -23,7 +23,6 @@ import {
   verifiedResource,
 } from './provider-api.js';
 
-const Stock = Type.Index(WorkerOffer, ['stock']);
 /** A GPU type RunPod has in stock on secure cloud at a price; other entries are not offered. */
 const Gpu = Type.Object({
   id: Type.String(),

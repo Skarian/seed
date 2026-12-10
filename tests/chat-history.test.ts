@@ -329,6 +329,9 @@ it('opens chats in every saved shape and reports a damaged one once, by id only'
       expect(main.accounting).toEqual([accounting, accounting]);
       for (const id of ['damaged', 'unreadable'])
         expect(() => chats.view(id)).toThrow('This chat record is damaged.');
+      expect(() => chats.branch(['missing-job'], true)).toThrow(
+        'This saved job is damaged and cannot be opened.',
+      );
       const reports = db
         .prepare<[], { data_json: string }>(
           "SELECT data_json FROM diagnostic_events WHERE operation='chat.damaged'",
