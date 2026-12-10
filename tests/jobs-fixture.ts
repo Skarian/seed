@@ -1,4 +1,6 @@
 import type { Mock } from 'vitest';
+import type { Static, TSchema } from 'typebox';
+import { Value } from 'typebox/value';
 import { rmSync } from 'node:fs';
 import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
@@ -67,6 +69,12 @@ export async function fixture(run: (f: JobsFixture) => Promise<void>) {
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
+}
+/** `value` unchanged when it matches `schema` exactly; nothing is converted or removed first. */
+export function checked<T extends TSchema>(schema: T, value: unknown): Static<T> {
+  if (!Value.Check(schema, value))
+    throw Error('Unexpected shape: ' + JSON.stringify([...Value.Errors(schema, value)]));
+  return value;
 }
 export async function eventually(check: () => boolean) {
   for (let i = 0; i < 200; i++) {

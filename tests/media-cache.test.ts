@@ -13,7 +13,7 @@ import {
 import path from 'node:path';
 import sharp from 'sharp';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
+import { checked } from './jobs-fixture.js';
 import { openDatabase } from '../server/core/db.js';
 import { Media } from '../server/library/media.js';
 import { prepareReference, type PreparedReference } from '../server/library/prepare.js';
@@ -270,7 +270,7 @@ it('keeps the original and record when a derivative unlink fails, then retries s
     const failed = await app.inject({ method: 'DELETE', url: '/api/v1/assets/photo', headers });
     expect(failed.statusCode).toBe(409);
     const Failure = Type.Object({ error: Type.Object({ message: Type.String() }) });
-    expect(Value.Parse(Failure, failed.json()).error.message).toContain('cached copy');
+    expect(checked(Failure, failed.json()).error.message).toContain('cached copy');
     expect(existsSync(original)).toBe(true);
     expect(f.media.get('photo')).not.toBeNull();
     faults.locked.clear();

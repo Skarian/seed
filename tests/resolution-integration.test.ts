@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import sharp from 'sharp';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
+import { checked } from './jobs-fixture.js';
 import { imageRequest } from '../server/requests/workflows.js';
 import { graphFor } from '../server/jobs/graphs.js';
 import { hardwareProfile } from '../shared/hardware.js';
@@ -393,7 +393,7 @@ it('copies the catalog into an isolated app package and includes its Python cons
     expect(readFileSync(path.join(isolated, 'worker/resolutions.json'), 'utf8')).toBe(
       readFileSync('worker/resolutions.json', 'utf8'),
     );
-    const catalog = Value.Parse(
+    const catalog = checked(
       Type.Object({ image: Type.Array(Type.Object(CatalogEntry)) }),
       JSON.parse(readFileSync(path.join(isolated, 'worker/resolutions.json'), 'utf8')),
     );

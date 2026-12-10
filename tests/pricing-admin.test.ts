@@ -8,13 +8,13 @@ import { registerAdmin, type AdminOptions } from '../server/admin/routes.js';
 import { registerLoras } from '../server/loras/routes.js';
 import { credential, credentialFields } from '../server/core/credential-store.js';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
+import { checked } from './jobs-fixture.js';
 import { tempStudio } from './fake-pool.js';
 const roots: string[] = [];
 const Status = Type.Object({ configured: Type.Boolean(), validation: Type.String() });
 const Credentials = Type.Object({ credentials: Type.Record(Type.String(), Status) });
 const credentials = (response: { json(): unknown }) =>
-  Value.Parse(Credentials, response.json()).credentials;
+  checked(Credentials, response.json()).credentials;
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });

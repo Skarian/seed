@@ -6,7 +6,7 @@ import { createApp } from '../server/app/http.js';
 import { openDatabase } from '../server/core/db.js';
 import { resolvePaths } from '../server/core/storage.js';
 import { probe, transcode } from '../server/library/media.js';
-import { Value } from 'typebox/value';
+import { checked } from './jobs-fixture.js';
 import { SavedFrame } from '../shared/contracts/library.js';
 
 it('picks original-resolution frames, preserves Spicy mode and notes, and safely deduplicates saves', async () => {
@@ -79,13 +79,13 @@ it('picks original-resolution frames, preserves Spicy mode and notes, and safely
       [red, 0],
       [blue, 2],
     ] as const) {
-      const { url } = Value.Parse(SavedFrame, result.json());
+      const { url } = checked(SavedFrame, result.json());
       const bytes = (await app.inject({ url, headers: { host: headers.host } })).rawPayload;
       const stats = await sharp(bytes).stats();
       expect(stats.channels[channel]!.mean).toBeGreaterThan(240);
       expect(stats.channels[1]!.mean).toBeLessThan(10);
     }
-    const redId = Value.Parse(SavedFrame, red.json()).id;
+    const redId = checked(SavedFrame, red.json()).id;
     expect((await save(0.5)).json()).toMatchObject({ id: redId });
     expect(db.prepare('SELECT COUNT(*) AS n FROM assets').get()).toEqual({ n: 3 });
     expect(

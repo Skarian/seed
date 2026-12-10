@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { registerGeneratePreferences } from '../server/jobs/preferences.js';
 import { createApp } from '../server/app/http.js';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
+import { checked } from './jobs-fixture.js';
 import { GeneratePreferences } from '../shared/contracts/generation.js';
 import { tempStudio } from './fake-pool.js';
 
@@ -39,9 +39,9 @@ const defaults = { image: 'image-768', video: '768p' };
 const Body = Type.Object({ preferences: GeneratePreferences, candidates: Type.Boolean() });
 const Failure = Type.Object({ error: Type.Object({ code: Type.String() }) });
 const current = async (app: FastifyInstance) =>
-  Value.Parse(Body, (await app.inject(endpoint)).json());
+  checked(Body, (await app.inject(endpoint)).json());
 const update = async (app: FastifyInstance, payload: object) =>
-  Value.Parse(Body, (await app.inject({ method: 'PATCH', url: endpoint, payload })).json());
+  checked(Body, (await app.inject({ method: 'PATCH', url: endpoint, payload })).json());
 function fixture() {
   const { root, paths } = tempStudio('generate-preferences-');
   roots.push(root);
@@ -113,7 +113,7 @@ describe('installation Generate preferences', () => {
     ]) {
       const response = await app.inject({ method: 'PATCH', url: endpoint, payload });
       expect(response.statusCode, JSON.stringify(payload)).toBe(400);
-      expect(Value.Parse(Failure, response.json()).error.code).toBe('invalid_generate_preferences');
+      expect(checked(Failure, response.json()).error.code).toBe('invalid_generate_preferences');
     }
     expect(existsSync(file)).toBe(false);
     expect((await current(app)).candidates).toBe(false);
