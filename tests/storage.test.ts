@@ -173,6 +173,8 @@ describe('records saved by older versions', () => {
         writeFileSync(path.join(paths.config, name), JSON.stringify(value));
     write('settings.json', { host: '127.0.0.1', port: 4311, startup: false });
     expect(settings(paths)).toMatchObject({ host: '127.0.0.1', port: 4311 });
+    write('settings.json', { port: '4312' }); // Edited by hand, as older releases accepted.
+    expect(settings(paths)).toMatchObject({ host: '127.0.0.1', port: 4312 });
     const lora = { id: 'image-1', name: 'Old', route: 'image', revision: 'r', format: 'lora' };
     write('loras.json', [lora, { id: 'broken' }]);
     const loras = new Loras(paths);
