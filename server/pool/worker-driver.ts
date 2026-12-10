@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
 import type { StudioPaths } from '../core/storage.js';
 import {
   Capabilities,
@@ -21,7 +22,7 @@ import {
 import { WorkerConnection, type WorkerStatus } from '../worker/connection.js';
 import { WorkerHttpError, TransferIntegrityError } from '../worker/transfer.js';
 import { credential } from '../core/credential-store.js';
-import { poolError, WorkerStarting } from '../worker/errors.js';
+import { PoolError, poolError, unreachable, WorkerStarting } from '../worker/errors.js';
 import { downloadAndRelayBaseModel } from '../worker/base-model.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import { workerHealth } from './worker-health.js';
@@ -46,13 +47,12 @@ const sameWorker = (a: Partial<Identity> | null | undefined, b: Identity) =>
 /** The worker runs the pool runtime in this rental's role. */
 const runtimeMatches = (status: WorkerStatus, w: RentalRecord) =>
   status.runtime_revision === 'seed-pool-v1' && status.worker_class === w.worker_class;
-const unreachable = () =>
-  poolError(
-    'connection_failed',
-    'Cannot reach this worker. Reconnect or quit the rental; it may still be billed.',
-    true,
-    { action: 'Reconnect' },
-  );
+/** A tunnel target that cannot be read as an ssh option: root on a plain host and port. */
+const Ssh = Type.Object({
+  host: Type.String({ pattern: '^[.a-zA-Z0-9:][-.a-zA-Z0-9:]*$' }),
+  port: Type.Integer({ minimum: 1, maximum: 65535 }),
+  user: Type.Literal('root'),
+});
 /** One private SSH key, trusted-host file, loopback port and pairing per rental. */
 export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements WorkerDriver {
   protected readonly sessions = new Map<string, Session>();
@@ -130,16 +130,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   }
   private async connect(w: RentalRecord) {
     const ssh = w.resource?.ssh;
-    if (
-      !ssh ||
-      !/^[-.a-zA-Z0-9:]+$/.test(ssh.host) ||
-      ssh.host.startsWith('-') ||
-      ssh.user !== 'root' ||
-      !Number.isInteger(ssh.port) ||
-      ssh.port < 1 ||
-      ssh.port > 65535
-    )
-      throw Error('Worker SSH is not ready.');
+    if (!Value.Check(Ssh, ssh)) throw Error('Worker SSH is not ready.');
     const session = this.session(w, ssh);
     if (session.error) throw poolError('ssh_failed', session.error, false);
     if (!session.ready) {
@@ -174,7 +165,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   ): Promise<WorkerHealth> {
     const connection = await this.connection(w),
       status = await connection.status();
-    if (!status) throw unreachable();
+    if (!status) throw new PoolError(unreachable);
     if (!runtimeMatches(status, w))
       throw poolError(
         'incompatible_worker',

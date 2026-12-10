@@ -61,7 +61,7 @@ export function providerApi(
       const response = await fetcher(base + route, {
         method,
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        body: JSON.stringify(body),
         redirect: 'error',
         signal: AbortSignal.timeout(30000),
       });
@@ -100,7 +100,6 @@ export function providerApi(
       });
       if (status === 404 && method === 'GET') return null;
       if (!response.ok) throw failure(provider, status, payload, retry);
-      if (status === 204) return {};
       if (malformed) throw Error('Provider returned malformed JSON.');
       return payload;
     } catch (error) {
@@ -114,10 +113,10 @@ export function providerApi(
       throw error;
     }
   };
-  return async (route, schema, call = {}) => {
-    const reply = await exchange(route, call.method ?? 'GET', call.body, call.key ?? stored());
+  return async (route, schema, { method = 'GET', body, key = stored(), invalid } = {}) => {
+    const reply = await exchange(route, method, body, key);
     if (!Value.Check(schema, reply))
-      throw Error(call.invalid ?? 'The provider returned an unexpected response.');
+      throw Error(invalid ?? 'The provider returned an unexpected response.');
     return reply;
   };
 }

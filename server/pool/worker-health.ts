@@ -64,7 +64,7 @@ export function workerHealth(
     ready: prep.state === 'ready' && !!caps?.ready && !!caps.hardware?.ready,
     session_id: status.engine_session_id ?? undefined,
     revision: prep.revision,
-    installed_loras: status.installed_loras,
+    installed_loras: status.installed_loras ?? [],
     preparation: {
       ...(error ? { error } : {}),
       ...(waiting ? starting : progress(prep)),

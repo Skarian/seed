@@ -13,6 +13,7 @@ import { Nullable, optional } from '../../shared/contracts/common.js';
 
 /** Optional fields a worker or provider may also send as null. */
 export const maybe = {
+  of: <T extends TSchema>(schema: T) => Type.Optional(Nullable(schema)),
   number: Type.Optional(Nullable(Type.Number())),
   string: Type.Optional(Nullable(Type.String())),
   boolean: Type.Optional(Nullable(Type.Boolean())),
@@ -96,65 +97,13 @@ export interface ProviderDriver {
   validateCredential?: (key: string, workers: RentalRecord[]) => Promise<void>;
 }
 
-const Lora = Type.Object({
-  filename: Type.String(),
-  sha256: Type.String(),
-  routes: Type.Array(Type.String()),
-});
-/** `/worker/v1/status`: the worker's identity and its engine's state. */
-export const Status = Type.Object({
-  protocol_version: Type.Literal(2),
-  worker_instance_id: Type.String(),
-  workspace_id: Type.String(),
-  state: Type.Enum(['preparing', 'ready', 'busy']),
-  engine_session_id: maybe.string,
-  terminal_error: Type.Optional(Nullable(Type.Object({ job_id: maybe.string }))),
-  execution_activity: Type.Optional(
-    Nullable(Type.Object({ phase: maybe.string, percent: maybe.number })),
-  ),
-  active_prompt_id: maybe.string,
-  worker_class: Type.Enum(['image', 'video', 'all']),
-  runtime_revision: Type.String(),
-  installed_loras: Type.Optional(Nullable(Type.Array(Lora))),
-});
-/** The status a verified worker reported, bounded to what Seed displays. */
-export function observed(result: Static<typeof Status>): WorkerStatus {
-  const failed = result.terminal_error,
-    activity = result.execution_activity,
-    percent = activity?.percent;
-  return {
-    terminal_error: failed
-      ? {
-          job_id: failed.job_id?.slice(0, 200) ?? '',
-          message: 'The local engine could not persist its terminal output record.',
-        }
-      : null,
-    ...(activity?.phase
-      ? {
-          execution_activity: {
-            phase: activity.phase.slice(0, 200),
-            ...(percent != null ? { percent: Math.max(0, Math.min(100, percent)) } : {}),
-          },
-        }
-      : {}),
-    active_prompt_id: result.active_prompt_id,
-    worker_class: result.worker_class,
-    runtime_revision: result.runtime_revision,
-    installed_loras: result.installed_loras ?? [],
-    protocol_version: 2,
-    workspace_id: result.workspace_id,
-    worker_instance_id: result.worker_instance_id,
-    state: result.state,
-    engine_session_id: result.engine_session_id ?? null,
-  };
-}
 /** A worker's model preparation, as `/worker/v1/preparation` reports it. */
 export const Preparation = Type.Object({
   state: Type.String(),
   revision: optional.number,
   error: Type.Optional(Type.Unknown()),
   phase: maybe.string,
-  stage: Type.Optional(Nullable(Type.Enum(['pending', 'downloading', 'verifying']))),
+  stage: maybe.of(Type.Enum(['pending', 'downloading', 'verifying'])),
   bytes_per_second: maybe.number,
   eta_seconds: maybe.number,
   stalled: maybe.boolean,
@@ -180,7 +129,7 @@ export const Capabilities = Type.Object({
   engine_session_id: maybe.string,
   ready: maybe.boolean,
   workflows: Type.Optional(Type.Array(Type.String())),
-  hardware: Type.Optional(Nullable(Type.Object({ ready: maybe.boolean, error: maybe.string }))),
+  hardware: maybe.of(Type.Object({ ready: maybe.boolean, error: maybe.string })),
 });
 export type WorkerHealth = {
   workflows?: string[];
@@ -190,7 +139,7 @@ export type WorkerHealth = {
   phase?: EnginePhase;
   ready: boolean;
   session_id?: string;
-  installed_loras: WorkerStatus['installed_loras'];
+  installed_loras: NonNullable<WorkerStatus['installed_loras']>;
   preparation: NonNullable<PoolWorker['preparation']>;
   revision?: number;
 };
@@ -203,10 +152,10 @@ export type WorkerProbe = {
   worker_instance_id: string;
 };
 const WorkerOutput = Type.Object({
-  id: Type.String(),
+  id: Type.String({ pattern: '^[0-9]+$' }),
   path: Type.String(),
-  size: Type.Number(),
-  sha256: Type.String(),
+  size: Type.Integer({ minimum: 1, maximum: 20 * 1024 ** 3 }),
+  sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
   mime_type: Type.String(),
 });
 export type WorkerOutput = Static<typeof WorkerOutput>;

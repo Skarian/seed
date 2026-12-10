@@ -3,10 +3,10 @@ import { statSync } from 'node:fs';
 import { mkdir, open, rename, statfs, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ModelSource } from './contracts.js';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, type StudioPaths } from '../core/storage.js';
 import type { WorkerConnection } from './connection.js';
 import { PoolError } from './errors.js';
-import { errorCode, idleTimer } from './transfer.js';
+import { idleTimer } from './transfer.js';
 
 const writers = new Map<string, Promise<void>>();
 function fault(message: string, code = 'model_transfer_failed', retryable = true) {

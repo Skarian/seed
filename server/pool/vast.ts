@@ -38,6 +38,7 @@ const Offer = Type.Object({
 });
 type Offer = Static<typeof Offer>;
 const Bundles = Type.Object({ offers: Type.Array(Type.Unknown()) });
+const Port = Type.Object({ HostPort: Type.Union([Type.String(), Type.Number()]) });
 const Instance = Type.Object({
   id: Type.Integer(),
   label: maybe.string,
@@ -48,25 +49,21 @@ const Instance = Type.Object({
   image_uuid: maybe.string,
   image: maybe.string,
   dph_total: maybe.number,
-  ports: Type.Optional(
-    Nullable(
-      Type.Object({
-        '22/tcp': Type.Optional(
-          Nullable(
-            Type.Array(Type.Object({ HostPort: Type.Union([Type.String(), Type.Number()]) })),
-          ),
-        ),
-      }),
-    ),
-  ),
+  ports: maybe.of(Type.Object({ '22/tcp': maybe.of(Type.Array(Port)) })),
   public_ipaddr: maybe.string,
   ssh_host: maybe.string,
   ssh_port: maybe.number,
 });
 type Instance = Static<typeof Instance>;
+const Found = Nullable(Type.Object({ instances: Nullable(Instance) }));
 const Page = Type.Object({ instances: Type.Array(Instance), next_token: maybe.string });
 const Created = Type.Object({ new_contract: Type.Integer() });
 const Access = Type.Object({ success: Type.Optional(Type.Boolean()), msg: maybe.string });
+const uncertain = {
+  code: 'launch_uncertain',
+  message:
+    'Vast did not confirm the rental ID. Seed will reconcile this launch without repeating it.',
+};
 const unconfirmed = "Vast has not confirmed this worker's SSH access.";
 
 const nonnegative = (value?: number | null) => (value != null && value >= 0 ? value : undefined);
@@ -228,36 +225,19 @@ export function vastDriver(api: shared.ProviderApi, configured: () => boolean): 
       );
       if (Value.Check(shared.Rejected, r)) throw providerFailure(400, 'vast', r);
       if (!Value.Check(Created, r))
-        throw new PoolError(
-          {
-            code: 'launch_uncertain',
-            message:
-              'Vast did not confirm the rental ID. Seed will reconcile this launch without repeating it.',
-            provider: 'vast',
-            retryable: true,
-          },
-          false,
-        );
+        throw new PoolError({ ...uncertain, provider: 'vast', retryable: true }, false);
       return { id: String(r.new_contract), status: 'starting' };
     },
     async find(w) {
       if (w.resource) {
         // Vast also returns HTTP 200 with an explicit null after deletion.
         // Missing/malformed payloads must still fail verification.
-        const r = await api(
-          instance(w.resource.id),
-          Nullable(Type.Object({ instances: Nullable(Instance) })),
-          {
-            invalid: 'Cannot verify this Vast instance.',
-          },
-        );
+        const invalid = 'Cannot verify this Vast instance.';
+        const r = await api(instance(w.resource.id), Found, { invalid });
         return r?.instances ? shared.verifiedResource(w, resource(r.instances)) : null;
       }
-      return shared.launched(
-        (await list()).filter((p) => p.label === `seed-${w.id}`),
-        'instance',
-        resource,
-      );
+      const found = (await list()).filter((p) => p.label === `seed-${w.id}`);
+      return shared.launched(found, 'instance', resource);
     },
     async prepareAccess(w, publicKey) {
       if (!w.resource) throw Error('Cannot prepare access to an unidentified instance.');

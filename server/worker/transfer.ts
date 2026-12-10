@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { Upload } from 'tus-js-client';
+import { errorCode } from '../core/storage.js';
 /** A bounded attempt, not a retry loop. The preparation/job owner decides retries. */
 export class WorkerHttpError extends Error {
   readonly status: number;
@@ -14,11 +15,6 @@ export class WorkerHttpError extends Error {
   }
 }
 export class TransferIntegrityError extends Error {}
-/** The system error code, such as ENOENT, of a failed file or network operation. */
-export const errorCode = (error: unknown) =>
-  error instanceof Error && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : undefined;
 export function actionableTransfer(error: unknown) {
   return (
     error instanceof TransferIntegrityError ||

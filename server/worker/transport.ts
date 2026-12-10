@@ -29,7 +29,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
   protected probed(status: WorkerStatus): WorkerProbe {
     return {
       state: status.state,
-      session_id: status.engine_session_id,
+      session_id: status.engine_session_id ?? null,
       active_job_id: status.active_prompt_id ?? undefined,
       workspace_id: status.workspace_id,
       worker_instance_id: status.worker_instance_id,
@@ -121,8 +121,9 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     if (createHash('sha256').update(manifest_bytes).digest('hex') !== manifest_digest)
       throw new TransferIntegrityError('Output manifest integrity failed.');
     const manifest: unknown = JSON.parse(manifest_bytes);
+    if (!Value.Check(OutputManifest, manifest))
+      throw new TransferIntegrityError('Invalid output manifest.');
     if (
-      !Value.Check(OutputManifest, manifest) ||
       manifest.job_id !== job ||
       manifest.workspace_id !== workspace ||
       manifest.engine_session_id !== submission.engine_session_id
@@ -136,14 +137,6 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     ).json('/comfy/cancel', { method: 'POST', body: { job_id: job }, session: w.session_id });
   }
   async download(w: W, job: string, output: WorkerOutput, target: string) {
-    if (
-      !/^\d+$/.test(output.id) ||
-      !Number.isSafeInteger(output.size) ||
-      output.size <= 0 ||
-      output.size > 20 * 1024 ** 3 ||
-      !/^[a-f0-9]{64}$/.test(output.sha256)
-    )
-      throw new TransferIntegrityError('Invalid output manifest.');
     const partial = target + '.part';
     let offset = existsSync(partial) ? statSync(partial).size : 0;
     if (offset > output.size) offset = 0;
