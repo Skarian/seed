@@ -1,7 +1,6 @@
 // The acquisition record of each rented worker and the history report built from them.
 import { Type, type Static } from 'typebox';
-import { Value } from 'typebox/value';
-import { parseJson } from './storage.js';
+import { matches, parseJson } from './storage.js';
 import type { RentalRecord } from '../worker/contracts.js';
 
 const text = Type.Optional(Type.String()),
@@ -32,11 +31,9 @@ const Snapshot = Type.Object({
 export type Snapshot = Static<typeof Snapshot>;
 
 /** Only `Diagnostics` writes snapshots, so one that does not match is damaged. */
-export function parseSnapshot(json: string) {
-  const value = parseJson(json);
-  if (!Value.Check(Snapshot, value)) throw Error('Acquisition history is damaged.');
-  return value;
-}
+export const isSnapshot = (value: unknown) => matches(Snapshot, value);
+export const parseSnapshot = (json: string) =>
+  parseJson(json, Snapshot, 'Acquisition history is damaged.');
 
 /** The next snapshot of `w`. Earlier errors, annotations and coverage carry over. */
 export function nextSnapshot(

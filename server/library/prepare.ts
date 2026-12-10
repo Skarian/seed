@@ -4,8 +4,7 @@ import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
-import { InputReference } from '../../shared/contracts/generation.js';
-import type { ResolutionSize } from '../../shared/contracts/generation.js';
+import { InputReference, type ResolutionSize } from '../../shared/contracts/generation.js';
 import {
   editAuxiliarySize,
   editDimensions,
@@ -13,7 +12,7 @@ import {
   resolveDimensions,
 } from '../../shared/resolution.js';
 import { fileDigest } from '../core/runtime.js';
-import { orientedSize, transcode, type Media } from './media.js';
+import { orientedSize, transcode, type AssetMetadata, type Media } from './media.js';
 
 const text = Type.Optional(Type.String()),
   number = Type.Optional(Type.Number());
@@ -31,7 +30,7 @@ export const PreparedReference = Type.Object({
 });
 export type PreparedReference = Static<typeof PreparedReference>;
 /** A ready Library file: its path, content hash and probed media facts. */
-type Source = { file: string; sha256?: string; duration?: number; has_audio?: boolean };
+type Source = AssetMetadata & { file: string };
 
 const key = (recipe: object) => createHash('sha256').update(JSON.stringify(recipe)).digest('hex');
 /** Writes `file` once, through a temporary file. */

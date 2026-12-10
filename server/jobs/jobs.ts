@@ -1,27 +1,44 @@
+import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
-import type { WorkerPool } from '../pool/pool.js';
-import { prepareReference, type PreparedReference } from '../library/prepare.js';
-import { executionProfile, loraRoute, supportsWorkflow } from '../../shared/workflows.js';
-import { workerClassFor } from '../../shared/pool.js';
-import { sourceReady } from '../loras/loras.js';
-import { resolveDimensions } from '../../shared/resolution.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
-import { actionableTransfer } from '../worker/transfer.js';
-import type Database from 'better-sqlite3';
+import { workerClassFor } from '../../shared/pool.js';
+import { resolveDimensions } from '../../shared/resolution.js';
+import { executionProfile, loraRoute, supportsWorkflow } from '../../shared/workflows.js';
 import type { StudioPaths } from '../core/storage.js';
+import { Media } from '../library/media.js';
+import { prepareReference, type PreparedReference } from '../library/prepare.js';
+import { Loras, sourceReady } from '../loras/loras.js';
+import { localExecutor } from '../pool/executors.js';
+import type { WorkerPool } from '../pool/pool.js';
 import { imageRequest, seeds } from '../requests/workflows.js';
-import { JobRecovery, RETAINED } from './recovery.js';
-import { assignment, executionId, move, terminal, unavailable, type Job } from './store.js';
+import { JobRecovery } from './recovery.js';
+import { JobRunner } from './runner.js';
+import { assignment, JobStore, move, terminal, unavailable, type Job } from './store.js';
 export { jobTransitions, type Job } from './store.js';
 
-/** The job queue: submissions, scheduling onto workers, cancellation and recovery. */
-export class Jobs extends JobRecovery {
+/**
+ * The job queue: submissions, scheduling onto workers and cancellation. Saved jobs live in
+ * `JobStore`, a running attempt in `JobRunner` and retries of stuck jobs in `JobRecovery`.
+ */
+export class Jobs {
+  readonly media: Media;
+  readonly loras: Loras;
+  readonly pool: WorkerPool;
+  private readonly db: Database.Database;
+  private readonly store: JobStore;
+  private readonly runner: JobRunner;
+  private readonly recovery: JobRecovery;
   private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   constructor(db: Database.Database, paths: StudioPaths, pool: WorkerPool) {
-    super(db, paths, pool);
+    this.db = db;
+    this.pool = pool;
+    this.media = new Media(db, paths);
+    this.loras = new Loras(paths);
+    this.store = new JobStore(db, pool);
+    this.runner = new JobRunner(this.store, paths, this.loras);
+    this.recovery = new JobRecovery(this.store, this.runner);
     pool.bindJobs({
       pending: (w) =>
         this.all().some(
@@ -41,10 +58,17 @@ export class Jobs extends JobRecovery {
       cancel: (id) => this.quitJobs(id),
       assigned: (id) => ({
         unknown: this.get(id)?.state === 'needs_attention',
-        recovering: this.inFlight.get(id)?.recovery ?? false,
+        recovering: this.store.task(id)?.recovery ?? false,
       }),
     });
   }
+  get = (id: string) => this.store.get(id);
+  all = () => this.store.all();
+  list = (limit?: number, cursor?: string) => this.store.list(limit, cursor);
+  save = (job: Job) => this.store.save(job);
+  isInFlight = (id: string) => this.store.isInFlight(id);
+  publicJob = (job: Job) => this.recovery.publicJob(job);
+  recover = (id: string) => this.recovery.recover(id);
   serialize<T>(fn: () => T | Promise<T>): Promise<T> {
     const next = this.chain.then(fn);
     this.chain = next.catch(() => {});
@@ -64,10 +88,10 @@ export class Jobs extends JobRecovery {
     void this.tick();
   }
   async close() {
-    this.stopped = true;
+    this.store.stopped = true;
     clearInterval(this.timer);
     await this.chain;
-    await Promise.allSettled([...this.inFlight.values()].map((entry) => entry.task));
+    await this.store.tasks();
   }
   retrySave(id: string) {
     const job = this.get(id);
@@ -82,7 +106,8 @@ export class Jobs extends JobRecovery {
     const job = this.get(id);
     if (!job || job.state !== 'blocked') throw Error('This request is not waiting for action.');
     const batch = () => this.all().filter((j) => j.submission_id === job.submission_id);
-    for (const item of batch()) if (item.state === 'blocked') this.settle(item, 'queued', null);
+    for (const item of batch())
+      if (item.state === 'blocked') this.store.settle(item, 'queued', null);
     return { jobs: batch() };
   }
   async submit(raw: unknown, key: string) {
@@ -200,24 +225,23 @@ export class Jobs extends JobRecovery {
     for (const job of this.all().filter((j) => !terminal.includes(j.state) && quits(j))) {
       if (job.worker) job.worker.quit_now = true;
       job.error = 'Cancelled when the worker was terminated. Unsaved output may be unavailable.';
-      this.settle(job, 'cancelled', undefined, true);
+      this.store.settle(job, 'cancelled', undefined, true);
     }
   }
   async tick() {
-    if (!this.stopped) await this.reconcile(true);
+    if (!this.store.stopped) await this.reconcile(true);
   }
   async reconcile(background = false) {
     for (const job of this.all()) {
-      if (!job.worker || this.inFlight.has(job.id) || job.recovery_blocked || job.worker.quit_now)
+      if (!job.worker || this.isInFlight(job.id) || job.recovery_blocked || job.worker.quit_now)
         continue;
       if (terminal.includes(job.state) && (!job.worker.receipt || job.worker.acknowledged))
         continue;
       this.step(job);
-      const task = this.inFlight.get(job.id)?.task;
+      const task = this.store.task(job.id)?.task;
       if (task && !background) await task;
     }
-    if (!background)
-      await Promise.allSettled([...this.inFlight.values()].map((entry) => entry.task));
+    if (!background) await this.store.tasks();
   }
   /** Moves one job forward. Work that waits on its worker starts as a tracked task. */
   private step(job: Job) {
@@ -227,28 +251,28 @@ export class Jobs extends JobRecovery {
     if (!worker) {
       job.error =
         'The assigned worker record is missing. This request will not be submitted again automatically.';
-      this.settle(job, 'needs_attention');
+      this.store.settle(job, 'needs_attention');
       return;
     }
     const unsent = !assigned.submitted && !job.submission_pending,
       local = this.pool.local;
     if (localExecutor(worker)) {
-      if (local && this.cancelled(job.id) && unsent && !worker.interrupted) {
-        void this.track(job.id, async () => {
+      if (local && this.store.cancelled(job.id) && unsent && !worker.interrupted) {
+        void this.store.track(job.id, async () => {
           await local.cancelPreparation(job.id);
-          this.settle(job, 'cancelled', null, true);
+          this.store.settle(job, 'cancelled', null, true);
         });
         return;
       }
       if (worker.issue) {
         if (worker.issue.code === 'local_adapter_failed' && unsent)
           assigned.local_preparation_blocked = true;
-        this.settle(job, 'needs_attention', worker.issue.message);
+        this.store.settle(job, 'needs_attention', worker.issue.message);
         return;
       }
       if (assigned.local_preparation_blocked && unsent) {
         delete assigned.local_preparation_blocked;
-        this.settle(job, 'uploading', null);
+        this.store.settle(job, 'uploading', null);
       }
     }
     if (worker.state === 'released') {
@@ -256,11 +280,11 @@ export class Jobs extends JobRecovery {
       else {
         job.error =
           'The worker rental ended before this output was saved. Submit a new request to try again.';
-        this.settle(job, 'failed', undefined, true);
+        this.store.settle(job, 'failed', undefined, true);
       }
       return;
     }
-    if (!unavailable(worker)) void this.track(job.id, () => this.execute(job, worker));
+    if (!unavailable(worker)) void this.store.track(job.id, () => this.runner.execute(job, worker));
   }
   /** Claims a worker for a queued job, or records why it is still waiting. */
   private assign(job: Job) {
@@ -281,7 +305,7 @@ export class Jobs extends JobRecovery {
       assigned.execution_id = w.attempt_id;
     }
     delete job.waiting_reason;
-    this.settle(job, 'uploading');
+    this.store.settle(job, 'uploading');
     return true;
   }
   private waitingReason(job: Job) {
@@ -305,45 +329,6 @@ export class Jobs extends JobRecovery {
     return workflow === 'image-to-image'
       ? 'Waiting for an Image worker with image editing support. Start a new Image worker if your current worker uses an older image.'
       : `Waiting for a ready ${workerClassFor(workflow)} worker.`;
-  }
-  private async execute(job: Job, worker: ExecutionWorker) {
-    try {
-      if (localExecutor(worker) && worker.interrupted) {
-        const record = await this.pool.executionDriver(worker).receipt(executionId(job));
-        if (record?.manifest) return await this.advance(job, worker, record);
-        if (this.cancelled(job.id) || worker.quit_mode === 'now')
-          return this.settle(job, 'cancelled', null, true);
-        job.error =
-          'The local engine was interrupted. Saved output recovery was checked. Retry on This PC when you are ready; generation will not restart automatically.';
-        return this.settle(job, 'needs_attention');
-      }
-      if (job.state === 'uploading' && !assignment(job).submitted && !job.submission_pending)
-        await this.dispatch(job, worker);
-      else await this.advance(job, worker);
-    } catch (error) {
-      this.executionFailed(job, worker, error);
-    }
-  }
-  private executionFailed(job: Job, worker: ExecutionWorker, error: unknown) {
-    this.pool.diagnostics?.error('job.execute', error, { worker_id: worker.id, job_id: job.id });
-    if (this.stopped) return;
-    if (job.worker?.receipt?.manifest && this.finishCancellation(job)) return;
-    if (job.worker?.receipt?.manifest?.state === 'completed') {
-      job.recovery_blocked = actionableTransfer(error);
-      job.error = RETAINED;
-    } else if (localExecutor(worker) && worker.interrupted) {
-      move(job, 'needs_attention');
-      job.error = error instanceof Error ? error.message : 'Local recovery needs attention.';
-    } else if (job.submission_pending) {
-      move(job, 'needs_attention');
-      job.error =
-        'The worker has not confirmed this submission. Seed will check its receipt without generating it twice.';
-    } else {
-      job.error = localExecutor(worker)
-        ? 'Cannot reach This PC. Check its worker card for recovery options.'
-        : 'Cannot reach the assigned worker. Reconnect it or quit the rental; no replacement worker will be rented automatically.';
-    }
-    this.save(job);
   }
 }
 

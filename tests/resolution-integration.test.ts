@@ -7,7 +7,7 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { imageRequest } from '../server/requests/workflows.js';
 import { graphFor } from '../server/jobs/graphs.js';
-import { hardwareProfile } from '../server/core/hardware.js';
+import { hardwareProfile } from '../shared/hardware.js';
 import { editDimensions } from '../shared/resolution.js';
 import { Media, probe, transcode } from '../server/library/media.js';
 import { prepareReference, type PreparedReference } from '../server/library/prepare.js';

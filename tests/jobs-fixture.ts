@@ -4,7 +4,7 @@ import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
 import { resolvePaths } from '../server/core/storage.js';
 import { fakePool, tempStudio } from './fake-pool.js';
-import type { GenerationRequest } from '../server/requests/workflows.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
 export type JobsFixture = ReturnType<typeof fakePool> & {
   jobs: Jobs;
   db: ReturnType<typeof openDatabase>;

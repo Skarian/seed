@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Type, type Static, type TSchema } from 'typebox';
-import { Value } from 'typebox/value';
-import { isRecord, parseJson, readJson, writeJson, type StudioPaths } from '../core/storage.js';
+import {
+  isRecord,
+  matches,
+  parseJson,
+  readList,
+  writeJson,
+  type StudioPaths,
+} from '../core/storage.js';
 import { credential } from '../core/credential-store.js';
 import { Loras, civitaiHost, loraGroupId, sourceReady } from './loras.js';
 import {
+  LoraEditRequest,
   LoraImportActivity,
+  LoraImportRequest,
+  type LoraRoute,
   type LoraFamily,
   type LoraGuidance,
   type LoraPreview,
@@ -72,50 +81,39 @@ export function civitaiLocation(raw: unknown) {
     versionId: versionId ? Number(versionId) : undefined,
   };
 }
-function guidance(input: Record<string, unknown>): LoraGuidance {
-  if (
-    typeof input.name !== 'string' ||
-    !input.name.trim() ||
-    input.name.length > 150 ||
-    typeof input.description !== 'string' ||
-    input.description.length > 4000 ||
-    typeof input.default_scale !== 'number' ||
-    !Number.isFinite(input.default_scale) ||
-    input.default_scale < 0 ||
-    input.default_scale > 4 ||
-    !Array.isArray(input.trigger_words) ||
-    input.trigger_words.length > 30 ||
-    !input.trigger_words.every((s) => typeof s === 'string' && s.length <= 200)
-  )
-    throw Error('Check the LoRA name, description, trigger words, and strength.');
-  return {
-    name: input.name.trim(),
-    description: input.description,
-    default_scale: input.default_scale,
-    trigger_words: input.trigger_words.filter((s) => typeof s === 'string'),
-  };
+/** The part of a request body `schema` describes, or an error with `message`. */
+function check<T extends TSchema>(schema: T, body: unknown, message: string): Static<T> {
+  if (!matches(schema, body)) throw Error(message);
+  return body;
 }
-/** One `{ route, <file> }` mapping per workflow of `family`; `file` reads each mapping's file. */
-function mappings<T>(
-  input: unknown,
-  family: LoraFamily,
-  file: (mapping: Record<string, unknown>) => T | undefined,
-) {
-  const routes = familyRoutes(family),
-    parsed = (Array.isArray(input) ? input : []).flatMap((f) => {
-      const route = isRecord(f) ? routes.find((r) => r === f.route) : undefined,
-        value = isRecord(f) ? file(f) : undefined;
-      return route && value !== undefined ? [{ route, file: value }] : [];
-    });
+const GuidanceInput = Type.Object({
+  name: Type.String({ maxLength: 150, pattern: String.raw`\S` }),
+  description: Type.String({ maxLength: 4000 }),
+  default_scale: Type.Number({ minimum: 0, maximum: 4 }),
+  trigger_words: Type.Array(Type.String({ maxLength: 200 }), { maxItems: 30 }),
+});
+function guidance(body: unknown): LoraGuidance {
+  const { name, description, default_scale, trigger_words } = check(
+    GuidanceInput,
+    body,
+    'Check the LoRA name, description, trigger words, and strength.',
+  );
+  return { name: name.trim(), description, default_scale, trigger_words };
+}
+const ImportVersion = Type.Pick(LoraImportRequest, ['mode', 'version_id']);
+const ImportFiles = Type.Pick(LoraImportRequest, ['files']);
+const EditFiles = Type.Pick(LoraEditRequest, ['files']);
+const unmapped = 'Map one file to each workflow you want to use.';
+/** The mappings when they give one file to each of some workflows of `family`. */
+function mappings<F extends { route: LoraRoute }>(files: F[], family: LoraFamily) {
+  const routes = familyRoutes(family);
   if (
-    !Array.isArray(input) ||
-    !input.length ||
-    input.length > routes.length ||
-    parsed.length !== input.length ||
-    new Set(parsed.map((f) => f.route)).size !== input.length
+    !files.length ||
+    files.some((f) => !routes.includes(f.route)) ||
+    new Set(files.map((f) => f.route)).size !== files.length
   )
-    throw Error('Map one file to each workflow you want to use.');
-  return parsed;
+    throw Error(unmapped);
+  return files;
 }
 function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
   let url: URL;
@@ -147,6 +145,8 @@ function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
 export class LoraImports {
   private file: string;
   private jobs: ImportJob[];
+  /** Saved entries in a shape Seed no longer reads; they are kept but not listed. */
+  private unreadable: unknown[];
   private abort = new AbortController();
   private paths: StudioPaths;
   private loras: Loras;
@@ -156,8 +156,9 @@ export class LoraImports {
     this.loras = loras;
     this.fetcher = fetcher;
     this.file = path.join(paths.config, 'lora-imports.json');
-    this.jobs =
-      readJson(this.file, 'Cannot read LoRA import history.', Type.Array(ImportJob)) ?? [];
+    const saved = readList(this.file, 'Cannot read LoRA import history.', ImportJob);
+    this.jobs = saved.items;
+    this.unreadable = saved.unreadable;
   }
   list(mode: 'sfw' | 'nsfw'): LoraImportActivity[] {
     return this.jobs
@@ -211,14 +212,7 @@ export class LoraImports {
     }
     const text = await response.text();
     if (text.length > 4 * 1024 * 1024) throw Error('Civitai metadata is too large.');
-    let value: unknown;
-    try {
-      value = parseJson(text);
-    } catch {
-      /* Reported below with any other unexpected response. */
-    }
-    if (!Value.Check(schema, value)) throw Error('Civitai returned invalid metadata. Try again.');
-    return value;
+    return parseJson(text, schema, 'Civitai returned invalid metadata. Try again.');
   }
   async inspect(url: string): Promise<LoraPreview> {
     const location = civitaiLocation(url);
@@ -268,32 +262,23 @@ export class LoraImports {
   }
   private record(job: ImportJob) {
     this.jobs.unshift(job);
-    writeJson(this.file, this.jobs);
+    writeJson(this.file, [...this.jobs, ...this.unreadable]);
     const [shown] = this.list(job.mode).filter((j) => j.id === job.id);
     if (!shown) throw Error('The import was not recorded.');
     return shown;
   }
   async add(body: unknown) {
-    const input = isRecord(body) ? body : {},
-      details = guidance(input),
-      { mode } = input;
-    if (!validId(input.version_id) || (mode !== 'sfw' && mode !== 'nsfw'))
-      throw Error('Choose a model version.');
-    const version = await this.metadata(
-      'model-versions/' + String(input.version_id),
-      CivitaiVersion,
-    );
-    if (version.id !== Number(input.version_id))
-      throw Error('Civitai returned a different model version.');
+    const details = guidance(body),
+      { mode, version_id } = check(ImportVersion, body, 'Choose a model version.');
+    const version = await this.metadata('model-versions/' + version_id, CivitaiVersion);
+    if (version.id !== version_id) throw Error('Civitai returned a different model version.');
     const [preview] = this.preview(version.model, version.modelId, [version]).versions;
     if (!preview?.family)
       throw Error('This model is not supported. Choose a Krea 2 or MiniMax H3 LoRA.');
-    const selected = mappings(input.files, preview.family, (f) =>
-      typeof f.file_id === 'number' ? f.file_id : undefined,
-    );
+    const selected = mappings(check(ImportFiles, body, unmapped).files, preview.family);
     const files = selected.map((mapping) => {
       const file = version.files?.find(
-        (f) => f.id === mapping.file && /\.safetensors$/i.test(String(f.name)),
+        (f) => f.id === mapping.file_id && /\.safetensors$/i.test(String(f.name)),
       );
       if (!file) throw Error('Choose a supported adapter file.');
       return {
@@ -303,7 +288,7 @@ export class LoraImports {
       };
     });
     const source_url = `https://civitai.com/models/${version.modelId}?modelVersionId=${version.id}`;
-    const availability = input.mode === 'nsfw' ? 'spicy' : 'all';
+    const availability = mode === 'nsfw' ? 'spicy' : 'all';
     const route = files[0]?.route ?? 'image',
       group_id = loraGroupId({ id: '', route, source_url, availability });
     const existing = this.loras.groups(mode).find((g) => g.id === group_id),
@@ -336,17 +321,15 @@ export class LoraImports {
     });
   }
   edit(groupId: string, body: unknown) {
-    const input = isRecord(body) ? body : {},
-      details = guidance(input),
+    const details = guidance(body),
       group = this.loras.groups('nsfw').find((g) => g.id === groupId);
     if (!group) throw Error('This LoRA is no longer available.');
-    const { enabled = group.enabled } = input;
+    const { enabled = group.enabled } = isRecord(body) ? body : {};
     if (typeof enabled !== 'boolean') throw Error('Choose whether this LoRA is enabled.');
-    const files = mappings(input.files, group.family, (f) => {
-      const source = group.files.find((file) => file.id === f.id);
-      if (typeof f.id === 'string' && !source)
-        throw Error('A selected file is not part of this LoRA.');
-      return source;
+    const files = mappings(check(EditFiles, body, unmapped).files, group.family).map((f) => {
+      const file = group.files.find((source) => source.id === f.id);
+      if (!file) throw Error('A selected file is not part of this LoRA.');
+      return { route: f.route, file };
     });
     this.loras.remapGroup(
       groupId,

@@ -14,19 +14,15 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
-import { Value } from 'typebox/value';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
 import { parseJson, type StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
 export type AssetMetadata = Static<typeof StoredMetadata>;
 /** Only Seed writes asset metadata, so metadata that does not match is damaged. */
-export function parseMetadata(json: string): AssetMetadata {
-  const metadata = parseJson(json);
-  if (!Value.Check(StoredMetadata, metadata)) throw Error('Saved file details are damaged.');
-  return metadata;
-}
-type AssetRecord = {
+const parseMetadata = (json: string) =>
+  parseJson(json, StoredMetadata, 'Saved file details are damaged.');
+type AssetRow = {
   id: string;
   kind: 'image' | 'video' | 'audio';
   name: string;
@@ -34,6 +30,11 @@ type AssetRecord = {
   metadata_json: string;
   created_at: string;
 };
+/** A Library file with its parsed metadata, or null when there is none with this id. */
+export function readAsset(db: Database.Database, id: string) {
+  const row = db.prepare<[string], AssetRow>('SELECT * FROM assets WHERE id=?').get(id);
+  return row ? { ...row, metadata: parseMetadata(row.metadata_json) } : null;
+}
 export async function verifyMediaTools(encoder = ffmpeg, inspector = ffprobePath) {
   if (!encoder || !existsSync(encoder) || !existsSync(inspector))
     throw new Error(
@@ -67,8 +68,7 @@ export async function probe(file: string) {
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file],
     { maxBuffer: 2 * 1024 * 1024, timeout: 60000, windowsHide: true },
   );
-  const data = parseJson(stdout);
-  if (!Value.Check(ProbeOutput, data)) throw Error('FFprobe returned an unexpected result.');
+  const data = parseJson(stdout, ProbeOutput, 'FFprobe returned an unexpected result.');
   const video = data.streams.find((s) => s.codec_type === 'video'),
     audio = data.streams.find((s) => s.codec_type === 'audio');
   const [numerator = 0, denominator = 0] = (video?.avg_frame_rate ?? '0/1').split('/').map(Number),
@@ -151,10 +151,9 @@ export class Media {
     mkdirSync(this.directory, { recursive: true });
   }
   get(id: string) {
-    const row = this.db.prepare<[string], AssetRecord>('SELECT * FROM assets WHERE id=?').get(id);
-    if (!row) return null;
-    return { ...row, metadata: parseMetadata(row.metadata_json) };
+    return readAsset(this.db, id);
   }
+
   async describe(id: string) {
     const item = this.get(id);
     if (
@@ -195,14 +194,13 @@ export class Media {
         const disk = statfsSync(this.paths.data);
         const available = disk.bavail * disk.bsize;
         const reservations = this.db
-          .prepare<[], { id: string; metadata_json: string }>(
-            "SELECT id,metadata_json FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
+          .prepare<[], { id: string; size: number | null }>(
+            "SELECT id,json_extract(metadata_json,'$.size') AS size FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
           )
           .all()
           .reduce((n, row) => {
-            const reserved = parseMetadata(row.metadata_json).size ?? 0,
-              f = path.join(this.directory, row.id);
-            return n + Math.max(0, reserved - (existsSync(f) ? statSync(f).size : 0));
+            const f = path.join(this.directory, row.id);
+            return n + Math.max(0, (row.size ?? 0) - (existsSync(f) ? statSync(f).size : 0));
           }, 0);
         if (size + reservations > available)
           throw uploadError(507, 'Not enough free disk space for this upload.');
@@ -279,8 +277,13 @@ export class Media {
           "SELECT id FROM assets WHERE json_extract(metadata_json,'$.state') IN ('uploading','verifying')",
         )
         .all()) {
-        const item = this.get(row.id),
-          file = path.join(this.directory, row.id);
+        let item;
+        try {
+          item = this.get(row.id);
+        } catch {
+          continue; // Damaged details: the other uploads still finish verifying.
+        }
+        const file = path.join(this.directory, row.id);
         if (!item || this.activeUploads.has(row.id)) continue;
         const touched = existsSync(file) ? statSync(file).mtimeMs : Date.parse(item.created_at);
         if (item.metadata.state === 'uploading' && Date.now() - touched > 24 * 60 * 60 * 1000) {

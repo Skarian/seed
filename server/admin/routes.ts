@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import * as api from '../../shared/contracts/admin.js';
-import type { AdminSettings } from '../../shared/credentials.js';
+import type { AdminSettings, CredentialField } from '../../shared/credentials.js';
 import type { StudioPaths } from '../core/storage.js';
 import { adminAction } from '../core/http.js';
 import type { HttpAccess } from './access.js';
@@ -11,7 +11,6 @@ import {
   saveCredential,
   recordCredentialCheck,
   isCredentialField,
-  type CredentialField,
 } from '../core/credential-store.js';
 
 export type AdminOptions = {

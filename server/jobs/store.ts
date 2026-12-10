@@ -1,48 +1,40 @@
 // Job records: their saved form, their states and how they are read and written.
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
-import { Compile } from 'typebox/compile';
 import { LoraSelection } from '../../shared/contracts/generation.js';
 import { JobRecord, type JobState } from '../../shared/contracts/jobs.js';
 import { nextProgress } from '../../shared/generation-progress.js';
 import { jobState } from '../../shared/jobs.js';
 import { transition, type Transitions } from '../core/states.js';
-import { parseJson, type StudioPaths } from '../core/storage.js';
-import { Media } from '../library/media.js';
+import { isRecord, matches, parseJson } from '../core/storage.js';
 import { PreparedReference } from '../library/prepare.js';
-import { Loras } from '../loras/loras.js';
 import { cancelIntent } from '../local/worker.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { WorkerPool } from '../pool/pool.js';
+import { JobRecord as WorkerJob, OutputManifest } from '../worker/contracts.js';
 
-const str = Type.String(),
-  num = Type.Number(),
-  text = Type.Optional(str),
+const text = Type.Optional(Type.String()),
   flag = Type.Optional(Type.Boolean());
-const Output = Type.Object({ id: str, path: str, size: num, sha256: str, mime_type: str });
-const Accepted = { graph_digest: text, job_id: text, workspace_id: text, engine_session_id: text };
 /** What a worker reports about one attempt: its acceptance and, once done, its outputs. */
 const Receipt = Type.Object({
-  submission: Type.Optional(Type.Object(Accepted)),
-  manifest: Type.Optional(
-    Type.Object({
-      state: Type.Enum(['completed', 'failed', 'cancelled']),
-      outputs: Type.Array(Output),
-      error: Type.Optional(Type.Union([str, Type.Null()])),
-    }),
-  ),
+  submission: Type.Optional(Type.Partial(WorkerJob.properties.submission)),
+  manifest: Type.Optional(Type.Pick(OutputManifest, ['state', 'outputs', 'error'])),
   manifest_digest: text,
 });
-const GraphLora = Type.Object({ filename: str, sha256: str, strength_model: num });
+const GraphLora = Type.Object({
+  filename: Type.String(),
+  sha256: Type.String(),
+  strength_model: Type.Number(),
+});
 /** The worker assignment saved with a job: its route, graph, submission and receipt. */
 const Assignment = Type.Object({
   ...JobRecord.properties.worker.properties,
   execution_id: text,
-  local_retry_count: Type.Optional(num),
+  local_retry_count: Type.Optional(Type.Number()),
   local_preparation_blocked: flag,
   loras: Type.Array(LoraSelection),
-  graph: Type.Optional(Type.Record(str, Type.Unknown())),
-  submission: Type.Optional(Type.Object({ route: str, loras: Type.Array(GraphLora) })),
+  graph: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  submission: Type.Optional(Type.Object({ route: Type.String(), loras: Type.Array(GraphLora) })),
   interruption: Type.Optional(Type.Literal('engine_interrupted')),
   submitted: flag,
   receipt: Type.Optional(Receipt),
@@ -55,7 +47,16 @@ const StoredJob = Type.Object({
   prepared: Type.Optional(Type.Array(PreparedReference)),
 });
 export type Job = Static<typeof StoredJob>;
-const storedJob = Compile(StoredJob);
+/**
+ * Image jobs saved before 2026-12-09 may name the retired `1mp` or `0.5mp` size. They read
+ * as the nearest current size, like a retired remembered size, which Repeat then uses.
+ */
+function upgradeRetiredSize(job: unknown) {
+  const output = isRecord(job) && isRecord(job.request) ? job.request.output : undefined;
+  if (isRecord(output) && (output.size === '1mp' || output.size === '0.5mp'))
+    output.size = output.size === '1mp' ? 'image-768' : 'image-480';
+  return job;
+}
 
 /** Every way a job in flight can stop. */
 const ending = ['needs_attention', 'cancel_requested', 'failed', 'cancelled'] as const;
@@ -93,43 +94,80 @@ export const holds = (worker: ExecutionWorker | null, id: string): worker is Exe
   worker.current_job_id === id;
 /** Newest first, after the job with id `cursor` when it is not empty. */
 const PAGE =
-  "SELECT snapshot_json FROM jobs WHERE (? = '' OR (created_at,id) < (SELECT created_at,id FROM jobs WHERE id=?)) ORDER BY created_at DESC,id DESC LIMIT ?";
+  "SELECT id,snapshot_json FROM jobs WHERE (? = '' OR (created_at,id) < (SELECT created_at,id FROM jobs WHERE id=?)) ORDER BY created_at DESC,id DESC LIMIT ?";
 
-/** Saved jobs. Only Seed writes them, so one that does not match its schema is damaged. */
+/**
+ * Saved jobs, and the tasks this process has in flight for them. Only Seed writes jobs, so
+ * one that does not match its schema is damaged: lists skip it and opening it throws.
+ */
 export class JobStore {
-  readonly media: Media;
-  readonly loras: Loras;
-  protected readonly db: Database.Database;
-  protected readonly paths: StudioPaths;
+  readonly db: Database.Database;
   readonly pool: WorkerPool;
-  constructor(db: Database.Database, paths: StudioPaths, pool: WorkerPool) {
+  stopped = false;
+  private inFlight = new Map<string, { task: Promise<void>; recovery: boolean }>();
+  private damaged = new Set<string>();
+  constructor(db: Database.Database, pool: WorkerPool) {
     this.db = db;
-    this.paths = paths;
     this.pool = pool;
-    this.media = new Media(db, paths);
-    this.loras = new Loras(paths);
   }
-  protected cancelled(id: string) {
+  cancelled(id: string) {
     return cancelIntent(this.db, id);
   }
   private snapshots(sql: string, ...values: unknown[]): Job[] {
-    return this.db
-      .prepare<unknown[], { snapshot_json: string }>(sql)
-      .all(...values)
-      .map((row) => {
-        const job = parseJson(row.snapshot_json);
-        if (!storedJob.Check(job)) throw Error('A saved job is damaged.');
-        return job;
-      });
+    const rows = this.db
+      .prepare<unknown[], { id: string; snapshot_json: string }>(sql)
+      .all(...values);
+    return rows.flatMap(({ id, snapshot_json }) => {
+      try {
+        const job = upgradeRetiredSize(parseJson(snapshot_json));
+        if (!matches(StoredJob, job)) throw Error('A saved job is damaged.');
+        return [job];
+      } catch (error) {
+        if (!this.damaged.has(id))
+          this.pool.diagnostics?.error('job.damaged', error, { job_id: id });
+        this.damaged.add(id);
+        return [];
+      }
+    });
   }
   list(limit = 50, cursor = ''): Job[] {
     return this.snapshots(PAGE, cursor, cursor, limit);
   }
   all(): Job[] {
-    return this.snapshots('SELECT snapshot_json FROM jobs ORDER BY created_at, submission_index');
+    return this.snapshots(
+      'SELECT id,snapshot_json FROM jobs ORDER BY created_at, submission_index',
+    );
   }
   get(id: string): Job | null {
-    return this.snapshots('SELECT snapshot_json FROM jobs WHERE id = ?', id)[0] ?? null;
+    const [job] = this.snapshots('SELECT id,snapshot_json FROM jobs WHERE id = ?', id);
+    if (!job && this.damaged.has(id))
+      throw Error('This saved job is damaged and cannot be opened.');
+    return job ?? null;
+  }
+  isInFlight(id: string) {
+    return this.inFlight.has(id);
+  }
+  /** The task running for job `id`, and whether it is a requested recovery. */
+  task(id: string) {
+    return this.inFlight.get(id);
+  }
+  tasks() {
+    return Promise.allSettled([...this.inFlight.values()].map((entry) => entry.task));
+  }
+  track(id: string, action: () => Promise<void>, recovery = false) {
+    // Reserve before action's first await; an older task cannot delete its successor.
+    const task = Promise.resolve()
+      .then(action)
+      .catch((error: unknown) => {
+        this.pool.diagnostics?.error('job.background', error, {
+          worker_id: this.get(id)?.worker?.id,
+        });
+      })
+      .finally(() => {
+        if (this.inFlight.get(id)?.task === task) this.inFlight.delete(id);
+      });
+    this.inFlight.set(id, { task, recovery });
+    return task;
   }
   save(job: Job) {
     const latest = this.get(job.id);
@@ -182,7 +220,7 @@ export class JobStore {
     else if (shown !== 'running') delete job.progress;
   }
   /** Moves a job and saves it; `error` replaces its error unless omitted, `release` frees its worker. */
-  protected settle(job: Job, state: JobState, error?: string | null, release = false) {
+  settle(job: Job, state: JobState, error?: string | null, release = false) {
     move(job, state);
     if (error !== undefined) job.error = error;
     this.save(job);
