@@ -1,0 +1,307 @@
+import { it, expect } from 'vitest';
+import { Chats } from '../server/chat/service.js';
+import { drafted, idle, request, scripted } from './chat-fixture.js';
+
+const stale = 'Review the current completed proposal.';
+/** A promise the test resolves, and one that settles when the code under test reaches it. */
+function gate() {
+  let open!: () => void, reached!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve)),
+    arrived = new Promise<void>((resolve) => (reached = resolve));
+  return { open, opened, reached, arrived };
+}
+
+it('holds a whole group until all decisions and submits approved requests once', () =>
+  scripted(async ({ chats, jobs, queue, requests }) => {
+    let chat = chats.create('sfw');
+    chat = chats.settings(chat.id, chat.version, { workflow: 'text-to-image' });
+    queue.push([
+      { operation: 'create', request },
+      { operation: 'create', request: { ...request, prompt: 'Another landscape' } },
+    ]);
+    chats.send(chat.id, { version: chat.version, text: 'Two ideas', assets: [] });
+    chat = await idle(chats, chat.id);
+    expect(chat.error).toBeNull();
+    expect(requests.every((r) => r.tools?.length === 2)).toBe(true);
+    expect(chat.groups[0]!.after_message_id).toBe(
+      chat.messages.filter((m) => m.role === 'user').at(-1)!.id,
+    );
+    expect(chat.messages.filter((m) => m.role === 'assistant').at(-1)?.reasoning_text).toContain(
+      'I will prepare the requested scene.',
+    );
+    const cards = chat.groups[0]!.cards;
+    expect(cards).toHaveLength(2);
+    expect(jobs.all()).toHaveLength(0);
+    await chats.decide(chat.id, cards[0]!.id, 1, 'approved');
+    expect(jobs.all()).toHaveLength(0);
+    await chats.decide(chat.id, cards[1]!.id, 1, 'denied');
+    expect(jobs.all()).toHaveLength(1);
+    await expect(chats.decide(chat.id, cards[0]!.id, 1, 'approved')).rejects.toThrow(stale);
+    expect(jobs.all()).toHaveLength(1);
+    chats.stop(chat.id);
+    expect(jobs.all()[0]!.state).toBe('cancelled');
+  }));
+
+it('freezes batch seeds at approval and edits a running request without cancelling it', () =>
+  scripted(async ({ chats, jobs, queue }) => {
+    let chat = chats.create('sfw');
+    chat = chats.settings(chat.id, chat.version, { workflow: 'text-to-image' });
+    queue.push([
+      { operation: 'create', request: { ...request, count: 2 } },
+      { operation: 'create', request },
+    ]);
+    chats.send(chat.id, { version: chat.version, text: 'Two requests', assets: [] });
+    chat = await idle(chats, chat.id);
+    const [first, second] = chat.groups[0]!.cards;
+    chat = await chats.decide(chat.id, first!.id, 1, 'approved');
+    const saved = chat.groups[0]!.cards[0]!.revisions[0]!.request.resolved_seeds!;
+    expect(saved).toHaveLength(2);
+    expect(jobs.all()).toHaveLength(0);
+    chat = await chats.decide(chat.id, second!.id, 1, 'denied');
+    expect(jobs.all().map((j) => j.seed)).toEqual(saved);
+    const job = jobs.all()[0]!;
+    job.state = 'running';
+    jobs.save(job);
+    chat = chats.restore(chat.id, first!.id, 1, {
+      ...request,
+      prompt: 'Changed scene',
+      count: 2,
+      note: 'My note',
+    });
+    expect(chat.groups.at(-1)!.cards[0]!.revisions.at(-1)!.request.note).toBe('My note');
+    expect(jobs.get(job.id)!.state).toBe('running');
+    chats.stop(chat.id);
+  }));
+
+it('rejects cross-workflow feedback and stale versions, and preserves workflow after Stop', () =>
+  scripted(async (studio) => {
+    const { chats } = studio;
+    let c = await drafted(studio);
+    const card = c.groups[0]!.cards[0]!;
+    const oldVersion = c.version;
+    c = chats.settings(c.id, c.version, { workflow: 'text-to-video' });
+    expect(() => chats.send(c.id, { version: oldVersion, text: 'Hello', assets: [] })).toThrow(
+      'another tab',
+    );
+    expect(() =>
+      chats.send(c.id, {
+        version: c.version,
+        text: 'Change it',
+        assets: [],
+        card_id: card.id,
+        revision: 1,
+      }),
+    ).toThrow('Switch');
+    c = chats.stop(c.id);
+    expect(c.workflow).toBe('text-to-video');
+    expect(c.groups[0]!.state).toBe('stopped');
+  }));
+
+it('creates new revisions, retains sibling approvals and rejects stale edits', () =>
+  scripted(async (studio) => {
+    const { chats } = studio;
+    let c = await drafted(studio, 'Two', [
+      { operation: 'create', request },
+      { operation: 'create', request },
+    ]);
+    const [a, b] = c.groups[0]!.cards;
+    await chats.decide(c.id, a!.id, 1, 'approved');
+    chats.revise(c.id, b!.id, 1, { ...request, prompt: 'Changed' });
+    c = chats.view(c.id);
+    expect(c.groups[0]!.cards[0]!.revisions[0]!.decision).toBe('approved');
+    expect(c.groups[0]!.cards[1]!.revisions.at(-1)!.decision).toBe('undecided');
+    expect(() => chats.revise(c.id, b!.id, 1, request)).toThrow('changed');
+    expect(() => chats.revise(c.id, b!.id, 2, { ...request, mode: 'nsfw' })).toThrow('mode field');
+  }));
+
+it('failed later preparation admits zero jobs', () =>
+  scripted(async (studio) => {
+    const { chats, jobs } = studio;
+    const c = await drafted(studio, 'Two', [
+      { operation: 'create', request },
+      { operation: 'create', request },
+    ]);
+    const [a, b] = c.groups[0]!.cards;
+    await chats.decide(c.id, a!.id, 1, 'approved');
+    const prepare = jobs.prepareSubmission.bind(jobs);
+    let attempts = 0;
+    jobs.prepareSubmission = (...args) =>
+      ++attempts === 2 ? Promise.reject(Error('Preparation failed')) : prepare(...args);
+    await chats.decide(c.id, b!.id, 1, 'approved');
+    expect(jobs.all()).toHaveLength(0);
+    const failed = chats.view(c.id),
+      savedSeeds = failed.groups[0]!.cards.flatMap(
+        (card) => card.revisions.at(-1)!.request.resolved_seeds!,
+      );
+    expect(failed.groups[0]!.submission_error).toBe('Preparation failed');
+    expect(failed.error).toBeNull();
+    expect(failed.activity).toBe('idle');
+    expect(chats.list('sfw')[0]!.error).toBe('Preparation failed');
+    const retried = await chats.decide(c.id, b!.id, 1, 'approved');
+    expect(retried.groups[0]!.submission_error).toBeUndefined();
+    expect(retried.groups[0]!.state).toBe('released');
+    expect(jobs.all().map((job) => job.seed)).toEqual(savedSeeds);
+    await expect(chats.decide(c.id, b!.id, 1, 'approved')).rejects.toThrow(stale);
+    expect(jobs.all()).toHaveLength(2);
+  }));
+
+it.each(['resolve', 'reject'])(
+  'Stop fences %s of delayed preparation without a late error',
+  (outcome) =>
+    scripted(async (studio) => {
+      const { chats, jobs } = studio;
+      const c = await drafted(studio),
+        prepared = gate();
+      const prepare = jobs.prepareSubmission.bind(jobs);
+      jobs.prepareSubmission = async (...args) => {
+        const result = await prepare(...args);
+        prepared.reached();
+        await prepared.opened;
+        if (outcome === 'reject') throw Error('Late preparation failure');
+        return result;
+      };
+      const approval = chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
+      await prepared.arrived;
+      const stopped = chats.stop(c.id);
+      expect(stopped.groups[0]!.state).toBe('stopped');
+      await expect(chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved')).rejects.toThrow(
+        'Wait for this chat to finish.',
+      );
+      prepared.open();
+      await approval;
+      const after = chats.view(c.id);
+      expect(jobs.all()).toHaveLength(0);
+      expect(after.groups[0]!.state).toBe('stopped');
+      expect(after.groups[0]!.submission_error).toBeUndefined();
+      expect(after.error).toBeNull();
+      expect(after.activity).toBe('idle');
+      expect(chats.get(c.id).activity).toBe('idle');
+    }),
+);
+
+it('persists the preparing handoff and recovers it without automatically admitting jobs', () =>
+  scripted(async (studio) => {
+    const { chats, jobs, db, paths } = studio;
+    const c = await drafted(studio, 'Two images', [
+        { operation: 'create', request: { ...request, count: 2 } },
+      ]),
+      prepared = gate();
+    const prepare = jobs.prepareSubmission.bind(jobs);
+    jobs.prepareSubmission = async (...args) => {
+      prepared.reached();
+      await prepared.opened;
+      return prepare(...args);
+    };
+    const card = c.groups[0]!.cards[0]!,
+      approval = chats.decide(c.id, card.id, 1, 'approved');
+    await prepared.arrived;
+    const stored = chats.get(c.id),
+      snapshot = JSON.stringify(stored);
+    expect(stored.activity).toBe('preparing');
+    expect(stored.groups[0]!.cards[0]!.revisions[0]!.decision).toBe('approved');
+    expect(chats.view(c.id).activity).toBe('preparing');
+    expect(jobs.all()).toHaveLength(0);
+    await expect(chats.decide(c.id, card.id, 1, 'approved')).rejects.toThrow('Wait');
+    // Drain the old instance, then restore the pre-commit record a new process would read.
+    chats.stop(c.id);
+    prepared.open();
+    await approval;
+    jobs.prepareSubmission = prepare;
+    db.prepare('UPDATE chats SET body_json=? WHERE id=?').run(snapshot, c.id);
+    const restarted = new Chats(db, paths, jobs);
+    try {
+      const recovered = restarted.view(c.id);
+      expect(recovered.activity).toBe('idle');
+      expect(recovered.groups[0]!.submission_error).toContain('interrupted by server restart');
+      expect(jobs.all()).toHaveLength(0);
+      await restarted.decide(c.id, card.id, 1, 'approved');
+      expect(jobs.all().map((job) => job.seed)).toEqual(
+        stored.groups[0]!.cards[0]!.revisions[0]!.request.resolved_seeds,
+      );
+      const afterCommit = new Chats(db, paths, jobs);
+      try {
+        expect(afterCommit.view(c.id).groups[0]!.cards[0]!.revisions[0]!.job_ids).toEqual(
+          jobs.all().map((job) => job.id),
+        );
+        await expect(afterCommit.decide(c.id, card.id, 1, 'approved')).rejects.toThrow(stale);
+        expect(jobs.all()).toHaveLength(2);
+      } finally {
+        await afterCommit.close();
+      }
+    } finally {
+      await restarted.close();
+    }
+  }));
+
+const unprepared = 'The selected input could not be prepared.';
+it.each([
+  ['unstarted', 'approved', undefined, 'These approved requests did not start. Retry to continue.'],
+  ['failed', 'approved', unprepared, unprepared],
+  ['all-denied', 'denied', undefined, undefined],
+  ['undecided', 'undecided', undefined, undefined],
+] as const)('recovers %s review records conservatively', (state, decision, error, recovered) =>
+  scripted(async (studio) => {
+    const { jobs, db, paths } = studio;
+    const c = await drafted(studio),
+      stored = studio.chats.get(c.id),
+      group = stored.groups[0]!;
+    group.cards[0]!.revisions[0]!.decision = decision;
+    if (error) group.submission_error = error;
+    stored.error = 'An earlier agent error';
+    db.prepare('UPDATE chats SET body_json=? WHERE id=?').run(JSON.stringify(stored), c.id);
+    const restarted = new Chats(db, paths, jobs);
+    try {
+      const view = restarted.view(c.id),
+        saved = view.groups[0]!;
+      expect(jobs.all()).toHaveLength(0);
+      expect(view.error).toBe('An earlier agent error');
+      expect(saved.submission_error).toBe(recovered);
+      expect(saved.state).toBe(state === 'all-denied' ? 'released' : 'reviewing');
+    } finally {
+      await restarted.close();
+    }
+  }),
+);
+
+it('clears preparation errors on new revisions and closes all-denied reviews without preparation', () =>
+  scripted(async (studio) => {
+    const { chats, jobs } = studio;
+    let c = await drafted(studio);
+    let attempts = 0;
+    jobs.prepareSubmission = () => {
+      attempts++;
+      return Promise.reject(Error('Input preparation failed'));
+    };
+    const card = c.groups[0]!.cards[0]!;
+    await chats.decide(c.id, card.id, 1, 'approved');
+    expect(chats.view(c.id).groups[0]!.submission_error).toBeTruthy();
+    c = chats.revise(c.id, card.id, 1, { ...request, prompt: 'Changed landscape' });
+    expect(c.groups[0]!.submission_error).toBeUndefined();
+    await expect(chats.decide(c.id, card.id, 1, 'approved')).rejects.toThrow(stale);
+    expect(attempts).toBe(1);
+    await chats.decide(c.id, card.id, 2, 'approved');
+    expect(chats.view(c.id).groups[0]!.submission_error).toBeTruthy();
+    c = await chats.decide(c.id, card.id, 2, 'denied');
+    expect(c.groups[0]!.state).toBe('released');
+    expect(c.groups[0]!.submission_error).toBeUndefined();
+    expect(c.activity).toBe('idle');
+    expect(attempts).toBe(2);
+    expect(jobs.all()).toHaveLength(0);
+  }));
+
+it('Stop allows discussion while remote cancellation remains pending', () =>
+  scripted(async (studio) => {
+    const { chats, jobs } = studio;
+    let c = await drafted(studio);
+    await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
+    const job = jobs.all()[0]!;
+    job.state = 'running';
+    jobs.save(job);
+    c = chats.stop(c.id);
+    expect(c.activity).toBe('idle');
+    expect(jobs.get(job.id)!.state).toBe('cancel_requested');
+    chats.send(c.id, { version: c.version, text: 'Let us discuss the next shot', assets: [] });
+    c = await idle(chats, c.id);
+    expect(c.error).toBeNull();
+    expect(() => chats.delete(c.id)).toThrow('cancellation');
+  }));
