@@ -322,3 +322,59 @@ it('canonical video errors remain useful without the agent adapter', () => {
     expect.arrayContaining(['output.size', 'references[0].role', 'references[0].range']),
   );
 });
+it('accepts video lengths of 5 to 15 whole seconds and tells Chat how to fix any other', () => {
+  const video = (duration_seconds: unknown) => ({
+    workflow: 'text-to-video',
+    mode: 'sfw',
+    prompt: 'Synthetic waves.',
+    output: { aspect: '16:9', size: '768p', duration_seconds },
+  });
+  for (const seconds of [5, 10, 15])
+    expect(imageRequest(video(seconds)).output).toMatchObject({ duration_seconds: seconds });
+  for (const seconds of [4, 16, 7.5, '10', null])
+    expect(thrown(VideoRequestError, () => imageRequest(video(seconds))).issues).toEqual([
+      {
+        field: 'output.duration_seconds',
+        message: 'Use a whole number from 5 to 15.',
+        fix: 'This is the generated video length, not an input clip length.',
+      },
+    ]);
+  const error = thrown(ToolRequestError, () =>
+    prepareToolRequest(context, { ...base, duration_seconds: 16 }),
+  );
+  expect(requestToolResultError(error, 'create')).toEqual({
+    ok: false,
+    saved: false,
+    errors: [
+      expect.objectContaining({
+        field: 'duration_seconds',
+        message: 'Use a whole number from 5 to 15.',
+      }),
+    ],
+    next_action: 'Correct these fields and retry create_request. No request was created.',
+  });
+});
+it('checks the image editing gallery again on the server: up to 10 images, no videos', () => {
+  const image = (id: string, role = 'reference', kind = 'image') => ({
+    id,
+    asset_id: id,
+    kind,
+    role,
+  });
+  const edit = (...references: object[]) =>
+    imageRequest({
+      workflow: 'image-to-image',
+      mode: 'sfw',
+      prompt: 'Synthetic edit.',
+      references,
+      output: { aspect: 'source', size: 'image-768' },
+    });
+  const references = Array.from({ length: 9 }, (_, index) => image(`ref${index}`));
+  expect(edit(image('source', 'source'), ...references).references).toHaveLength(10);
+  expect(() => edit(image('source', 'source'), ...references, image('extra'))).toThrow(
+    'Choose a source image and up to 9 reference images.',
+  );
+  expect(() => edit(image('source', 'source'), image('clip', 'reference', 'video'))).toThrow(
+    'Choose a valid, distinct image input.',
+  );
+});

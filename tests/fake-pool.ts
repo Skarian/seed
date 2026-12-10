@@ -19,7 +19,7 @@ import type {
   WorkerOutput,
   RentalRecord,
 } from '../server/worker/contracts.js';
-import type { Provider, WorkerClass, WorkerOffer } from '../shared/contracts/pool.js';
+import type { PoolWorker, Provider, WorkerClass, WorkerOffer } from '../shared/contracts/pool.js';
 /** A fresh synthetic studio under .local/tests with prepared storage. */
 export function tempStudio(prefix: string) {
   mkdirSync('.local/tests', { recursive: true });
@@ -45,6 +45,27 @@ export const fixtureOffer = (values: Partial<WorkerOffer> = {}): WorkerOffer => 
   expires_at: '2026-01-01T00:10:00.000Z',
   image: 'fixture/image@sha256:' + 'a'.repeat(64),
   available: true,
+  ...values,
+});
+/** A rented worker as the web app receives it. */
+export const poolWorker = (values: Partial<PoolWorker> = {}): PoolWorker => ({
+  id: 'worker-1',
+  gpu: 'Fixture image GPU',
+  vram_gb: 32,
+  worker_class: 'image',
+  installed_loras: [],
+  created_at: '2026-01-01T00:00:00Z',
+  launch_id: 'launch-1',
+  provider: 'vast',
+  region: 'fixture',
+  state: 'ready',
+  hourly: 1,
+  compute_hourly: 1,
+  storage_hourly: 0,
+  estimated_spend: 0,
+  elapsed_seconds: 0,
+  actions: [],
+  console_url: '',
   ...values,
 });
 /** A complete synthetic rental record built from a quote. */

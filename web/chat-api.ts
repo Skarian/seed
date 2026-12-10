@@ -29,11 +29,12 @@ const chatKeys = {
   config: ['chat-config'],
 };
 const fields: Array<keyof ChatDetails> = ['id', 'version', 'messages', 'groups'];
-const newer = (current: ChatDetails | undefined, next: ChatDetails) =>
+/** The newer of two snapshots of a chat; on equal versions, the one just read. */
+export const newer = (current: ChatDetails | undefined, next: ChatDetails) =>
   current && current.version > next.version ? current : next;
 
 /** Writes a chat into the cache unless a newer one is already there. */
-function accept(client: QueryClient, chat: ChatDetails) {
+export function accept(client: QueryClient, chat: ChatDetails) {
   client.setQueryData<ChatDetails>(chatKeys.chat(chat.id), (current) => newer(current, chat));
   void client.invalidateQueries({ queryKey: ['chats'] });
   return chat;
@@ -98,7 +99,7 @@ const isMessage = (value: unknown): value is ChatMessage =>
   field(value, 'assets') !== undefined;
 const activities = ['idle', 'thinking', 'preparing', 'generating'] as const;
 /** A stream event over the shown chat, or nothing when it is older or malformed. */
-function patch(current: ChatDetails, data: string): ChatDetails | undefined {
+export function patch(current: ChatDetails, data: string): ChatDetails | undefined {
   let value: unknown;
   try {
     value = JSON.parse(data);

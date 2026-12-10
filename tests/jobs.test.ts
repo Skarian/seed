@@ -1,8 +1,9 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { addLora, eventually, fixture, gate, hold } from './jobs-fixture.js';
 import { JobStore } from '../server/jobs/store.js';
+import { newId } from '../web/format.js';
 it('accepts requests without workers or generation-price approval and waits without acquiring resources', () =>
   fixture(async (f) => {
     const job = await f.one('waiting-request-fixture');
@@ -375,4 +376,16 @@ it('reports a failed task for a damaged job without rejecting, and never overwri
     expect(f.db.prepare('SELECT snapshot_json FROM jobs WHERE id=?').get(job.id)).toEqual({
       snapshot_json: '{"id":1}',
     });
+  }));
+it('accepts submission keys the web app makes over plain HTTP, without crypto.randomUUID', () =>
+  fixture(async (f) => {
+    const getRandomValues = crypto.getRandomValues.bind(crypto);
+    vi.stubGlobal('crypto', { getRandomValues });
+    const keys = Array.from({ length: 1000 }, newId);
+    vi.unstubAllGlobals();
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const key of keys) expect(key).toMatch(/^[\w-]{16,128}$/);
+    const [key = ''] = keys;
+    const first = await f.jobs.submit(f.request, key);
+    expect((await f.jobs.submit(f.request, key)).submission_id).toBe(first.submission_id);
   }));

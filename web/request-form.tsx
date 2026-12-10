@@ -266,12 +266,18 @@ function Resolution(props: FormProps) {
           : []),
         ...sizes.options.map((option) => [option.size, option.label] as const),
       ]}
-      onChange={(value) => {
-        if (value && props.resolution) props.resolution.choose(value);
-        else if (value) props.onChange(outputPatch(request, { size: value }));
-      }}
+      onChange={(value) => value && pickSize(props, value)}
     />
   );
+}
+/** A picked size. Generate remembers it through `resolution`; Chat review, which passes none,
+ *  only changes its own request. */
+export function pickSize(
+  props: Pick<FormProps, 'request' | 'onChange' | 'resolution'>,
+  size: ResolutionSize,
+) {
+  if (props.resolution) props.resolution.choose(size);
+  else props.onChange(outputPatch(props.request, { size }));
 }
 
 /** The settings of one request, in the same order and layout in Generate and Chat review.
