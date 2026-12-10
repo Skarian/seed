@@ -20,7 +20,6 @@ export type AdminOptions = {
   changeCredential?: (
     field: CredentialField,
     next: string | null,
-    previous: string,
     commit: () => void,
   ) => Promise<void>;
 };
@@ -74,8 +73,7 @@ export function registerAdmin(
           previous = credential(paths, field);
         if (next !== previous) {
           const commit = () => saveCredential(paths, field, next);
-          if (options.changeCredential)
-            await options.changeCredential(field, next, previous, commit);
+          if (options.changeCredential) await options.changeCredential(field, next, commit);
           else commit();
         }
         return { credentials: credentialStatus(paths) };

@@ -292,7 +292,7 @@ it('reconciles an accepted edit receipt after server restart without resubmissio
     await f.jobs.close();
     await f.pool.close();
     f.worker.receipt.mockImplementation(receipt);
-    const pool = new WorkerPool(f.db, f.paths, new Loras(f.paths), f.deps),
+    const pool = new WorkerPool(f.db, new Loras(f.paths), f.deps),
       jobs = new Jobs(f.db, f.paths, pool);
     try {
       await pool.tick();

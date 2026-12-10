@@ -132,7 +132,7 @@ export async function createApp(options: {
       providers: createProviders(paths, options.providerFetch, diagnostics),
       worker: new PoolWorkerDriver(paths, diagnostics),
     };
-    const pool = new WorkerPool(db, paths, new Loras(paths), dependencies, diagnostics);
+    const pool = new WorkerPool(db, new Loras(paths), dependencies, diagnostics);
     const localSetup = new LocalSetup(paths);
     if (!options.poolDependencies) pool.local = new LocalWorker(db, paths);
     const jobs = new Jobs(db, paths, pool);
@@ -206,8 +206,7 @@ export async function createApp(options: {
     registerAdmin(app, paths, {
       access,
       fetcher: options.providerFetch,
-      changeCredential: (field, next, previous, commit) =>
-        pool.withCredentialChange(field, next, previous, commit),
+      changeCredential: (field, next, commit) => pool.withCredentialChange(field, next, commit),
     });
     registerChats(app, chats, () => Boolean(chatCredential(paths)));
     app.get('/api/v1/health', (): Health => ({

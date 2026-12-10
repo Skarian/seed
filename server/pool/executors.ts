@@ -27,11 +27,11 @@ export class LocalTransport extends WorkerTransport<LocalWorkerRecord> {
     super();
     this.runtime = runtime;
   }
-  protected connection(_worker: LocalWorkerRecord) {
+  protected connection() {
     return Promise.resolve().then(() => this.runtime.connection());
   }
-  async probe(worker: LocalWorkerRecord): Promise<WorkerProbe> {
-    const connection = await this.connection(worker),
+  async probe(): Promise<WorkerProbe> {
+    const connection = await this.connection(),
       status = await connection.status({ fresh: true });
     if (status?.worker_class !== 'all')
       throw Error('The local engine identity could not be verified.');

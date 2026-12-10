@@ -235,7 +235,7 @@ export function fakePool(db: Database.Database, paths: StudioPaths) {
     },
   };
   const loras = new Loras(paths),
-    pool = new WorkerPool(db, paths, loras, deps);
+    pool = new WorkerPool(db, loras, deps);
   async function ready(role: WorkerClass = 'image', count = 1, name: Provider = 'vast') {
     await pool.offers(role);
     await pool.launch(

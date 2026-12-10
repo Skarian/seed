@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
-import type { StudioPaths } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { LoraSelection } from '../../shared/contracts/generation.js';
 import type { CredentialField } from '../../shared/credentials.js';
@@ -62,7 +61,6 @@ export class WorkerPool {
   });
   constructor(
     db: Database.Database,
-    _paths: StudioPaths,
     loras: Loras,
     dependencies: PoolDependencies,
     diagnostics?: Diagnostics,
@@ -366,12 +364,7 @@ export class WorkerPool {
     })();
   }
   /** Changes a provider key only when the replacement still owns every active rental. */
-  async withCredentialChange(
-    field: CredentialField,
-    next: string | null,
-    _previous: string,
-    commit: () => void,
-  ) {
+  async withCredentialChange(field: CredentialField, next: string | null, commit: () => void) {
     const provider = credentialProvider(field);
     if (!provider) return commit();
     // Freeze new purchases before yielding. Existing create calls finish using

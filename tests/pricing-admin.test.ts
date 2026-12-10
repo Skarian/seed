@@ -80,14 +80,14 @@ it('Admin configures every supported credential without exposing secrets', async
   }
 });
 it('validates replacements before committing and serializes live-rental credential changes', async () => {
-  const before = vi.fn((_field: string, next: string | null, _previous: string) => {
+  const before = vi.fn((_field: string, next: string | null) => {
       if (next === 'wrong-account' || next === null)
         throw Error('Release outstanding workers before removing this key.');
     }),
     changed = vi.fn();
   const f = await fixture({
-    changeCredential: (field, next, previous, commit) => {
-      before(field, next, previous);
+    changeCredential: (field, next, commit) => {
+      before(field, next);
       commit();
       changed(field);
       return Promise.resolve();
@@ -105,7 +105,7 @@ it('validates replacements before committing and serializes live-rental credenti
     expect((await write(null)).statusCode).toBe(409);
     expect(credential(f.paths, 'runpodApiKey', {})).toBe('working-account');
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(before).toHaveBeenLastCalledWith('runpodApiKey', null, 'working-account');
+    expect(before).toHaveBeenLastCalledWith('runpodApiKey', null);
   } finally {
     await f.app.close();
     await f.imports.close();
@@ -139,13 +139,11 @@ it('does not leak provider bodies and distinguishes a failed check from missing 
 });
 it('commits credentials only inside the lifecycle transaction supplied by the pool', async () => {
   let allowed = false;
-  const change = vi.fn<NonNullable<AdminOptions['changeCredential']>>(
-    (_field, _next, _previous, commit) => {
-      if (!allowed) return Promise.reject(Error('Owned rentals must remain accessible.'));
-      commit();
-      return Promise.resolve();
-    },
-  );
+  const change = vi.fn<NonNullable<AdminOptions['changeCredential']>>((_field, _next, commit) => {
+    if (!allowed) return Promise.reject(Error('Owned rentals must remain accessible.'));
+    commit();
+    return Promise.resolve();
+  });
   const f = await fixture({ changeCredential: change });
   try {
     const write = () =>

@@ -127,7 +127,7 @@ it('retains acquisition outcomes and failure counts after restart and detailed-l
   fixture(async ({ paths, db }) => {
     const f = fakePool(db, paths),
       d = new Diagnostics(db, paths, f.deps.now),
-      pool = new WorkerPool(db, paths, new Loras(paths), f.deps, d);
+      pool = new WorkerPool(db, new Loras(paths), f.deps, d);
     await pool.offers('image');
     await pool.launch(
       { selections: [{ offer_id: 'vast-image', quantity: 1 }], max_hourly: 1 },
@@ -182,7 +182,7 @@ it('surfaces broken diagnostic storage without blocking provider cleanup', () =>
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     const f = fakePool(db, paths),
       d = new Diagnostics(db, paths, f.deps.now),
-      pool = new WorkerPool(db, paths, new Loras(paths), f.deps, d);
+      pool = new WorkerPool(db, new Loras(paths), f.deps, d);
     try {
       await pool.offers('image');
       await pool.launch(

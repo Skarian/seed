@@ -44,7 +44,7 @@ it('persists instance access preparation and does not prepare it again after res
       'fixture-public',
     );
     expect(f.pool.get(worker.id)!.access_prepared).toBe(true);
-    const restarted = new WorkerPool(f.db, f.paths, f.loras, f.deps);
+    const restarted = new WorkerPool(f.db, f.loras, f.deps);
     try {
       await restarted.tick();
       expect(prepareAccess).toHaveBeenCalledOnce();
@@ -144,7 +144,7 @@ it('validates provider replacements against owned workers and prevents credentia
   fixture(async (f) => {
     await f.ready();
     const change = (field: 'vastApiKey' | 'civitaiKey', next: string | null) =>
-      f.pool.withCredentialChange(field, next, 'old', () => {});
+      f.pool.withCredentialChange(field, next, () => {});
     await expect(change('vastApiKey', null)).rejects.toThrow('Quit all workers');
     await change('vastApiKey', 'replacement');
     expect(f.providers.vast.validateCredential).toHaveBeenCalledWith(
@@ -171,7 +171,7 @@ it('waits for an in-flight purchase before allowing credential replacement', () 
     );
     await eventually(() => f.providers.vast.create.mock.calls.length === 1);
     f.providers.vast.validateCredential.mockRejectedValueOnce(Error('different account'));
-    const replacement = f.pool.withCredentialChange('vastApiKey', 'other-account', 'old', () => {
+    const replacement = f.pool.withCredentialChange('vastApiKey', 'other-account', () => {
       committed = true;
     });
     const failure = replacement.then(
@@ -202,7 +202,7 @@ it('pauses new purchases during credential validation while Quit now remains ava
     f.providers.vast.validateCredential.mockImplementation(async () => {
       await held;
     });
-    const replacement = f.pool.withCredentialChange('vastApiKey', 'replacement', 'old', () => {
+    const replacement = f.pool.withCredentialChange('vastApiKey', 'replacement', () => {
       committed = true;
     });
     try {
