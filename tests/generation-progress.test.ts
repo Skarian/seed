@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   enginePhase,
@@ -8,9 +8,8 @@ import {
   workerPhaseLabel,
 } from '../shared/generation-progress.js';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { Jobs } from '../server/jobs/jobs.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 
 it('keeps only known engine phases and a bounded percent', () => {
   expect(enginePhase({ phase: 'generating', percent: 42.9 })).toEqual({
@@ -66,10 +65,7 @@ for (const [workflow, role] of [
   ['text-to-video', 'video'],
 ] as const)
   it(`reports progress for ${workflow} on a cloud worker`, async () => {
-    mkdirSync('.local/tests', { recursive: true });
-    const root = mkdtempSync(path.resolve('.local/tests/progress-')),
-      paths = resolvePaths(root);
-    prepareStorage(paths);
+    const { root, paths } = tempStudio('progress-');
     const db = openDatabase(paths.data),
       f = fakePool(db, paths),
       jobs = new Jobs(db, paths, f.pool);

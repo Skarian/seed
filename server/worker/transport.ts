@@ -131,11 +131,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
   async cancel(w: W, job: string) {
     await (
       await this.connection(w)
-    ).json('/comfy/cancel', {
-      method: 'POST',
-      body: { job_id: job },
-      session: w.session_id,
-    });
+    ).json('/comfy/cancel', { method: 'POST', body: { job_id: job }, session: w.session_id });
   }
   async download(w: W, job: string, output: WorkerOutput, target: string) {
     if (
@@ -189,10 +185,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
   async acknowledge(w: W, job: string, digest: string) {
     const r = await (
       await this.connection(w)
-    ).json(`/worker/v1/jobs/${job}/receipt`, {
-      method: 'POST',
-      body: { manifest_digest: digest },
-    });
+    ).json(`/worker/v1/jobs/${job}/receipt`, { method: 'POST', body: { manifest_digest: digest } });
     if (!r.cleanup_complete) throw Error('Worker cleanup is pending.');
   }
 }

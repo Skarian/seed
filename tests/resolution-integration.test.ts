@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -10,8 +10,8 @@ import { editDimensions } from '../shared/resolution.js';
 import { Media, probe, transcode, type PreparedReference } from '../server/library/media.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
-import { fakePool } from './fake-pool.js';
+import { resolvePaths } from '../server/core/storage.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import type { InputReference, ImageSize, VideoSize } from '../shared/contracts/generation.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -159,10 +159,7 @@ async function fixture(
     media: Media;
   }) => Promise<void>,
 ) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/resolutions-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('resolutions-');
   const db = openDatabase(paths.data),
     media = new Media(db, paths);
   try {
@@ -196,7 +193,7 @@ async function photo(
   );
 }
 
-it('prepares only the Qwen source at its selected target, preserving alpha and independent auxiliary caching', async () =>
+it('prepares only the Qwen source at its selected target, preserving alpha and independent auxiliary caching', () =>
   fixture(async ({ media, db }) => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     await photo(media, db, 4000, 3072);
@@ -298,7 +295,7 @@ it.each(videoSizes)(
     }),
 );
 
-it('separates video preparation sizes while preserving reference timing, soundtrack, and reusable audio', async () =>
+it('separates video preparation sizes while preserving reference timing, soundtrack, and reusable audio', () =>
   fixture(async ({ media, db }) => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     const file = path.join(media.directory, 'clip.mp4');
@@ -364,7 +361,7 @@ it('separates video preparation sizes while preserving reference timing, soundtr
     );
   }));
 
-it('persists selected sizes and resolved dimensions in submitted job snapshots without compute', async () =>
+it('persists selected sizes and resolved dimensions in submitted job snapshots without compute', () =>
   fixture(async ({ paths, db, media }) => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     await photo(media, db, 4000, 3072);
@@ -409,7 +406,7 @@ it('persists selected sizes and resolved dimensions in submitted job snapshots w
     }
   }));
 
-it('copies the catalog into an isolated app package and includes its Python consumer in the worker image', async () =>
+it('copies the catalog into an isolated app package and includes its Python consumer in the worker image', () =>
   fixture(async ({ root }) => {
     const isolated = path.join(root, 'package');
     execFileSync(process.execPath, [path.resolve('scripts/copy-worker-release.mjs'), isolated], {

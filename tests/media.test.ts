@@ -119,7 +119,7 @@ it('prepares oriented phone photos without stretching and expires abandoned rese
       new Date(Date.now() - 86400001).toISOString(),
     );
     await media.scan();
-    expect(media.get('old').metadata.state).toBe('error');
+    expect(media.get('old')?.metadata.state).toBe('error');
   } finally {
     await media.close();
     db.close();
@@ -219,7 +219,7 @@ it('restores saved video metadata and prepares its soundtrack from the Library',
       JSON.stringify({ sha256: 'a'.repeat(64), mime_type: 'video/mp4' }),
       new Date().toISOString(),
     );
-    expect((await media.describe('video')).metadata).toMatchObject({
+    expect((await media.describe('video'))?.metadata).toMatchObject({
       has_audio: true,
       width: 64,
       height: 64,
@@ -238,7 +238,7 @@ it('restores saved video metadata and prepares its soundtrack from the Library',
       5,
     );
     expect(prepared.audio_file).toBeTruthy();
-    expect(media.get('video').metadata.has_audio).toBe(true);
+    expect(media.get('video')?.metadata.has_audio).toBe(true);
   } finally {
     await media.close();
     db.close();

@@ -4,7 +4,8 @@ import type {
   ResolutionSize,
 } from '../../shared/contracts/generation.js';
 export type { InputReference } from '../../shared/contracts/generation.js';
-import type { IdParams } from '../../shared/contracts/common.js';
+import type { IdParams, Mode } from '../../shared/contracts/common.js';
+import type { SavedFrame } from '../../shared/contracts/library.js';
 export type PreparedReference = InputReference & {
   file: string;
   filename: string;
@@ -24,7 +25,7 @@ import {
 import { assetOrganization } from './organization.js';
 
 import type Database from 'better-sqlite3';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Server } from '@tus/server';
 import { FileStore } from '@tus/file-store';
 import { randomUUID, createHash } from 'node:crypto';
@@ -36,6 +37,19 @@ import sharp, { type Metadata } from 'sharp';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
 import type { StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
+/** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
+export type AssetMetadata = Omit<SavedFrame, 'id' | 'url' | 'time_seconds' | 'mode'> & {
+  mode?: Mode;
+  [field: string]: unknown;
+};
+type AssetRecord = {
+  id: string;
+  kind: 'image' | 'video' | 'audio';
+  name: string;
+  relative_path: string;
+  metadata_json: string;
+  created_at: string;
+};
 export async function verifyMediaTools(encoder = ffmpeg, inspector = ffprobePath) {
   if (!encoder || !existsSync(encoder) || !existsSync(inspector))
     throw new Error(
@@ -56,12 +70,12 @@ export async function probe(file: string) {
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file],
     { maxBuffer: 2 * 1024 * 1024, timeout: 60000, windowsHide: true },
   );
-  const data = JSON.parse(stdout);
-  const video = data.streams.find((s: any) => s.codec_type === 'video'),
-    audio = data.streams.find((s: any) => s.codec_type === 'audio');
-  const [numerator, denominator] = String(video?.avg_frame_rate ?? '0/1')
-      .split('/')
-      .map(Number),
+  type Stream = { codec_type?: string; avg_frame_rate?: string; width?: number; height?: number };
+  const data: { streams: Stream[]; format: { duration?: string; format_name?: string } } =
+    JSON.parse(stdout);
+  const video = data.streams.find((s) => s.codec_type === 'video'),
+    audio = data.streams.find((s) => s.codec_type === 'audio');
+  const [numerator, denominator] = (video?.avg_frame_rate ?? '0/1').split('/').map(Number),
     fps = denominator ? numerator! / denominator : 0;
   return {
     duration: Number(data.format.duration || 0),
@@ -70,7 +84,7 @@ export async function probe(file: string) {
     ...(fps > 0 ? { fps } : {}),
     has_audio: Boolean(audio),
     has_video: Boolean(video),
-    format: String(data.format.format_name || ''),
+    format: data.format.format_name || '',
   };
 }
 /** The resolved path of a stored asset, or null when it points outside the data folder. */
@@ -104,8 +118,10 @@ export class Media {
     mkdirSync(this.directory, { recursive: true });
   }
   get(id: string) {
-    const row = this.db.prepare('SELECT * FROM assets WHERE id=?').get(id) as any;
-    return row ? { ...row, metadata: JSON.parse(row.metadata_json) } : null;
+    const row = this.db.prepare<[string], AssetRecord>('SELECT * FROM assets WHERE id=?').get(id);
+    if (!row) return null;
+    const metadata: AssetMetadata = JSON.parse(row.metadata_json);
+    return { ...row, metadata };
   }
   async describe(id: string) {
     const item = this.get(id);
@@ -144,17 +160,16 @@ export class Media {
           throw { status_code: 400, body: 'Choose a supported media file.' };
         const disk = statfsSync(this.paths.data);
         const available = Number(disk.bavail) * Number(disk.bsize);
-        const reservations = (
-          this.db
-            .prepare(
-              "SELECT id,metadata_json FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
-            )
-            .all() as any[]
-        ).reduce((n, row) => {
-          const m = JSON.parse(row.metadata_json);
-          const f = path.join(this.directory, row.id);
-          return n + Math.max(0, m.size - (existsSync(f) ? statSync(f).size : 0));
-        }, 0);
+        const reservations = this.db
+          .prepare<[], { id: string; metadata_json: string }>(
+            "SELECT id,metadata_json FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
+          )
+          .all()
+          .reduce((n, row) => {
+            const m: AssetMetadata = JSON.parse(row.metadata_json);
+            const f = path.join(this.directory, row.id);
+            return n + Math.max(0, Number(m.size) - (existsSync(f) ? statSync(f).size : 0));
+          }, 0);
         if (upload.size! + reservations > available)
           throw { status_code: 507, body: 'Not enough free disk space for this upload.' };
         this.db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
@@ -181,8 +196,11 @@ export class Media {
     app.addContentTypeParser('application/offset+octet-stream', (_request, _payload, done) =>
       done(null),
     );
-    const handle = async (req: any, reply: any) => {
-      const id = String(req.params?.['*'] ?? '');
+    const handle = async (
+      req: FastifyRequest<{ Params: { '*'?: string } }>,
+      reply: FastifyReply,
+    ) => {
+      const id = req.params['*'] ?? '';
       this.activeUploads.add(id);
       try {
         reply.hijack();
@@ -213,7 +231,7 @@ export class Media {
     clearInterval(this.timer);
     await this.chain;
   }
-  mark(id: string, fields: any) {
+  mark(id: string, fields: AssetMetadata) {
     const item = this.get(id);
     if (item)
       this.db
@@ -229,7 +247,7 @@ export class Media {
         .all() as { id: string }[]) {
         const item = this.get(row.id),
           file = path.join(this.directory, row.id);
-        if (this.activeUploads.has(row.id)) continue;
+        if (!item || this.activeUploads.has(row.id)) continue;
         const touched = existsSync(file) ? statSync(file).mtimeMs : Date.parse(item.created_at);
         if (item.metadata.state === 'uploading' && Date.now() - touched > 24 * 60 * 60 * 1000) {
           await this.store?.remove(row.id).catch(() => {});
@@ -241,7 +259,7 @@ export class Media {
         }
         if (!existsSync(file) || statSync(file).size !== item.metadata.size) continue;
         try {
-          let metadata: any;
+          let metadata: AssetMetadata;
           if (item.kind === 'image') {
             const info = await sharp(file, { limitInputPixels: false }).metadata();
             const format = info.format === 'heif' ? 'heic' : (info.format ?? '');
@@ -252,24 +270,27 @@ export class Media {
             const [width, height] = oriented(info);
             metadata = { width, height, mime_type: mime };
           } else {
-            metadata = await probe(file);
+            const probed = await probe(file);
             if (
-              !metadata.duration ||
-              (item.kind === 'video' && !metadata.has_video) ||
-              (item.kind === 'audio' && !metadata.has_audio)
+              !probed.duration ||
+              (item.kind === 'video' && !probed.has_video) ||
+              (item.kind === 'audio' && !probed.has_audio)
             )
               throw Error();
-            const formats: string[] = metadata.format.split(',');
+            const formats = probed.format.split(',');
             const container = ['mov', 'webm', 'wav', 'mp3', 'flac', 'ogg'].find((f) =>
               formats.includes(f),
             );
-            metadata.mime_type = !container
-              ? 'application/octet-stream'
-              : container === 'mov' || container === 'webm'
-                ? `${item.kind}/${container === 'mov' ? 'mp4' : 'webm'}`
-                : container === 'mp3'
-                  ? 'audio/mpeg'
-                  : 'audio/' + container;
+            metadata = {
+              ...probed,
+              mime_type: !container
+                ? 'application/octet-stream'
+                : container === 'mov' || container === 'webm'
+                  ? `${item.kind}/${container === 'mov' ? 'mp4' : 'webm'}`
+                  : container === 'mp3'
+                    ? 'audio/mpeg'
+                    : 'audio/' + container,
+            };
           }
           this.mark(item.id, { ...metadata, state: 'ready', sha256: await fileDigest(file) });
         } catch {
@@ -378,7 +399,7 @@ export class Media {
         range.start_seconds < 0 ||
         range.duration_seconds < 2 ||
         range.duration_seconds > 15 ||
-        range.start_seconds + range.duration_seconds > item.metadata.duration + 0.01
+        range.start_seconds + range.duration_seconds > Number(item.metadata.duration) + 0.01
       )
         throw new Error('Choose a valid 2–15 second reference range.');
       const source = ['-ss', String(range.start_seconds), '-i', original];

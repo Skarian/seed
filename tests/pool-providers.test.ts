@@ -1,9 +1,9 @@
 import { it, expect, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { createProviders } from '../server/pool/providers.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import type { RentalRecord, OfferResult } from '../server/worker/contracts.js';
+import { tempStudio } from './fake-pool.js';
 const release = {
   image: 'example/worker@sha256:' + 'a'.repeat(64),
   disk_gb: 180,
@@ -31,10 +31,7 @@ async function fixture(
     respond: (f: (url: string, method: string, body: any) => Response) => void,
   ) => Promise<void>,
 ) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/provider-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('provider-');
   writeFileSync(
     path.join(paths.config, 'credentials.json'),
     JSON.stringify({ runpodApiKey: 'fixture-key', vastApiKey: 'fixture-key' }),

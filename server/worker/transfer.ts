@@ -22,19 +22,28 @@ export function actionableTransfer(error: unknown) {
   );
 }
 
+/** Calls onIdle unless touch() is called again within the wait. */
+export function idleTimer(onIdle: () => void, ms = 30000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => clearTimeout(timer);
+  const touch = (wait = ms) => {
+    clear();
+    timer = setTimeout(onIdle, wait);
+    timer.unref?.();
+  };
+  return { touch, clear };
+}
+
 export async function transferFetch(
   url: string,
   init: RequestInit,
   idleMs = 30000,
 ): Promise<Response> {
   const abort = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
-  const touch = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => abort.abort(new Error('Transfer stopped making progress.')), idleMs);
-    timer.unref?.();
-  };
-  const clear = () => clearTimeout(timer);
+  const { touch, clear } = idleTimer(
+    () => abort.abort(new Error('Transfer stopped making progress.')),
+    idleMs,
+  );
   // Request encodes multipart using the native implementation. Observe its body
   // without buffering whole media files or inventing a multipart serializer.
   const encoded = new Request(url, init);
@@ -54,7 +63,7 @@ export async function transferFetch(
       redirect: 'error',
       signal: init.signal ? AbortSignal.any([init.signal, abort.signal]) : abort.signal,
       ...(body ? { body, duplex: 'half' } : {}),
-    } as RequestInit);
+    });
     touch();
     if (!response.body) {
       clear();

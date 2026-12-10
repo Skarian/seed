@@ -1,16 +1,17 @@
 import { it, expect, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { type StudioPaths } from '../server/core/storage.js';
+import type Database from 'better-sqlite3';
 import { Diagnostics } from '../server/core/diagnostics.js';
 import { ProviderLogs } from '../server/pool/provider-logs.js';
 import type { RentalRecord } from '../server/worker/contracts.js';
-async function fixture(fn: (f: any) => Promise<void>) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/provider-logs-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+import { tempStudio } from './fake-pool.js';
+async function fixture(
+  fn: (f: { paths: StudioPaths; db: Database.Database; d: Diagnostics }) => Promise<void>,
+) {
+  const { root, paths } = tempStudio('provider-logs-');
   const db = openDatabase(paths.data);
   writeFileSync(
     path.join(paths.config, 'credentials.json'),
@@ -55,14 +56,11 @@ it('reads the observed RunPod system stream and requests only system logs', () =
       new URL('./fixtures/provider-synthetic/runpod-startup.sse', import.meta.url),
       'utf8',
     );
-    const fetcher = vi.fn(async () => new Response(captured));
-    const result = await new ProviderLogs(paths, d, fetcher as typeof fetch).collect(
-      w('runpod'),
-      signal(),
-    );
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(new Response(captured)));
+    const result = await new ProviderLogs(paths, d, fetcher).collect(w('runpod'), signal());
     expect(result.text).toContain('still fetching image');
     expect(result.source).toBe('RunPod startup');
-    expect(String((fetcher.mock.calls[0] as any)[0])).toContain('source=system');
+    expect(fetcher.mock.calls[0]?.[0]).toContain('source=system');
   }));
 it('handles split UTF-8/SSE frames, excludes container output, and resumes complete frames only', () =>
   fixture(async ({ paths, d }) => {
@@ -78,22 +76,19 @@ it('handles split UTF-8/SSE frames, excludes container output, and resumes compl
         controller.close();
       },
     });
-    const fetcher = vi.fn(async () => new Response(stream));
-    const logs = new ProviderLogs(paths, d, fetcher as typeof fetch),
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(new Response(stream)));
+    const logs = new ProviderLogs(paths, d, fetcher),
       result = await logs.collect(w('runpod'), signal(), 'cursor/0');
     expect(result.text).toContain('模型');
     expect(result.text).not.toContain('PRIVATE_REQUEST');
     expect(result.cursor).toBe('cursor/3');
-    expect((fetcher.mock.calls[0] as any)[1].headers['Last-Event-ID']).toBe('cursor/0');
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('Last-Event-ID')).toBe('cursor/0');
   }));
 it('bounds oversized chunks and visible tails', () =>
   fixture(async ({ paths, d }) => {
     const raw = Array.from({ length: 3000 }, (_, i) => sse('id/' + i, 'line ' + i)).join('');
     const fetcher = vi.fn(async () => new Response(raw));
-    const result = await new ProviderLogs(paths, d, fetcher as typeof fetch).collect(
-      w('runpod'),
-      signal(),
-    );
+    const result = await new ProviderLogs(paths, d, fetcher).collect(w('runpod'), signal());
     expect(result.text.length).toBeLessThanOrEqual(8192);
     expect(result.text.split('\n').length).toBeLessThanOrEqual(100);
     expect(result.truncated).toBe(true);
@@ -110,10 +105,7 @@ it('redacts secrets and strips terminal controls before returning text', () =>
       async () =>
         new Response(sse('1', '\x1b[31mfailed private-pairing-test Bearer abcdefghi\x1b[0m')),
     );
-    const result = await new ProviderLogs(paths, d, fetcher as typeof fetch).collect(
-      w('runpod'),
-      signal(),
-    );
+    const result = await new ProviderLogs(paths, d, fetcher).collect(w('runpod'), signal());
     expect(result.text).toContain('failed');
     expect(result.text).not.toMatch(/private-pairing-test|abcdefghi|\x1b/);
   }));
@@ -130,7 +122,7 @@ it('rejects untrusted export destinations without fetching them', () =>
 it('distinguishes pending Vast objects from provider authorization errors', () =>
   fixture(async ({ paths, d }) => {
     let reads = 0;
-    const fetcher = vi.fn(async (input: any) =>
+    const fetcher = vi.fn(async (input: string | URL) =>
       String(input).includes('request_logs')
         ? new Response(JSON.stringify({ result_url: 'https://fixture.s3.amazonaws.com/log.txt' }))
         : ++reads === 1
@@ -166,7 +158,7 @@ it('preserves rate-limit guidance without echoing provider bodies', () =>
 it('cancels pending export waits immediately', () =>
   fixture(async ({ paths, d }) => {
     const controller = new AbortController();
-    const fetcher = vi.fn(async (input: any) => {
+    const fetcher = vi.fn(async (input: string | URL) => {
       if (String(input).includes('request_logs'))
         return new Response(
           JSON.stringify({ result_url: 'https://fixture.s3.amazonaws.com/log.txt' }),

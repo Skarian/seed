@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
-import path from 'node:path';
+import { rmSync } from 'node:fs';
 import Fastify from 'fastify';
 import { clientFailure } from '../web/client-failure.js';
 import { Value } from 'typebox/value';
@@ -8,7 +7,7 @@ import { ClientFailure } from '../shared/contracts/admin.js';
 import { registerDiagnostics, clientFailurePath } from '../server/admin/diagnostics.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
 import { openDatabase } from '../server/core/db.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import { tempStudio } from './fake-pool.js';
 
 it('allows only first-party frame coordinates, whitelisted classes and route enums', () => {
   const error = new TypeError('private prompt https://seed.test/assets/private-message.js:1:2');
@@ -67,10 +66,7 @@ it('rejects messages, IDs, arbitrary class names, invalid assets and coordinates
 });
 
 it('persists only bounded evidence, deduplicates and limits events', async () => {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/client-failure-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('client-failure-');
   const db = openDatabase(paths.data),
     app = Fastify(),
     diagnostics = new Diagnostics(db, paths);

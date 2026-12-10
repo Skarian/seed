@@ -1,18 +1,14 @@
 import { it, expect } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { createApp } from '../server/app/http.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { jobNeedsAttention } from '../shared/jobs.js';
 
 it('serves recovery immediately, projects its state, and accepts no replacement settings', async () => {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/recovery-http-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('recovery-http-');
   const db = openDatabase(paths.data),
     fake = fakePool(db, paths),
     jobs = new Jobs(db, paths, fake.pool);

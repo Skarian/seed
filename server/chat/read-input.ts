@@ -52,7 +52,7 @@ export function createReadInputTool(options: {
       const ids = [...new Set(candidates.map((asset) => asset.asset_id))];
       if (ids.length !== 1)
         throw Error('Unknown or ambiguous asset. Copy a supplied asset handle.');
-      const asset = options.getAsset(ids[0]!);
+      const asset = options.getAsset(ids[0] ?? '');
       if (!asset) throw Error('This input is no longer available.');
       if (!['image', 'video'].includes(asset.kind))
         throw Error(

@@ -58,7 +58,7 @@ export function requestToolSchemas(workflow: WorkflowId, mode: Mode, hasLoras = 
   const input = Type.Object(
     {
       asset: optionalText(
-        'New input: copy its supplied asset handle here. Example if the handle is input1: {asset: \"input1\", role: \"first_frame\"}.',
+        'New input: copy its supplied asset handle here. Example if the handle is input1: {asset: "input1", role: "first_frame"}.',
       ),
       replace_asset: optionalText(
         'Replace the source of an existing id deliberately. Copy the new asset handle. For reordering, use only existing ids in the new order.',
@@ -219,7 +219,7 @@ export function compileStablePrompt(
       field: 'prompt',
       message: 'Use supplied [[input_handle]] tokens instead of numbered provider labels.',
     });
-  const compiled = prompt.replace(/\[\[([^\[\]]+)\]\]/g, (_all, handle: string) => {
+  const compiled = prompt.replace(/\[\[([^[\]]+)\]\]/g, (_all, handle: string) => {
     const audioId = handle.endsWith(':audio') ? handle.slice(0, -6) : undefined;
     const audioAlias =
       audioId !== undefined && refs.some((r) => r.id === audioId && r.kind === 'audio')
@@ -404,7 +404,7 @@ function prepareInput(
       );
     delete ref.include_audio;
   }
-  const range = (ref.range = { ...(ref.range ?? {}) });
+  const range = (ref.range = { ...ref.range });
   for (const key of ['start_seconds', 'duration_seconds'])
     if (Object.hasOwn(input, key)) range[key] = input[key];
   if (range.start_seconds === undefined)
@@ -487,7 +487,7 @@ export function prepareToolRequest(context: RequestToolContext, raw: object): Ge
   if (Object.hasOwn(value, 'duration_seconds'))
     request.output.duration_seconds = value.duration_seconds;
   if (Object.hasOwn(value, 'audio_output'))
-    request.audio = { ...(request.audio ?? {}), output: value.audio_output };
+    request.audio = { ...request.audio, output: value.audio_output };
   // Resolved output seeds belong to the source job, not a changed batch or starting seed.
   if (Object.hasOwn(value, 'seed') || Object.hasOwn(value, 'batch_size'))
     delete request.resolved_seeds;
@@ -511,7 +511,7 @@ export function prepareToolRequest(context: RequestToolContext, raw: object): Ge
         // The persisted source ID is also an unambiguous identity; normalize it
         // only when this request uses that source exactly once.
         request.prompt = request.prompt.replace(
-          /\[\[([^\[\]]+)\]\]/g,
+          /\[\[([^[\]]+)\]\]/g,
           (token: string, identity: string) => {
             const soundtrack = identity.endsWith(':audio'),
               key = soundtrack ? identity.slice(0, -6) : identity;
@@ -528,7 +528,8 @@ export function prepareToolRequest(context: RequestToolContext, raw: object): Ge
           after = promptBindings(refs),
           byLabel = new Map([...before].map(([id, label]) => [label, after.get(id)]));
         request.prompt = request.prompt.replace(promptReferencePattern, (label: string) => {
-          if (!byLabel.has(label) || !byLabel.get(label))
+          const next = byLabel.get(label);
+          if (!next)
             throw new ToolRequestError([
               {
                 field: 'prompt',
@@ -536,7 +537,7 @@ export function prepareToolRequest(context: RequestToolContext, raw: object): Ge
                 fix: 'Update the prompt together with the changed inputs.',
               },
             ]);
-          return byLabel.get(label)!;
+          return next;
         });
       }
     } catch (error) {
@@ -584,8 +585,8 @@ export function prepareToolRequest(context: RequestToolContext, raw: object): Ge
       }
     }
   }
-  if (issues.length) throw new ToolRequestError(issues);
-  return validated!;
+  if (issues.length || !validated) throw new ToolRequestError(issues);
+  return validated;
 }
 export function requestToolResultError(error: unknown, operation: 'create' | 'edit') {
   return {

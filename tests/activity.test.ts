@@ -1,8 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, readFileSync, renameSync } from 'node:fs';
+import { rmSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { Activity } from '../server/jobs/activity.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import type { Job } from '../server/jobs/jobs.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
 import type { PoolSnapshot, PoolWorker } from '../shared/contracts/pool.js';
@@ -11,17 +10,15 @@ import {
   visibleActivityImport,
   visibleActivityWorker,
 } from '../shared/activity.js';
+import { tempStudio } from './fake-pool.js';
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/activity-'));
+  const { root, paths } = tempStudio('activity-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   const jobs: Job[] = (
     [
       'completed',

@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as files from 'node:fs/promises';
 import path from 'node:path';
 import { downloadAndRelayBaseModel } from '../server/worker/base-model.js';
 import { WorkerConnection } from '../server/worker/connection.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import type { ModelSource } from '../server/worker/contracts.js';
+import { tempStudio } from './fake-pool.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -15,11 +15,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 const roots: string[] = [];
 function fixture(bytes = Buffer.from('verified base weights')) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/base-model-'));
+  const { root, paths } = tempStudio('base-model-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   const item: ModelSource = {
     path: 'vae/base.safetensors',
     url:

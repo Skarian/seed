@@ -12,13 +12,12 @@ import {
 import { imageRequest } from '../server/requests/workflows.js';
 import { inputLabels } from '../shared/reference-labels.js';
 import { VideoRequestError } from '../server/requests/video.js';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { openDatabase } from '../server/core/db.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { Chats } from '../server/chat/service.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 const context: RequestToolContext = {
   workflow: 'reference-to-video',
   mode: 'sfw',
@@ -296,10 +295,7 @@ describe('Chat resolution ownership', () => {
   });
   it('rejects tool size before persisting a revision and preserves a manual size on a correctly targeted edit', async () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
-    mkdirSync('.local/tests', { recursive: true });
-    const root = mkdtempSync(path.resolve('.local/tests/request-resolution-')),
-      paths = resolvePaths(root);
-    prepareStorage(paths);
+    const { root, paths } = tempStudio('request-resolution-');
     writeFileSync(
       path.join(paths.config, 'generate-preferences.json'),
       JSON.stringify({ image: '2mp', video: '480p' }),

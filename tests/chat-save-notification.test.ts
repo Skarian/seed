@@ -1,17 +1,12 @@
 import { expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
-import path from 'node:path';
+import { rmSync } from 'node:fs';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { Chats } from '../server/chat/service.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 
 it('a failed stream observer cannot turn a committed request into a failed tool save', async () => {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/save-notify-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('save-notify-');
   const db = openDatabase(paths.data),
     pool = fakePool(db, paths).pool;
   const jobs = new Jobs(db, paths, pool),

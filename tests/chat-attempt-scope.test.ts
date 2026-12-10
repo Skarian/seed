@@ -1,12 +1,11 @@
 import { expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { Chats } from '../server/chat/service.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 
 function sse(delta: unknown, tool = false) {
   return new Response(
@@ -39,10 +38,7 @@ function context(body: any) {
 }
 
 it('does not resurrect an old failed request after a new attachment conversation boundary', async () => {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/attempt-scope-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('attempt-scope-');
   writeFileSync(
     path.join(paths.config, 'credentials.json'),
     JSON.stringify({ openrouterApiKey: 'fake' }),

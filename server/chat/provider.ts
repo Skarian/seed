@@ -19,6 +19,10 @@ const model: Model<'openai-completions'> = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
+/** An object's fields; other JSON values have none. */
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null ? { ...value } : {};
+
 /** Observe accounting while forwarding the original SSE bytes without buffering the response. */
 function accountingFetch(
   transport: typeof fetch,
@@ -44,13 +48,16 @@ function accountingFetch(
       const data = line.slice(5).trim();
       if (!data || data === '[DONE]') return;
       try {
-        const chunk = JSON.parse(data);
+        const parsed: unknown = JSON.parse(data);
+        if (parsed === null) return;
+        const chunk = record(parsed);
         if (typeof chunk.id === 'string') value.id = chunk.id;
         if (typeof chunk.provider === 'string') value.provider = chunk.provider;
         if (chunk.usage) {
-          value.inputTokens = number(chunk.usage.prompt_tokens) ?? value.inputTokens;
-          value.outputTokens = number(chunk.usage.completion_tokens) ?? value.outputTokens;
-          value.cost = number(chunk.usage.cost) ?? value.cost;
+          const usage = record(chunk.usage);
+          value.inputTokens = number(usage.prompt_tokens) ?? value.inputTokens;
+          value.outputTokens = number(usage.completion_tokens) ?? value.outputTokens;
+          value.cost = number(usage.cost) ?? value.cost;
         }
         const encoded = JSON.stringify(value);
         if (encoded !== lastReport) {
@@ -96,16 +103,16 @@ export function explainToolValidation(
     if (message.role !== 'toolResult' || !message.isError) return message;
     const text = textOf(message.content);
     if (!text.startsWith('Validation failed for tool ')) return message;
-    const schema = tools.find((t) => t.name === message.toolName)?.parameters as any;
+    const schema: unknown = tools.find((t) => t.name === message.toolName)?.parameters;
     if (!schema) return message;
-    const fields = [...new Set([...text.matchAll(/^  - ([^:]+):/gm)].map((m) => m[1]!))];
+    const fields = [...new Set([...text.matchAll(/^  - ([^:]+):/gm)].map((m) => m[1] ?? ''))];
     const expected = fields.map((field) => {
-      let node = schema;
+      let node: unknown = schema;
       for (const part of field
         .replace(/\[(\d+)\]/g, '.$1')
         .replace(/^\//, '')
         .split(/[./]/))
-        node = /^\d+$/.test(part) ? node?.items : node?.properties?.[part];
+        node = /^\d+$/.test(part) ? record(node).items : record(record(node).properties)[part];
       return {
         field,
         ...(node ? { expected: node } : { message: 'Use only properties in the tool schema.' }),
@@ -149,7 +156,8 @@ export function createChatAgent(options: {
       thinkingLevel: options.reasoning === false ? 'off' : 'medium',
     },
     toolExecution: 'sequential',
-    transformContext: async (messages) => explainToolValidation(messages, options.tools ?? []),
+    transformContext: (messages) =>
+      Promise.resolve(explainToolValidation(messages, options.tools ?? [])),
     streamFn: (_model, context, streamOptions) => {
       if (++turns > 8)
         throw new Error('Agent turn limit reached. Send another message to continue.');

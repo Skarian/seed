@@ -1,20 +1,17 @@
 import { it, expect, vi, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { Loras } from '../server/loras/loras.js';
 import { LoraImports, civitaiLocation } from '../server/loras/imports.js';
 import { credentialFields } from '../server/core/credential-store.js';
+import { tempStudio } from './fake-pool.js';
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/source-import-'));
+  const { root, paths } = tempStudio('source-import-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   writeFileSync(
     path.join(paths.config, 'credentials.json'),
     JSON.stringify({

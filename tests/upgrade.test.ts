@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import path from 'node:path';
 import { openDatabase } from '../server/core/db.js';
 import { listAssets } from '../server/library/routes.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { upgradeConfig } from '../server/app/config-upgrade.js';
 import { Loras } from '../server/loras/loras.js';
 import { LoraImports } from '../server/loras/imports.js';
+import { tempStudio } from './fake-pool.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -236,11 +236,8 @@ it('creates the current schema for a new database and refuses older or newer sch
 });
 
 function configFixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/config-upgrade-'));
+  const { root, paths } = tempStudio('config-upgrade-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   const file = (name: string) => path.join(paths.config, name);
   const write = (name: string, value: unknown) => writeFileSync(file(name), JSON.stringify(value));
   const read = (name: string): unknown => {

@@ -64,10 +64,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
         false,
       );
     }
-    mkdirSync(path.join(this.paths.config, 'workers'), {
-      recursive: true,
-      mode: 0o700,
-    });
+    mkdirSync(path.join(this.paths.config, 'workers'), { recursive: true, mode: 0o700 });
   }
   async auth(w: RentalRecord) {
     const dir = directory(this.paths, w.id);
@@ -94,7 +91,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       pairing_secret: saved.pairing_secret,
     };
   }
-  protected async connection(w: RentalRecord): Promise<WorkerConnection> {
+  protected connection(w: RentalRecord): Promise<WorkerConnection> {
     if (this.closing || this.retired.has(w.id)) throw Error('Worker connection is stopping.');
     const pending = this.connecting.get(w.id);
     if (pending) return pending;
@@ -359,7 +356,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     const phase = enginePhase(status.execution_activity);
     return {
       workflows: Array.isArray(capabilities?.workflows)
-        ? capabilities.workflows.filter((w: unknown) => typeof w === 'string')
+        ? capabilities.workflows.filter((id: unknown) => typeof id === 'string')
         : undefined,
       phase,
       activity: workerPhaseLabel(phase),

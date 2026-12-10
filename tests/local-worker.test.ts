@@ -1,17 +1,17 @@
 import { it, expect, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { type StudioPaths } from '../server/core/storage.js';
 import { LocalWorker } from '../server/local/worker.js';
 import type { GenerationRequest } from '../server/requests/workflows.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { bindExecutor } from '../server/pool/executors.js';
 import { Loras } from '../server/loras/loras.js';
 
-function catalog(paths: any, letters: string[]) {
+function catalog(paths: StudioPaths, letters: string[]) {
   writeFileSync(
     path.join(paths.config, 'loras.json'),
     JSON.stringify(
@@ -39,21 +39,19 @@ function catalog(paths: any, letters: string[]) {
     .map((source) => ({ id: source.id, revision: source.revision, scale: 0.8 }));
 }
 
-async function fixture(run: (context: any) => Promise<void>) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/local-worker-'));
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
+type Engine = LocalWorker['runtime'];
+function setup() {
+  const { root, paths } = tempStudio('local-worker-');
   const db = openDatabase(paths.data);
   let now = Date.now(),
     alive = false;
   const connection = {
-    status: vi.fn(async () => ({
-      state: 'ready',
-      engine_session_id: 'engine',
-      worker_class: 'all',
-    })),
-    json: vi.fn(async () => ({ ready: true, engine_session_id: 'engine' })),
+    status: vi.fn((): Promise<Record<string, unknown> | null> =>
+      Promise.resolve({ state: 'ready', engine_session_id: 'engine', worker_class: 'all' }),
+    ),
+    json: vi.fn((): Promise<unknown> =>
+      Promise.resolve({ ready: true, engine_session_id: 'engine' }),
+    ),
   };
   const runtime = {
     installation: vi.fn(async () => ({
@@ -82,17 +80,20 @@ async function fixture(run: (context: any) => Promise<void>) {
     recovering: false,
     workspace: path.join(paths.data, 'local-workspace'),
     keepAwake: vi.fn(),
-    prepareAdapters: vi.fn(async (sources: any[], progress: any) => {
+    prepareAdapters: vi.fn((...[sources, progress]: Parameters<Engine['prepareAdapters']>) => {
       progress({ phase: 'Downloading fixture LoRA', bytes_done: 5, bytes_total: 10 });
-      return sources.map((source) => ({
-        filename: `seed-${source.sha256}.safetensors`,
-        sha256: source.sha256,
-        routes: [source.route],
-      }));
+      return Promise.resolve(
+        sources.map((source) => ({
+          filename: `seed-${source.sha256}.safetensors`,
+          sha256: source.sha256,
+          routes: [source.route],
+        })),
+      );
     }),
     cancelPreparation: vi.fn(async () => {}),
   };
-  const local = new LocalWorker(db, paths, { runtime: runtime as any, now: () => now });
+  const engine = runtime as unknown as Engine;
+  const local = new LocalWorker(db, paths, { runtime: engine, now: () => now });
   const request: GenerationRequest = {
     workflow: 'text-to-image',
     prompt: 'fixture',
@@ -109,25 +110,32 @@ async function fixture(run: (context: any) => Promise<void>) {
     ).run(id, 'text-to-image', 'queued', '{}', date, date, id, 0);
     return id;
   };
+  return {
+    root,
+    db,
+    paths,
+    local,
+    runtime,
+    engine,
+    request,
+    job: insert,
+    crash: () => (alive = false),
+    advance: (ms: number) => (now += ms),
+  };
+}
+type Context = ReturnType<typeof setup>;
+async function fixture(run: (context: Context) => Promise<void>) {
+  const context = setup();
   try {
-    await run({
-      db,
-      paths,
-      local,
-      runtime,
-      request,
-      job: insert,
-      crash: () => (alive = false),
-      advance: (ms: number) => (now += ms),
-    });
+    await run(context);
   } finally {
-    await local.close();
-    db.close();
-    rmSync(root, { recursive: true, force: true });
+    await context.local.close();
+    context.db.close();
+    rmSync(context.root, { recursive: true, force: true });
   }
 }
 it('does not install, start, or reserve a device before explicit enablement', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     expect(local.get()).toBeNull();
     expect(local.claim(job(), request)).toBeNull();
     await local.tick();
@@ -135,19 +143,21 @@ it('does not install, start, or reserve a device before explicit enablement', ()
     expect(runtime.installation).not.toHaveBeenCalled();
   }));
 it('treats a job from a previous coordinator as interrupted without starting generation', () =>
-  fixture(async ({ local, db, paths, runtime, request, job }: any) => {
+  fixture(async ({ engine, local, db, paths, runtime, request, job }) => {
     await local.enable(true);
     const id = job();
     local.claim(id, request);
-    const legacy = local.get();
-    legacy.ownership = { incarnation: 'old' };
-    legacy.stop = { stop_id: 'old' };
-    legacy.issue = { code: 'local_ownership_unknown', message: 'old', retryable: true };
+    const legacy = {
+      ...local.get(),
+      ownership: { incarnation: 'old' },
+      stop: { stop_id: 'old' },
+      issue: { code: 'local_ownership_unknown', message: 'old', retryable: true },
+    };
     db.prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?').run(
       JSON.stringify(legacy),
       legacy.id,
     );
-    const restored = new LocalWorker(db, paths, { runtime });
+    const restored = new LocalWorker(db, paths, { runtime: engine });
     expect(restored.get()).toMatchObject({
       current_job_id: id,
       interrupted: true,
@@ -158,7 +168,7 @@ it('treats a job from a previous coordinator as interrupted without starting gen
     expect(runtime.start).toHaveBeenLastCalledWith(true);
   }));
 it('keeps a stopping engine reserved until its exit is confirmed', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
     const first = job();
     local.claim(first, request);
@@ -166,18 +176,18 @@ it('keeps a stopping engine reserved until its exit is confirmed', () =>
     local.complete(first);
     runtime.stop.mockResolvedValueOnce({ outcome: 'stop_pending' });
     await expect(local.sleep()).rejects.toThrow('stopping');
-    expect(local.get().issue.code).toBe('local_stop_pending');
+    expect(local.get()?.issue?.code).toBe('local_stop_pending');
     expect(local.claim(job(), request)).toBeNull();
     await expect(local.enable(true)).rejects.toThrow('shutdown');
     await local.tick();
-    expect(local.get().issue.code).toBe('local_stop_pending');
+    expect(local.get()?.issue?.code).toBe('local_stop_pending');
     await runtime.stop();
     await local.tick();
-    expect(local.get().issue).toBeUndefined();
-    expect(local.get().state).toBe('sleeping');
+    expect(local.get()?.issue).toBeUndefined();
+    expect(local.get()?.state).toBe('sleeping');
   }));
 it('unloads through the normal stop only while no job runs', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
     const id = job();
     local.claim(id, request);
@@ -185,14 +195,14 @@ it('unloads through the normal stop only while no job runs', () =>
     await expect(local.unload()).rejects.toThrow('reserved');
     expect(runtime.stop).not.toHaveBeenCalled();
     local.complete(id);
-    expect(local.get().state).toBe('ready');
+    expect(local.get()?.state).toBe('ready');
     await local.unload();
     expect(runtime.stop).toHaveBeenCalledOnce();
     expect(local.get()).toMatchObject({ state: 'sleeping', ready: false });
-    expect(local.get().idle_deadline).toBeUndefined();
+    expect(local.get()?.idle_deadline).toBeUndefined();
   }));
 it('keeps Windows awake only while a job is assigned', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
     await local.tick();
     expect(runtime.keepAwake).toHaveBeenLastCalledWith(false);
@@ -205,20 +215,20 @@ it('keeps Windows awake only while a job is assigned', () =>
     expect(runtime.keepAwake).toHaveBeenLastCalledWith(false);
   }));
 it('runs every video setting on a GPU with a hardware profile', () =>
-  fixture(async ({ local, request, job }: any) => {
+  fixture(async ({ local, request, job }) => {
     await local.enable(true);
-    const video = {
+    const video: GenerationRequest = {
       ...request,
       workflow: 'text-to-video',
       output: { size: '768p', aspect: '16:9', duration_seconds: 15 },
     };
-    for (const steps of [10, 15, 20, 30])
-      for (const detail of ['standard', 'full'])
+    for (const steps of [10, 15, 20, 30] as const)
+      for (const detail of ['standard', 'full'] as const)
         expect(local.supports({ ...video, steps, detail })).toBe(true);
     expect(local.claim(job(), { ...video, steps: 15, detail: 'full' })?.profile).toBe('h3-full-15');
   }));
 it('runs video LoRAs for their own route and never for image editing', () =>
-  fixture(async ({ local, paths, request, job }: any) => {
+  fixture(async ({ local, paths, request, job }) => {
     await local.enable(true);
     const source = (id: string, route: string, sha: string) => ({
       id,
@@ -240,13 +250,15 @@ it('runs video LoRAs for their own route and never for image editing', () =>
     const fl = source('fl', 'fl', 'a'.repeat(64)),
       ref = source('ref', 'ref', 'b'.repeat(64));
     writeFileSync(path.join(paths.config, 'loras.json'), JSON.stringify([fl, ref]));
-    const select = (entry: any) => [{ id: entry.id, revision: entry.revision, scale: 0.8 }];
-    const video = {
+    const select = (entry: { id: string; revision: string }) => [
+      { id: entry.id, revision: entry.revision, scale: 0.8 },
+    ];
+    const video: GenerationRequest = {
       ...request,
       workflow: 'text-to-video',
       output: { size: '768p', aspect: '16:9', duration_seconds: 5 },
     };
-    const reference = {
+    const reference: GenerationRequest = {
       ...video,
       workflow: 'reference-to-video',
       references: [{ id: 'r', asset_id: 'asset', kind: 'image', role: 'reference' }],
@@ -266,21 +278,21 @@ it('runs video LoRAs for their own route and never for image editing', () =>
     const claimed = local.claim(job(), { ...video, loras: select(fl) });
     expect(claimed?.state).toBe('preparing');
     expect(claimed?.worker_class).toBe('video');
-    expect(claimed?.adapter_sources.map((item: any) => item.route)).toEqual(['fl']);
+    expect(claimed?.adapter_sources?.map((item) => item.route)).toEqual(['fl']);
   }));
 it('offers images only on a GPU without a hardware profile and refreshes saved capabilities', () =>
-  fixture(async ({ db, paths, runtime, request, job }: any) => {
+  fixture(async ({ engine, db, paths, runtime, request, job }) => {
     runtime.installation.mockResolvedValue({
       revision: 'seed-engine-v2',
       gpu_uuid: '11111111-1111-1111-1111-111111111111',
       gpu: 'NVIDIA Fixture GPU',
       vram_bytes: 48 * 1024 ** 3,
     });
-    const local = new LocalWorker(db, paths, { runtime });
+    const local = new LocalWorker(db, paths, { runtime: engine });
     await local.enable(true);
     expect(local.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
-    for (const size of ['image-480', 'image-768', '2mp', 'image-1440'])
-      for (const aspect of ['16:9', '9:16'])
+    for (const size of ['image-480', 'image-768', '2mp', 'image-1440'] as const)
+      for (const aspect of ['16:9', '9:16'] as const)
         expect(local.supports({ ...request, output: { size, aspect } })).toBe(true);
     expect(
       local.supports({
@@ -290,7 +302,7 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
         references: [{ id: 'source', asset_id: 'asset', kind: 'image', role: 'source' }],
       }),
     ).toBe(true);
-    for (const workflow of ['text-to-video', 'reference-to-video'])
+    for (const workflow of ['text-to-video', 'reference-to-video'] as const)
       expect(
         local.supports({
           ...request,
@@ -305,11 +317,11 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
       JSON.stringify(record),
       record.id,
     );
-    const restored = new LocalWorker(db, paths, { runtime });
+    const restored = new LocalWorker(db, paths, { runtime: engine });
     expect(restored.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
   }));
 it('routes Auto to existing rentals first, uses local capacity when busy, and respects overrides', () =>
-  fixture(async ({ local, db, paths, request, job }: any) => {
+  fixture(async ({ local, db, paths, request, job }) => {
     const cloud = fakePool(db, paths);
     cloud.pool.local = local;
     try {
@@ -320,7 +332,7 @@ it('routes Auto to existing rentals first, uses local capacity when busy, and re
       );
       const second = job();
       expect(cloud.pool.claimExecutor(second, request, [], new Date().toISOString())?.id).toBe(
-        local.get().id,
+        local.get()?.id,
       );
       local.complete(second);
       expect(
@@ -338,7 +350,7 @@ it('routes Auto to existing rentals first, uses local capacity when busy, and re
           [],
           new Date().toISOString(),
         )?.id,
-      ).toBe(local.get().id);
+      ).toBe(local.get()?.id);
       expect(cloud.providers.vast.create).toHaveBeenCalledOnce();
       expect(cloud.providers.runpod.create).not.toHaveBeenCalled();
     } finally {
@@ -346,34 +358,51 @@ it('routes Auto to existing rentals first, uses local capacity when busy, and re
     }
   }));
 
-async function jobsFixture(run: (context: any) => Promise<void>) {
+function jobsSetup(context: Context) {
+  const { db, paths, local } = context,
+    cloud = fakePool(db, paths);
+  cloud.pool.local = local;
+  vi.spyOn(cloud.pool, 'executionDriver').mockImplementation((worker) =>
+    bindExecutor(cloud.worker, worker),
+  );
+  const jobs = new Jobs(db, paths, cloud.pool);
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) {
+      await local.tick();
+      await jobs.reconcile();
+    }
+  };
+  const accept = () =>
+    cloud.worker.submit.mockImplementation(async (_worker, body) => {
+      cloud.receipts.set(String(body.prompt_id), { submission: { engine_session_id: 'engine' } });
+    });
+  const one = async (key: string, extra: object = {}) => {
+    const job = (await jobs.submit({ ...context.request, ...extra }, key)).jobs[0];
+    if (!job) throw Error('No job was submitted.');
+    return job;
+  };
+  const read = (id: string) => {
+    const job = jobs.get(id);
+    if (!job) throw Error('Missing job.');
+    return job;
+  };
+  const attempt = (id: string) => {
+    const execution = read(id).worker?.execution_id;
+    if (!execution) throw Error('Missing attempt.');
+    return execution;
+  };
+  return { ...context, ...cloud, jobs, settle, accept, one, read, attempt };
+}
+function jobsFixture(run: (context: ReturnType<typeof jobsSetup>) => Promise<void>) {
   return fixture(async (context) => {
-    const { db, paths, local, runtime } = context,
-      cloud = fakePool(db, paths);
-    cloud.pool.local = local;
-    vi.spyOn(cloud.pool, 'executionDriver').mockImplementation((worker) =>
-      bindExecutor(cloud.worker as any, worker),
-    );
-    const jobs = new Jobs(db, paths, cloud.pool);
-    const settle = async () => {
-      for (let i = 0; i < 8; i++) {
-        await local.tick();
-        await jobs.reconcile();
-      }
-    };
-    const accept = () =>
-      cloud.worker.submit.mockImplementation(async (_worker, body) => {
-        cloud.receipts.set(String(body.prompt_id), { submission: { engine_session_id: 'engine' } });
-      });
-    const one = async (key: string, extra: object = {}) =>
-      (await jobs.submit({ ...context.request, ...extra }, key)).jobs[0];
+    const f = jobsSetup(context);
     try {
-      await local.enable(true);
-      await run({ ...context, ...cloud, jobs, settle, accept, one });
+      await context.local.enable(true);
+      await run(f);
     } finally {
-      await jobs.close();
-      await jobs.media.close();
-      await cloud.pool.close();
+      await f.jobs.close();
+      await f.jobs.media.close();
+      await f.pool.close();
     }
   });
 }
@@ -382,18 +411,18 @@ it('downloads selected LoRAs added after enablement, including additions while t
     const loras = catalog(f.paths, ['a']);
     const first = await f.one('new-local-lora-first', { target: 'local', loras });
     await f.settle();
-    expect(f.jobs.get(first.id).state).toBe('completed');
-    expect(f.worker.submit.mock.calls[0][1].loras).toMatchObject([
+    expect(f.read(first.id).state).toBe('completed');
+    expect(f.worker.submit.mock.calls[0]?.[1].loras).toMatchObject([
       { filename: `seed-${'a'.repeat(64)}.safetensors`, strength_model: 0.8 },
     ]);
     const all = catalog(f.paths, ['a', 'b', 'c']);
     const second = await f.one('three-local-loras', { target: 'local', loras: all });
     await f.settle();
-    expect(f.jobs.get(second.id).state).toBe('completed');
+    expect(f.read(second.id).state).toBe('completed');
     expect(f.runtime.prepareAdapters).toHaveBeenCalledTimes(2);
-    expect(f.runtime.prepareAdapters.mock.calls[1][0]).toHaveLength(3);
+    expect(f.runtime.prepareAdapters.mock.calls[1]?.[0]).toHaveLength(3);
     expect(f.runtime.start).toHaveBeenCalledOnce();
-    expect(f.local.get().installed_loras).toHaveLength(3);
+    expect(f.local.get()?.installed_loras).toHaveLength(3);
   }));
 it('keeps failed LoRA downloads retryable without submitting or replacing the image attempt', () =>
   jobsFixture(async (f) => {
@@ -401,8 +430,8 @@ it('keeps failed LoRA downloads retryable without submitting or replacing the im
     f.runtime.prepareAdapters.mockRejectedValueOnce(Error('HTTP 401: check the Civitai key'));
     const job = await f.one('retry-local-lora', { target: 'local', loras });
     await f.settle();
-    const attempt = f.jobs.get(job.id).worker.execution_id;
-    expect(f.jobs.get(job.id)).toMatchObject({
+    const attempt = f.attempt(job.id);
+    expect(f.read(job.id)).toMatchObject({
       state: 'needs_attention',
       error: expect.stringContaining('401'),
     });
@@ -410,7 +439,7 @@ it('keeps failed LoRA downloads retryable without submitting or replacing the im
     expect(f.worker.submit).not.toHaveBeenCalled();
     await f.local.recover();
     await f.settle();
-    expect(f.jobs.get(job.id)).toMatchObject({
+    expect(f.read(job.id)).toMatchObject({
       state: 'completed',
       worker: { execution_id: attempt },
     });
@@ -424,16 +453,14 @@ it.each(['auto', 'local'])('explains local LoRA preparation for queued %s reques
     await f.settle();
     const queued = await f.one('local-lora-waits', { target, loras });
     await f.jobs.reconcile();
-    expect(f.jobs.get(queued.id)).toMatchObject({
+    expect(f.read(queued.id)).toMatchObject({
       state: 'queued',
       waiting_reason: expect.stringContaining('Missing LoRAs download automatically'),
     });
-    expect(f.jobs.get(queued.id).waiting_reason).not.toContain('Start a new worker');
+    expect(f.read(queued.id).waiting_reason).not.toContain('Start a new worker');
     await f.local.pause();
     await f.jobs.reconcile();
-    expect(f.jobs.get(queued.id).waiting_reason).toBe(
-      'Resume This PC in Workers to run this request.',
-    );
+    expect(f.read(queued.id).waiting_reason).toBe('Resume This PC in Workers to run this request.');
   }),
 );
 it('cancels an active LoRA download before releasing its reservation and never starts the engine', () =>
@@ -456,8 +483,8 @@ it('cancels an active LoRA download before releasing its reservation and never s
     f.jobs.stopJobs([job.id]);
     await f.jobs.reconcile();
     await downloading;
-    expect(f.jobs.get(job.id).state).toBe('cancelled');
-    expect(f.local.get().current_job_id).toBeUndefined();
+    expect(f.read(job.id).state).toBe('cancelled');
+    expect(f.local.get()?.current_job_id).toBeUndefined();
     expect(f.runtime.start).not.toHaveBeenCalled();
     expect(f.worker.submit).not.toHaveBeenCalled();
   }));
@@ -479,13 +506,13 @@ it('never force-stops: cancellation keeps the job until the engine confirms its 
     await f.local.cancelNow(cancel);
     expect(cancel).toHaveBeenCalledOnce();
     expect(f.local.get()).toMatchObject({ paused: true, state: 'disabled' });
-    expect(f.local.get().current_job_id).toBeUndefined();
+    expect(f.local.get()?.current_job_id).toBeUndefined();
   }));
 it('recovers completed local output after engine death before considering replay', () =>
   jobsFixture(async (f) => {
     const submit = f.worker.submit.getMockImplementation();
-    f.worker.submit.mockImplementationOnce(async (...args: any[]) => {
-      await submit(...args);
+    f.worker.submit.mockImplementationOnce(async (...args) => {
+      await submit?.(...args);
       throw Error('lost response');
     });
     const job = await f.one('local-completed-recovery', { target: 'local' });
@@ -494,39 +521,39 @@ it('recovers completed local output after engine death before considering replay
     await f.jobs.reconcile();
     f.crash();
     await f.settle();
-    expect(f.jobs.get(job.id)).toMatchObject({ state: 'completed', worker: { executor: 'local' } });
+    expect(f.read(job.id)).toMatchObject({ state: 'completed', worker: { executor: 'local' } });
     expect(f.worker.submit).toHaveBeenCalledOnce();
     expect(f.worker.acknowledge).toHaveBeenCalledOnce();
-    expect(f.local.get().current_job_id).toBeUndefined();
-    expect(f.runtime.start.mock.calls.some((call: any[]) => call[0] === true)).toBe(true);
+    expect(f.local.get()?.current_job_id).toBeUndefined();
+    expect(f.runtime.start.mock.calls.some((call) => call[0] === true)).toBe(true);
   }));
 it('requires an explicit retry after every interrupted local attempt and preserves its seed', () =>
   jobsFixture(async (f) => {
     f.accept();
     const job = await f.one('local-interrupted-replay', { target: 'local' });
     await f.settle();
-    const first = f.jobs.get(job.id).worker.execution_id;
+    const first = f.attempt(job.id);
     f.crash();
     await f.settle();
     expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.jobs.publicJob(f.jobs.get(job.id))).toMatchObject({
+    expect(f.jobs.publicJob(f.read(job.id))).toMatchObject({
       state: 'needs_attention',
       recovery: { action: 'retry_local' },
     });
     f.jobs.recover(job.id);
     await f.settle();
-    const retried = f.jobs.get(job.id);
+    const retried = f.read(job.id);
     expect(retried.seed).toBe(job.seed);
-    expect(retried.worker.execution_id).not.toBe(first);
-    expect(retried.worker.local_retry_count).toBe(1);
+    expect(retried.worker?.execution_id).not.toBe(first);
+    expect(retried.worker?.local_retry_count).toBe(1);
     expect(f.worker.submit).toHaveBeenCalledTimes(2);
-    expect(f.worker.submit.mock.calls.map((call: any[]) => call[1].prompt_id)).toEqual([
+    expect(f.worker.submit.mock.calls.map((call) => call[1].prompt_id)).toEqual([
       first,
-      retried.worker.execution_id,
+      retried.worker?.execution_id,
     ]);
     f.crash();
     await f.settle();
-    expect(f.jobs.get(job.id).state).toBe('needs_attention');
+    expect(f.read(job.id).state).toBe('needs_attention');
     expect(f.worker.submit).toHaveBeenCalledTimes(2);
   }));
 it.each([
@@ -537,14 +564,16 @@ it.each([
     f.accept();
     const job = await f.one('local-issue-' + code, { target: 'local' });
     await f.settle();
-    const record = f.local.get();
-    record.issue = { code, message: 'Synthetic fixture', retryable: true };
+    const record = {
+      ...f.local.get(),
+      issue: { code, message: 'Synthetic fixture', retryable: true },
+    };
     f.db
       .prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?')
       .run(JSON.stringify(record), record.id);
-    const publicJob = f.jobs.publicJob({ ...f.jobs.get(job.id), state: 'needs_attention' });
+    const publicJob = f.jobs.publicJob({ ...f.read(job.id), state: 'needs_attention' });
     expect(publicJob.recovery).toMatchObject({ reason });
-    expect(publicJob.recovery.action).toBeUndefined();
+    expect(publicJob.recovery?.action).toBeUndefined();
   }),
 );
 it('does not replay a cancelled or deterministically failed local attempt', () =>
@@ -555,10 +584,10 @@ it('does not replay a cancelled or deterministically failed local attempt', () =
     f.jobs.stopJobs([cancelled.id]);
     f.crash();
     await f.settle();
-    expect(f.jobs.get(cancelled.id).state).toBe('cancelled');
+    expect(f.read(cancelled.id).state).toBe('cancelled');
     expect(f.worker.submit).toHaveBeenCalledOnce();
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, {
+    f.worker.submit.mockImplementation(async (_worker, body) => {
+      f.receipts.set(String(body.prompt_id), {
         submission: { engine_session_id: 'engine' },
         manifest: { state: 'failed', outputs: [], error: 'CUDA out of memory' },
         manifest_digest: 'failed',
@@ -571,7 +600,7 @@ it('does not replay a cancelled or deterministically failed local attempt', () =
     await f.jobs.reconcile();
     f.crash();
     await f.settle();
-    expect(f.jobs.get(failed.id).state).toBe('failed');
+    expect(f.read(failed.id).state).toBe('failed');
     expect(f.worker.submit).toHaveBeenCalledTimes(2);
   }));
 it.each([false, true])(
@@ -581,7 +610,7 @@ it.each([false, true])(
       f.accept();
       const job = await f.one('unrequested-cancel-' + orphan, { target: 'local' });
       await f.settle();
-      const attempt = f.jobs.get(job.id).worker.execution_id;
+      const attempt = f.attempt(job.id);
       f.receipts.set(attempt, {
         submission: { engine_session_id: 'engine' },
         manifest: { state: 'cancelled', outputs: [], error: null },
@@ -594,7 +623,7 @@ it.each([false, true])(
       }
       f.crash();
       await f.settle();
-      expect(f.jobs.publicJob(f.jobs.get(job.id))).toMatchObject({
+      expect(f.jobs.publicJob(f.read(job.id))).toMatchObject({
         state: 'needs_attention',
         recovery: { action: 'retry_local' },
       });
@@ -608,8 +637,8 @@ it.each([false, true])(
         expect(readFileSync(path.join(directory, 'output.png'), 'utf8')).toBe(
           'retained synthetic output',
         );
-        expect(f.jobs.get(job.id).worker.execution_id).toBe(attempt);
-      } else expect(f.jobs.get(job.id).worker.execution_id).not.toBe(attempt);
+        expect(f.attempt(job.id)).toBe(attempt);
+      } else expect(f.attempt(job.id)).not.toBe(attempt);
       expect(f.receipts.has(attempt)).toBe(true);
     }),
 );
@@ -618,20 +647,20 @@ it('preserves an orphan output and refuses replay when its terminal receipt is m
     f.accept();
     const job = await f.one('local-orphan-output', { target: 'local' });
     await f.settle();
-    const attempt = f.jobs.get(job.id).worker.execution_id,
+    const attempt = f.attempt(job.id),
       directory = path.join(f.runtime.workspace, '.seed/spool/outputs/seed', attempt);
     mkdirSync(directory, { recursive: true });
     writeFileSync(path.join(directory, 'output.png'), 'unacknowledged');
     f.crash();
     await f.settle();
     expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.local.get().current_job_id).toBe(job.id);
+    expect(f.local.get()?.current_job_id).toBe(job.id);
     f.jobs.recover(job.id);
     await f.settle();
     expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.jobs.get(job.id).worker.execution_id).toBe(attempt);
-    expect(f.jobs.get(job.id).state).toBe('needs_attention');
-    expect(f.local.get().current_job_id).toBe(job.id);
+    expect(f.attempt(job.id)).toBe(attempt);
+    expect(f.read(job.id).state).toBe('needs_attention');
+    expect(f.local.get()?.current_job_id).toBe(job.id);
     expect(readFileSync(path.join(directory, 'output.png'), 'utf8')).toBe('unacknowledged');
   }));
 it.each(['cancel', 'not_recovery_only', 'receipt_error'])(
@@ -641,15 +670,16 @@ it.each(['cancel', 'not_recovery_only', 'receipt_error'])(
       f.accept();
       const job = await f.one('local-retry-race-' + mode, { target: 'local' });
       await f.settle();
-      const attempt = f.jobs.get(job.id).worker.execution_id;
+      const attempt = f.attempt(job.id);
       f.crash();
       await f.settle();
       if (mode === 'not_recovery_only') {
         f.runtime.recovering = false;
         expect(() => f.jobs.recover(job.id)).toThrow();
       } else {
-        let finish: (value: any) => void = () => {};
-        const receipt = new Promise((resolve) => (finish = resolve));
+        type Receipt = { submission: { engine_session_id: string } };
+        let finish: (value: Receipt) => void = () => {};
+        const receipt = new Promise<Receipt>((resolve) => (finish = resolve));
         f.worker.receipt.mockImplementationOnce(() =>
           mode === 'receipt_error' ? Promise.reject(Error('Synthetic receipt failure')) : receipt,
         );
@@ -660,7 +690,7 @@ it.each(['cancel', 'not_recovery_only', 'receipt_error'])(
         }
         await f.settle();
       }
-      expect(f.jobs.get(job.id).worker.execution_id).toBe(attempt);
+      expect(f.attempt(job.id)).toBe(attempt);
       expect(f.worker.submit).toHaveBeenCalledOnce();
     }),
 );
@@ -669,7 +699,7 @@ it('recovers a terminal receipt found during explicit local retry without genera
     f.accept();
     const job = await f.one('local-late-terminal', { target: 'local' });
     await f.settle();
-    const attempt = f.jobs.get(job.id).worker.execution_id;
+    const attempt = f.attempt(job.id);
     f.crash();
     await f.settle();
     f.receipts.set(attempt, {
@@ -679,27 +709,21 @@ it('recovers a terminal receipt found during explicit local retry without genera
     });
     f.jobs.recover(job.id);
     await f.settle();
-    expect(f.jobs.get(job.id).state).toBe('failed');
+    expect(f.read(job.id).state).toBe('failed');
     expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.jobs.get(job.id).worker.execution_id).toBe(attempt);
+    expect(f.attempt(job.id)).toBe(attempt);
   }));
 it('schedules an older video before a newer image', () =>
   jobsFixture(async (f) => {
     f.accept();
     const first = await f.one('local-fifo-first-image', { target: 'local' });
     await f.settle();
-    const {
-      jobs: [video],
-    } = await f.jobs.submit(
-      {
-        ...f.request,
-        target: 'local',
-        workflow: 'text-to-video',
-        audio: { output: 'generated' },
-        output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
-      },
-      'local-fifo-older-video',
-    );
+    const video = await f.one('local-fifo-older-video', {
+      target: 'local',
+      workflow: 'text-to-video',
+      audio: { output: 'generated' },
+      output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
+    });
     await f.jobs.submit({ ...f.request, target: 'local' }, 'local-fifo-newer-image');
     f.jobs.stopJobs([first.id]);
     await f.settle();
@@ -711,24 +735,22 @@ it('cloud-wide quit preserves the running local reservation and local-only queue
     const running = await f.one('local-survives-cloud-quit');
     await f.settle();
     const queued = await f.one('local-queue-survives-quit', { target: 'local' });
-    const {
-      jobs: [cloud],
-    } = await f.jobs.submit({ ...f.request, target: 'cloud' }, 'cloud-queue-quit');
+    const cloud = await f.one('cloud-queue-quit', { target: 'cloud' });
     await f.ready();
     await f.pool.actionAll('quit');
-    expect(f.jobs.get(running.id).state).toBe('running');
-    expect(f.local.get().current_job_id).toBe(running.id);
+    expect(f.read(running.id).state).toBe('running');
+    expect(f.local.get()?.current_job_id).toBe(running.id);
     expect(f.runtime.alive).toBe(true);
-    expect(f.jobs.get(queued.id).state).toBe('queued');
-    expect(f.jobs.get(cloud.id).state).toBe('cancelled');
+    expect(f.read(queued.id).state).toBe('queued');
+    expect(f.read(cloud.id).state).toBe('cancelled');
   }));
 it('reserves the physical device before startup and holds it through saving', () =>
-  fixture(async ({ local, runtime, request, job, advance, db }: any) => {
+  fixture(async ({ local, runtime, request, job, advance, db }) => {
     await local.enable(true);
     const first = job(),
       second = job();
     const reserved = local.claim(first, request);
-    expect(reserved.state).toBe('starting');
+    expect(reserved?.state).toBe('starting');
     expect(runtime.start).not.toHaveBeenCalled();
     expect(local.claim(second, request)).toBeNull();
     await local.tick();
@@ -736,7 +758,9 @@ it('reserves the physical device before startup and holds it through saving', ()
     advance(300000);
     await local.tick();
     expect(runtime.stop).not.toHaveBeenCalled();
-    expect(db.prepare("SELECT COUNT(*) n FROM job_attempts WHERE state='active'").get().n).toBe(1);
+    expect(db.prepare("SELECT COUNT(*) n FROM job_attempts WHERE state='active'").get()).toEqual({
+      n: 1,
+    });
     local.complete(first);
     advance(20 * 60_000 - 1);
     await local.tick();
@@ -744,20 +768,20 @@ it('reserves the physical device before startup and holds it through saving', ()
     advance(1);
     await local.tick();
     expect(runtime.stop).toHaveBeenCalledOnce();
-    expect(local.get().state).toBe('sleeping');
-    expect(local.claim(second, request).id).toBe(reserved.id);
+    expect(local.get()?.state).toBe('sleeping');
+    expect(local.claim(second, request)?.id).toBe(reserved?.id);
   }));
 it.each(['status', 'capabilities'])(
   'ignores a late %s response after the output releases its reservation',
   (stage) =>
-    fixture(async ({ local, runtime, request, job }: any) => {
+    fixture(async ({ local, runtime, request, job }) => {
       await local.enable(true);
       const first = job(),
         second = job();
       local.claim(first, request);
       await local.tick();
-      let release!: (value: unknown) => void;
-      const pending = new Promise((resolve) => {
+      let release!: (value: Record<string, unknown>) => void;
+      const pending = new Promise<Record<string, unknown>>((resolve) => {
         release = resolve;
       });
       const connection = runtime.connection();
@@ -769,7 +793,7 @@ it.each(['status', 'capabilities'])(
       );
       local.saving(first);
       local.complete(first);
-      const deadline = local.get().idle_deadline;
+      const deadline = local.get()?.idle_deadline;
       release(
         stage === 'status'
           ? {
@@ -782,13 +806,13 @@ it.each(['status', 'capabilities'])(
       );
       await polling;
       expect(local.get()).toMatchObject({ state: 'ready', ready: true, idle_deadline: deadline });
-      expect(local.get().current_job_id).toBeUndefined();
-      expect(local.get().current_activity).toBeUndefined();
+      expect(local.get()?.current_job_id).toBeUndefined();
+      expect(local.get()?.current_activity).toBeUndefined();
       expect(local.claim(second, request)?.current_job_id).toBe(second);
     }),
 );
 it('ignores a late status error after the output has already completed', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
     const first = job();
     local.claim(first, request);
@@ -804,29 +828,29 @@ it('ignores a late status error after the output has already completed', () =>
     reject(Error('old request failed'));
     await polling;
     expect(local.get()).toMatchObject({ state: 'ready', ready: true });
-    expect(local.get().issue).toBeUndefined();
+    expect(local.get()?.issue).toBeUndefined();
   }));
 it('serves image and video from one engine without a restart', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
     const first = job(),
       second = job();
     local.claim(first, request);
     await local.tick();
-    const video = {
+    const video: GenerationRequest = {
       ...request,
       workflow: 'text-to-video',
       output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
     };
     expect(local.claim(second, video)).toBeNull();
     local.complete(first);
-    expect(local.claim(second, video).state).toBe('generating');
+    expect(local.claim(second, video)?.state).toBe('generating');
     await local.tick();
     expect(runtime.start).toHaveBeenCalledOnce();
     expect(runtime.stop).not.toHaveBeenCalled();
   }));
 it('pauses after the current output', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
     const first = job();
     local.claim(first, request);
@@ -835,16 +859,16 @@ it('pauses after the current output', () =>
     expect(runtime.stop).not.toHaveBeenCalled();
     local.complete(first);
     await local.tick();
-    expect(local.get().state).toBe('disabled');
+    expect(local.get()?.state).toBe('disabled');
     expect(local.claim(job(), request)).toBeNull();
   }));
 it('keeps local device rows out of rental recovery and billing', () =>
-  fixture(async ({ local, db, paths }: any) => {
+  fixture(async ({ local, db, paths }) => {
     await local.enable(true);
     const cloud = fakePool(db, paths);
     try {
       expect(cloud.pool.all()).toEqual([]);
-      expect(cloud.pool.get(local.get().id)).toBeNull();
+      expect(cloud.pool.get(local.get()?.id ?? '')).toBeNull();
       await cloud.pool.tick();
       expect(cloud.providers.vast.find).not.toHaveBeenCalled();
       expect(cloud.providers.runpod.find).not.toHaveBeenCalled();
@@ -854,7 +878,7 @@ it('keeps local device rows out of rental recovery and billing', () =>
     }
   }));
 it('keeps the assignment during brief gateway loss and requires recovery after prolonged loss', () =>
-  fixture(async ({ local, runtime, request, job, advance }: any) => {
+  fixture(async ({ local, runtime, request, job, advance }) => {
     await local.enable(true);
     const id = job();
     local.claim(id, request);
@@ -863,16 +887,16 @@ it('keeps the assignment during brief gateway loss and requires recovery after p
     await local.tick();
     advance(29000);
     await local.tick();
-    expect(local.get().issue).toBeUndefined();
-    expect(local.get().current_job_id).toBe(id);
+    expect(local.get()?.issue).toBeUndefined();
+    expect(local.get()?.current_job_id).toBe(id);
     advance(1000);
     await local.tick();
-    expect(local.get().state).toBe('needs_attention');
-    expect(local.get().current_job_id).toBe(id);
+    expect(local.get()?.state).toBe('needs_attention');
+    expect(local.get()?.current_job_id).toBe(id);
     expect(runtime.stop).not.toHaveBeenCalled();
   }));
 it('times only continuous preparation, so a ready engine survives a brief preparing status', () =>
-  fixture(async ({ local, runtime, request, job, advance }: any) => {
+  fixture(async ({ local, runtime, request, job, advance }) => {
     await local.enable(true);
     const id = job();
     local.claim(id, request);
@@ -882,7 +906,7 @@ it('times only continuous preparation, so a ready engine survives a brief prepar
     runtime.connection().status.mockResolvedValue({ state: 'preparing', engine_session_id: null });
     await local.tick();
     expect(runtime.stop).not.toHaveBeenCalled();
-    expect(local.get().current_job_id).toBe(id);
+    expect(local.get()?.current_job_id).toBe(id);
     advance(179000);
     await local.tick();
     expect(runtime.stop).not.toHaveBeenCalled();
@@ -891,7 +915,7 @@ it('times only continuous preparation, so a ready engine survives a brief prepar
     expect(runtime.stop).toHaveBeenCalledOnce();
   }));
 it('stops an engine that never becomes ready while preserving its assignment for recovery', () =>
-  fixture(async ({ local, runtime, request, job, advance }: any) => {
+  fixture(async ({ local, runtime, request, job, advance }) => {
     runtime.connection().status.mockResolvedValue({ state: 'preparing', engine_session_id: null });
     await local.enable(true);
     const id = job();
@@ -908,11 +932,11 @@ it('stops an engine that never becomes ready while preserving its assignment for
   }));
 
 it('shows the engine phase of its own attempt only', () =>
-  fixture(async ({ local, runtime, request, job }: any) => {
+  fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
     const id = job();
     local.claim(id, request);
-    const attempt = local.get().attempt_id;
+    const attempt = local.get()?.attempt_id;
     const status = runtime.connection().status;
     status.mockResolvedValue({
       state: 'busy',
@@ -943,6 +967,6 @@ it('shows the engine phase of its own attempt only', () =>
       execution_activity: { phase: 'generating', percent: 99 },
     });
     await local.tick();
-    expect(local.get().current_phase).toBeUndefined();
-    expect(local.get().current_activity).toBeUndefined();
+    expect(local.get()?.current_phase).toBeUndefined();
+    expect(local.get()?.current_activity).toBeUndefined();
   }));

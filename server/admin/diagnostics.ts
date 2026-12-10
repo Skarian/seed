@@ -20,7 +20,9 @@ export function registerDiagnostics(app: FastifyInstance, diagnostics: Diagnosti
     {
       bodyLimit: 1024,
       // Parser/validation errors must never pass their original message/body into general diagnostics.
-      errorHandler: (_error, _request, reply) => reply.code(400).send(invalid),
+      errorHandler: (_error, _request, reply) => {
+        void reply.code(400).send(invalid);
+      },
     },
     async (request, reply) => {
       const now = Date.now();

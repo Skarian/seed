@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createApp } from '../server/app/http.js';
 import { openDatabase } from '../server/core/db.js';
 import { resolvePaths } from '../server/core/storage.js';
+import type { AssetCollection, CollectionList, LibraryPage } from '../shared/contracts/library.js';
 
 let app: Awaited<ReturnType<typeof createApp>>, db: ReturnType<typeof openDatabase>, root: string;
 const host = '127.0.0.1:4311',
@@ -47,7 +48,7 @@ async function createCollection(name = 'Ideas', mode = 'sfw') {
     payload: { name, mode },
   });
   expect(result.statusCode, result.body).toBe(201);
-  return result.json();
+  return result.json<AssetCollection>();
 }
 const favorite = (id: string, value = true) =>
   app.inject({
@@ -90,9 +91,10 @@ describe('asset favorites and collections', () => {
     expect(
       (await app.inject({ url: '/api/v1/assets/one', headers: { host } })).json(),
     ).toMatchObject({ favorite: true, collection_ids: [collection.id], mode: 'sfw' });
-    expect((await listing()).json().items[0].favorite).toBe(true);
+    expect((await listing()).json<LibraryPage>().items[0]?.favorite).toBe(true);
     expect(
-      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json().items[0].count,
+      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json<CollectionList>()
+        .items[0]?.count,
     ).toBe(1);
     expect(db.prepare('SELECT metadata_json FROM assets WHERE id=?').get('one')).toEqual({
       metadata_json: '{}',
@@ -132,18 +134,16 @@ describe('asset favorites and collections', () => {
     asset('other-mode', 'image', { mode: 'nsfw' });
     await favorite('other-mode');
     const query = `?mode=sfw&kind=image&favorites=true&collection_id=${collection.id}`;
-    const first = (await listing(query)).json();
+    const first = (await listing(query)).json<LibraryPage>();
     expect(first.items).toHaveLength(50);
-    expect(first.items[0].id).toBe('image-53');
+    expect(first.items[0]?.id).toBe('image-53');
     expect(
-      first.items.every(
-        (item: any) => item.favorite && item.kind === 'image' && item.mode === 'sfw',
-      ),
+      first.items.every((item) => item.favorite && item.kind === 'image' && item.mode === 'sfw'),
     ).toBe(true);
-    await favorite(first.next_cursor, false);
-    await include(first.next_cursor, collection.id, false);
-    const next = (await listing(query + '&cursor=' + first.next_cursor)).json();
-    expect(next.items.map((item: any) => item.id)).toEqual([
+    await favorite(String(first.next_cursor), false);
+    await include(String(first.next_cursor), collection.id, false);
+    const next = (await listing(query + '&cursor=' + first.next_cursor)).json<LibraryPage>();
+    expect(next.items.map((item) => item.id)).toEqual([
       'image-03',
       'image-02',
       'image-01',
@@ -152,16 +152,16 @@ describe('asset favorites and collections', () => {
     expect(next.next_cursor).toBeNull();
     expect(
       (await listing('?mode=sfw&kind=video&favorites=true'))
-        .json()
-        .items.map((item: any) => item.id),
+        .json<LibraryPage>()
+        .items.map((item) => item.id),
     ).toEqual(['video']);
     expect(
-      (await listing('?mode=nsfw&favorites=true')).json().items.map((item: any) => item.id),
+      (await listing('?mode=nsfw&favorites=true')).json<LibraryPage>().items.map((item) => item.id),
     ).toEqual(['other-mode']);
     expect(
       (await listing('?favorites=false'))
-        .json()
-        .items.some((item: any) => item.id === 'newer-not-favorite'),
+        .json<LibraryPage>()
+        .items.some((item) => item.id === 'newer-not-favorite'),
     ).toBe(true);
   });
 
@@ -229,14 +229,18 @@ describe('asset favorites and collections', () => {
     expect((await app.inject({ url: '/api/v1/assets/frame', headers: { host } })).json().mode).toBe(
       'nsfw',
     );
-    expect((await listing('?mode=sfw&collection_id=' + spicy.id)).json().items).toEqual([]);
+    expect(
+      (await listing('?mode=sfw&collection_id=' + spicy.id)).json<LibraryPage>().items,
+    ).toEqual([]);
     expect(
       (await app.inject({ url: '/api/v1/collections?mode=sfw', headers: { host } }))
-        .json()
-        .items.map((item: any) => item.id),
+        .json<CollectionList>()
+        .items.map((item) => item.id),
     ).not.toContain(spicy.id);
     expect(
-      (await app.inject({ url: '/api/v1/collections?mode=nsfw', headers: { host } })).json().items,
+      (
+        await app.inject({ url: '/api/v1/collections?mode=nsfw', headers: { host } })
+      ).json<CollectionList>().items,
     ).toEqual([{ ...spicy, count: 1 }]);
   });
 
@@ -276,7 +280,8 @@ describe('asset favorites and collections', () => {
     expect(db.prepare('SELECT * FROM asset_favorites').all()).toEqual([]);
     expect(db.prepare('SELECT * FROM collection_assets').all()).toEqual([]);
     expect(
-      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json().items,
+      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json<CollectionList>()
+        .items,
     ).toEqual([{ ...remaining, count: 0 }]);
   });
 

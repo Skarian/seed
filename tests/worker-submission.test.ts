@@ -1,13 +1,13 @@
 import { expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { WorkerConnection } from '../server/worker/connection.js';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
 import { openDatabase } from '../server/core/db.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import type { RentalRecord } from '../server/worker/contracts.js';
+import { tempStudio } from './fake-pool.js';
 
 const worker = {
   id: 'worker-fixture',
@@ -63,10 +63,7 @@ async function fixture(
     }>;
   }) => Promise<void>,
 ) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/worker-submission-'));
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('worker-submission-');
   const db = openDatabase(paths.data);
   const requests: Array<{ method: string; url: string }> = [],
     posts: unknown[] = [];

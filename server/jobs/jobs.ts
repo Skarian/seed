@@ -68,6 +68,10 @@ export const jobTransitions = {
 } as const satisfies Transitions<JobState>;
 const move = (job: Job, next: JobState) => transition(jobTransitions, job, next);
 const executionId = (job: Job) => job.worker?.execution_id ?? job.id;
+const assignment = (job: Job) => {
+  if (!job.worker) throw Error('This job has no worker assignment.');
+  return job.worker;
+};
 const terminal = ['completed', 'failed', 'cancelled'];
 const unavailable = (worker: ExecutionWorker) =>
   ['released', 'releasing', 'reconnecting', 'starting', 'preparing'].includes(worker.state);
@@ -171,7 +175,7 @@ export class Jobs {
     const action = this.publicJob(job).recovery?.action;
     if (this.stopped || !action)
       throw Error('This request cannot be retried safely. View its worker for recovery options.');
-    this.track(
+    void this.track(
       id,
       async () => {
         await previous?.task;
@@ -227,12 +231,12 @@ export class Jobs {
     this.pool.local!.replay(id, (next) => {
       job.worker = {
         id: worker.id,
-        loras: job.worker!.loras,
+        loras: assignment(job).loras,
         executor: 'local',
         profile: worker.profile,
         runtime_revision: worker.runtime_revision,
         execution_id: next,
-        local_retry_count: (job.worker!.local_retry_count ?? 0) + 1,
+        local_retry_count: (assignment(job).local_retry_count ?? 0) + 1,
       };
       job.submission_pending = false;
       this.settle(job, 'uploading', null);
@@ -298,7 +302,7 @@ export class Jobs {
       });
     current = this.recoveryWorker(id);
     if (!current) return;
-    current.job.worker!.submitted = true;
+    assignment(current.job).submitted = true;
     current.job.submission_pending = false;
     current.job.error = null;
     this.save(current.job);
@@ -625,7 +629,7 @@ export class Jobs {
               'The local engine was interrupted. Saved output recovery was checked. Retry on This PC when you are ready; generation will not restart automatically.';
             return this.settle(job, 'needs_attention');
           }
-          if (job.state === 'uploading' && !job.worker!.submitted && !job.submission_pending)
+          if (job.state === 'uploading' && !assignment(job).submitted && !job.submission_pending)
             await this.dispatch(job, worker);
           else await this.advance(job, worker);
         } catch (error) {
@@ -681,7 +685,7 @@ export class Jobs {
     }
     if (this.stopped || this.get(job.id)?.worker?.quit_now) return;
     if (this.cancelled(job.id)) return this.settle(job, 'cancelled', undefined, true);
-    const loras = job.worker!.loras.map((l) => {
+    const loras = assignment(job).loras.map((l) => {
       const installed = w.installed_loras.find(
         (i) => i.id === l.id && i.revision === l.revision && i.route === loraRoute(job.request),
       );
@@ -689,8 +693,8 @@ export class Jobs {
       return { filename: installed.filename, sha256: installed.sha256, strength_model: l.scale };
     });
     const hardware = hardwareProfile(w.gpu);
-    job.worker!.graph = graphFor(job.request, attempt, job.seed, loras, job.prepared, hardware);
-    job.worker!.submission = { route: executionRoute(job.request), loras };
+    assignment(job).graph = graphFor(job.request, attempt, job.seed, loras, job.prepared, hardware);
+    assignment(job).submission = { route: executionRoute(job.request), loras };
     job.submission_pending = true;
     if (job.metrics) job.metrics.submitted_at = new Date().toISOString();
     this.settle(job, 'submitting');
@@ -710,7 +714,7 @@ export class Jobs {
       }
       throw error;
     }
-    job.worker!.submitted = true;
+    assignment(job).submitted = true;
     job.submission_pending = false;
     this.settle(job, 'running');
     await this.advance(job, w);
@@ -725,13 +729,13 @@ export class Jobs {
       attempt = executionId(job);
     if (job.worker?.quit_now || this.get(job.id)?.worker?.quit_now) return;
     if (this.cancelled(job.id) && !terminal.includes(job.state)) await driver.cancel(attempt);
-    const record = found ?? job.worker!.receipt ?? (await driver.receipt(attempt));
+    const record = found ?? assignment(job).receipt ?? (await driver.receipt(attempt));
     if (!record) {
       job.error =
         'The worker has no receipt for this request. Retry checks the worker and safely resubmits the original request if needed.';
       return this.settle(job, 'needs_attention');
     }
-    job.worker!.submitted = true;
+    assignment(job).submitted = true;
     job.submission_pending = false;
     if (!record.manifest) {
       // A recorded acceptance from a dead engine is not an executing request.
@@ -739,13 +743,16 @@ export class Jobs {
       const accepted = record.submission?.engine_session_id;
       if (accepted && driver.probe && engineSession === undefined)
         engineSession = (await driver.probe()).session_id;
-      if (accepted && engineSession === null && !job.worker!.interruption) {
+      if (accepted && engineSession === null && !assignment(job).interruption) {
         job.error =
           'The worker has a receipt, but its engine is not ready. View the worker while Seed continues checking for a result.';
         return this.settle(job, 'needs_attention');
       }
-      if (job.worker!.interruption || (engineSession && accepted && engineSession !== accepted)) {
-        job.worker!.interruption = 'engine_interrupted';
+      if (
+        assignment(job).interruption ||
+        (engineSession && accepted && engineSession !== accepted)
+      ) {
+        assignment(job).interruption = 'engine_interrupted';
         job.error =
           'The worker restarted after accepting this request, before saving a result. Automatic replay is unsafe; view the worker to reconnect or quit.';
         return this.settle(job, 'needs_attention');
@@ -763,13 +770,13 @@ export class Jobs {
       !this.cancelled(job.id) &&
       w.quit_mode !== 'now'
     ) {
-      job.worker!.interruption = 'engine_interrupted';
+      assignment(job).interruption = 'engine_interrupted';
       job.error =
         'The local engine stopped without a cancellation request. The prior attempt and any output files are preserved. Retry on This PC after recovery.';
       return this.settle(job, 'needs_attention'); // No acknowledgement: preserve the old attempt for explicit recovery.
     }
-    delete job.worker!.interruption;
-    job.worker!.receipt = record;
+    delete assignment(job).interruption;
+    assignment(job).receipt = record;
     if (this.finishCancellation(job)) {
       // The remote terminal receipt still needs acknowledgement below. Do not
       // publish an output after the app has accepted cancellation.
@@ -794,7 +801,7 @@ export class Jobs {
     if (this.get(job.id)?.worker?.quit_now) return;
     this.finishCancellation(job);
     await driver.acknowledge(attempt, record.manifest_digest!);
-    job.worker!.acknowledged = true;
+    assignment(job).acknowledged = true;
     this.save(job);
     this.pool.complete(job.id);
   }
@@ -892,7 +899,7 @@ export class Jobs {
       this.settle(job, 'completed', null);
     })();
     try {
-      this.loras.markVerified(job.worker!.loras, job.id, 'worker:' + w.worker_class);
+      this.loras.markVerified(assignment(job).loras, job.id, 'worker:' + w.worker_class);
     } catch {
       /* LoRA verification bookkeeping cannot invalidate a saved result. */
     }
