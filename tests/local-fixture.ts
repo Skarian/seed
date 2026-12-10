@@ -41,6 +41,7 @@ export function catalog(paths: StudioPaths, letters: string[]) {
 }
 /** A ready engine status with `fields` overriding the defaults. */
 export const workerStatus = (fields: Partial<WorkerStatus> = {}): WorkerStatus => ({
+  terminal_error: null,
   worker_class: 'all',
   runtime_revision: 'seed-engine-v2',
   installed_loras: [],

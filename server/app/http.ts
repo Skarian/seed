@@ -199,7 +199,7 @@ export async function createApp(options: {
         ? fail(reply, statusCode, 'invalid_request', 'Check the request and try again.')
         : fail(reply, 500, 'internal_error', 'seed could not complete this request.');
     });
-    await registerLibrary(app, db, paths, jobs.media, previews, jobs, sweepCaches);
+    registerLibrary(app, db, paths, jobs.media, previews, jobs, sweepCaches);
     registerDiagnostics(app, diagnostics);
     registerJobs(app, db, paths, jobs, { activity, imports, pool });
     registerLoras(app, jobs.loras, imports);
