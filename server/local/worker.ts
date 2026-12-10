@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { StudioPaths } from '../core/storage.js';
+import { errorMessage } from '../core/http.js';
 import { LocalRuntime, type StopOutcome } from './runtime.js';
 import type { GenerationRequest } from '../requests/workflows.js';
 import { Capabilities } from '../worker/contracts.js';
@@ -16,8 +17,6 @@ type Reservation = local.LocalWorkerRecord;
 type Runtime = Omit<LocalRuntime, 'root'>;
 /** Only this reservation may consume an asynchronous result; jobs can finish meanwhile. */
 type Assignment = { held: () => boolean; update: (change: (value: Reservation) => void) => void };
-const failure = (error: unknown, fallback: string) =>
-  error instanceof Error ? error.message : fallback;
 export const cancelIntent = (db: Db, id: string) =>
   Boolean(db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(id));
 const STOP_PENDING =
@@ -151,10 +150,10 @@ export class LocalWorker {
     const job = record.current_job_id;
     const task = (job ? this.serve(record, job, assignment) : this.idle(record))
       .catch((error: unknown) => {
-        const message = failure(error, 'Local worker failed.');
         assignment.update((value) => {
           const kept = value.issue?.code === 'local_stop_pending' ? value.issue : undefined;
-          local.attention(value, kept?.code ?? 'local_runtime_failed', kept?.message ?? message);
+          const message = kept?.message ?? errorMessage(error);
+          local.attention(value, kept?.code ?? 'local_runtime_failed', message);
         });
       })
       .finally(() => {
@@ -255,7 +254,7 @@ export class LocalWorker {
       });
     } catch (error) {
       if (abandoned()) return false;
-      const message = failure(error, 'LoRA preparation failed. Retry the download.');
+      const message = errorMessage(error);
       assignment.update((value) => local.attention(value, 'local_adapter_failed', message));
       return false;
     }
