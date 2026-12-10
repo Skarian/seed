@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { prepareToolRequest, requestToolSchemas } from '../server/chat/request-tools.js';
 import { compileStablePrompt, type RequestToolContext } from '../server/chat/tool-inputs.js';
-import { toolBase, toolContext as context } from './chat-fixture.js';
+import { editTool, toolBase, toolClip, toolContext as context } from './chat-fixture.js';
 
 const previous = () => prepareToolRequest(context, toolBase);
 
@@ -24,34 +24,20 @@ it('does not let a new asset silently reuse an existing custom input identity', 
   });
   expect(prior.references![0]!.asset_id).toBe('photo-b');
   // The omitted id means NEW input. Its default handle must not impersonate the old instance.
-  expect(() =>
-    prepareToolRequest({ ...stable, previous: prior }, { inputs: [{ asset: 'input1' }] }),
-  ).toThrow('This name belongs to an existing input.');
+  expect(() => editTool(prior, { inputs: [{ asset: 'input1' }] }, stable)).toThrow(
+    'This name belongs to an existing input.',
+  );
 });
 
 it('preserves two instances of one source when only one audio channel changes', () => {
   const prior = prepareToolRequest(stable, {
     prompt: 'Follow [[early]], then [[late]].',
-    inputs: [
-      {
-        asset: 'input3',
-        instance: 'early',
-        start_seconds: 0,
-        duration_seconds: 2,
-        include_audio: false,
-      },
-      {
-        asset: 'input3',
-        instance: 'late',
-        start_seconds: 6,
-        duration_seconds: 2,
-        include_audio: false,
-      },
-    ],
+    inputs: [toolClip('input3', 'early', 0, 2, false), toolClip('input3', 'late', 6, 2, false)],
   });
-  const result = prepareToolRequest(
-    { ...stable, previous: prior },
+  const result = editTool(
+    prior,
     { inputs: [{ id: 'early' }, { id: 'late', include_audio: true }] },
+    stable,
   );
   expect(result.references!.map((r) => [r.id, r.asset_id, r.range, r.include_audio])).toEqual([
     ['early', 'video-a', { start_seconds: 0, duration_seconds: 2 }, false],
@@ -68,10 +54,7 @@ it.each(roles.flatMap((from) => roles.filter((to) => to !== from).map((to) => [f
       prompt: 'Match [[input1]].',
       inputs: [{ asset: 'input1', role: from }],
     });
-    const result = prepareToolRequest(
-      { ...stable, previous: prior },
-      { inputs: [{ id: 'input1', role: to }] },
-    );
+    const result = editTool(prior, { inputs: [{ id: 'input1', role: to }] }, stable);
     expect(result.references![0]).toMatchObject({ id: 'input1', asset_id: 'photo-a', role: to });
     // An ending guide has no numbered label, so its opening-guide wording must not linger.
     expect(result.prompt).toBe(
@@ -124,15 +107,12 @@ describe('edit source identity', () => {
     });
     const copy = structuredClone(original);
     expect(() =>
-      prepareToolRequest(
-        { ...context, previous: original },
-        {
-          inputs: [
-            { id: 'image1', asset: 'image2' },
-            { id: 'image2', asset: 'image1' },
-          ],
-        },
-      ),
+      editTool(original, {
+        inputs: [
+          { id: 'image1', asset: 'image2' },
+          { id: 'image2', asset: 'image1' },
+        ],
+      }),
     ).toThrow('To reorder, list existing ids');
     expect(original).toEqual(copy);
   });
@@ -144,10 +124,7 @@ describe('edit source identity', () => {
         { asset: 'image2', instance: 'sign' },
       ],
     });
-    const result = prepareToolRequest(
-      { ...context, previous: original },
-      { inputs: [{ asset: 'image2' }, { asset: 'image1' }] },
-    );
+    const result = editTool(original, { inputs: [{ asset: 'image2' }, { asset: 'image1' }] });
     expect(result.references).toEqual([original.references![1], original.references![0]]);
     expect(result.prompt).toBe('<Picture 2> approaches <Picture 1>.');
   });
@@ -159,25 +136,20 @@ describe('edit source identity', () => {
         { asset: 'video1', instance: 'late', start_seconds: 4, duration_seconds: 3 },
       ],
     });
-    expect(() =>
-      prepareToolRequest({ ...context, previous: original }, { inputs: [{ asset: 'video1' }] }),
-    ).toThrow('multiple existing inputs');
-    expect(
-      prepareToolRequest(
-        { ...context, previous: original },
-        { inputs: [{ id: 'late' }, { id: 'early' }] },
-      ).references,
-    ).toEqual([original.references![1], original.references![0]]);
+    expect(() => editTool(original, { inputs: [{ asset: 'video1' }] })).toThrow(
+      'multiple existing inputs',
+    );
+    expect(editTool(original, { inputs: [{ id: 'late' }, { id: 'early' }] }).references).toEqual([
+      original.references![1],
+      original.references![0],
+    ]);
   });
   it('replaces a source only through replace_asset and clears incompatible clip fields', () => {
     const original = previous();
-    const result = prepareToolRequest(
-      { ...context, previous: original },
-      {
-        prompt: 'The images meet.',
-        inputs: [{ id: 'image1' }, { id: 'video1', replace_asset: 'image2' }],
-      },
-    );
+    const result = editTool(original, {
+      prompt: 'The images meet.',
+      inputs: [{ id: 'image1' }, { id: 'video1', replace_asset: 'image2' }],
+    });
     expect(result.references![1]).toEqual({
       id: 'video1',
       asset_id: 'image-b',
@@ -188,10 +160,7 @@ describe('edit source identity', () => {
       prepareToolRequest(context, { prompt: 'Scene.', inputs: [{ replace_asset: 'image1' }] }),
     ).toThrow('Replacement needs an existing id');
     expect(() =>
-      prepareToolRequest(
-        { ...context, previous: original },
-        { inputs: [{ id: 'image1', asset: 'image1', replace_asset: 'image2' }] },
-      ),
+      editTool(original, { inputs: [{ id: 'image1', asset: 'image1', replace_asset: 'image2' }] }),
     ).toThrow('cannot be combined');
   });
 });

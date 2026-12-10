@@ -1,7 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { it, expect } from 'vitest';
-import { drafted, idle, request, scripted } from './chat-fixture.js';
+import { Chats } from '../server/chat/service.js';
+import { allCards } from '../server/chat/store.js';
+import { drafted, idle, request, scripted, withChats } from './chat-fixture.js';
 
 it('restoring an old revision keeps prior copies and requires new approval', () =>
   scripted(async (studio) => {
@@ -33,7 +35,7 @@ it('retries only the selected output as an unsubmitted chat review', () =>
     const original = jobs.all()[1]!;
     original.state = 'failed';
     jobs.save(original);
-    c = chats.repeat(c.id, card.id, 1, false, false, original.id);
+    c = chats.repeat(c.id, card.id, { revision: 1, fresh: false, job_id: original.id });
     const revision = c.groups.at(-1)!.cards[0]!.revisions[0]!;
     expect(revision.request.count).toBe(1);
     expect(revision.request.seed).toBe(original.seed);
@@ -41,11 +43,11 @@ it('retries only the selected output as an unsubmitted chat review', () =>
     expect(revision.decision).toBe('undecided');
     expect(revision.job_ids).toEqual([]);
     expect(jobs.all()).toHaveLength(2);
-    expect(() => chats.repeat(c.id, card.id, 1, true, false, original.id)).toThrow(
-      'Resolve or stop',
-    );
+    expect(() =>
+      chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id }),
+    ).toThrow('Resolve or stop');
     c = chats.stop(c.id);
-    c = chats.repeat(c.id, card.id, 1, true, false, original.id);
+    c = chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id });
     expect(c.groups.at(-1)!.cards[0]!.revisions[0]!.request.seed).toBe('random');
     expect(jobs.all()).toHaveLength(2);
   }));
@@ -259,4 +261,66 @@ it('Chat supplies owner LoRA guidance and approves without a pricing service', (
     await chats.decide(chat.id, card.id, 1, 'approved');
     expect(jobs.all()[0]).toMatchObject({ request: { loras: proposal.loras } });
     expect(jobs.all()[0]).not.toHaveProperty('estimate');
+  }));
+
+it('opens chats saved by the first release and skips a damaged one', () =>
+  withChats(({ db, paths, jobs, chats }) => {
+    // Synthetic cards and runs in the shapes the first release (September 2026) wrote.
+    const card = (id: string, workflow: string, output: object) => ({
+      id,
+      workflow,
+      revisions: [
+        {
+          number: 1,
+          request: {
+            workflow,
+            prompt: 'Synthetic boat.',
+            mode: 'sfw',
+            output,
+            seed: '7',
+            count: 1,
+          },
+          notes: {},
+          decision: 'undecided',
+          job_ids: [],
+        },
+      ],
+    });
+    const video = { aspect: '9:16', duration_seconds: 5 };
+    const prompt = { system: 'Synthetic.', summarySystem: 'Synthetic.', files: [], hash: '0' };
+    const { id, ...created } = chats.create('sfw');
+    db.prepare('DELETE FROM chats WHERE id=?').run(id);
+    const chat = {
+      ...created,
+      runs: [{ id: 'run', prompt, accounting: [], messages: [], state: 'interrupted' }],
+      groups: [
+        {
+          id: 'g1',
+          workflow: 'text-to-image',
+          state: 'released',
+          cards: [card('c0', 'text-to-image', { aspect: '16:9', size: '1mp' })],
+        },
+        {
+          id: 'g2',
+          workflow: 'text-to-video',
+          state: 'reviewing',
+          cards: [
+            card('c1', 'text-to-video', { ...video, size: 'native', format: 'images' }),
+            card('c2', 'text-to-video', { ...video, size: '720p', format: 'video' }),
+          ],
+        },
+      ],
+    };
+    const insert = db.prepare('INSERT INTO chats VALUES (?,?,?)');
+    insert.run('old', 'sfw', JSON.stringify({ ...chat, id: 'old' }));
+    insert.run('damaged', 'sfw', JSON.stringify({ ...chat, id: 'damaged', runs: undefined }));
+    const restarted = new Chats(db, paths, jobs);
+    const outputs = allCards(restarted.view('old')).map((c) => c.revisions[0]!.request.output);
+    expect(outputs.map((o) => [o.size, o.format])).toEqual([
+      ['image-768', undefined],
+      ['768p', 'video'],
+      ['768p', 'video'],
+    ]);
+    expect(restarted.list('sfw').map((c) => c.id)).toEqual(['old']);
+    expect(() => restarted.view('damaged')).toThrow('This chat record is damaged.');
   }));

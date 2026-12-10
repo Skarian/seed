@@ -3,11 +3,27 @@ import { describe, it, expect } from 'vitest';
 import { validateToolCall } from '@earendil-works/pi-ai';
 import { prepareToolRequest, requestToolSchemas } from '../server/chat/request-tools.js';
 import { requestToolRules } from '../server/chat/prompts.js';
-import { compileStablePrompt, ToolRequestError } from '../server/chat/tool-inputs.js';
+import {
+  compileStablePrompt,
+  ToolRequestError,
+  type RequestToolContext,
+} from '../server/chat/tool-inputs.js';
 import { inputLabels } from '../shared/reference-labels.js';
-import { thrown, toolBase as base, toolContext as context } from './chat-fixture.js';
+import {
+  editTool,
+  thrown,
+  toolBase as base,
+  toolClip,
+  toolContext as context,
+} from './chat-fixture.js';
 
 const previous = () => prepareToolRequest(context, base);
+const stable: RequestToolContext = { ...context, referenceMode: 'stable' };
+/** clipA with its soundtrack, then clipB without, both cut from video1. */
+const clips = (clipBSeconds = 2) => [
+  toolClip('video1', 'clipA', 0, 2, true),
+  toolClip('video1', 'clipB', 4, clipBSeconds, false),
+];
 describe('stable prompt experiment', () => {
   it('compiles instance tokens and soundtrack channels with exact audio numbering', () => {
     const refs = prepareToolRequest(context, {
@@ -38,22 +54,7 @@ describe('stable prompt experiment', () => {
   it('rejects a shared source token after naming clips and reports only actual instance tokens', () => {
     const refs = prepareToolRequest(context, {
       prompt: 'Scene.',
-      inputs: [
-        {
-          asset: 'video1',
-          instance: 'clipA',
-          start_seconds: 0,
-          duration_seconds: 2,
-          include_audio: true,
-        },
-        {
-          asset: 'video1',
-          instance: 'clipB',
-          start_seconds: 4,
-          duration_seconds: 2,
-          include_audio: false,
-        },
-      ],
+      inputs: clips(),
     }).references!;
     expect(() =>
       compileStablePrompt('[[clipA]] then [[clipB]], excluding colors from [[video1]].', refs),
@@ -73,28 +74,10 @@ describe('stable prompt experiment', () => {
     expect(requestToolRules('stable')).toContain('never selects one clip or adds the whole video');
   });
   it('compiles a known shared video source without selecting one of its clips', () => {
-    const original = prepareToolRequest(
-      { ...context, referenceMode: 'stable' },
-      {
-        prompt: '[[clipA]] then [[clipB]]. Exclude colors from [[video1]].',
-        inputs: [
-          {
-            asset: 'video1',
-            instance: 'clipA',
-            start_seconds: 0,
-            duration_seconds: 2,
-            include_audio: true,
-          },
-          {
-            asset: 'video1',
-            instance: 'clipB',
-            start_seconds: 4,
-            duration_seconds: 2,
-            include_audio: false,
-          },
-        ],
-      },
-    );
+    const original = prepareToolRequest(stable, {
+      prompt: '[[clipA]] then [[clipB]]. Exclude colors from [[video1]].',
+      inputs: clips(),
+    });
     expect(original.prompt).toBe(
       '<Video 1> then <Video 2>. Exclude colors from the source video shared by <Video 1> and <Video 2>.',
     );
@@ -117,32 +100,18 @@ describe('stable prompt experiment', () => {
     expect(
       compileStablePrompt('[[video1]]', [{ ...refs[0]!, id: 'video1' }, refs[1]!], context.assets),
     ).toBe('<Video 1>');
-    const reordered = prepareToolRequest(
-      { ...context, referenceMode: 'stable', previous: original },
-      { inputs: [{ id: 'clipB' }, { id: 'clipA' }] },
-    );
+    const reordered = editTool(original, { inputs: [{ id: 'clipB' }, { id: 'clipA' }] }, stable);
     expect(reordered.prompt).toBe(
       '<Video 2> then <Video 1>. Exclude colors from the source video shared by <Video 2> and <Video 1>.',
     );
-    expect(() =>
-      prepareToolRequest(
-        { ...context, referenceMode: 'stable', previous: original },
-        { inputs: [{ id: 'clipA' }] },
-      ),
-    ).toThrow('no longer has the same input');
+    expect(() => editTool(original, { inputs: [{ id: 'clipA' }] }, stable)).toThrow(
+      'no longer has the same input',
+    );
   });
   it('compiles supplied edits once and preserves canonical prompt on settings-only edit', () => {
-    const original = prepareToolRequest(
-      { ...context, referenceMode: 'stable' },
-      { ...base, prompt: '[[image1]] in [[video1]].' },
-    );
+    const original = prepareToolRequest(stable, { ...base, prompt: '[[image1]] in [[video1]].' });
     expect(original.prompt).toBe('<Picture 1> in <Video 1>.');
-    expect(
-      prepareToolRequest(
-        { ...context, referenceMode: 'stable', previous: original },
-        { duration_seconds: 8 },
-      ).prompt,
-    ).toBe(original.prompt);
+    expect(editTool(original, { duration_seconds: 8 }, stable).prompt).toBe(original.prompt);
   });
 });
 describe('provider-readable enums and input instance contract', () => {
@@ -203,37 +172,16 @@ describe('provider-readable enums and input instance contract', () => {
     ).toBe('first_frame');
   });
   it('supports two new clipped instances of one asset and compiles their independent soundtracks', () => {
-    const result = prepareToolRequest(
-      { ...context, referenceMode: 'stable' },
-      {
-        prompt: '[[clipA]] followed by [[clipB]], with [[clipA:audio]] only.',
-        inputs: [
-          {
-            asset: 'video1',
-            instance: 'clipA',
-            start_seconds: 0,
-            duration_seconds: 2,
-            include_audio: true,
-          },
-          {
-            asset: 'video1',
-            instance: 'clipB',
-            start_seconds: 4,
-            duration_seconds: 3,
-            include_audio: false,
-          },
-        ],
-      },
-    );
+    const result = prepareToolRequest(stable, {
+      prompt: '[[clipA]] followed by [[clipB]], with [[clipA:audio]] only.',
+      inputs: clips(3),
+    });
     expect(result.prompt).toBe('<Video 1> followed by <Video 2>, with <Audio 1> only.');
     expect(result.references!.map((r) => [r.id, r.asset_id])).toEqual([
       ['clipA', 'video-a'],
       ['clipB', 'video-a'],
     ]);
-    const edit = prepareToolRequest(
-      { ...context, previous: result },
-      { inputs: [{ id: 'clipB' }, { id: 'clipA' }] },
-    );
+    const edit = editTool(result, { inputs: [{ id: 'clipB' }, { id: 'clipA' }] });
     expect(edit.prompt).toBe('<Video 2> followed by <Video 1>, with <Audio 1> only.');
   });
   it('rejects ambiguous or invalid instance names and id plus instance', () => {
@@ -250,25 +198,20 @@ describe('provider-readable enums and input instance contract', () => {
         ],
       }),
     ).toThrow('already used');
+    expect(() => editTool(previous(), { inputs: [{ id: 'image1', instance: 'new' }] })).toThrow(
+      'Do not combine instance with id',
+    );
     expect(() =>
-      prepareToolRequest(
-        { ...context, previous: previous() },
-        { inputs: [{ id: 'image1', instance: 'new' }] },
-      ),
-    ).toThrow('Do not combine instance with id');
-    expect(() =>
-      prepareToolRequest(
-        { ...context, previous: previous() },
-        { inputs: [{ asset: 'image2', instance: 'image1' }] },
-      ),
+      editTool(previous(), { inputs: [{ asset: 'image2', instance: 'image1' }] }),
     ).toThrow('belongs to an existing input');
   });
 });
 it('keeps guide-token compilation deterministic through a simultaneous role and prompt edit', () => {
   const original = previous();
-  const revised = prepareToolRequest(
-    { ...context, previous: original, referenceMode: 'stable' },
+  const revised = editTool(
+    original,
     { inputs: [{ id: 'image1', role: 'first_frame' }], prompt: 'Start at [[image1]].' },
+    stable,
   );
   expect(revised.prompt).toBe('Start at <Picture 1>.');
   expect(requestToolRules('stable')).toContain(

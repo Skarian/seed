@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { StudioPaths } from '../core/storage.js';
+import { isRecord, parseJson, type StudioPaths } from '../core/storage.js';
 import { Type } from 'typebox';
 import { defaultPreferences } from '../../shared/resolution.js';
 import type { WorkflowId } from '../../shared/studio.js';
@@ -10,7 +10,6 @@ import type { Mode } from '../../shared/contracts/common.js';
 import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import { VIDEO_DETAILS, VIDEO_STEPS } from '../../shared/video-settings.js';
 
-/** The editable guide file for each Chat workflow. */
 const chatWorkflows: Record<WorkflowId, string> = {
   'text-to-image': '06-text-to-image.md',
   'image-to-image': 'image-to-image.md',
@@ -31,7 +30,6 @@ const bundleRoot = () =>
   existsSync(path.join(bundled, 'chat/standard.md'))
     ? bundled
     : fileURLToPath(new URL('../../prompting/', import.meta.url));
-/** The owner's edited copy of a prompt file, else the bundled default. */
 function readPrompt(paths: StudioPaths, name: string) {
   const custom = path.join(paths.config, 'prompting', name);
   return readFileSync(existsSync(custom) ? custom : path.join(bundleRoot(), name), 'utf8');
@@ -49,9 +47,8 @@ export function initializeChatPrompts(paths: StudioPaths) {
   const manifest = path.join(directory, '.seed-defaults.json');
   let previous: Record<string, unknown> = {};
   try {
-    const value: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
-    if (value && typeof value === 'object' && 'defaults' in value)
-      if (value.defaults && typeof value.defaults === 'object') previous = { ...value.defaults };
+    const value = parseJson(readFileSync(manifest, 'utf8'));
+    if (isRecord(value) && isRecord(value.defaults)) previous = value.defaults;
   } catch {
     /* First use or damaged metadata: preserve unknown local files. */
   }
@@ -83,7 +80,6 @@ export function chatPromptSnapshot(
   paths: StudioPaths,
   mode: 'sfw' | 'nsfw',
   workflow: WorkflowId | null,
-  toolRules?: string,
 ) {
   initializeChatPrompts(paths);
   // The shared base guide comes first; each mode file adds only its own rules.
@@ -120,7 +116,7 @@ export function chatPromptSnapshot(
         '. The following guide governs the generation prompt FIELD only. “Return only the prompt” does not limit chat clarification or workflow tool calls. Use the format for the actual supplied input roles, even if an older editable guide assumes a single starting image.\n\n' +
         guide.content
       : 'No workflow is active. Chat normally; ask the user to select a workflow before preparing requests.',
-    ...(toolRules ? [toolRules] : []),
+    requestToolRules(referenceMode(), workflow ?? undefined),
   ].join('\n\n');
   const summarySystem = summary.content,
     version = CHAT_PROMPT_VERSION;

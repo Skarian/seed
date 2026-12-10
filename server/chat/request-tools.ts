@@ -1,14 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { Type, type Static, type TSchema } from 'typebox';
-import type { ChatGroup } from '../../shared/contracts/chat.js';
-import type { WorkflowId } from '../../shared/studio.js';
+import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
-import { imageRequest, type GenerationRequest } from '../requests/workflows.js';
-import { VideoRequestError, type RequestIssue } from '../requests/video.js';
-import { errorMessage } from '../core/http.js';
+import type { ChatGroup } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
+import type { WorkflowId } from '../../shared/studio.js';
+import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import {
   inputLabels,
   promptBindings,
@@ -17,6 +13,9 @@ import {
 } from '../../shared/reference-labels.js';
 import { defaultPreferences } from '../../shared/resolution.js';
 import { DEFAULT_VIDEO_DETAIL, DEFAULT_VIDEO_STEPS } from '../../shared/video-settings.js';
+import { errorMessage } from '../core/http.js';
+import { VideoRequestError, type RequestIssue } from '../requests/video.js';
+import { imageRequest, type GenerationRequest } from '../requests/workflows.js';
 import { agentRequest } from './context.js';
 import { referenceMode, requestToolSchemas } from './prompts.js';
 import { allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
@@ -26,14 +25,13 @@ import {
   prepareInput,
   ToolInput,
   ToolRequestError,
-  type AddIssue,
   type Candidate,
+  type InputContext,
   type RequestToolContext,
   type ToolAsset,
 } from './tool-inputs.js';
 export { requestToolSchemas } from './prompts.js';
 
-/** The field issues an error carries, or one request-level issue. */
 const issuesOf = (error: unknown): RequestIssue[] =>
   error instanceof VideoRequestError
     ? error.issues
@@ -88,7 +86,6 @@ function promptFor(context: RequestToolContext, args: ToolArguments, refs: Candi
     return next;
   });
 }
-/** The unvalidated request: the edited one, or defaults, with the tool's settings applied. */
 function candidate(context: RequestToolContext, args: Record<string, unknown>) {
   const video = isVideoWorkflow(context.workflow),
     previous = context.previous && structuredClone(context.previous),
@@ -162,8 +159,11 @@ function addRequestIssues(error: unknown, refs: LabelInput[], issues: RequestIss
     });
   }
 }
-/** Reports unknown settings, and a create or edit call without what it needs. */
-function checkArguments(context: RequestToolContext, args: ToolArguments, add: AddIssue) {
+function checkArguments(
+  context: RequestToolContext,
+  args: ToolArguments,
+  add: InputContext['add'],
+) {
   const allowed = Object.keys(requestToolSchemas(context.workflow, context.mode).edit.properties);
   for (const key of Object.keys(args))
     if (!allowed.includes(key))
@@ -188,7 +188,7 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): G
   const args = toolArguments(raw),
     settings: Record<string, unknown> = args,
     issues: RequestIssue[] = [];
-  const add: AddIssue = (field, message, fix) => {
+  const add: InputContext['add'] = (field, message, fix) => {
     issues.push({ field, message, ...(fix ? { fix } : {}) });
     return null;
   };
@@ -196,7 +196,12 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): G
   const used = new Set<string>();
   const prepared = args.inputs
     ?.map((input, index) =>
-      prepareInput(context, input, `inputs[${index}]`, index === 0, used, add),
+      prepareInput(
+        { ...context, add: (key, message, fix) => add(`inputs[${index}].${key}`, message, fix) },
+        input,
+        index === 0,
+        used,
+      ),
     )
     .filter((ref) => ref !== null);
   const request = candidate(context, settings);
@@ -229,15 +234,6 @@ export function requestToolResultError(error: unknown, operation: 'create' | 'ed
         : 'Correct these fields and retry edit_request. The request is unchanged.',
   };
 }
-/** What a request tool reports after saving. */
-export type SavedRequest = {
-  ok: true;
-  saved: true;
-  request_id: string;
-  revision: number;
-  request: ReturnType<typeof agentRequest>;
-  reference_labels: Record<string, string>;
-};
 /** The create_request and edit_request tools of one turn. A saved card is recorded at once. */
 export function requestTools(
   store: ChatStore,
@@ -245,7 +241,7 @@ export function requestTools(
   workflow: WorkflowId,
   assets: ToolAsset[],
   target?: string,
-): AgentTool<TSchema, SavedRequest>[] {
+) {
   const initial = store.get(turn.id),
     snapshots = new Map(allCards(initial).map((c) => [c.id, latest(c).number]));
   const schemas = requestToolSchemas(
@@ -273,7 +269,7 @@ export function requestTools(
       );
     return { group, card };
   };
-  const save = (operation: 'create' | 'edit', raw: unknown): SavedRequest => {
+  const save = (operation: 'create' | 'edit', raw: unknown) => {
     const current = store.get(turn.id),
       args = toolArguments(raw),
       { group, card } = edited(current, operation, args.request_id);
@@ -326,7 +322,7 @@ export function requestTools(
         ? 'Prepare one new request for user review. Does not generate media.'
         : 'Change an existing request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged.',
     parameters: schemas[operation],
-    execute: (_call, raw) => {
+    execute: (_call: string, raw: unknown) => {
       try {
         const result = save(operation, raw);
         return Promise.resolve({

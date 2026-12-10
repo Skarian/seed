@@ -1,14 +1,17 @@
 // Synthetic chat studios and a fake OpenRouter transport for the chat tests.
-import { rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
+import { afterEach } from 'vitest';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { optional } from '../shared/contracts/common.js';
-import type { LoraSelection } from '../shared/contracts/generation.js';
+import type { GenerationRequest, LoraSelection } from '../shared/contracts/generation.js';
 import { openDatabase } from '../server/core/db.js';
 import { Jobs } from '../server/jobs/jobs.js';
+import { transcode } from '../server/library/media.js';
 import { Chats } from '../server/chat/service.js';
+import { prepareToolRequest } from '../server/chat/request-tools.js';
 import type { RequestToolContext } from '../server/chat/tool-inputs.js';
 import { fakePool, tempStudio } from './fake-pool.js';
 
@@ -264,6 +267,20 @@ export const toolBase = {
     { asset: 'video1', start_seconds: 0, duration_seconds: 3, include_audio: true },
   ],
 };
+/** Prepares a tool call that edits `previous` in `context`. */
+export const editTool = (
+  previous: GenerationRequest,
+  raw: unknown,
+  context: RequestToolContext = toolContext,
+) => prepareToolRequest({ ...context, previous }, raw);
+/** A named clip of a supplied video for a request tool call. */
+export const toolClip = (
+  asset: string,
+  instance: string,
+  start_seconds: number,
+  duration_seconds: number,
+  include_audio: boolean,
+) => ({ asset, instance, start_seconds, duration_seconds, include_audio });
 /** The error `run` throws, which must be a `type`. */
 export function thrown<T>(type: new (...args: never[]) => T, run: () => unknown): T {
   try {
@@ -274,3 +291,40 @@ export function thrown<T>(type: new (...args: never[]) => T, run: () => unknown)
   }
   throw Error('Expected a rejection.');
 }
+
+/** Makes fresh directories under .local/tests that are removed after each test. */
+export function tempRoots(prefix: string) {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+  return () => {
+    mkdirSync('.local/tests', { recursive: true });
+    const root = mkdtempSync(path.resolve(`.local/tests/${prefix}-`));
+    roots.push(root);
+    return root;
+  };
+}
+/** Encodes 10 fps solid-colour segments of `size`, in order, as an H.264 video. */
+export function colorVideo(file: string, size: string, segments: [string, number][]) {
+  return transcode([
+    ...segments.flatMap(([color, seconds]) => [
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=${color}:s=${size}:r=10:d=${seconds}`,
+    ]),
+    '-filter_complex',
+    segments.map((_, i) => `[${i}:v]`).join('') + `concat=n=${segments.length}:v=1:a=0[v]`,
+    '-map',
+    '[v]',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    file,
+  ]);
+}
+/** The average colour of a base64 image as raw channel bytes. */
+export const pixel = (data: string) =>
+  sharp(Buffer.from(data, 'base64')).resize(1, 1).raw().toBuffer();

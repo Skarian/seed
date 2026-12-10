@@ -4,7 +4,6 @@ import * as api from '../../shared/contracts/chat.js';
 import { EmptyBody, ModeBody, type Deleted, type IdParams } from '../../shared/contracts/common.js';
 import type { Chats } from './service.js';
 import { conflict, errorMessage } from '../core/http.js';
-/** Chat routes take the chat id, and card routes the card, from the path. */
 type Route<Body = unknown, Query = unknown> = {
   Params: { id: string; card?: string };
   Body: Body;
@@ -129,8 +128,6 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   app.post(
     cards + 'repeat',
     cardSchema(api.CardRepeatBody),
-    perform<api.CardRepeatBody>((r, id, card) =>
-      chats.repeat(id, card, r.body.revision, r.body.fresh, r.body.failed_only, r.body.job_id),
-    ),
+    perform<api.CardRepeatBody>((r, id, card) => chats.repeat(id, card, r.body)),
   );
 }
