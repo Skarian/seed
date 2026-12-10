@@ -99,7 +99,7 @@ export function loraGroupId(
 export class Loras {
   private file: string;
 
-  constructor(private paths: StudioPaths) {
+  constructor(paths: StudioPaths) {
     this.file = path.join(paths.config, 'loras.json');
   }
   all(): Lora[] {
@@ -112,7 +112,7 @@ export class Loras {
       let imports: any[] = [];
       try {
         const saved = JSON.parse(
-          readFileSync(path.join(this.paths.config, 'lora-imports.json'), 'utf8'),
+          readFileSync(path.join(path.dirname(this.file), 'lora-imports.json'), 'utf8'),
         );
         if (Array.isArray(saved)) imports = saved;
       } catch {}

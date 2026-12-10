@@ -8,22 +8,25 @@ import { credential } from './credential-store.js';
 import { Diagnostics } from './diagnostics.js';
 
 export class LogCollectionError extends Error {
-  constructor(
-    message: string,
-    readonly auth = false,
-    readonly retryAfterMs = 30000,
-  ) {
+  readonly auth: boolean;
+  readonly retryAfterMs: number;
+  constructor(message: string, auth: boolean = false, retryAfterMs: number = 30000) {
     super(message);
+    this.auth = auth;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
 /** Provider boot sources only. Scheduling and persistence belong to StartupLogs. */
 export class ProviderLogs {
-  constructor(
-    private paths: StudioPaths,
-    private diagnostics: Diagnostics,
-    private fetcher: typeof fetch = fetch,
-  ) {}
+  private paths: StudioPaths;
+  private diagnostics: Diagnostics;
+  private fetcher: typeof fetch;
+  constructor(paths: StudioPaths, diagnostics: Diagnostics, fetcher: typeof fetch = fetch) {
+    this.paths = paths;
+    this.diagnostics = diagnostics;
+    this.fetcher = fetcher;
+  }
   async collect(
     w: RentalRecord,
     signal: AbortSignal,

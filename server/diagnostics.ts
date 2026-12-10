@@ -85,11 +85,14 @@ export class Diagnostics {
   private extraSecrets = new Set<string>();
   private nextPrune = 0;
   private failed = false;
-  constructor(
-    private db: Database.Database,
-    private paths: StudioPaths,
-    readonly now = Date.now,
-  ) {}
+  private db: Database.Database;
+  private paths: StudioPaths;
+  readonly now: () => number;
+  constructor(db: Database.Database, paths: StudioPaths, now: () => number = Date.now) {
+    this.db = db;
+    this.paths = paths;
+    this.now = now;
+  }
   registerSecret(value: string) {
     if (value) this.extraSecrets.add(value);
   }

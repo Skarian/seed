@@ -21,8 +21,10 @@ export function bindExecutor<W>(driver: Pick<WorkerDriver<W>, JobMethods>, worke
   };
 }
 export class LocalTransport extends WorkerTransport<LocalWorkerRecord> {
-  constructor(private runtime: Pick<LocalRuntime, 'connection'>) {
+  private runtime: Pick<LocalRuntime, 'connection'>;
+  constructor(runtime: Pick<LocalRuntime, 'connection'>) {
     super();
+    this.runtime = runtime;
   }
   protected async connection(_worker: LocalWorkerRecord) {
     return this.runtime.connection();

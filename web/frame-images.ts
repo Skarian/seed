@@ -15,10 +15,12 @@ class FrameBuffer {
   private disposed = false;
   private target = '';
   private originalTimer?: ReturnType<typeof setTimeout>;
-  constructor(
-    private sequence: FrameSequence,
-    private changed: () => void,
-  ) {}
+  private sequence: FrameSequence;
+  private changed: () => void;
+  constructor(sequence: FrameSequence, changed: () => void) {
+    this.sequence = sequence;
+    this.changed = changed;
+  }
   seek(frames: FrameSequence['frames'], index: number, retry: boolean) {
     this.target = frames[index]?.id ?? '';
     if (retry) this.failed.clear();

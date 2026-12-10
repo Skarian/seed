@@ -106,14 +106,11 @@ an installed runtime:
 ```powershell
 node scripts/setup-local-worker.mjs runtime
 node scripts/setup-local-worker.mjs models
-node scripts/test-local-supervisor.mjs <python.exe>
-node scripts/test-local-runtime.mjs
-node scripts/test-local-engine.mjs
 ```
 
-The supervisor and runtime tests start no GPU engine. `test-local-engine.mjs`
-runs real jobs serially through Seed's HTTP API, then Unload now. Check
-`nvidia-smi` for other compute jobs first.
+To check a real engine, turn on This PC in GPU workers and run one image and one
+video job through the app, then use Unload now. Check `nvidia-smi` for other
+compute jobs first.
 
 Never force-kill or terminate an engine that is working or holding models, in
 tests or by hand. It has produced NVIDIA driver errors and a later crash. Use the

@@ -1,11 +1,11 @@
 {
   "web": {
     "files": 116,
-    "lines": 24327
+    "lines": 24329
   },
   "server": {
     "files": 62,
-    "lines": 15839
+    "lines": 15890
   },
   "shared": {
     "files": 21,
@@ -16,11 +16,11 @@
     "lines": 6463
   },
   "tests": {
-    "files": 98,
-    "lines": 23214
+    "files": 68,
+    "lines": 15113
   },
   "scripts": {
-    "files": 47,
-    "lines": 5275
+    "files": 12,
+    "lines": 675
   }
 }

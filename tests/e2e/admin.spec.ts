@@ -1,0 +1,82 @@
+import { test, expect } from './support/seed.js';
+
+test.describe('without keys', () => {
+  test.use({ keys: { vastApiKey: null, civitaiKey: null } });
+
+  test('add, test and remove a provider key', async ({ page }) => {
+    await page.getByRole('button', { name: 'Admin' }).click();
+    const vast = page
+      .locator('form')
+      .filter({ hasText: 'Find, rent, and manage GPU workers.' })
+      .first();
+    await expect(vast.getByText('Not configured')).toBeVisible();
+    await expect(vast.getByRole('button', { name: 'Save key' })).toBeDisabled();
+
+    await vast.getByLabel('Vast API key').fill('fake-vast-key');
+    await vast.getByRole('button', { name: 'Save key' }).click();
+    await expect(vast.getByText('Key saved.')).toBeVisible();
+    await expect(vast.getByText('Configured', { exact: true })).toBeVisible();
+    await vast.getByRole('button', { name: 'Test connection' }).click();
+    await expect(vast.getByText('Connection verified.')).toBeVisible();
+
+    await vast.getByRole('button', { name: 'Remove key' }).click();
+    await expect(vast.getByText('Key removed.')).toBeVisible();
+    await expect(vast.getByText('Not configured')).toBeVisible();
+  });
+});
+
+test('import a Civitai LoRA, edit it and delete it', async ({ page }) => {
+  await page.goto('/admin?section=loras');
+  await expect(page.getByText('No LoRAs yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Add your first LoRA' }).click();
+
+  await page.getByLabel('Civitai URL').fill('https://civitai.com/models/7');
+  await page.getByRole('button', { name: 'Look up' }).click();
+  await expect(page.getByText('Other family is not supported.', { exact: false })).toBeVisible();
+
+  await page.getByLabel('Civitai URL').fill('https://civitai.com/models/6');
+  await page.getByRole('button', { name: 'Look up' }).click();
+  await expect(page.getByText('MiniMax H3', { exact: true })).toBeVisible();
+  const mapping = page.getByRole('combobox', { name: /tone-a/ });
+  await mapping.selectOption({ label: 'Text / frame-guided video' });
+  await expect(
+    page.getByRole('combobox', { name: /tone-b/ }).getByRole('option', {
+      name: 'Text / frame-guided video',
+    }),
+  ).toHaveAttribute('disabled');
+  await page.getByRole('combobox', { name: /tone-b/ }).selectOption({ label: 'Reference video' });
+  await page.getByLabel(/Description/).fill('Muted tones for quiet scenes. Use 0.6.');
+  await page.getByLabel('Default strength').fill('0.6');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByText('LoRA request submitted')).toBeVisible();
+
+  const card = page.locator('article').filter({ hasText: 'Tonal study' });
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card.getByText('Strength 0.6')).toBeVisible();
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await card.getByLabel('Enabled for Generate and Chat').uncheck();
+  await card.getByRole('button', { name: 'Apply' }).click();
+  await expect(card.getByText('Disabled', { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  await card.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: 'Delete LoRA' }).click();
+  await expect(page.getByText('LoRA deleted')).toBeVisible();
+  await expect(page.getByText('No LoRAs yet')).toBeVisible();
+});
+
+test('set and remove a remote address', async ({ page }) => {
+  await page.goto('/admin?section=access');
+  await expect(page.getByRole('link', { name: 'Open Seed at its local address' })).toBeVisible();
+  const address = page.getByLabel('Remote URL');
+  await address.fill('https://seed.example.com/path');
+  await page.getByRole('button', { name: 'Save address' }).click();
+  await expect(page.getByRole('alert')).toContainText('without a path');
+
+  await address.fill('https://seed.example.com');
+  await page.getByRole('button', { name: 'Save address' }).click();
+  await expect(page.getByText('Address saved. No restart needed.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Remote URL')).toHaveValue('https://seed.example.com');
+  await page.getByRole('button', { name: 'Remove address' }).click();
+  await expect(page.getByText('Address removed.', { exact: false })).toBeVisible();
+});

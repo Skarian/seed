@@ -48,56 +48,40 @@ worker tests with:
 uv run --no-project --with-requirements worker/requirements-test.txt python -m pytest worker
 ```
 
-## Other tests
+## Journey tests
 
 ```sh
-npm pack --pack-destination .local
-npm run test:package -- .local/skarian-seed-0.1.0.tgz
-npm run test:browser
-npm run test:visual
-npm run test:cards
-```
-
-The browser harness blocks external network calls. Passing offline tests does
-not qualify GPU compatibility, generation speed, output quality, or provider
-availability. See the [operations guide](operations.md) for recovery and live
-qualification guidance, and the [worker guide](../worker/README.md) for
-container-specific validation.
-
-## Realistic user testing
-
-User-test mode runs Seed with the same offline fake GPU providers and workers
-as the browser tests, but chat is live: Gemma 4 31B through OpenRouter. Every
-start uses a fresh, isolated profile under `.local/user-test-*`. Only
-`openrouter.ai` is reachable. Seed blocks and records every other outside
-call, and the launcher fails if it finds any when it stops.
-
-Set `OPENROUTER_API_KEY` in your shell, then build and start:
-
-```powershell
-$env:OPENROUTER_API_KEY = '<your OpenRouter key>'
 npm run build
-npm run user-test
+npx playwright install chromium
+npm run test:e2e
 ```
 
-Open the printed address (default `http://127.0.0.1:4312`; set `SEED_QA_PORT`
-to change it). Press Ctrl+C to stop. The launcher prints the number of
-OpenRouter calls and any blocked calls. The key goes only to the server
-process environment. Seed never writes it to the profile, and the profile
-does not hold any other OpenRouter key. Chats use real OpenRouter credit.
+Journey tests drive the built web app in Chromium through whole user flows:
+renting and quitting workers, generating, chat requests, the Library, inputs,
+Admin and recovery after a restart. Each test starts its own Seed server from
+source with a fresh profile under `.local/e2e/`, fake GPU providers and workers,
+a fake Civitai and a fake OpenRouter. The server and the browser reject every
+outside call. Tests run in parallel; the suite takes about 15 seconds.
 
-To run the Playwright user suite against a fresh instance at phone, tablet and
-desktop widths:
+The fakes live in `tests/e2e/support/`. Set a scenario on `seed.gpu.scenario`
+(for example `preparation = 'lora_failure'` or `generation = 'failure'`) to
+exercise failure paths. Passing journeys does not qualify GPU compatibility,
+generation speed, output quality or provider availability. See the
+[operations guide](operations.md) for live qualification.
+
+## Demo instance
 
 ```powershell
-npm run test:user
+npm run build
+npm run demo
 ```
 
-The suite holds a multi-turn chat with Gemma that produces a text-to-image
-request, approves it, rents a fake cloud worker, waits for the output and
-finds it in the Library. Use only synthetic prompts in user tests. Live model
-replies can vary, so a failure can come from the model as well as from Seed.
-`npm run test:browser` is unchanged and still blocks all outside calls.
+This starts the same fake-GPU server on `http://127.0.0.1:4312` (set
+`SEED_DEMO_PORT` to change it) with a fresh profile under `.local/e2e/`. If
+`OPENROUTER_API_KEY` is set in your shell, chat goes to the real OpenRouter and
+uses real credit; otherwise chat uses the fake. Every other outside call is
+blocked. Use only synthetic prompts. Press Ctrl+C to stop and remove the
+profile.
 
 Native Windows GPU tests are documented in the [local worker guide](local-worker.md).
 They use real models and run serially; normal unit tests do not load a GPU.

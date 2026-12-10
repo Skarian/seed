@@ -36,11 +36,14 @@ export class StartupLogs {
   private next = new Map<string, number>();
   private denied = new Set<string>();
   private closing = false;
-  constructor(
-    private db: Database.Database,
-    private diagnostics?: Diagnostics,
-    private now = Date.now,
-  ) {}
+  private db: Database.Database;
+  private diagnostics?: Diagnostics;
+  private now: () => number;
+  constructor(db: Database.Database, diagnostics?: Diagnostics, now: () => number = Date.now) {
+    this.db = db;
+    this.diagnostics = diagnostics;
+    this.now = now;
+  }
   private date() {
     return new Date(this.now()).toISOString();
   }

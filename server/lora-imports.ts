@@ -119,11 +119,13 @@ export class LoraImports {
   private file: string;
   private jobs: ImportJob[];
   private abort = new AbortController();
-  constructor(
-    private paths: StudioPaths,
-    private loras: Loras,
-    private fetcher: typeof fetch = fetch,
-  ) {
+  private paths: StudioPaths;
+  private loras: Loras;
+  private fetcher: typeof fetch;
+  constructor(paths: StudioPaths, loras: Loras, fetcher: typeof fetch = fetch) {
+    this.paths = paths;
+    this.loras = loras;
+    this.fetcher = fetcher;
     this.file = path.join(paths.config, 'lora-imports.json');
     const saved = existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : [];
     if (!Array.isArray(saved)) throw Error('Cannot read LoRA import history.');

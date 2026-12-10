@@ -7,13 +7,13 @@ application and the GPU worker containers are versioned separately.
 
 ## Application
 
-Run the complete verification suite, build the package, and test the packed
-artifact before tagging an application release:
+Run the complete verification suite and the journey tests before tagging an
+application release:
 
 ```sh
 npm run check
-npm pack --pack-destination .local
-npm run test:package -- .local/skarian-seed-0.1.0.tgz
+npm run build
+npm run test:e2e
 ```
 
 ## Worker base

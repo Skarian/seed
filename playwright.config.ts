@@ -1,9 +1,18 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 
+// Journey tests: each test starts its own Seed server with fake GPUs and services.
+// Run `npm run build` first; the server runs from source and serves dist/web.
 export default defineConfig({
-  testDir: 'tests/browser',
-  testIgnore: process.env.SEED_VISUAL_ATLAS === '1' ? undefined : '**/worker-pool-atlas.spec.ts',
-  use: { baseURL: 'http://127.0.0.1:4311', headless: true },
-  // The fixture intentionally exercises one real, persistent application backend.
-  workers: 1,
+  testDir: 'tests/e2e',
+  fullyParallel: true,
+  forbidOnly: Boolean(process.env.CI),
+  retries: 0,
+  timeout: 30_000,
+  expect: { timeout: 10_000 },
+  reporter: process.env.CI ? [['line'], ['github']] : 'line',
+  use: { trace: 'retain-on-failure' },
+  projects: [
+    { name: 'desktop', use: { viewport: { width: 1440, height: 900 } }, grepInvert: /@phone/ },
+    { name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ },
+  ],
 });

@@ -35,11 +35,9 @@ export class HttpAccess {
   private state: AccessSettings;
   private origins: ReadonlyMap<string, string>;
 
-  constructor(
-    private paths: StudioPaths,
-    host: string,
-    port: number,
-  ) {
+  private paths: StudioPaths;
+  constructor(paths: StudioPaths, host: string, port: number) {
+    this.paths = paths;
     const localUrl = `http://${host}:${port}`;
     this.state = {
       localUrl,

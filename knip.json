@@ -5,7 +5,6 @@
     "server/cli.ts",
     "web/main.tsx",
     "scripts/*.{mjs,cjs}",
-    "scripts/eval/*.{mjs,cjs}",
     "scripts/local-lock.d.mts"
   ],
   "project": [
@@ -15,9 +14,9 @@
     "scripts/**/*.{mjs,cjs,mts}",
     "tests/**/*.ts"
   ],
-  "ignoreBinaries": ["nvidia-smi", "uvx"],
-  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
+  "ignoreBinaries": ["uvx"],
+  "ignoreDependencies": ["oxlint", "oxlint-tsgolint", "ffmpeg-static"],
   "playwright": {
-    "config": ["playwright.config.ts", "playwright.user.config.ts"]
+    "config": ["playwright.config.ts"]
   }
 }

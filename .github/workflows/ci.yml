@@ -46,3 +46,7 @@ jobs:
         run: npm test
       - name: Worker tests
         run: uv run --no-project --with-requirements worker/requirements-test.txt python -m pytest worker -q -p no:cacheprovider
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Journey tests
+        run: npm run test:e2e

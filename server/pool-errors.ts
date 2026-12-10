@@ -2,12 +2,14 @@ import type { PoolIssue, Provider } from '../shared/pool.js';
 /** A bounded initial transport wait; retain evidence without declaring a fault. */
 export class WorkerStarting extends Error {}
 export class PoolError extends Error {
-  constructor(
-    public issue: PoolIssue,
-    public definitive = true,
-    public retryAfterMs?: number,
-  ) {
+  issue: PoolIssue;
+  definitive: boolean;
+  retryAfterMs?: number;
+  constructor(issue: PoolIssue, definitive: boolean = true, retryAfterMs?: number) {
     super(issue.message);
+    this.issue = issue;
+    this.definitive = definitive;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 export function providerFailure(status: number, provider: Provider, detail?: unknown): PoolError {

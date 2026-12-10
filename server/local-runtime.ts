@@ -77,10 +77,9 @@ export class LocalRuntime {
   private adapterTransfer?: { controller: AbortController; task: Promise<AdapterInventory> };
   readonly root: string;
   readonly workspace: string;
-  constructor(
-    private paths: StudioPaths,
-    root?: string,
-  ) {
+  private paths: StudioPaths;
+  constructor(paths: StudioPaths, root?: string) {
+    this.paths = paths;
     this.root = path.resolve(
       root ?? process.env.SEED_LOCAL_ROOT ?? path.join(paths.data, 'local-worker'),
     );

@@ -9,7 +9,10 @@ import type { Diagnostics } from './diagnostics.js';
 
 /** Shared authenticated protocol, integrity checks and resumable output copy. */
 export abstract class WorkerTransport<W extends { id: string; session_id?: string }> {
-  constructor(protected diagnostics?: Diagnostics) {}
+  protected diagnostics?: Diagnostics;
+  constructor(diagnostics?: Diagnostics) {
+    this.diagnostics = diagnostics;
+  }
   protected abstract connection(worker: W): Promise<WorkerConnection>;
   async upload(w: W, job: string, file: string, name: string) {
     await (await this.connection(w)).upload(job, file, name);

@@ -6,12 +6,16 @@ import type { FrameSequence } from '../shared/studio.js';
 import { removeAssetCaches } from './media-cache.js';
 
 export class Sequences {
-  constructor(
-    private db: Database.Database,
-    private data: string,
-    private cache: string,
-    private jobs: Jobs,
-  ) {}
+  private db: Database.Database;
+  private data: string;
+  private cache: string;
+  private jobs: Jobs;
+  constructor(db: Database.Database, data: string, cache: string, jobs: Jobs) {
+    this.db = db;
+    this.data = data;
+    this.cache = cache;
+    this.jobs = jobs;
+  }
   assetIds(id: string) {
     const frames = (
       this.db.prepare('SELECT asset_id FROM sequence_frames WHERE sequence_id=?').all(id) as {

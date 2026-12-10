@@ -55,11 +55,13 @@ export class LocalWorker {
   private preparingSince?: number;
   private unreachableSince?: number;
   private loras: Loras;
+  private db: Database.Database;
   constructor(
-    private db: Database.Database,
+    db: Database.Database,
     paths: StudioPaths,
     options: { runtime?: Runtime; now?: () => number } = {},
   ) {
+    this.db = db;
     this.now = options.now ?? Date.now;
     this.loras = new Loras(paths);
     this.runtime = options.runtime ?? new LocalRuntime(paths);

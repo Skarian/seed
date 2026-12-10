@@ -120,12 +120,15 @@ export class Chats {
   private tasks = new Map<string, Promise<void>>();
   private preparing = new Set<string>();
   private titles = new Map<string, { agent: Agent; task: Promise<void> }>();
-  constructor(
-    private db: Database.Database,
-    private paths: StudioPaths,
-    private jobs: Jobs,
-    private transport?: typeof fetch,
-  ) {
+  private db: Database.Database;
+  private paths: StudioPaths;
+  private jobs: Jobs;
+  private transport?: typeof fetch;
+  constructor(db: Database.Database, paths: StudioPaths, jobs: Jobs, transport?: typeof fetch) {
+    this.db = db;
+    this.paths = paths;
+    this.jobs = jobs;
+    this.transport = transport;
     for (const row of db.prepare('SELECT body_json FROM chats').all() as { body_json: string }[]) {
       const chat = JSON.parse(row.body_json) as StoredChat;
       let changed = false;

@@ -1,0 +1,161 @@
+// A real Seed server on a fresh profile with fake GPUs and services. Journey tests
+// start one per test; `npm run demo` starts one to click through by hand.
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import path from 'node:path';
+import { createApp } from '../../../server/http.js';
+import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/storage.js';
+import type { OffersResponse } from '../../../shared/pool.js';
+import { fakeGpu } from './fake-gpu.js';
+import { fakeChat, providerFetch } from './fake-services.js';
+
+/** Hosts the server may reach. Anything else fails instead of reaching the internet. */
+const allowed = new Set(['127.0.0.1']);
+const realFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (!allowed.has(url.hostname)) return Promise.reject(Error(`Blocked ${url.origin}`));
+  return realFetch(input, init);
+};
+
+const fakeKeys = {
+  vastApiKey: 'fake-vast',
+  runpodApiKey: 'fake-runpod',
+  openrouterApiKey: 'fake-openrouter',
+  civitaiKey: 'fake-civitai',
+  huggingFaceToken: null,
+};
+export type Keys = Partial<Record<keyof typeof fakeKeys, string | null>>;
+
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() =>
+        typeof address === 'object' && address ? resolve(address.port) : reject(Error('No port')),
+      );
+    });
+  });
+
+export type Backend = Awaited<ReturnType<typeof launch>>;
+/** `liveChat` sends chat to OpenRouter with this key instead of the scripted model. */
+export async function launch(options: { keys?: Keys; liveChat?: string; port?: number } = {}) {
+  mkdirSync('.local/e2e', { recursive: true });
+  const root = mkdtempSync(path.resolve('.local/e2e/profile-'));
+  const paths: StudioPaths = resolvePaths(root);
+  prepareStorage(paths);
+  const keys = { ...fakeKeys, ...options.keys };
+  if (options.liveChat) {
+    keys.openrouterApiKey = options.liveChat;
+    allowed.add('openrouter.ai');
+  }
+  writeFileSync(path.join(paths.config, 'credentials.json'), JSON.stringify(keys));
+  const gpu = await fakeGpu();
+  const chat = fakeChat();
+  const port = options.port ?? (await freePort());
+  const url = `http://127.0.0.1:${port}`;
+  const start = async () => {
+    const app = await createApp({
+      paths,
+      port,
+      host: '127.0.0.1',
+      webRoot: path.resolve('dist/web'),
+      poolDependencies: gpu.dependencies,
+      providerFetch,
+      ...(options.liveChat ? {} : { chatFetch: chat.fetch }),
+    });
+    await app.listen({ host: '127.0.0.1', port });
+    return app;
+  };
+  let app = await start();
+  return {
+    url,
+    root,
+    paths,
+    gpu,
+    chat,
+    /** Same-origin JSON calls for test setup. Journeys assert through the UI. */
+    async api<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', route: string, body?: unknown) {
+      const response = await realFetch(url + route, {
+        method,
+        headers: {
+          origin: url,
+          'idempotency-key': randomUUID(),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      if (!response.ok) throw Error(`${method} ${route}: ${response.status}`);
+      return (await response.json()) as T;
+    },
+    /** Rents fake workers through the API, for journeys that start with them running. */
+    async rent(role: 'image' | 'video', provider: 'vast' | 'runpod' = 'runpod') {
+      const { items } = await this.api<OffersResponse>(
+        'GET',
+        `/api/v1/pool/offers?worker_class=${role}`,
+      );
+      const offer = items.find((item) => item.provider === provider);
+      if (!offer) throw Error(`No fake ${provider} offer`);
+      await this.api('POST', '/api/v1/pool/launch', {
+        selections: [{ offer_id: offer.id, quantity: 1 }],
+        max_hourly: offer.hourly,
+      });
+    },
+    /** Imports the fake Civitai Krea 2 LoRA "Watercolor study" and waits until it is usable. */
+    async importLora() {
+      await this.api('POST', '/api/v1/admin/loras/import', {
+        name: 'Watercolor study',
+        description: 'Soft washes and paper texture. Use 0.8 for landscapes.',
+        default_scale: 0.8,
+        trigger_words: ['watercolor'],
+        mode: 'sfw',
+        version_id: 10,
+        files: [{ file_id: 20, route: 'image' }],
+      });
+      for (let tries = 0; tries < 100; tries++) {
+        const { items } = await this.api<{ items: Array<{ name: string }> }>(
+          'GET',
+          '/api/v1/loras',
+        );
+        if (items.some((item) => item.name === 'Watercolor study')) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw Error('The LoRA import did not finish.');
+    },
+    /** Generates outputs on a fresh worker through the API and waits until they are saved. */
+    async create(workflow: 'text-to-image' | 'text-to-video' = 'text-to-image', count = 1) {
+      const video = workflow === 'text-to-video';
+      await this.rent(video ? 'video' : 'image');
+      const { jobs } = await this.api<{ jobs: Array<{ id: string }> }>('POST', '/api/v1/jobs', {
+        workflow,
+        prompt: video ? 'Waves rolling onto a beach' : 'A quiet mountain lake at dawn',
+        mode: 'sfw',
+        seed: '42',
+        count,
+        output: video
+          ? { aspect: '16:9', size: '768p', duration_seconds: 5 }
+          : { aspect: '16:9', size: 'image-768' },
+        ...(video ? { audio: { output: 'generated' }, steps: 20, detail: 'standard' } : {}),
+      });
+      for (const job of jobs)
+        for (let tries = 0; ; tries++) {
+          const { state } = await this.api<{ state: string }>('GET', `/api/v1/jobs/${job.id}`);
+          if (state === 'completed') break;
+          if (tries > 100) throw Error(`Job ${job.id} is ${state}`);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+    },
+    /** Stops and starts the server on the same profile and port, as a reboot would. */
+    async restart() {
+      await app.close();
+      app = await start();
+    },
+    async close() {
+      await app.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}

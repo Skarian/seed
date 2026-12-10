@@ -7,8 +7,10 @@ export interface RequestIssue {
   fix?: string;
 }
 export class VideoRequestError extends Error {
-  constructor(public issues: RequestIssue[]) {
+  issues: RequestIssue[];
+  constructor(issues: RequestIssue[]) {
     super(issues.map((i) => `${i.field}: ${i.message}${i.fix ? ' ' + i.fix : ''}`).join('\n'));
+    this.issues = issues;
     this.name = 'VideoRequestError';
   }
 }

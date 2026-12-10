@@ -115,10 +115,9 @@ export class WorkerConnection {
   private verificationError: Error | null = null;
   private cached: { at: number; value: WorkerStatus | null } | null = null;
   private inFlight: Promise<WorkerStatus | null> | null = null;
-  constructor(
-    paths: StudioPaths,
-    private readonly localTestOrigin?: string,
-  ) {
+  private readonly localTestOrigin?: string;
+  constructor(paths: StudioPaths, localTestOrigin?: string) {
+    this.localTestOrigin = localTestOrigin;
     this.file = path.join(paths.config, 'worker-connection.json');
     try {
       const value = JSON.parse(readFileSync(this.file, 'utf8'));

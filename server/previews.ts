@@ -7,10 +7,12 @@ export class Previews {
   private pending = new Map<string, Promise<string>>();
   private blocked = new Set<string>();
   private chain: Promise<unknown> = Promise.resolve();
-  constructor(
-    private data: string,
-    private cache: string,
-  ) {}
+  private data: string;
+  private cache: string;
+  constructor(data: string, cache: string) {
+    this.data = data;
+    this.cache = cache;
+  }
   async withDeletion<T>(
     assetIds: string[],
     sequenceIds: string[],

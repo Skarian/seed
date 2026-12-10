@@ -132,6 +132,14 @@
         "max-lines-per-function": "off",
         "typescript/no-non-null-assertion": "off"
       }
+    },
+    {
+      "files": ["tests/e2e/**"],
+      "rules": {
+        "react/rules-of-hooks": "off",
+        "require-await": "off",
+        "typescript/no-unsafe-type-assertion": "off"
+      }
     }
   ]
 }

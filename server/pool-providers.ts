@@ -15,12 +15,21 @@ import { ProviderLogs } from './provider-logs.js';
 
 /** Provider transports contain no scheduler state and never retry mutations. */
 class ProviderApi {
+  readonly provider: Provider;
+  private key: () => string;
+  private fetcher: typeof fetch;
+  private diagnostics?: Diagnostics;
   constructor(
-    readonly provider: Provider,
-    private key: () => string,
-    private fetcher: typeof fetch,
-    private diagnostics?: Diagnostics,
-  ) {}
+    provider: Provider,
+    key: () => string,
+    fetcher: typeof fetch,
+    diagnostics?: Diagnostics,
+  ) {
+    this.provider = provider;
+    this.key = key;
+    this.fetcher = fetcher;
+    this.diagnostics = diagnostics;
+  }
   configured() {
     return Boolean(this.key());
   }

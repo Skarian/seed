@@ -1,0 +1,116 @@
+import { test, expect } from './support/seed.js';
+import { expectWorkerStatus, openPreview, prompt } from './support/ui.js';
+
+test('create images: the request waits for a worker, then lands in the Library', async ({
+  page,
+}) => {
+  await prompt(page).fill('A lighthouse on a cliff at dusk');
+  await page.getByLabel('Quantity').selectOption('2');
+  await page.getByRole('combobox', { name: 'Seed mode' }).selectOption({ label: 'Fixed' });
+  await page.getByLabel('Starting seed').fill('7');
+  await page.getByRole('button', { name: 'Create 2 images ↗' }).click();
+  await expect(page.getByText('Request submitted · 2 images')).toBeVisible();
+
+  // No worker can take it yet, so Seed offers to start one.
+  const workers = page.getByRole('dialog');
+  await expect(workers.getByText('Image worker', { exact: false }).first()).toBeVisible();
+  await workers.getByRole('checkbox', { name: /RTX PRO 6000/ }).check();
+  await workers.getByRole('button', { name: /Start 1 worker/ }).click();
+  await workers.getByRole('button', { name: 'Close GPU workers' }).click();
+
+  await expect(page.getByText('2 images saved to Library').first()).toBeVisible();
+  await page
+    .getByRole('link', { name: 'Library ↗' })
+    .or(page.getByRole('button', { name: 'Library ↗' }))
+    .click();
+  await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toHaveCount(2);
+});
+
+test('drafts survive a reload and the remembered resolution applies everywhere', async ({
+  page,
+}) => {
+  await prompt(page).fill('Fog over a pine forest');
+  await page.getByLabel('Resolution').selectOption({ label: '1920 × 1080' });
+  await expect(page.getByText('Saved.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Text to video' }).click();
+  await expect(prompt(page)).toHaveValue('');
+  await prompt(page).fill('Rain on a window');
+
+  await page.reload();
+  await expect(prompt(page)).toHaveValue('Fog over a pine forest');
+  await expect(page.getByLabel('Resolution')).toHaveValue('2mp');
+  await page.getByRole('button', { name: 'Text to video' }).click();
+  await expect(prompt(page)).toHaveValue('Rain on a window');
+
+  await page.getByRole('button', { name: 'Reset form' }).click();
+  await expect(prompt(page)).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Create video ↗' })).toBeDisabled();
+});
+
+test('a failed generation explains itself', async ({ page, seed }) => {
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
+  seed.gpu.scenario.generation = 'failure';
+  await prompt(page).fill('A red kite in the wind');
+  await page.getByRole('button', { name: 'Create image ↗' }).click();
+  await expect(page.getByText('Generation needs attention').first()).toBeVisible();
+  await page.getByRole('button', { name: 'View issue' }).click();
+  const details = page.getByRole('dialog', { name: 'Request details' });
+  await expect(details.getByRole('heading', { name: 'Failed' })).toBeVisible();
+  seed.gpu.scenario.generation = 'ok';
+  await details.getByRole('button', { name: 'Retry' }).click();
+  // Retry reloads the form with the same request and seed.
+  await expect(prompt(page)).toHaveValue('A red kite in the wind');
+  await expect(page.getByRole('combobox', { name: 'Seed mode' })).toHaveValue('fixed');
+  await page.getByRole('button', { name: 'Create image ↗' }).click();
+  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+});
+
+test('edit a saved image from its Library preview', async ({ page, seed }) => {
+  await seed.create();
+  await page.goto('/library');
+  await openPreview(page, 'Generated image');
+  await page.getByRole('button', { name: 'Edit image' }).click();
+
+  await expect(page.getByText('Source', { exact: true })).toBeVisible();
+  await prompt(page).fill('Make the sky pink');
+  await page.getByRole('button', { name: 'Create image ↗' }).click();
+  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+});
+
+test('create a video with sound, then pick a frame from it', async ({ page, seed }) => {
+  await seed.rent('video');
+  await expectWorkerStatus(page, '1 ready');
+  await page.getByRole('button', { name: 'Text to video' }).click();
+  await prompt(page).fill('Waves rolling onto a beach');
+  await page.getByLabel('Length').selectOption('8');
+  await page.getByLabel('Soundtrack').selectOption({ label: 'Generated' });
+  await page.getByRole('button', { name: 'Create video ↗' }).click();
+  await expect(page.getByText('1 video saved to Library').first()).toBeVisible();
+
+  await page.goto('/library');
+  await openPreview(page, 'Generated video');
+  await page.getByRole('button', { name: 'Pick Frame' }).click();
+  await page.getByRole('slider', { name: 'Frame position' }).press('ArrowRight');
+  await page.getByRole('button', { name: 'Save frame' }).click();
+  await page.getByRole('button', { name: 'Close preview' }).click();
+  await page.getByRole('button', { name: 'Images', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Generated video · 0.00s', exact: true }),
+  ).toBeVisible();
+});
+
+test('use an imported LoRA at a chosen strength', async ({ page, seed }) => {
+  await seed.importLora();
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
+  await page.reload();
+  const loras = page.getByRole('group', { name: /LoRAs/ });
+  await loras.getByRole('checkbox', { name: /Watercolor study/ }).check();
+  await expect(loras.getByRole('spinbutton')).toHaveValue('0.8');
+  await loras.getByRole('spinbutton').fill('1.2');
+  await prompt(page).fill('A watercolor harbour');
+  await page.getByRole('button', { name: 'Create image ↗' }).click();
+  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+});

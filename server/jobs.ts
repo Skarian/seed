@@ -53,11 +53,13 @@ export class Jobs {
   private inFlight = new Map<string, { task: Promise<void>; recovery: boolean }>();
   public media: Media;
   public loras: Loras;
-  constructor(
-    private db: Database.Database,
-    private paths: StudioPaths,
-    readonly pool: WorkerPool,
-  ) {
+  private db: Database.Database;
+  private paths: StudioPaths;
+  readonly pool: WorkerPool;
+  constructor(db: Database.Database, paths: StudioPaths, pool: WorkerPool) {
+    this.db = db;
+    this.paths = paths;
+    this.pool = pool;
     this.media = new Media(db, paths);
     this.loras = new Loras(paths);
     pool.bindJobs({

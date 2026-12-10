@@ -34,8 +34,10 @@ export interface RequestToolContext {
   compilePrompt?: (prompt: string, references: InputReference[], previous?: ImageRequest) => string;
 }
 export class ToolRequestError extends Error {
-  constructor(public issues: RequestIssue[]) {
+  issues: RequestIssue[];
+  constructor(issues: RequestIssue[]) {
     super(issues.map((i) => `${i.field}: ${i.message}${i.fix ? ' ' + i.fix : ''}`).join('\n'));
+    this.issues = issues;
     this.name = 'ToolRequestError';
   }
 }

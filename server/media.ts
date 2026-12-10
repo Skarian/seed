@@ -85,10 +85,11 @@ export class Media {
   private timer?: ReturnType<typeof setInterval>;
   private activeUploads = new Set<string>();
   private store?: FileStore;
-  constructor(
-    private db: Database.Database,
-    private paths: StudioPaths,
-  ) {
+  private db: Database.Database;
+  private paths: StudioPaths;
+  constructor(db: Database.Database, paths: StudioPaths) {
+    this.db = db;
+    this.paths = paths;
     this.directory = path.join(paths.data, 'media/originals');
     mkdirSync(this.directory, { recursive: true });
   }

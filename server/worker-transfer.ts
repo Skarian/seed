@@ -1,10 +1,11 @@
 /** A bounded attempt, not a retry loop. The preparation/job owner decides retries. */
 export class WorkerHttpError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly detail?: unknown,
-  ) {
+  readonly status: number;
+  readonly detail?: unknown;
+  constructor(status: number, detail?: unknown) {
     super(`Worker returned HTTP ${status}.`, { cause: detail });
+    this.status = status;
+    this.detail = detail;
   }
   get permanent() {
     return ![408, 425, 429, 502, 503, 504].includes(this.status);

@@ -33,11 +33,10 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   private transfers = new Map<string, AbortController>();
   private retired = new Set<string>();
   private closing = false;
-  constructor(
-    private paths: StudioPaths,
-    diagnostics?: Diagnostics,
-  ) {
+  private paths: StudioPaths;
+  constructor(paths: StudioPaths, diagnostics?: Diagnostics) {
     super(diagnostics);
+    this.paths = paths;
   }
   private directory(w: RentalRecord) {
     return path.join(this.paths.config, 'workers', w.id);

@@ -88,13 +88,23 @@ export class WorkerPool {
   });
   readonly now: () => number;
   readonly startupLogs: StartupLogs;
+  private db: Database.Database;
+  private paths: StudioPaths;
+  private loras: Loras;
+  readonly dependencies: PoolDependencies;
+  readonly diagnostics?: Diagnostics;
   constructor(
-    private db: Database.Database,
-    private paths: StudioPaths,
-    private loras: Loras,
-    readonly dependencies: PoolDependencies,
-    readonly diagnostics?: Diagnostics,
+    db: Database.Database,
+    paths: StudioPaths,
+    loras: Loras,
+    dependencies: PoolDependencies,
+    diagnostics?: Diagnostics,
   ) {
+    this.db = db;
+    this.paths = paths;
+    this.loras = loras;
+    this.dependencies = dependencies;
+    this.diagnostics = diagnostics;
     this.now = dependencies.now ?? Date.now;
     this.startupLogs = new StartupLogs(db, diagnostics, this.now);
     if (diagnostics)

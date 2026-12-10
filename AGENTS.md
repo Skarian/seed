@@ -13,9 +13,8 @@ Tests may use agent-authored synthetic fixtures that contain no user content.
 
 ## Synthetic test instances are exempt
 
-Instances that agents start with `npm run user-test`, `npm run test:user`,
-`npm run test:browser` or the visual atlas use a fresh isolated profile under
-`.local/`. They hold only agent-written synthetic prompts and fixture media, never
+Instances that agents start with `npm run test:e2e` or `npm run demo` use a fresh
+isolated profile under `.local/`. They hold only agent-written synthetic prompts and fixture media, never
 user content. Agents may capture, open and inspect screenshots, browser previews,
 images, prompts and API responses from those instances, including in delegated
 work. The rules above still apply to every other Seed profile.
