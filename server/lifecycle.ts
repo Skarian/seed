@@ -6,7 +6,8 @@ import type { StudioPaths } from './storage.js';
 
 export type Running = { port: number; token: string; url: string; pid: number };
 const stateFile = (paths: StudioPaths) => path.join(paths.config, 'running.json');
-function readRunning(paths: StudioPaths): Running | null {
+/** @public scripts/windows-service.mjs imports this from dist/, which knip cannot trace. */
+export function readRunning(paths: StudioPaths): Running | null {
   try {
     return JSON.parse(readFileSync(stateFile(paths), 'utf8'));
   } catch {
