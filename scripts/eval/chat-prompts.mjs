@@ -13,7 +13,7 @@ import {initializeChatPrompts} from '../../dist/server/chat/prompts.js';
 import {storedCredentials} from '../../dist/server/credential-store.js';
 
 const arg=(name,fallback)=>{const i=process.argv.indexOf(name);return i>0?process.argv[i+1]:fallback;};
-const scenariosFile=arg('--scenarios','research/prompting/scenarios.json');
+const scenariosFile=arg('--scenarios','scripts/eval/feedback-scenarios.json');
 const only=arg('--only')?.split(',').map(Number);
 const includeHoldout=process.argv.includes('--holdout');
 const concurrency=Number(arg('--concurrency','4'));

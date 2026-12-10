@@ -3,7 +3,6 @@ import { inputLabels } from '../shared/reference-labels.js';
 import { RequestSummary } from './request-details.js';
 import React, { useEffect, useState } from 'react';
 import type { ChatCard, ChatRevision } from '../shared/chat.js';
-import type { ImageRequest } from '../shared/generation.js';
 import { RequestDialog } from './request-dialog.js';
 import { RequestFields, type RequestAsset } from './request-fields.js';
 import { jobName } from './job-ui.js';

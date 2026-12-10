@@ -9,7 +9,7 @@ import {Review} from './review-request.js';
 import {SentRequest} from './sent-request.js';
 import {InlineComposer,CommandText,type ComposerHandle} from './inline-composer.js';
 import {RequestCardHeader} from './request-card-header.js';
-import {JobButton,JobIcon,JobOutputs,JobDetails,JobMedia,SeedMenu,branchJobs,jobName,jobApi} from './job-ui.js';
+import {JobButton,JobOutputs,JobDetails,JobMedia,SeedMenu,branchJobs,jobName,jobApi} from './job-ui.js';
 import {jobActive,jobState,type JobRecord} from '../shared/jobs.js';
 import {uploadReferences} from './uploads.js';
 import {ChatMarkdown} from './chat-markdown.js';
@@ -23,7 +23,6 @@ import {Modal} from './modal.js';
 import {createPortal,flushSync} from 'react-dom';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {ChatView,ChatWorkflow,ChatCard,ChatRevision,ChatMessage,ChatGroup} from '../shared/chat.js';
-import type {ImageRequest} from '../shared/generation.js';
 import type {RequestPreviewContext} from './request-preview.js';
 import {useSpicy} from './spicy-mode.js';
 import {GalleryPicker} from './gallery-picker.js';
@@ -235,7 +234,7 @@ export function Chat({sidebarTarget,onChooseChat}:{sidebarTarget:HTMLElement|nul
     if(!card&&commandOpen&&message===text){if(commandResults.length)await chooseWorkflow(commandResults[commandIndex%commandResults.length]![0] as ChatWorkflow|'reasoning');else setError('No matching command. Edit the command or press Escape to dismiss it.');return;}
     if(!card&&feedbackDraft){card=feedbackDraft.card;revision=feedbackDraft.revision.number;}
     follow.current=true;
-    const command=message.trim().split(/\s+/)[0],entry=Object.entries(workflows).find(([,w])=>message.split(/\s+/).includes(w.command));
+    const entry=Object.entries(workflows).find(([,w])=>message.split(/\s+/).includes(w.command));
     let workflow=chat.workflow,reasoning=chat.reasoning;
     
     if(entry)workflow=entry[0] as ChatWorkflow;
@@ -356,8 +355,6 @@ export function Chat({sidebarTarget,onChooseChat}:{sidebarTarget:HTMLElement|nul
     {deleting&&<ConfirmDialog title="Delete chat?" description="Uploaded and generated media stays in Library. Stop active generation before deleting a chat." action="Delete chat" onClose={()=>setDeleting(null)} onConfirm={async()=>{await api('chats/'+deleting,'DELETE');setList(items=>items.filter(item=>item.id!==deleting));if(currentId.current===deleting){remember('selected.'+mode,'');setId(null);currentId.current=null;setChat(null);setText('');}setDeleting(null);}}/>}
   </section>;
 }
-
-function ActionIcon({kind}:{kind:'review'|'repeat'|'seed'}){return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{kind==='review'?<><path d="M14 3H5v18h14V8zM14 3v5h5"/><path d="m8 14 2 2 5-5"/></>:kind==='repeat'?<><path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/></>:<><path d="M6 18C0 8 12 3 20 4c1 8-4 20-14 14Z"/><path d="M4 21 16 9"/></>}</svg>;}
 
 function Reasoning({text,streaming=false}:{text:string;streaming?:boolean}){
  const [expanded,setExpanded]=useState(streaming);
