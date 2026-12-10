@@ -153,6 +153,7 @@ export class Media {
   get(id: string) {
     return readAsset(this.db, id);
   }
+
   async describe(id: string) {
     const item = this.get(id);
     if (
@@ -193,14 +194,13 @@ export class Media {
         const disk = statfsSync(this.paths.data);
         const available = disk.bavail * disk.bsize;
         const reservations = this.db
-          .prepare<[], { id: string; metadata_json: string }>(
-            "SELECT id,metadata_json FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
+          .prepare<[], { id: string; size: number | null }>(
+            "SELECT id,json_extract(metadata_json,'$.size') AS size FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
           )
           .all()
           .reduce((n, row) => {
-            const reserved = parseMetadata(row.metadata_json).size ?? 0,
-              f = path.join(this.directory, row.id);
-            return n + Math.max(0, reserved - (existsSync(f) ? statSync(f).size : 0));
+            const f = path.join(this.directory, row.id);
+            return n + Math.max(0, (row.size ?? 0) - (existsSync(f) ? statSync(f).size : 0));
           }, 0);
         if (size + reservations > available)
           throw uploadError(507, 'Not enough free disk space for this upload.');
@@ -277,8 +277,13 @@ export class Media {
           "SELECT id FROM assets WHERE json_extract(metadata_json,'$.state') IN ('uploading','verifying')",
         )
         .all()) {
-        const item = this.get(row.id),
-          file = path.join(this.directory, row.id);
+        let item;
+        try {
+          item = this.get(row.id);
+        } catch {
+          continue; // Damaged details: the other uploads still finish verifying.
+        }
+        const file = path.join(this.directory, row.id);
         if (!item || this.activeUploads.has(row.id)) continue;
         const touched = existsSync(file) ? statSync(file).mtimeMs : Date.parse(item.created_at);
         if (item.metadata.state === 'uploading' && Date.now() - touched > 24 * 60 * 60 * 1000) {

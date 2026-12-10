@@ -3,8 +3,14 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { openDatabase } from '../server/core/db.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
+import { settings } from '../server/core/settings.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import { readAsset } from '../server/library/media.js';
 import { listAssets } from '../server/library/routes.js';
-import { tempStudio } from './fake-pool.js';
+import { LoraImports } from '../server/loras/imports.js';
+import { Loras } from '../server/loras/loras.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 
 const roots: string[] = [];
 function fixture() {
@@ -62,5 +68,83 @@ describe('persistent local storage', () => {
     const standard = resolvePaths();
     expect(standard.data).toBe(path.join(process.env.LOCALAPPDATA!, 'Seed', 'Data'));
     expect(standard.config).toBe(path.join(process.env.APPDATA!, 'Seed', 'Config'));
+  });
+});
+
+// Synthetic records in the oldest shapes Seed's writers produced, taken from git history.
+describe('records saved by older versions', () => {
+  it('reads old jobs, file details and rental history, and skips damaged ones', async () => {
+    const paths = fixture(),
+      db = openDatabase(paths.data),
+      jobs = new Jobs(db, paths, fakePool(db, paths).pool);
+    // Image jobs saved before 2026-12-09 named the retired 1mp and 0.5mp sizes.
+    const job = (id: string, size: string, seed: unknown) =>
+      JSON.stringify({
+        id,
+        state: 'completed',
+        submission_id: id,
+        submission_index: 0,
+        seed,
+        outputs: [],
+        error: null,
+        created_at: id,
+        updated_at: id,
+        activity: 'Generating',
+        request: {
+          workflow: 'text-to-image',
+          prompt: 'p',
+          mode: 'sfw',
+          seed: 'random',
+          count: 1,
+          output: { aspect: '16:9', size },
+        },
+        worker: { loras: [], submission: { route: 'image', loras: [] }, acknowledged: true },
+      });
+    const insert = db.prepare(
+      "INSERT INTO jobs VALUES (?,'text-to-image','completed',?,'c','u',?,0)",
+    );
+    for (const [id, size, seed] of [
+      ['a', '1mp', '1'],
+      ['b', '0.5mp', '2'],
+      ['c', '2mp', 3],
+    ] as const)
+      insert.run(id, job(id, size, seed), id);
+    expect(jobs.all().map((j) => j.request.output.size)).toEqual(['image-768', 'image-480']);
+    expect(() => jobs.get('c')).toThrow('This saved job is damaged');
+    await jobs.close();
+    db.prepare("INSERT INTO assets VALUES ('old','image','Generated image','old.png',?,?)").run(
+      JSON.stringify({ job_id: 'j0', sha256: 'f'.repeat(64), size: 1234, mode: 'sfw' }),
+      '2026-09-26T00:00:00Z',
+    );
+    expect(readAsset(db, 'old')?.metadata.size).toBe(1234);
+    const snapshot = { worker_id: 'w1', provider: 'vast', worker_class: 'image', hourly: 0.5 };
+    const history = db.prepare('INSERT INTO acquisition_history VALUES (?,?,?,?,?)');
+    history.run('w1', 'c', 'vast', 'image', JSON.stringify({ ...snapshot, created_at: 'c' }));
+    history.run('w2', 'c', 'vast', 'image', JSON.stringify({ ...snapshot, hourly: 'free' }));
+    expect(new Diagnostics(db, paths).history().items.map((w) => w.hourly)).toEqual([0.5]);
+    db.close();
+  });
+
+  it('reads old settings and keeps unreadable LoRA entries without listing them', () => {
+    const paths = fixture(),
+      write = (name: string, value: unknown) =>
+        writeFileSync(path.join(paths.config, name), JSON.stringify(value));
+    write('settings.json', { host: '127.0.0.1', port: 4311, startup: false });
+    expect(settings(paths)).toMatchObject({ host: '127.0.0.1', port: 4311 });
+    const lora = { id: 'image-1', name: 'Old', route: 'image', revision: 'r', format: 'lora' };
+    write('loras.json', [lora, { id: 'broken' }]);
+    const loras = new Loras(paths);
+    expect(loras.all().map((entry) => [entry.id, entry.compatibility])).toEqual([
+      ['image-1', 'untested'],
+    ]);
+    loras.setAvailability('image-1', 'spicy');
+    expect(readFileSync(path.join(paths.config, 'loras.json'), 'utf8')).toContain('broken');
+    const files = [{ name: 'f', route: 'image', state: 'ready', bytes: 0, total: 1 }];
+    const old = { id: 'i1', name: 'Old', group_id: 'g', mode: 'sfw', state: 'failed', files };
+    write('lora-imports.json', [
+      { ...old, created_at: 'c', updated_at: 'u', version_id: 10, family: 'krea2' },
+      { ...old, id: 'i2', mode: undefined },
+    ]);
+    expect(new LoraImports(paths, loras).list('nsfw').map((job) => job.id)).toEqual(['i1']);
   });
 });

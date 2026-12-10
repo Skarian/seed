@@ -34,7 +34,14 @@ export const errorCode = (error: unknown) =>
   isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
 
 const validators = new WeakMap<TSchema, Validator>(),
-  anything = Type.Unknown();
+  anything = Type.Unknown(),
+  list = Type.Array(anything);
+/** Whether `value` matches `schema`. Each schema object is compiled once, so keep schemas at module level. */
+export function matches<T extends TSchema>(schema: T, value: unknown): value is Static<T> {
+  const validator = validators.get(schema) ?? Compile(schema);
+  validators.set(schema, validator);
+  return validator.Check(value);
+}
 /** Parses JSON text. With a schema, text that is not JSON or does not match throws `message`. */
 export function parseJson(text: string): unknown;
 export function parseJson<T extends TSchema>(text: string, schema: T, message: string): Static<T>;
@@ -45,11 +52,7 @@ export function parseJson(text: string, schema: TSchema = anything, message = 'I
   } catch (error) {
     throw Error(message, { cause: error });
   }
-  // Compiled once per schema object, so callers keep schemas at module level: job lists
-  // check every saved snapshot on each scheduler tick.
-  const validator = validators.get(schema) ?? Compile(schema);
-  validators.set(schema, validator);
-  if (!validator.Check(value)) throw Error(message);
+  if (!matches(schema, value)) throw Error(message);
   return value;
 }
 
@@ -69,6 +72,17 @@ export function readJson(file: string, message: string, schema?: TSchema): unkno
     throw Error(message, { cause: error });
   }
   return parseJson(text, schema ?? anything, message);
+}
+/**
+ * A saved JSON list split into the entries that match `schema` and the unreadable rest, which
+ * callers write back unchanged so that one damaged entry never hides or loses the others.
+ */
+export function readList<T extends TSchema>(file: string, message: string, schema: T) {
+  const saved = readJson(file, message, list) ?? [];
+  return {
+    items: saved.filter((entry) => matches(schema, entry)),
+    unreadable: saved.filter((entry) => !matches(schema, entry)),
+  };
 }
 
 /** Replaces a JSON file atomically, readable only by its owner. */

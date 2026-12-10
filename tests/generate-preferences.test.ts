@@ -232,52 +232,22 @@ describe('installation Generate preferences', () => {
     apps.push(app);
     const host = '127.0.0.1:4311',
       headers = { host, origin: `http://${host}` };
+    const status = async (
+      method: 'PATCH' | 'POST',
+      url: string,
+      payload: object,
+      sent: Record<string, string> = headers,
+    ) => (await app.inject({ method, url, headers: sent, payload })).statusCode;
     expect((await app.inject({ url: endpoint, headers })).statusCode).toBe(503);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: endpoint,
-          headers,
-          payload: { image: 'image-768' },
-        })
-      ).statusCode,
-    ).toBe(503);
+    expect(await status('PATCH', endpoint, { image: 'image-768' })).toBe(503);
     for (const url of ['/', '/api/v1/studio', '/api/v1/jobs'])
       expect((await app.inject({ url, headers })).statusCode).toBe(200);
-    expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/chats',
-          headers,
-          payload: { mode: 'sfw' },
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: endpoint,
-          headers: { host },
-          payload: { image: 'image-768' },
-        })
-      ).statusCode,
-    ).toBe(403);
+    expect(await status('POST', '/api/v1/chats', { mode: 'sfw' })).toBe(200);
+    expect(await status('PATCH', endpoint, { image: 'image-768' }, { host })).toBe(403);
     writeFileSync(file, JSON.stringify(defaults));
     faults.file = file;
     faults.operation = 'rename';
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: endpoint,
-          headers,
-          payload: { image: 'image-768' },
-        })
-      ).statusCode,
-    ).toBe(503);
+    expect(await status('PATCH', endpoint, { image: 'image-768' })).toBe(503);
     expect((await app.inject({ url: '/api/v1/studio', headers })).statusCode).toBe(200);
     expect((await app.inject({ url: '/api/v1/jobs', headers })).statusCode).toBe(200);
   });

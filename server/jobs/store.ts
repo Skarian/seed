@@ -6,7 +6,7 @@ import { JobRecord, type JobState } from '../../shared/contracts/jobs.js';
 import { nextProgress } from '../../shared/generation-progress.js';
 import { jobState } from '../../shared/jobs.js';
 import { transition, type Transitions } from '../core/states.js';
-import { parseJson } from '../core/storage.js';
+import { isRecord, matches, parseJson } from '../core/storage.js';
 import { PreparedReference } from '../library/prepare.js';
 import { cancelIntent } from '../local/worker.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
@@ -47,6 +47,16 @@ const StoredJob = Type.Object({
   prepared: Type.Optional(Type.Array(PreparedReference)),
 });
 export type Job = Static<typeof StoredJob>;
+/**
+ * Image jobs saved before 2026-12-09 may name the retired `1mp` or `0.5mp` size. They read
+ * as the nearest current size, like a retired remembered size, which Repeat then uses.
+ */
+function upgradeRetiredSize(job: unknown) {
+  const output = isRecord(job) && isRecord(job.request) ? job.request.output : undefined;
+  if (isRecord(output) && (output.size === '1mp' || output.size === '0.5mp'))
+    output.size = output.size === '1mp' ? 'image-768' : 'image-480';
+  return job;
+}
 
 /** Every way a job in flight can stop. */
 const ending = ['needs_attention', 'cancel_requested', 'failed', 'cancelled'] as const;
@@ -109,7 +119,9 @@ export class JobStore {
       .all(...values);
     return rows.flatMap(({ id, snapshot_json }) => {
       try {
-        return [parseJson(snapshot_json, StoredJob, 'A saved job is damaged.')];
+        const job = upgradeRetiredSize(parseJson(snapshot_json));
+        if (!matches(StoredJob, job)) throw Error('A saved job is damaged.');
+        return [job];
       } catch (error) {
         if (!this.damaged.has(id))
           this.pool.diagnostics?.error('job.damaged', error, { job_id: id });

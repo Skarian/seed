@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
@@ -9,7 +8,7 @@ import {
 } from '../../shared/contracts/generation.js';
 import { defaultPreferences, isResolutionSize } from '../../shared/resolution.js';
 import { fail } from '../core/http.js';
-import { errorCode, isRecord, parseJson, type StudioPaths } from '../core/storage.js';
+import { errorCode, isRecord, parseJson, writeJson, type StudioPaths } from '../core/storage.js';
 
 /** A rejected read or change: status, error code and message. */
 type Failure = [number, string, string];
@@ -58,19 +57,11 @@ function savePreferences(file: string, change: unknown, candidates: boolean): Re
   // server coordinator. Each commit reads the latest pair, including other-family writes.
   const current = readPreferences(file, candidates);
   if (Array.isArray(current)) return current;
-  const preferences = { ...current, ...next },
-    temporary = `${file}.${randomUUID()}.tmp`;
+  const preferences = { ...current, ...next };
   try {
-    writeFileSync(temporary, JSON.stringify(preferences, null, 2) + '\n', { flag: 'wx' });
-    renameSync(temporary, file);
+    writeJson(file, preferences);
   } catch {
     return [503, 'generate_preferences_save_failed', 'Selection not remembered. Try again.'];
-  } finally {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      /* Renamed or unavailable; the saved pair is untouched on failure. */
-    }
   }
   return preferences;
 }

@@ -40,30 +40,22 @@ function asset(
   );
   return file;
 }
+/** A same-origin mutation of `/api/v1/<url>`, unless other request headers are given. */
+const send = (
+  method: 'POST' | 'PUT' | 'PATCH',
+  url: string,
+  payload: object,
+  sent: Record<string, string> = headers,
+) => app.inject({ method, url: '/api/v1/' + url, headers: sent, payload });
 async function createCollection(name = 'Ideas', mode = 'sfw') {
-  const result = await app.inject({
-    method: 'POST',
-    url: '/api/v1/collections',
-    headers,
-    payload: { name, mode },
-  });
+  const result = await send('POST', 'collections', { name, mode });
   expect(result.statusCode, result.body).toBe(201);
   return result.json<AssetCollection>();
 }
 const favorite = (id: string, value = true) =>
-  app.inject({
-    method: 'PUT',
-    url: `/api/v1/assets/${id}/favorite`,
-    headers,
-    payload: { favorite: value },
-  });
+  send('PUT', `assets/${id}/favorite`, { favorite: value });
 const include = (id: string, collectionId: string, included = true) =>
-  app.inject({
-    method: 'PUT',
-    url: `/api/v1/assets/${id}/collections/${collectionId}`,
-    headers,
-    payload: { included },
-  });
+  send('PUT', `assets/${id}/collections/${collectionId}`, { included });
 const organization = (id: string) =>
   app.inject({ url: `/api/v1/assets/${id}/organization`, headers: { host } });
 const listing = (query = '') => app.inject({ url: '/api/v1/assets' + query, headers: { host } });
@@ -168,56 +160,21 @@ describe('asset favorites and collections', () => {
   it('enforces collection names and mode boundaries', async () => {
     const standard = await createCollection('Ideas'),
       spicy = await createCollection('ideas', 'nsfw');
-    expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/collections',
-          headers,
-          payload: { name: ' IDEAS ', mode: 'sfw' },
-        })
-      ).statusCode,
-    ).toBe(409);
+    expect((await send('POST', 'collections', { name: ' IDEAS ', mode: 'sfw' })).statusCode).toBe(
+      409,
+    );
     for (const name of ['  ', 'x'.repeat(81)])
-      expect(
-        (
-          await app.inject({
-            method: 'POST',
-            url: '/api/v1/collections',
-            headers,
-            payload: { name, mode: 'sfw' },
-          })
-        ).statusCode,
-      ).toBe(400);
+      expect((await send('POST', 'collections', { name, mode: 'sfw' })).statusCode).toBe(400);
     const unicode = await createCollection('ÉTUDES');
+    expect((await send('POST', 'collections', { name: 'études', mode: 'sfw' })).statusCode).toBe(
+      409,
+    );
+    expect((await send('PATCH', 'collections/' + unicode.id, { name: 'ideas' })).statusCode).toBe(
+      409,
+    );
     expect(
       (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/collections',
-          headers,
-          payload: { name: 'études', mode: 'sfw' },
-        })
-      ).statusCode,
-    ).toBe(409);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/collections/' + unicode.id,
-          headers,
-          payload: { name: 'ideas' },
-        })
-      ).statusCode,
-    ).toBe(409);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/collections/' + standard.id,
-          headers,
-          payload: { name: '  Favorites to print  ' },
-        })
+        await send('PATCH', 'collections/' + standard.id, { name: '  Favorites to print  ' })
       ).json(),
     ).toMatchObject({ name: 'Favorites to print' });
     asset('frame', 'image', { mode: 'nsfw' });
@@ -298,56 +255,25 @@ describe('asset favorites and collections', () => {
       200,
     );
     expect(
-      (
-        await app.inject({
-          method: 'PUT',
-          url: '/api/v1/assets/ready/favorite',
-          headers: { host },
-          payload: { favorite: true },
-        })
-      ).statusCode,
+      (await send('PUT', 'assets/ready/favorite', { favorite: true }, { host })).statusCode,
     ).toBe(403);
     expect(
       (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/collections',
-          headers: { host, origin: 'https://evil.test' },
-          payload: { name: 'Bad', mode: 'sfw' },
-        })
+        await send(
+          'POST',
+          'collections',
+          { name: 'Bad', mode: 'sfw' },
+          { host, origin: 'https://evil.test' },
+        )
       ).statusCode,
     ).toBe(403);
     for (const payload of [{}, { favorite: 'not-a-boolean' }, { favorite: true, extra: 'x' }])
-      expect(
-        (
-          await app.inject({
-            method: 'PUT',
-            url: '/api/v1/assets/ready/favorite',
-            headers,
-            payload,
-          })
-        ).statusCode,
-      ).toBe(400);
+      expect((await send('PUT', 'assets/ready/favorite', payload)).statusCode).toBe(400);
     expect(
-      (
-        await app.inject({
-          method: 'PUT',
-          url: `/api/v1/assets/ready/collections/${collection.id}`,
-          headers,
-          payload: { included: 'wrong' },
-        })
-      ).statusCode,
+      (await send('PUT', `assets/ready/collections/${collection.id}`, { included: 'wrong' }))
+        .statusCode,
     ).toBe(400);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/collections/missing',
-          headers,
-          payload: { name: 'Name' },
-        })
-      ).statusCode,
-    ).toBe(404);
+    expect((await send('PATCH', 'collections/missing', { name: 'Name' })).statusCode).toBe(404);
     expect((await listing('?favorites=wrong')).statusCode).toBe(400);
     asset('pending', 'image', { state: 'verifying' });
     expect((await favorite('pending')).statusCode).toBe(409);

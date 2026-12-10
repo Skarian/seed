@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Type, type Static, type TSchema } from 'typebox';
-import { Value } from 'typebox/value';
-import { isRecord, parseJson, readJson, writeJson, type StudioPaths } from '../core/storage.js';
+import {
+  isRecord,
+  matches,
+  parseJson,
+  readList,
+  writeJson,
+  type StudioPaths,
+} from '../core/storage.js';
 import { credential } from '../core/credential-store.js';
 import { Loras, civitaiHost, loraGroupId, sourceReady } from './loras.js';
 import {
@@ -25,7 +31,6 @@ const ImportJob = Type.Object({
   source_url: Type.Optional(Type.String()),
 });
 type ImportJob = Static<typeof ImportJob>;
-const ImportJobs = Type.Array(ImportJob);
 /** The fields Seed reads from Civitai's model and model-version responses. */
 const loose = Type.Optional(Type.Unknown());
 const CivitaiFile = Type.Object({
@@ -78,7 +83,7 @@ export function civitaiLocation(raw: unknown) {
 }
 /** The part of a request body `schema` describes, or an error with `message`. */
 function check<T extends TSchema>(schema: T, body: unknown, message: string): Static<T> {
-  if (!Value.Check(schema, body)) throw Error(message);
+  if (!matches(schema, body)) throw Error(message);
   return body;
 }
 const GuidanceInput = Type.Object({
@@ -140,6 +145,8 @@ function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
 export class LoraImports {
   private file: string;
   private jobs: ImportJob[];
+  /** Saved entries in a shape Seed no longer reads; they are kept but not listed. */
+  private unreadable: unknown[];
   private abort = new AbortController();
   private paths: StudioPaths;
   private loras: Loras;
@@ -149,7 +156,9 @@ export class LoraImports {
     this.loras = loras;
     this.fetcher = fetcher;
     this.file = path.join(paths.config, 'lora-imports.json');
-    this.jobs = readJson(this.file, 'Cannot read LoRA import history.', ImportJobs) ?? [];
+    const saved = readList(this.file, 'Cannot read LoRA import history.', ImportJob);
+    this.jobs = saved.items;
+    this.unreadable = saved.unreadable;
   }
   list(mode: 'sfw' | 'nsfw'): LoraImportActivity[] {
     return this.jobs
@@ -253,7 +262,7 @@ export class LoraImports {
   }
   private record(job: ImportJob) {
     this.jobs.unshift(job);
-    writeJson(this.file, this.jobs);
+    writeJson(this.file, [...this.jobs, ...this.unreadable]);
     const [shown] = this.list(job.mode).filter((j) => j.id === job.id);
     if (!shown) throw Error('The import was not recorded.');
     return shown;

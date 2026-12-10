@@ -5,7 +5,7 @@ import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { errorCode, parseJson, type StudioPaths } from './storage.js';
 import { credentialFields, storedCredentials } from './credential-store.js';
-import { acquisitionReport, nextSnapshot, parseSnapshot } from './acquisitions.js';
+import { acquisitionReport, isSnapshot, nextSnapshot, parseSnapshot } from './acquisitions.js';
 import type { RentalRecord } from '../worker/contracts.js';
 import type { Annotation } from '../../shared/contracts/pool.js';
 import type {
@@ -301,10 +301,8 @@ export class Diagnostics {
     return {
       generated_at: now,
       filters,
-      ...acquisitionReport(
-        rows.map((row) => parseSnapshot(row.snapshot_json)),
-        now,
-      ),
+      // A damaged snapshot is left out of the report; opening that worker shows the error.
+      ...acquisitionReport(rows.map((row) => parseJson(row.snapshot_json)).filter(isSnapshot), now),
       retention: {
         acquisitions: 'Retained until explicitly removed with application data.',
         details: '90 days, up to 10,000 events; lifecycle milestones retained separately.',

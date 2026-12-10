@@ -13,12 +13,13 @@ import { existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { LoraSourceManifest } from '../../shared/loras.js';
-import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
+import { readList, writeJson, type StudioPaths } from '../core/storage.js';
 
 /** A saved catalog entry; entries written before compatibility tracking count as untested. */
-const StoredLoras = Type.Array(
-  Type.Object({ ...Lora.properties, compatibility: Type.Optional(Lora.properties.compatibility) }),
-);
+const StoredLora = Type.Object({
+  ...Lora.properties,
+  compatibility: Type.Optional(Lora.properties.compatibility),
+});
 
 /** An HTTPS URL on a Civitai host, without a login or port. */
 export const civitaiHost = (url: URL, hosts = ['civitai.com']) =>
@@ -74,12 +75,17 @@ export class Loras {
   constructor(paths: StudioPaths) {
     this.file = path.join(paths.config, 'loras.json');
   }
+  private read() {
+    return readList(this.file, 'Cannot read loras.json.', StoredLora);
+  }
   all(): Lora[] {
-    const stored = readJson(this.file, 'Cannot read loras.json.', StoredLoras) ?? [];
-    return stored.map((entry) => ({ ...entry, compatibility: entry.compatibility ?? 'untested' }));
+    return this.read().items.map((entry) => ({
+      ...entry,
+      compatibility: entry.compatibility ?? 'untested',
+    }));
   }
   private save(entries: Lora[]) {
-    writeJson(this.file, entries);
+    writeJson(this.file, [...entries, ...this.read().unreadable]);
   }
   list(mode?: 'sfw' | 'nsfw'): LoraEntry[] {
     return this.all()

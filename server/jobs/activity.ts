@@ -1,10 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { writeFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { readJson, type StudioPaths } from '../core/storage.js';
+import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import type { Jobs } from './jobs.js';
 import type { LoraImports } from '../loras/imports.js';
-
 import { ClearedActivity } from '../../shared/contracts/jobs.js';
 import {
   emptyClearedActivity,
@@ -42,13 +39,7 @@ export class Activity {
     for (const worker of pool.snapshot().workers)
       if (worker.state === 'released') next.workers[worker.id] = workerActivityRevision(worker);
     // Synchronous commit keeps simultaneous clears from losing one another's entries.
-    const temporary = this.file + '.' + randomUUID() + '.tmp';
-    try {
-      writeFileSync(temporary, JSON.stringify(next), { flag: 'wx', mode: 0o600 });
-      renameSync(temporary, this.file);
-    } finally {
-      rmSync(temporary, { force: true });
-    }
+    writeJson(this.file, next);
     this.cleared = next;
     return next;
   }
