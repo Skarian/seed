@@ -157,7 +157,8 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
     },
     async close() {
       await app.close();
-      rmSync(root, { recursive: true, force: true });
+      // Windows can hold a closed file a moment longer; retrying is what rmSync offers for it.
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     },
   };
 }

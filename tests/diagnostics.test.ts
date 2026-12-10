@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { Diagnostics, sanitize, boundedText } from '../server/core/diagnostics.js';
 it('redacts nested JSON strings in the observed Vast SSH response shape', () => {
@@ -205,6 +205,19 @@ it('surfaces broken diagnostic storage without blocking provider cleanup', () =>
       expect(stderr).toHaveBeenCalledTimes(1);
     } finally {
       await pool.close();
+      stderr.mockRestore();
+    }
+  }));
+it('ignores events after shutdown instead of reporting broken storage', () =>
+  fixture(({ paths, db }) => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const d = new Diagnostics(db, paths);
+      db.close();
+      d.event({ category: 'server', operation: 'http.response', level: 'warn', data: {} });
+      expect(stderr).not.toHaveBeenCalled();
+      expect(existsSync(path.join(paths.log, 'diagnostics-errors.jsonl'))).toBe(false);
+    } finally {
       stderr.mockRestore();
     }
   }));

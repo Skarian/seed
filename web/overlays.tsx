@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import * as Context from '@radix-ui/react-context-menu';
@@ -55,10 +55,6 @@ function useScrollFade() {
   };
 }
 
-/** The open dialog or drawer. Menus and popovers inside one portal into it: its focus trap comes
- *  from an older Radix copy that does not see their layer, and would close them as they open. */
-export const LayerHost = React.createContext<HTMLElement | null>(null);
-
 /** Open while mounted; focus returns to whatever was focused when it opened. */
 export function Dialog({ title, description, onClose, children, footer, ...options }: DialogProps) {
   const { sheet = true, size = 'md', role = 'dialog', closeLabel = `Close ${title}` } = options;
@@ -67,13 +63,11 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
   );
   const descriptionId = useId();
   const fade = useScrollFade();
-  const [host, setHost] = useState<HTMLElement | null>(null);
   return (
     <Primitive.Root open onOpenChange={(open) => !open && onClose()}>
       <Primitive.Portal>
         <Primitive.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
         <Primitive.Content
-          ref={setHost}
           role={role}
           aria-describedby={description ? descriptionId : undefined}
           onInteractOutside={(event) => event.preventDefault()}
@@ -113,13 +107,11 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
             )}
           </header>
           <div {...fade} className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
-            <div>
-              <LayerHost value={host}>{children}</LayerHost>
-            </div>
+            <div>{children}</div>
           </div>
           {footer && (
             <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
-              <LayerHost value={host}>{footer}</LayerHost>
+              {footer}
             </footer>
           )}
         </Primitive.Content>
@@ -235,11 +227,10 @@ export function Menu(props: {
   onOpenChange?: (open: boolean) => void;
   align?: 'start' | 'end';
 }) {
-  const host = useContext(LayerHost);
   return (
     <Dropdown.Root modal={false} open={props.open} onOpenChange={props.onOpenChange}>
       <Dropdown.Trigger asChild>{props.trigger}</Dropdown.Trigger>
-      <Dropdown.Portal container={host}>
+      <Dropdown.Portal>
         <Dropdown.Content align={props.align ?? 'start'} sideOffset={6} className={floating}>
           {menuItems(props.items, Dropdown.Item)}
         </Dropdown.Content>
@@ -296,7 +287,6 @@ export function ContextMenu(props: {
   delay?: number;
 }) {
   const trigger = useRef<HTMLSpanElement>(null);
-  const host = useContext(LayerHost);
   const touching = useRef(false);
   const open = (clientX: number, clientY: number) =>
     trigger.current?.dispatchEvent(
@@ -337,7 +327,7 @@ export function ContextMenu(props: {
       >
         {props.children}
       </Context.Trigger>
-      <Context.Portal container={host}>
+      <Context.Portal>
         <Context.Content className={floating}>
           {menuItems(props.items, Context.Item)}
         </Context.Content>
@@ -355,7 +345,6 @@ export function Popover(props: {
   hover?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const host = useContext(LayerHost);
   const pinned = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -383,7 +372,7 @@ export function Popover(props: {
       >
         {props.trigger}
       </RadixPopover.Trigger>
-      <RadixPopover.Portal container={host}>
+      <RadixPopover.Portal>
         <RadixPopover.Content
           aria-label={props.label}
           align={props.align ?? 'center'}

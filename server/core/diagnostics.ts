@@ -128,6 +128,8 @@ export class Diagnostics {
     }
   }
   private write(fn: () => void) {
+    // Once the server has stopped there is nowhere to record; that is not a storage failure.
+    if (!this.db.open) return;
     try {
       fn();
     } catch {
