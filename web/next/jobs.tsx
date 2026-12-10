@@ -7,8 +7,7 @@ import { isVideoWorkflow } from '../../shared/workflows.js';
 import { dimensionLabel } from '../../shared/resolution.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
-import { api } from './api.js';
-import { Disclosure, Spinner, cx, toast, useNow } from './ui.js';
+import { Disclosure, Spinner, cx, useNow } from './ui.js';
 
 /** "Generating · 42%" or "Loading models · 18 s". */
 export function ProgressText({ job }: { job: JobRecord }) {
@@ -28,23 +27,19 @@ function TileProgress({ job }: { job: JobRecord }) {
 }
 
 /** Branches into Generate, which reads `fromJob`, `seed` and `outputs` from the address, or
- *  proposes the request again in its chat (or a new one) for review. */
+ *  into a Chat draft in the request's chat (or a new one) that is proposed when sent. */
 export function branchJobs(jobs: JobRecord[], fresh: boolean, destination: 'chat' | 'generate') {
   const [first] = jobs;
   if (!first) return;
-  const job_ids = jobs.map((job) => job.id);
   useStore.setState({ activityOpen: false });
-  if (destination === 'chat') {
-    void api<{ id: string }>(`/jobs/${encodeURIComponent(first.id)}/branch-chat`, ['id'], {
-      body: { fresh, job_ids },
-    }).then(
-      (chat) => navigate(`/chat?chat=${encodeURIComponent(chat.id)}`),
-      (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
-    );
-    return;
-  }
-  const seed = fresh ? 'new' : 'same';
-  navigate(`/?${new URLSearchParams({ fromJob: first.id, seed, outputs: job_ids.join(',') })}`);
+  const query = new URLSearchParams({
+    fromJob: first.id,
+    seed: fresh ? 'new' : 'same',
+    outputs: jobs.map((job) => job.id).join(','),
+  });
+  const chat = first.source?.chat_id;
+  if (destination === 'generate') navigate(`/?${query}`);
+  else navigate(`/chat?${chat ? `chat=${encodeURIComponent(chat)}&` : ''}${query}`);
 }
 
 export const content = (asset: string) => `/api/v1/assets/${encodeURIComponent(asset)}/content`;

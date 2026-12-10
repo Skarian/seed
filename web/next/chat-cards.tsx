@@ -12,9 +12,9 @@ import { useChatActions } from './chat-api.js';
 import { plural, workflowNames } from './format.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs } from './jobs.js';
-import { Popover } from './overlays.js';
+import { ContextMenu, Popover } from './overlays.js';
 import { OutputPreview } from './preview.js';
-import { Button, IconButton, cx, icons } from './ui.js';
+import { Button, ChevronIcon, IconButton, cx, icons } from './ui.js';
 
 // A request the assistant prepared, in the chat's timeline: its state, decision and outputs.
 
@@ -120,8 +120,64 @@ function useCardActions(
   return { list, status, pending, editable: pending || running.length > 0, branch };
 }
 
+/** The latest entry of a revised request steps through its revisions in place, and returns
+ *  to the newest when another arrives. Earlier entries in the timeline stay as they were. */
+function useShownRevision(card: ChatCard, revision: ChatRevision) {
+  const latest = card.revisions.at(-1)?.number ?? revision.number;
+  const [view, setView] = useState({ latest, number: latest });
+  const browsing = revision.number === latest && card.revisions.length > 1;
+  const number = browsing && view.latest === latest ? view.number : revision.number;
+  const shown = card.revisions.find((item) => item.number === number) ?? revision;
+  const show = (next: number) => setView({ latest, number: next });
+  return { shown, browsing, total: card.revisions.length, show };
+}
+
+/** "· revision 2/3" on earlier entries; arrows to step through them on the latest one. */
+function Revisions(props: { revision: ChatRevision; revisions: Shown }) {
+  const { revision, revisions } = props;
+  const { total, show } = revisions;
+  const number = revision.number;
+  if (!revisions.browsing)
+    return total > 1 ? (
+      <span className="text-sm text-subtle">{`revision ${number}/${total}`}</span>
+    ) : null;
+  return (
+    <nav aria-label="Request revision history" className="flex items-center text-sm text-subtle">
+      <IconButton
+        label="Previous request revision"
+        size="sm"
+        disabled={number <= 1}
+        onClick={() => show(number - 1)}
+      >
+        <ChevronIcon className="rotate-90" />
+      </IconButton>
+      <span aria-live="polite" className="tabular-nums">{`${number}/${total}`}</span>
+      <IconButton
+        label="Next request revision"
+        size="sm"
+        disabled={number >= total}
+        onClick={() => show(number + 1)}
+      >
+        <ChevronIcon className="-rotate-90" />
+      </IconButton>
+    </nav>
+  );
+}
+
 export function RequestCard(props: CardProps) {
-  const { chat, card, revision } = props;
+  const revisions = useShownRevision(props.card, props.revision);
+  return (
+    <ContextMenu items={[{ label: 'Edit request', onSelect: () => props.onReview(props.card.id) }]}>
+      <CardBody {...props} revision={revisions.shown} revisions={revisions} />
+    </ContextMenu>
+  );
+}
+
+type Shown = ReturnType<typeof useShownRevision>;
+type BodyProps = CardProps & { revisions: Shown };
+/** The card itself. Extra props come from the long-press menu's trigger. */
+function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof BodyProps>) {
+  const { chat, group, card, revision, onReview, revisions, className, ...rest } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<string>();
@@ -129,7 +185,11 @@ export function RequestCard(props: CardProps) {
   const jobs = chat.jobs
     .filter((job) => revision.job_ids.includes(job.id))
     .sort((a, b) => a.submission_index - b.submission_index);
-  const { list, status, pending, editable, branch } = useCardActions(props, jobs, setDetails);
+  const { list, status, pending, editable, branch } = useCardActions(
+    { chat, group, card, revision, onReview },
+    jobs,
+    setDetails,
+  );
   const run = (action: Action) => {
     setBusy(true);
     setError('');
@@ -141,8 +201,10 @@ export function RequestCard(props: CardProps) {
   const count = revision.request.references?.length;
   return (
     <article
+      {...rest}
       aria-label={`${workflowNames[card.workflow]} request`}
       className={cx(
+        className,
         'overflow-hidden rounded-lg border bg-surface',
         pending ? 'border-accent/40 shadow-float' : 'border-line',
       )}
@@ -150,9 +212,7 @@ export function RequestCard(props: CardProps) {
       <header className="flex items-center gap-2 px-4 pt-3">
         <button
           type="button"
-          onClick={() =>
-            jobs[0] ? setDetails(jobs[0].id) : props.onReview(card.id, revision.number)
-          }
+          onClick={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
           aria-label={jobs.length ? 'View job details' : 'Review request'}
           className="font-medium hover:underline"
         >
@@ -160,10 +220,10 @@ export function RequestCard(props: CardProps) {
         </button>
         <span className="flex-1 text-sm text-subtle">
           {count ? plural(count, 'input') : plural(revision.request.count, 'output')}
-          {card.revisions.length > 1 && ` · revision ${revision.number}/${card.revisions.length}`}
         </span>
+        <Revisions revision={revision} revisions={revisions} />
         {editable && (
-          <IconButton label="Edit request" size="sm" onClick={() => props.onReview(card.id)}>
+          <IconButton label="Edit request" size="sm" onClick={() => onReview(card.id)}>
             <svg
               viewBox="0 0 20 20"
               className="size-4"

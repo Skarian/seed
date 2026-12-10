@@ -146,6 +146,9 @@ type State = {
   /** Add workers for a class with a fresh selection. */
   findAnother: (workerClass: WorkerClass) => void;
   setWorkers: (patch: Partial<WorkersDialog>) => void;
+  /** Set when the dialog sent the user to Admin for a key; opening workers clears it. */
+  returnToWorkers: boolean;
+  openCredentials: () => void;
   /** Offer id to quantity. Cleared when the worker class changes. */
   selection: Record<string, number>;
   select: (offerId: string, quantity: number) => void;
@@ -180,6 +183,7 @@ export const useStore = create<State>()((set, get) => {
     openWorkers: (workerClass, workerId) =>
       set((state) => ({
         activityOpen: false,
+        returnToWorkers: false,
         workers: {
           open: true,
           tab: workerClass && !workerId ? 'add' : 'workers',
@@ -198,6 +202,11 @@ export const useStore = create<State>()((set, get) => {
             ? {}
             : state.selection,
       })),
+    returnToWorkers: false,
+    openCredentials: () => {
+      set((state) => ({ returnToWorkers: true, workers: { ...state.workers, open: false } }));
+      navigate('/admin?section=credentials');
+    },
     selection: {},
     select: (offerId, quantity) =>
       set((state) => {

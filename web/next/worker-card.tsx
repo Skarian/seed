@@ -4,22 +4,14 @@ import { workerClassLabels, workerStateLabels } from '../../shared/pool.js';
 import { workerStatusLabel } from '../../shared/worker-outcome.js';
 import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';
-import { navigate } from './router.js';
 import { useStore } from './store.js';
-import { Badge, Button, Disclosure, Notice, cx, toast } from './ui.js';
+import { Badge, Button, Disclosure, Notice, cx } from './ui.js';
 import { Preparation, preparing } from './worker-setup.js';
 
 export type Shutdown = { action: 'finish' | 'quit'; worker?: PoolWorker };
 
 /** Admin's credentials, keeping the worker selection for the way back. */
-export function useOpenCredentials() {
-  const setWorkers = useStore((state) => state.setWorkers);
-  return () => {
-    setWorkers({ open: false });
-    navigate('/admin?section=credentials');
-    toast('Your worker selection is saved.');
-  };
-}
+export const useOpenCredentials = () => useStore((state) => state.openCredentials);
 export const credentialIssue = (code = '') => /credential|account|auth|config/i.test(code);
 
 const card = 'grid gap-3 rounded-lg border bg-surface p-4';

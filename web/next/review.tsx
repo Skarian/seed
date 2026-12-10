@@ -12,8 +12,7 @@ import { useChatActions } from './chat-api.js';
 import { isOpen, message, requestStatus } from './chat-cards.js';
 import { workflowNames } from './format.js';
 import { referenceItems } from './generation.js';
-import { InputPreview, Thumb } from './input-dialogs.js';
-import { toReference, useInputs, usePromptLabels, type Inputs } from './input-panel.js';
+import { InputsPanel, toReference, useInputs, usePromptLabels } from './input-panel.js';
 import type { InputItem } from './inputs.js';
 import { Dialog } from './overlays.js';
 import { RequestForm, requestIssues, usePreferences } from './request-form.js';
@@ -92,37 +91,6 @@ function useDraft(chat: ChatDetails, cardId: string, initial?: number) {
     body,
     show,
   };
-}
-
-/** The request's inputs: open one to change its role or range, or insert its label. */
-function InputList({ inputs, onInsert }: { inputs: Inputs; onInsert: (label: string) => void }) {
-  const [preview, setPreview] = useState<string>();
-  return (
-    <ul aria-label="Inputs" className="flex flex-wrap gap-3">
-      {inputs.items.map((item) => (
-        <li key={item.id} className="grid justify-items-center gap-1">
-          <button
-            type="button"
-            aria-label={`Preview ${item.name}`}
-            onClick={() => setPreview(item.id)}
-          >
-            <Thumb item={item} className="size-16" />
-          </button>
-          <button
-            type="button"
-            title="Insert in prompt"
-            onClick={() => onInsert(inputs.labels.get(item.id) ?? '')}
-            className="font-mono text-xs text-muted hover:text-accent-ink"
-          >
-            {inputs.labels.get(item.id) ?? item.role.replace('_', ' ')}
-          </button>
-        </li>
-      ))}
-      {preview && (
-        <InputPreview inputs={inputs} id={preview} onClose={() => setPreview(undefined)} />
-      )}
-    </ul>
-  );
 }
 
 function RevisionNav({
@@ -250,7 +218,7 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
             onChange={(event) => draft.edit({ prompt: event.target.value })}
           />
         </Field>
-        {inputs && <InputList inputs={inputs} onInsert={insert} />}
+        {inputs && <InputsPanel inputs={inputs} onInsert={insert} />}
         <RequestForm request={request} onChange={draft.edit} inputs={inputs?.items} />
         <Field label="Note">
           <TextInput

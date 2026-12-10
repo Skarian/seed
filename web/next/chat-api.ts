@@ -139,7 +139,12 @@ function offerWorkers(client: QueryClient, request: GenerationRequest) {
 export type MessageBody = {
   text: string;
   assets: string[];
-  mention_bindings: Array<{ token: string; asset_id: string; input_id?: string }>;
+  mention_bindings: Array<{
+    token: string;
+    asset_id: string;
+    input_id?: string;
+    channel?: 'audio';
+  }>;
   card_id?: string;
   revision?: number;
   attach_request?: boolean;
