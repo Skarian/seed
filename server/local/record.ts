@@ -136,18 +136,19 @@ export function release(record: LocalWorkerRecord, alive: boolean, now: number) 
 }
 
 const LOCAL_ROWS =
-  "SELECT snapshot_json FROM pool_workers WHERE json_extract(snapshot_json,'$.executor')='local'";
+  "SELECT id, snapshot_json FROM pool_workers WHERE json_extract(snapshot_json,'$.executor')='local'";
 const UPSERT =
   'INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json';
-/**
- * The one local physical device recorded in `db`, if any. A damaged record reads as
- * none, so it cannot stop startup or the pool; enabling This PC again replaces it.
- */
-export function read(db: Db): LocalWorkerRecord | null {
-  const rows = db.prepare<[], string>(LOCAL_ROWS).pluck().all();
+/** The saved local device row; `record` is null when its snapshot is damaged. */
+type LocalRow = { id: string; record: LocalWorkerRecord | null };
+/** The one local physical device recorded in `db`, or undefined when none is recorded. */
+export function read(db: Db): LocalRow | undefined {
+  const rows = db.prepare<[], { id: string; snapshot_json: string }>(LOCAL_ROWS).all();
   if (rows.length > 1) throw Error('More than one local physical device is recorded.');
-  const record = rows[0] === undefined ? null : parseJson(rows[0]);
-  return Value.Check(LocalWorkerRecord, record) ? record : null;
+  const [row] = rows;
+  if (!row) return undefined;
+  const record = parseJson(row.snapshot_json);
+  return { id: row.id, record: Value.Check(LocalWorkerRecord, record) ? record : null };
 }
 export const save = (db: Db, record: LocalWorkerRecord) =>
   db.prepare(UPSERT).run(record.id, JSON.stringify(record));

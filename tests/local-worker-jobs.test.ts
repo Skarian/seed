@@ -290,9 +290,8 @@ it.each([false, true])(
       expect(f.worker.acknowledge).not.toHaveBeenCalled();
       expect(f.worker.submit).toHaveBeenCalledTimes(orphan ? 1 : 2);
       const output = path.join(directory, 'output.png');
-      expect(existsSync(output) && readFileSync(output, 'utf8')).toBe(
-        orphan && 'retained synthetic output',
-      );
+      const retained = existsSync(output) ? readFileSync(output, 'utf8') : undefined;
+      expect(retained).toBe(orphan ? 'retained synthetic output' : undefined);
       expect(f.attempt(job.id) === attempt).toBe(orphan);
       expect(f.receipts.has(attempt)).toBe(true);
     }),

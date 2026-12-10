@@ -8,7 +8,7 @@ import { parseJson, prepareStorage, resolvePaths } from './core/storage.js';
 import { settings, saveSettings } from './core/settings.js';
 import { Type } from 'typebox';
 import { storedCredentials } from './core/credential-store.js';
-import { control, readRunning, webServerEnvironment } from './app/lifecycle.js';
+import { control, readRunning, savedRunning, webServerEnvironment } from './app/lifecycle.js';
 import { initializeChatPrompts } from './chat/prompts.js';
 
 const paths = resolvePaths(process.env.STUDIO_DEV_ROOT);
@@ -138,10 +138,12 @@ const commands: Record<string, () => unknown> = {
       return;
     }
     if (args[0] !== 'stop') throw Error('Use seed service run or seed service stop.');
-    const before = readRunning(paths);
+    // A damaged control state fails the stop: Seed may still be running.
+    const before = savedRunning(paths);
     if (!before) return;
     if (!(await control(paths, 'stop'))) throw Error('Seed did not acknowledge graceful shutdown.');
-    for (const deadline = Date.now() + 150_000; readRunning(paths)?.token === before.token;) {
+    const deadline = Date.now() + 150_000;
+    while (readRunning(paths)?.token === before.token) {
       if (Date.now() >= deadline) throw Error('Seed is still stopping; inspect the service logs.');
       await delay(250);
     }
@@ -186,6 +188,9 @@ async function run() {
 try {
   await run();
 } catch (error) {
-  console.error(error instanceof Error ? error.message : 'seed could not complete the command.');
+  // The service log keeps the full stack and causes; other commands show only the message.
+  if (command === 'service') console.error(error);
+  else
+    console.error(error instanceof Error ? error.message : 'seed could not complete the command.');
   process.exitCode = 1;
 }

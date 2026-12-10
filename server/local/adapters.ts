@@ -3,7 +3,7 @@ import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from 'n
 import { mkdir } from 'node:fs/promises';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { LoraSourceManifest } from '../../shared/loras.js';
+import { LoraSourceManifest } from '../../shared/loras.js';
 import type { StudioPaths } from '../core/storage.js';
 import { credential } from '../core/credential-store.js';
 import { LoraFile, type ModelSource } from '../worker/contracts.js';
@@ -56,7 +56,11 @@ export async function prepareLocalAdapters(
   signal?.throwIfAborted();
   // Each pinned Civitai source transfers once, with every route it serves.
   const entries = new Map<string, Required<ModelSource>>();
-  for (const { sha256, revision, route, path: file, size_bytes: size, url } of sources) {
+  for (const source of sources) {
+    // Callers pass saved records, so check the shape (including the route) at run time too.
+    if (!Value.Check(LoraSourceManifest, source))
+      throw Error('This LoRA needs a valid pinned source. Update it in Admin.');
+    const { sha256, revision, route, path: file, size_bytes: size, url } = source;
     const sized = Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 ** 3;
     if (
       !/^[a-f0-9]{64}$/.test(sha256) ||

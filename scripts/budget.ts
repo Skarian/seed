@@ -22,9 +22,11 @@ function measure() {
   })
     .split('\n')
     .filter((file) => SOURCE.test(file));
-  const result = Object.fromEntries(AREAS.map((area) => [area, { files: 0, lines: 0, bytes: 0 }]));
+  const result = new Map<string, { files: number; lines: number; bytes: number }>(
+    AREAS.map((area) => [area, { files: 0, lines: 0, bytes: 0 }]),
+  );
   for (const file of files) {
-    const size = result[file.split('/')[0] ?? ''];
+    const size = result.get(file.split('/')[0] ?? '');
     if (!size) continue;
     let text;
     try {
@@ -36,7 +38,7 @@ function measure() {
     size.lines += text.split('\n').filter((line) => line.trim() !== '').length;
     size.bytes += Buffer.byteLength(text);
   }
-  return result;
+  return Object.fromEntries(result);
 }
 
 const current = measure();

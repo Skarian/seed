@@ -63,8 +63,11 @@ it('CLI setup, concurrent start, authenticated stop, restart and data preservati
     expect(readFileSync(original, 'utf8')).toBe('unique media');
     await run('stop');
     expect(readFileSync(original, 'utf8')).toBe('unique media');
+    await run('service', 'stop');
     writeFileSync(path.join(root, 'config/running.json'), JSON.stringify({ port: 'damaged' }));
     expect((await run('status')).stdout).toContain('seed is stopped.');
+    // Seed may still run, so the service stop fails, and its log keeps the stack.
+    await expect(run('service', 'stop')).rejects.toThrow(/running\.json is damaged[^]*\n\s+at /);
   } finally {
     await run('stop');
   }
@@ -135,3 +138,24 @@ it('keeps supported environment fallbacks available to the detached server only'
     PATH: 'keep',
   });
 });
+it('reports an occupied port before a managed server exits', async () => {
+  const f = fixture();
+  const occupied = createServer();
+  await new Promise<void>((resolve) => occupied.listen(0, '127.0.0.1', resolve));
+  const address = occupied.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const env = {
+    ...process.env,
+    STUDIO_DEV_ROOT: f.root,
+    STUDIO_PORT: String(port),
+    SEED_MANAGED: '1',
+    APPDATA: path.join(f.root, 'profile'),
+  };
+  try {
+    await expect(
+      exec(process.execPath, ['dist/server/main.js'], { env, timeout: 30000 }),
+    ).rejects.toThrow(`Port ${port} is already in use.`);
+  } finally {
+    await new Promise<void>((resolve) => occupied.close(() => resolve()));
+  }
+}, 45000);
