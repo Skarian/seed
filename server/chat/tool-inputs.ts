@@ -3,9 +3,9 @@ import { Type, type Static } from 'typebox';
 import { optional, type Mode } from '../../shared/contracts/common.js';
 import { promptBindings, type LabelInput } from '../../shared/reference-labels.js';
 import type { WorkflowId } from '../../shared/studio.js';
-import type { InputReference } from '../library/media.js';
+import type { InputReference } from '../../shared/contracts/generation.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
-import type { GenerationRequest } from '../requests/workflows.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { ReferenceMode } from './prompts.js';
 export type ToolAsset = Pick<InputReference, 'asset_id' | 'kind'> & {
   handle: string;

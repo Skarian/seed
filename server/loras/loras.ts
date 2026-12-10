@@ -8,7 +8,6 @@ import {
   type LoraRoute,
 } from '../../shared/contracts/loras.js';
 import { Type } from 'typebox';
-export type { LoraSelection } from '../../shared/contracts/generation.js';
 import { existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';

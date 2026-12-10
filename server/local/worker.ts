@@ -4,13 +4,12 @@ import path from 'node:path';
 import type { StudioPaths } from '../core/storage.js';
 import { errorMessage } from '../core/http.js';
 import { LocalRuntime, type StopOutcome } from './runtime.js';
-import type { GenerationRequest } from '../requests/workflows.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { Capabilities } from '../worker/contracts.js';
 import { executionProfile, loraRoute } from '../../shared/workflows.js';
 import { Loras } from '../loras/loras.js';
 import * as local from './record.js';
 
-export { localTransitions, type LocalWorkerRecord } from './record.js';
 type Db = Database.Database;
 type Reservation = local.LocalWorkerRecord;
 /** Everything LocalWorker uses of the engine; tests substitute their own. */

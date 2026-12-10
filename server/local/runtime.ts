@@ -11,7 +11,7 @@ import { Value } from 'typebox/value';
 import { errorCode, isRecord, type StudioPaths } from '../core/storage.js';
 import { WorkerConnection } from '../worker/connection.js';
 import { parseJson } from '../worker/contracts.js';
-import { engineSpec } from '../core/hardware.js';
+import { engineSpec } from '../../shared/hardware.js';
 import { ffmpegPath as ffmpeg, packageRoot } from '../core/runtime.js';
 import { LocalInstallation, localLease } from '../../scripts/setup-local-worker.js';
 import {

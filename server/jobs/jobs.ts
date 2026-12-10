@@ -15,7 +15,6 @@ import { imageRequest, seeds } from '../requests/workflows.js';
 import { JobRecovery } from './recovery.js';
 import { JobRunner } from './runner.js';
 import { assignment, JobStore, move, terminal, unavailable, type Job } from './store.js';
-export { jobTransitions, type Job } from './store.js';
 
 /**
  * The job queue: submissions, scheduling onto workers and cancellation. Saved jobs live in

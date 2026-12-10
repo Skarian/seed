@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import { rmSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { Activity } from '../server/jobs/activity.js';
-import type { Job } from '../server/jobs/jobs.js';
+import type { Job } from '../server/jobs/store.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
 import {
   type ActivityWorker,

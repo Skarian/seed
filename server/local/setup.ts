@@ -13,7 +13,7 @@ import {
   modelFiles,
   setupScript,
 } from '../../scripts/setup-local-worker.js';
-import { engineSpec } from '../core/hardware.js';
+import { engineSpec } from '../../shared/hardware.js';
 import { childEnvironment } from './adapters.js';
 import { localRoot } from './runtime.js';
 

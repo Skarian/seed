@@ -7,7 +7,7 @@ import { Lora, LoraSource } from '../../shared/contracts/loras.js';
 import { LocalWorkerState, LocalWorkerView } from '../../shared/contracts/pool.js';
 import { enginePhase, workerPhaseLabel } from '../../shared/generation-progress.js';
 import { LOCAL_MODEL_IDLE_MINUTES } from '../../shared/local-worker.js';
-import { engineSpec, hardwareProfile } from '../core/hardware.js';
+import { engineSpec, hardwareProfile } from '../../shared/hardware.js';
 import { parseJson } from '../core/storage.js';
 import { transition, type Transitions } from '../core/states.js';
 import type { WorkerStatus } from '../worker/connection.js';

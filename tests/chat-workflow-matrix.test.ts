@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { imageRequest, seeds, type GenerationRequest } from '../server/requests/workflows.js';
+import { imageRequest, seeds } from '../server/requests/workflows.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { preserveChatLabels, validateChatReferences } from '../server/chat/store.js';
 import { inputLabels } from '../shared/reference-labels.js';
 import { settingsOnlyMessage } from '../server/chat/context.js';
-import type { InputReference } from '../server/library/media.js';
+import type { InputReference } from '../shared/contracts/generation.js';
 
 const image: GenerationRequest = {
   workflow: 'text-to-image',

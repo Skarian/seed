@@ -9,7 +9,8 @@ import type { StudioPaths } from '../core/storage.js';
 import type { LoraImports } from '../loras/imports.js';
 import type { WorkerPool } from '../pool/pool.js';
 import type { Activity } from './activity.js';
-import type { Job, Jobs } from './jobs.js';
+import type { Jobs } from './jobs.js';
+import type { Job } from './store.js';
 import { registerGeneratePreferences } from './preferences.js';
 
 const busy = ['uploading', 'submitting', 'running', 'copying', 'cancel_requested'];

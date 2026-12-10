@@ -15,7 +15,8 @@ import { defaultPreferences } from '../../shared/resolution.js';
 import { DEFAULT_VIDEO_DETAIL, DEFAULT_VIDEO_STEPS } from '../../shared/video-settings.js';
 import { errorMessage } from '../core/http.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
-import { imageRequest, type GenerationRequest } from '../requests/workflows.js';
+import { imageRequest } from '../requests/workflows.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { agentRequest } from './context.js';
 import { referenceMode, requestToolSchemas } from './prompts.js';
 import { allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
@@ -30,7 +31,6 @@ import {
   type RequestToolContext,
   type ToolAsset,
 } from './tool-inputs.js';
-export { requestToolSchemas } from './prompts.js';
 
 const issuesOf = (error: unknown): RequestIssue[] =>
   error instanceof VideoRequestError

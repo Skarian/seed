@@ -10,8 +10,8 @@ import {
 } from '../../shared/reference-labels.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
-import type { InputReference } from '../library/media.js';
-import type { GenerationRequest } from '../requests/workflows.js';
+import type { InputReference } from '../../shared/contracts/generation.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { referenceMode } from './prompts.js';
 import type { ToolAsset } from './tool-inputs.js';
 import { latest, openGroup, runOf, type ChatStore, type StoredChat } from './store.js';

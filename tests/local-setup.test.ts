@@ -14,7 +14,7 @@ import type { LoraSourceManifest } from '../shared/loras.js';
 import { tempStudio } from './fake-pool.js';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { localLease, modelFiles } from '../scripts/setup-local-worker.js';
-import { engineSpec } from '../server/core/hardware.js';
+import { engineSpec } from '../shared/hardware.js';
 
 vi.mock('../scripts/setup-local-worker.js', async (original) => {
   const actual = await original<typeof import('../scripts/setup-local-worker.js')>();

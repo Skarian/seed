@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { StudioPaths } from '../core/storage.js';
-import type { Loras, LoraSelection } from '../loras/loras.js';
+import type { Loras } from '../loras/loras.js';
+import type { LoraSelection } from '../../shared/contracts/generation.js';
 import type { CredentialField } from '../../shared/credentials.js';
 import type {
   LaunchRequest,
@@ -19,7 +20,7 @@ import { StartupLogs } from './startup-logs.js';
 import { isRejectedLaunch } from '../../shared/worker-outcome.js';
 import type { LocalWorker } from '../local/worker.js';
 import { bindExecutor, localExecutor, LocalTransport, type ExecutionWorker } from './executors.js';
-import type { GenerationRequest } from '../requests/workflows.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import {
   RentalStore,
   failedBaseModel,
@@ -36,7 +37,6 @@ import {
 import { Launches } from './launches.js';
 import { RentalSupervisor } from './supervisor.js';
 
-export { rentalTransitions } from './rentals.js';
 const credentialProvider = (field: CredentialField) =>
   field === 'vastApiKey' ? 'vast' : field === 'runpodApiKey' ? 'runpod' : null;
 type JobHooks = {

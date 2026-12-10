@@ -14,7 +14,8 @@ import { optional, type Mode } from '../../shared/contracts/common.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import type { StudioPaths } from '../core/storage.js';
-import { imageRequest, parseSavedRequests, type GenerationRequest } from '../requests/workflows.js';
+import { imageRequest, parseSavedRequests } from '../requests/workflows.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { Jobs } from '../jobs/jobs.js';
 import { finishTurn } from './provider.js';
 

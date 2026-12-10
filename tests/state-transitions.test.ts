@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { groupTransitions } from '../server/chat/service.js';
+import { groupTransitions } from '../server/chat/store.js';
 import { transition, type Transitions } from '../server/core/states.js';
-import { jobTransitions } from '../server/jobs/jobs.js';
-import { localTransitions } from '../server/local/worker.js';
-import { rentalTransitions } from '../server/pool/pool.js';
+import { jobTransitions } from '../server/jobs/store.js';
+import { localTransitions } from '../server/local/record.js';
+import { rentalTransitions } from '../server/pool/rentals.js';
 
 function check<S extends string>(
   table: Transitions<S>,

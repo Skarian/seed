@@ -5,9 +5,8 @@ import {
   prepareToolRequest,
   requestToolResultError,
   requestTools,
-  requestToolSchemas,
 } from '../server/chat/request-tools.js';
-import { requestToolRules } from '../server/chat/prompts.js';
+import { requestToolRules, requestToolSchemas } from '../server/chat/prompts.js';
 import { ToolRequestError } from '../server/chat/tool-inputs.js';
 import { imageRequest } from '../server/requests/workflows.js';
 import { VideoRequestError } from '../server/requests/video.js';

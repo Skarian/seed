@@ -1,7 +1,8 @@
 // Stable [[input]] prompt tokens and the provider-readable tool schemas.
 import { describe, it, expect } from 'vitest';
 import { validateToolCall } from '@earendil-works/pi-ai';
-import { prepareToolRequest, requestToolSchemas } from '../server/chat/request-tools.js';
+import { prepareToolRequest } from '../server/chat/request-tools.js';
+import { requestToolSchemas } from '../server/chat/prompts.js';
 import { requestToolRules } from '../server/chat/prompts.js';
 import {
   compileStablePrompt,

@@ -1,4 +1,3 @@
-export type { InputReference } from '../../shared/contracts/generation.js';
 import type { IdParams } from '../../shared/contracts/common.js';
 import { StoredMetadata } from '../../shared/contracts/library.js';
 import { assetOrganization } from './organization.js';

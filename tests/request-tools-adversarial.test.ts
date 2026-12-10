@@ -1,6 +1,7 @@
 // Request tool inputs under edits that could silently change which source an input means.
 import { describe, expect, it } from 'vitest';
-import { prepareToolRequest, requestToolSchemas } from '../server/chat/request-tools.js';
+import { prepareToolRequest } from '../server/chat/request-tools.js';
+import { requestToolSchemas } from '../server/chat/prompts.js';
 import { compileStablePrompt, type RequestToolContext } from '../server/chat/tool-inputs.js';
 import { editTool, toolBase, toolClip, toolContext as context } from './chat-fixture.js';
 

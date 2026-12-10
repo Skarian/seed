@@ -2,7 +2,7 @@ import { it, expect, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { LocalWorker } from '../server/local/worker.js';
-import type { GenerationRequest } from '../server/requests/workflows.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
 import {
   capabilities,
   deferred,

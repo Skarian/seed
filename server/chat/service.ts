@@ -26,7 +26,6 @@ import {
   type StoredChat,
 } from './store.js';
 import { ChatTurns } from './turn.js';
-export { groupTransitions } from './store.js';
 
 const terminal = ['completed', 'failed', 'cancelled'];
 

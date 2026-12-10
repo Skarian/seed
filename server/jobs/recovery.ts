@@ -1,6 +1,6 @@
 // Recovering a job whose worker stopped answering, without generating it twice.
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
-import type { LocalWorkerRecord } from '../local/worker.js';
+import type { LocalWorkerRecord } from '../local/record.js';
 import { TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
 import type { JobRunner } from './runner.js';
 import type { WorkerPool } from '../pool/pool.js';

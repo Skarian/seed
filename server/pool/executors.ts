@@ -1,5 +1,5 @@
 import type { RentalRecord, WorkerDriver, WorkerProbe } from '../worker/contracts.js';
-import type { LocalWorkerRecord } from '../local/worker.js';
+import type { LocalWorkerRecord } from '../local/record.js';
 import type { LocalRuntime } from '../local/runtime.js';
 import { WorkerTransport } from '../worker/transport.js';
 

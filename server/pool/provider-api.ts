@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
-import { hardwareProfile } from '../core/hardware.js';
+import { hardwareProfile } from '../../shared/hardware.js';
 import { type Diagnostics, boundedText, diagnosticId } from '../core/diagnostics.js';
 import type { RentalRecord, RentalResource } from '../worker/contracts.js';
 import type { Provider, WorkerClass } from '../../shared/contracts/pool.js';

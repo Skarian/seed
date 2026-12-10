@@ -19,7 +19,8 @@ import { Media } from '../server/library/media.js';
 import { prepareReference, type PreparedReference } from '../server/library/prepare.js';
 import { removeAssetCaches, sweepMediaCaches } from '../server/library/cache.js';
 import { Previews } from '../server/library/previews.js';
-import { Jobs, type Job } from '../server/jobs/jobs.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import type { Job } from '../server/jobs/store.js';
 import { createApp } from '../server/app/http.js';
 import { fakePool, tempStudio } from './fake-pool.js';
 
