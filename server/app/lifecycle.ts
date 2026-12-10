@@ -48,10 +48,7 @@ export async function startControl(paths: StudioPaths, url: string, stop: () => 
     }
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify({ token }));
-    if (request.url === '/stop')
-      setImmediate(() => {
-        void stop();
-      });
+    if (request.url === '/stop') setImmediate(() => void stop());
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

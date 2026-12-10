@@ -27,10 +27,7 @@ async function stop() {
   clearTimeout(deadline);
   if (managed) process.exit(process.exitCode || 0);
 }
-for (const signal of ['SIGINT', 'SIGTERM'] as const)
-  process.once(signal, () => {
-    void stop();
-  });
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop());
 try {
   await app.listen({ host, port });
   if (process.env.SEED_MANAGED === '1')
