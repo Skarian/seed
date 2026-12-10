@@ -95,6 +95,8 @@ const AssetMetadata = {
   resolved_width: optional.number,
   resolved_height: optional.number,
 };
+/** `assets.metadata_json`. Older uploads may lack `mode`; they belong to Standard. */
+export const StoredMetadata = Type.Object({ ...AssetMetadata, mode: Type.Optional(Mode) });
 /** GET `/assets/:id`: the file's metadata, name and organization. */
 export const AssetDetails = Type.Object({
   ...AssetMetadata,

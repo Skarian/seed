@@ -1,5 +1,5 @@
 import { videoProfile, type VideoDetail } from './video-settings.js';
-import type { WorkflowId } from './studio.js';
+import { workflowIds } from './studio.js';
 const workflows = {
   'text-to-image': {
     label: 'Text to image',
@@ -64,7 +64,8 @@ export function supportsWorkflow(
   worker: { worker_class: string; workflows?: string[] },
   workflow: string,
 ) {
-  const definition = workflows[workflow as WorkflowId];
+  const id = workflowIds.find((item) => item === workflow);
+  const definition = id && workflows[id];
   return (
     !!definition &&
     worker.worker_class === definition.worker &&

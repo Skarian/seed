@@ -56,10 +56,11 @@ describe('persistent local storage', () => {
     for (const directory of [paths.cache, paths.temp]) rmSync(directory, { recursive: true });
     prepareStorage(paths);
     expect(readFileSync(file, 'utf8')).toBe('saved result');
-    if (process.platform === 'win32') {
-      const standard = resolvePaths();
-      expect(standard.data).toBe(path.join(process.env.LOCALAPPDATA!, 'Seed', 'Data'));
-      expect(standard.config).toBe(path.join(process.env.APPDATA!, 'Seed', 'Config'));
-    }
+  });
+
+  it.runIf(process.platform === 'win32')('uses the standard Windows profile folders', () => {
+    const standard = resolvePaths();
+    expect(standard.data).toBe(path.join(process.env.LOCALAPPDATA!, 'Seed', 'Data'));
+    expect(standard.config).toBe(path.join(process.env.APPDATA!, 'Seed', 'Config'));
   });
 });

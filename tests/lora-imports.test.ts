@@ -36,10 +36,12 @@ function fixture() {
       },
     ],
   };
-  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
-    expect(String(url)).toBe('https://civitai.com/api/v1/model-versions/10');
+  const fetcher = vi.fn<typeof fetch>((url, init) => {
+    expect(url instanceof Request ? url.url : url.toString()).toBe(
+      'https://civitai.com/api/v1/model-versions/10',
+    );
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-civitai');
-    return Response.json(version);
+    return Promise.resolve(Response.json(version));
   });
   const loras = new Loras(paths),
     imports = new LoraImports(paths, loras, fetcher);
@@ -63,9 +65,11 @@ it('only accepts supported Civitai page URLs', () => {
     'http://civitai.com/models/1',
     'https://evil.test/models/1',
     'https://civitai.com@evil.test/models/1',
-    'https://civitai.com/api/v1/me',
   ])
-    expect(() => civitaiLocation(url)).toThrow();
+    expect(() => civitaiLocation(url)).toThrow('Use an HTTPS Civitai model URL.');
+  expect(() => civitaiLocation('https://civitai.com/api/v1/me')).toThrow(
+    'Choose a Civitai model or model-version page.',
+  );
 });
 it('Apply pins metadata without downloading, uploading, or creating local adapter files', async () => {
   const f = fixture();
@@ -108,7 +112,7 @@ it('supports explicit mapping of one file to both video workflows without guessi
   };
   await f.imports.add(input);
   expect(f.loras.groups('sfw')).toHaveLength(1);
-  expect(f.loras.groups('sfw')[0]!.files.map((f) => f.route)).toEqual(['fl', 'ref']);
+  expect(f.loras.groups('sfw')[0]!.files.map((file) => file.route)).toEqual(['fl', 'ref']);
   expect(f.loras.manifestSources('video')).toHaveLength(2);
   await expect(
     f.imports.add({
@@ -233,11 +237,11 @@ it('deletes all mappings in a group without changing other modes, worker snapsho
   expect(restored.groups('nsfw')).toEqual([privateGroup]);
   expect(restored.all()).toHaveLength(2);
   expect(restored.manifestSources('video').map((l) => l.id)).toEqual(
-    privateGroup.files.map((f) => f.id),
+    privateGroup.files.map((file) => file.id),
   );
   expect(() =>
     restored.resolve([{ id: snapshot[0]!.id, revision: snapshot[0]!.revision, scale: 1 }], 'fl'),
-  ).toThrow();
+  ).toThrow('LoRA version or model variant does not match');
   restored.markVerified(
     [{ id: snapshot[0]!.id, revision: snapshot[0]!.revision, scale: 1 }],
     'old-job',

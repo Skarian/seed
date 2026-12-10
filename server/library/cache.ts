@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, realpathSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type { JobRecord } from '../../shared/contracts/jobs.js';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, type StudioPaths } from '../core/storage.js';
 
 type Paths = Pick<StudioPaths, 'data' | 'cache'>;
 export type CachedJob = JobRecord & {
@@ -14,6 +14,8 @@ export type CacheCleanupFailure = { area: Area; code: string };
 const terminal = new Set(['completed', 'failed', 'cancelled']);
 const prepared = /^([a-f0-9]{64}(?:-audio)?\.(?:png|mp4|wav))(?:\.(?:[a-f0-9-]{36}\.)?tmp)?$/;
 const thumbnail = /^([\w-]+)-(?:384|1280)\.webp(?:\.part)?$/;
+/** The prepared file a cache entry belongs to, or the asset a preview shows. */
+const owner = (pattern: RegExp, name: string) => pattern.exec(name)?.[1];
 
 function invalidEntry() {
   return Object.assign(
@@ -35,7 +37,7 @@ function entries(paths: Paths, area: Area): string[] {
       throw invalidEntry();
     return readdirSync(folder);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (errorCode(error) === 'ENOENT') return [];
     throw error;
   }
 }
@@ -54,7 +56,7 @@ function remove(paths: Paths, area: Area, name: string) {
     unlinkSync(file);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errorCode(error) === 'ENOENT') return false;
     throw error;
   }
 }
@@ -69,7 +71,12 @@ function names(paths: Paths, ref: NonNullable<CachedJob['prepared']>[number]) {
   );
 }
 const liveAssets = (db: Database.Database) =>
-  new Set((db.prepare('SELECT id FROM assets').all() as { id: string }[]).map((row) => row.id));
+  new Set(
+    db
+      .prepare<[], { id: string }>('SELECT id FROM assets')
+      .all()
+      .map((row) => row.id),
+  );
 function retained(
   paths: Paths,
   jobs: CacheJobs,
@@ -105,24 +112,22 @@ export function removeAssetCaches(
     )
       throw Error('A job still needs this file. Wait for it to finish.');
   const keep = retained(paths, jobs, records, liveAssets(db), targets),
-    candidates = new Set<string>();
-  for (const job of records)
-    for (const ref of job.prepared ?? [])
-      if (targets.has(ref.asset_id))
-        for (const name of names(paths, ref)) if (!keep.has(name)) candidates.add(name);
+    candidates = new Set(
+      records
+        .flatMap((job) => job.prepared ?? [])
+        .filter((ref) => targets.has(ref.asset_id))
+        .flatMap((ref) => names(paths, ref))
+        .filter((name) => !keep.has(name)),
+    );
   try {
-    for (const name of entries(paths, 'prepared')) {
-      const match = prepared.exec(name);
-      if (match && candidates.has(match[1]!)) remove(paths, 'prepared', name);
-    }
-    for (const name of entries(paths, 'previews')) {
-      const image = thumbnail.exec(name);
-      if (image && targets.has(image[1]!)) remove(paths, 'previews', name);
-    }
+    for (const name of entries(paths, 'prepared'))
+      if (candidates.has(owner(prepared, name) ?? '')) remove(paths, 'prepared', name);
+    for (const name of entries(paths, 'previews'))
+      if (targets.has(owner(thumbnail, name) ?? '')) remove(paths, 'previews', name);
   } catch (error) {
     throw Object.assign(
       Error('Could not remove a cached copy. Close apps using it and retry deletion.'),
-      { code: (error as NodeJS.ErrnoException).code ?? 'CACHE_DELETE_FAILED' },
+      { code: errorCode(error) ?? 'CACHE_DELETE_FAILED' },
     );
   }
 }
@@ -139,7 +144,7 @@ export function sweepMediaCaches(
   const result = { removed: 0, failed: 0 };
   const failed = (area: Area, error: unknown) => {
     result.failed++;
-    onFailure({ area, code: (error as NodeJS.ErrnoException).code ?? 'CACHE_DELETE_FAILED' });
+    onFailure({ area, code: errorCode(error) ?? 'CACHE_DELETE_FAILED' });
   };
   for (const area of ['prepared', 'previews'] as const) {
     let files: string[];
@@ -150,11 +155,11 @@ export function sweepMediaCaches(
       continue;
     }
     for (const name of files) {
-      const image = thumbnail.exec(name);
+      const asset = owner(thumbnail, name);
       const orphan =
         area === 'prepared'
           ? prepared.test(name) && !keep.has(name)
-          : image && !live.has(image[1]!);
+          : asset !== undefined && !live.has(asset);
       if (!orphan) continue;
       try {
         if (remove(paths, area, name)) result.removed++;

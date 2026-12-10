@@ -7,8 +7,14 @@ import { LoraImports } from '../server/loras/imports.js';
 import { registerAdmin, type AdminOptions } from '../server/admin/routes.js';
 import { registerLoras } from '../server/loras/routes.js';
 import { credential, credentialFields } from '../server/core/credential-store.js';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
 import { tempStudio } from './fake-pool.js';
 const roots: string[] = [];
+const Status = Type.Object({ configured: Type.Boolean(), validation: Type.String() });
+const Credentials = Type.Object({ credentials: Type.Record(Type.String(), Status) });
+const credentials = (response: { json(): unknown }) =>
+  Value.Parse(Credentials, response.json()).credentials;
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -19,7 +25,7 @@ async function fixture(options: AdminOptions = {}) {
     path.join(paths.config, 'credentials.json'),
     JSON.stringify(Object.fromEntries(Object.keys(credentialFields).map((key) => [key, null]))),
   );
-  const fetcher = vi.fn<typeof fetch>(async () => Response.json({})),
+  const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({}))),
     loras = new Loras(paths),
     imports = new LoraImports(paths, loras, fetcher),
     app = Fastify();
@@ -31,8 +37,8 @@ async function fixture(options: AdminOptions = {}) {
 it('Admin configures every supported credential without exposing secrets', async () => {
   const f = await fixture();
   try {
-    const initial = (await f.app.inject('/api/v1/admin')).json();
-    expect(Object.keys(initial.credentials)).toEqual(Object.keys(credentialFields));
+    const initial = credentials(await f.app.inject('/api/v1/admin'));
+    expect(Object.keys(initial)).toEqual(Object.keys(credentialFields));
     for (const field of Object.keys(credentialFields)) {
       const saved = await f.app.inject({
         method: 'PATCH',
@@ -46,20 +52,19 @@ it('Admin configures every supported credential without exposing secrets', async
         url: '/api/v1/admin/credentials/' + field + '/check',
       });
       expect(check.statusCode).toBe(200);
-      expect(check.json().credentials[field].validation).toBe('valid');
+      expect(credentials(check)[field]?.validation).toBe('valid');
       const removed = await f.app.inject({
         method: 'PATCH',
         url: '/api/v1/admin/credentials/' + field,
         payload: { value: null },
       });
-      expect(removed.json().credentials[field]).toMatchObject({
+      expect(credentials(removed)[field]).toMatchObject({
         configured: false,
         validation: 'unchecked',
       });
     }
-    expect(f.fetcher.mock.calls.map(([url]) => String(url))).toContain(
-      'https://api.runpod.io/v2/pods',
-    );
+    const urls = f.fetcher.mock.calls.map(([url]) => (url instanceof Request ? url.url : url));
+    expect(urls.map(String)).toContain('https://api.runpod.io/v2/pods');
     expect(
       (
         await f.app.inject({
@@ -123,7 +128,7 @@ it('does not leak provider bodies and distinguishes a failed check from missing 
     });
     expect(response.statusCode).toBe(409);
     expect(response.body).not.toContain('private-key');
-    expect((await f.app.inject('/api/v1/admin')).json().credentials.vastApiKey).toMatchObject({
+    expect(credentials(await f.app.inject('/api/v1/admin')).vastApiKey).toMatchObject({
       configured: true,
       validation: 'invalid',
     });
@@ -135,9 +140,10 @@ it('does not leak provider bodies and distinguishes a failed check from missing 
 it('commits credentials only inside the lifecycle transaction supplied by the pool', async () => {
   let allowed = false;
   const change = vi.fn<NonNullable<AdminOptions['changeCredential']>>(
-    async (_field, _next, _previous, commit) => {
-      if (!allowed) throw Error('Owned rentals must remain accessible.');
+    (_field, _next, _previous, commit) => {
+      if (!allowed) return Promise.reject(Error('Owned rentals must remain accessible.'));
       commit();
+      return Promise.resolve();
     },
   );
   const f = await fixture({ changeCredential: change });

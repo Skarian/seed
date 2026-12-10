@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest';
 import { imageRequest } from '../server/requests/workflows.js';
 import { graphFor } from '../server/jobs/graphs.js';
-import type { PreparedReference } from '../server/library/media.js';
+import type { PreparedReference } from '../server/library/prepare.js';
 import { videoProfile } from '../shared/video-settings.js';
 import { hardwareProfile, hardwareProfiles } from '../server/core/hardware.js';
 const hardware = hardwareProfile('NVIDIA GeForce RTX 5090')!;
@@ -24,6 +24,7 @@ const prepared = (
   file: id,
   sha256: 'a'.repeat(64),
 });
+const input = ({ id, asset_id, kind, role }: PreparedReference) => ({ id, asset_id, kind, role });
 it.each([10, 15, 20, 30] as const)(
   'preserves %i steps through validation, sampling, and profile selection',
   (steps) => {
@@ -114,7 +115,7 @@ it('supports mixed references and last-frame guides without colliding with adapt
   const request = imageRequest({
     ...base,
     workflow: 'reference-to-video',
-    references: refs.map(({ file, filename, sha256, ...r }) => r),
+    references: refs.map(input),
   });
   const loras = [0.2, 1.3, 4].map((strength_model, i) => ({
     filename: 'adapter-' + i + '.safetensors',
@@ -140,8 +141,8 @@ it('keeps native reference video soundtracks attached to their corresponding cli
   const request = imageRequest({
     ...base,
     workflow: 'reference-to-video',
-    references: refs.map(({ file, filename, sha256, audio_file, audio_filename, ...r }: any) => ({
-      ...r,
+    references: refs.map((r) => ({
+      ...input(r),
       range: { start_seconds: 0, duration_seconds: 3 },
     })),
   });

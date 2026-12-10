@@ -11,7 +11,7 @@ export function parseInputLabel(
   label: string,
 ): { kind: LabelInput['kind']; number: number } | undefined {
   const match = /^<(?:(Picture|Video|Audio) ([1-9][0-9]*)|image([1-9][0-9]*))>$/.exec(label);
-  if (!match) return;
+  if (!match) return undefined;
   return {
     kind: match[1] === 'Video' ? 'video' : match[1] === 'Audio' ? 'audio' : 'image',
     number: Number(match[2] ?? match[3]),

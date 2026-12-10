@@ -42,7 +42,7 @@ it('preserves source rounding, area targets and small-image behavior', () => {
   expect(editDimensions(4000, 2000, '2mp')).toEqual({ width: 2048, height: 1024 });
   expect(editDimensions(50, 50)).toEqual({ width: 64, height: 64 });
   expect(editDimensions(48, 80)).toEqual({ width: 64, height: 96 });
-  expect(() => editDimensions(31, 80)).toThrow();
+  expect(() => editDimensions(31, 80)).toThrow('Choose an image at least 32 pixels');
   expect(() => resolveDimensions('image-to-image', 'image-768', 'source')).toThrow(
     'Choose a source',
   );

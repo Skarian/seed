@@ -24,19 +24,24 @@ export function registerDiagnostics(app: FastifyInstance, diagnostics: Diagnosti
         void reply.code(400).send(invalid);
       },
     },
-    async (request, reply) => {
+    (request, reply) => {
       const now = Date.now();
       if (now - windowStart >= 60_000) {
         windowStart = now;
         received = 0;
         seen.clear();
       }
-      if (++received > 30)
-        return reply
+      if (++received > 30) {
+        void reply
           .code(429)
           .send({ error: { code: 'diagnostic_limit', message: 'Diagnostic limit reached.' } });
+        return;
+      }
       // Checked here, independent of the app's validator options, so that extra fields are refused.
-      if (!Value.Check(ClientFailure, request.body)) return reply.code(400).send(invalid);
+      if (!Value.Check(ClientFailure, request.body)) {
+        void reply.code(400).send(invalid);
+        return;
+      }
       const value = request.body;
       // Reconstruct in fixed order for deduplication; never retain the request object.
       const data = {
@@ -58,7 +63,7 @@ export function registerDiagnostics(app: FastifyInstance, diagnostics: Diagnosti
           data,
         });
       }
-      return reply.code(204).send();
+      void reply.code(204).send();
     },
   );
 }

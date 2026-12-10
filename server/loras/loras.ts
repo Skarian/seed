@@ -1,18 +1,25 @@
 import type { LoraSelection } from '../../shared/contracts/generation.js';
-import type {
+import {
   Lora,
-  LoraEntry,
-  LoraGroup,
-  LoraGuidance,
-  LoraSource,
-  LoraRoute,
+  type LoraEntry,
+  type LoraGroup,
+  type LoraGuidance,
+  type LoraSource,
+  type LoraRoute,
 } from '../../shared/contracts/loras.js';
+import { Type } from 'typebox';
 export type { LoraSelection } from '../../shared/contracts/generation.js';
 import { existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { LoraSourceManifest } from '../../shared/loras.js';
 import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
+
+/** A saved catalog entry; entries written before compatibility tracking count as untested. */
+const StoredLora = Type.Object({
+  ...Lora.properties,
+  compatibility: Type.Optional(Lora.properties.compatibility),
+});
 
 /** An HTTPS URL on a Civitai host, without a login or port. */
 export const civitaiHost = (url: URL, hosts = ['civitai.com']) =>
@@ -69,9 +76,8 @@ export class Loras {
     this.file = path.join(paths.config, 'loras.json');
   }
   all(): Lora[] {
-    const entries = readJson(this.file, 'Cannot read loras.json.') ?? [];
-    if (!Array.isArray(entries)) throw Error('Cannot read loras.json.');
-    return entries;
+    const stored = readJson(this.file, 'Cannot read loras.json.', Type.Array(StoredLora)) ?? [];
+    return stored.map((entry) => ({ ...entry, compatibility: entry.compatibility ?? 'untested' }));
   }
   private save(entries: Lora[]) {
     writeJson(this.file, entries);
@@ -107,8 +113,9 @@ export class Loras {
       const id = loraGroupId(entry);
       grouped.set(id, [...(grouped.get(id) ?? []), entry]);
     }
-    return [...grouped].map(([id, entries]) => {
-      const first = entries[0]!;
+    return [...grouped].flatMap(([id, entries]) => {
+      const [first] = entries;
+      if (!first) return [];
       return {
         id,
         name: first.name,
@@ -134,12 +141,11 @@ export class Loras {
     return this.all()
       .filter(
         (entry) =>
-          active(entry) &&
-          (role === 'image' ? entry.route === 'image' : entry.route !== 'image') &&
-          sourceReady(entry.source),
+          active(entry) && (role === 'image' ? entry.route === 'image' : entry.route !== 'image'),
       )
-      .map((entry) => {
-        const source = entry.source!;
+      .flatMap((entry) => {
+        const source = entry.source;
+        if (!sourceReady(source)) return [];
         // The worker protocol pins one exact file, not Civitai's default file for
         // a version. A saved catalog URL may omit selectors or name another file.
         const url = `https://civitai.com/api/download/models/${source.version_id}?fileId=${source.file_id}`;
@@ -186,7 +192,7 @@ export class Loras {
         Object.assign(entry, {
           ...previous,
           ...entry,
-          compatibility: previous.compatibility ?? 'untested',
+          compatibility: previous.compatibility,
         });
     }
     this.replaceGroup(entries, groupId, selected);
