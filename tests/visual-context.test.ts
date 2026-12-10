@@ -1,50 +1,21 @@
-import { afterEach, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { transcode } from '../server/library/media.js';
 import { visualContext } from '../server/chat/visual-context.js';
+import { colorVideo, pixel, tempRoots } from './chat-fixture.js';
 
-const roots: string[] = [];
-function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/visual-context-'));
-  roots.push(root);
-  return root;
-}
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-async function makeVideo(file: string) {
-  await transcode([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=red:s=96x64:r=10:d=2',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=green:s=96x64:r=10:d=2',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=blue:s=96x64:r=10:d=2',
-    '-filter_complex',
-    '[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]',
-    '-map',
-    '[v]',
-    '-c:v',
-    'libx264',
-    '-pix_fmt',
-    'yuv420p',
-    file,
+const fixture = tempRoots('visual-context');
+const makeVideo = (root: string) =>
+  colorVideo(path.join(root, 'colors.mp4'), '96x64', [
+    ['red', 2],
+    ['green', 2],
+    ['blue', 2],
   ]);
-}
 
 it('samples real video frames from the selected range and labels their timestamps truthfully', async () => {
-  const root = fixture(),
-    file = path.join(root, 'colors.mp4');
-  await makeVideo(file);
+  const root = fixture();
+  await makeVideo(root);
   const result = await visualContext(
     root,
     [{ id: 'clip', kind: 'video', relative_path: 'colors.mp4', metadata: { duration: 6 } }],
@@ -63,7 +34,7 @@ it('samples real video frames from the selected range and labels their timestamp
       meta = await sharp(buffer).metadata();
     expect(meta.width).toBeLessThanOrEqual(768);
     expect(meta.height).toBeLessThanOrEqual(768);
-    colors.push((await sharp(buffer).resize(1, 1).raw().toBuffer()).subarray(0, 3));
+    colors.push((await pixel(image.data)).subarray(0, 3));
   }
   for (const color of colors.slice(0, 2)) {
     expect(color[1]!).toBeGreaterThan(color[0]! + 40);
@@ -74,7 +45,7 @@ it('samples real video frames from the selected range and labels their timestamp
 
 it('samples the beginning, middle and end of a fresh source before any clip is selected', async () => {
   const root = fixture();
-  await makeVideo(path.join(root, 'colors.mp4'));
+  await makeVideo(root);
   const result = await visualContext(root, [
     { id: 'fresh', kind: 'video', relative_path: 'colors.mp4', metadata: { duration: 6 } },
   ]);
@@ -82,12 +53,9 @@ it('samples the beginning, middle and end of a fresh source before any clip is s
   expect(result.evidence.every((e) => e.type === 'sampled_video_frame')).toBe(true);
   expect(result.unavailable_inputs).toEqual([]);
   for (const [index, channel] of [0, 1, 2].entries()) {
-    const pixel = await sharp(Buffer.from(result.images[index]!.data, 'base64'))
-      .resize(1, 1)
-      .raw()
-      .toBuffer();
+    const color = await pixel(result.images[index]!.data);
     for (const other of [0, 1, 2].filter((value) => value !== channel))
-      expect(pixel[channel]!).toBeGreaterThan(pixel[other]! + 40);
+      expect(color[channel]!).toBeGreaterThan(color[other]! + 40);
   }
 }, 30000);
 
@@ -131,7 +99,7 @@ it('marks corrupt media and out-of-root paths unavailable without fabricated vis
 
 it('keeps separate ranges of one asset bound to their input instances', async () => {
   const root = fixture();
-  await makeVideo(path.join(root, 'colors.mp4'));
+  await makeVideo(root);
   const result = await visualContext(
     root,
     [{ id: 'clip', kind: 'video', relative_path: 'colors.mp4', metadata: { duration: 6 } }],
@@ -157,10 +125,7 @@ it('keeps separate ranges of one asset bound to their input instances', async ()
   ]);
   const colors = await Promise.all(
     result.images.map(async ({ data }) => {
-      const [red = 0, , blue = 0] = await sharp(Buffer.from(data, 'base64'))
-        .resize(1, 1)
-        .raw()
-        .toBuffer();
+      const [red = 0, , blue = 0] = await pixel(data);
       return red > blue + 100 ? 'red' : blue > red + 100 ? 'blue' : 'mixed';
     }),
   );
@@ -169,7 +134,7 @@ it('keeps separate ranges of one asset bound to their input instances', async ()
 
 it('reserves a visual sample for later inputs before taking extra video frames', async () => {
   const root = fixture();
-  await makeVideo(path.join(root, 'colors.mp4'));
+  await makeVideo(root);
   await sharp({ create: { width: 16, height: 16, channels: 3, background: 'green' } })
     .png()
     .toFile(path.join(root, 'image.png'));

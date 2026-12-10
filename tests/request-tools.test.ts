@@ -13,7 +13,13 @@ import { imageRequest } from '../server/requests/workflows.js';
 import { VideoRequestError } from '../server/requests/video.js';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { thrown, toolBase as base, toolContext as context, withChats } from './chat-fixture.js';
+import {
+  editTool,
+  thrown,
+  toolBase as base,
+  toolContext as context,
+  withChats,
+} from './chat-fixture.js';
 
 const previous = () => prepareToolRequest(context, base);
 afterEach(() => vi.unstubAllEnvs());
@@ -21,20 +27,10 @@ describe('simple request adapter', () => {
   it('defaults new videos to 20 steps, preserves omitted steps on edits, and validates explicit choices', () => {
     const original = previous();
     expect(original.steps).toBe(20);
-    const selected = prepareToolRequest(
-      { ...context, previous: original },
-      { request_id: 'card', steps: 15 },
-    );
+    const selected = editTool(original, { request_id: 'card', steps: 15 });
     expect(selected.steps).toBe(15);
-    expect(
-      prepareToolRequest(
-        { ...context, previous: selected },
-        { request_id: 'card', note: 'Keep settings' },
-      ).steps,
-    ).toBe(15);
-    expect(() =>
-      prepareToolRequest({ ...context, previous: selected }, { request_id: 'card', steps: 8 }),
-    ).toThrow(/steps/);
+    expect(editTool(selected, { request_id: 'card', note: 'Keep settings' }).steps).toBe(15);
+    expect(() => editTool(selected, { request_id: 'card', steps: 8 })).toThrow(/steps/);
     expect(requestToolSchemas('text-to-video', 'sfw').create.properties.steps).toMatchObject({
       enum: [10, 15, 20, 30],
     });
@@ -66,19 +62,15 @@ describe('simple request adapter', () => {
   it('edits one duration without losing aspect,size,inputs,note,or source settings', () => {
     const original = { ...previous(), note: 'keep' };
     const copy = structuredClone(original);
-    const result = prepareToolRequest(
-      { ...context, previous: original },
-      { request_id: 'card', duration_seconds: 9 },
-    );
+    const result = editTool(original, { request_id: 'card', duration_seconds: 9 });
     expect(result).toEqual({ ...original, output: { ...original.output, duration_seconds: 9 } });
     expect(original).toEqual(copy);
   });
   it('updates a single input property while keeping other input fields by id', () => {
     const original = previous();
-    const result = prepareToolRequest(
-      { ...context, previous: original },
-      { inputs: [{ id: 'image1' }, { id: 'video1', duration_seconds: 4 }] },
-    );
+    const result = editTool(original, {
+      inputs: [{ id: 'image1' }, { id: 'video1', duration_seconds: 4 }],
+    });
     expect(result.references![1]).toEqual({
       ...original.references![1],
       range: { start_seconds: 0, duration_seconds: 4 },
@@ -89,22 +81,16 @@ describe('simple request adapter', () => {
       prompt: '<Picture 1> meets <Picture 2>.',
       inputs: [{ asset: 'image1' }, { asset: 'image2' }],
     });
-    expect(
-      prepareToolRequest(
-        { ...context, previous: original },
-        { inputs: [{ id: 'image2' }, { id: 'image1' }] },
-      ).prompt,
-    ).toBe('<Picture 2> meets <Picture 1>.');
-    expect(() =>
-      prepareToolRequest({ ...context, previous: original }, { inputs: [{ id: 'image2' }] }),
-    ).toThrow('no longer has the same input');
+    expect(editTool(original, { inputs: [{ id: 'image2' }, { id: 'image1' }] }).prompt).toBe(
+      '<Picture 2> meets <Picture 1>.',
+    );
+    expect(() => editTool(original, { inputs: [{ id: 'image2' }] })).toThrow(
+      'no longer has the same input',
+    );
   });
   it('validates a simultaneous prompt and input edit against the final inputs', () => {
     const original = previous();
-    const result = prepareToolRequest(
-      { ...context, previous: original },
-      { prompt: '<Picture 1> walks.', inputs: [{ id: 'image1' }] },
-    );
+    const result = editTool(original, { prompt: '<Picture 1> walks.', inputs: [{ id: 'image1' }] });
     expect(result.references).toHaveLength(1);
     expect(result.prompt).toBe('<Picture 1> walks.');
   });
@@ -163,24 +149,18 @@ describe('simple request adapter', () => {
     });
     expect(result.references!.map((r) => r.id)).toEqual(['video1', 'clip2']);
     expect(
-      prepareToolRequest(
-        { ...expanded, previous: result },
+      editTool(
+        result,
         { inputs: [{ id: 'video1' }, { id: 'clip2', duration_seconds: 2 }] },
+        expanded,
       ).references![1]!.range!.duration_seconds,
     ).toBe(2);
   });
   it('clears note explicitly and invalidates saved output seeds only for seed/batch edits', () => {
     const original = { ...previous(), note: 'old', resolved_seeds: ['4'] };
-    expect(
-      prepareToolRequest({ ...context, previous: original }, { note: '' }).note,
-    ).toBeUndefined();
-    expect(
-      prepareToolRequest({ ...context, previous: original }, { duration_seconds: 7 })
-        .resolved_seeds,
-    ).toEqual(['4']);
-    expect(
-      prepareToolRequest({ ...context, previous: original }, { batch_size: 2 }).resolved_seeds,
-    ).toBeUndefined();
+    expect(editTool(original, { note: '' }).note).toBeUndefined();
+    expect(editTool(original, { duration_seconds: 7 }).resolved_seeds).toEqual(['4']);
+    expect(editTool(original, { batch_size: 2 }).resolved_seeds).toBeUndefined();
   });
   it('text-only workflows reject input settings instead of discarding them', () => {
     for (const workflow of ['text-to-image', 'text-to-video'] as const) {
@@ -261,14 +241,9 @@ describe('Chat resolution ownership', () => {
           inputs: [{ id: 'image1', replace_asset: 'image2', role: original.references[0]!.role }],
         });
       for (const edit of edits)
-        expect(prepareToolRequest({ ...c, previous: original }, edit).output.size).toBe(
-          original.output.size,
-        );
+        expect(editTool(original, edit, c).output.size).toBe(original.output.size);
       expect(() =>
-        prepareToolRequest(
-          { ...c, previous: original },
-          { prompt: 'Rejected scene.', size: created.output.size },
-        ),
+        editTool(original, { prompt: 'Rejected scene.', size: created.output.size }, c),
       ).toThrow('size: Unknown setting');
       expect(original).toEqual(copy);
     }

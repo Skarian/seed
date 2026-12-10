@@ -1,42 +1,30 @@
-import { afterEach, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { transcode } from '../server/library/media.js';
 import { createReadInputTool } from '../server/chat/visual-context.js';
 import { createChatAgent } from '../server/chat/provider.js';
 import { Value } from 'typebox/value';
-import { images, providerBody, sse, toolCalls, type ProviderBody } from './chat-fixture.js';
+import {
+  colorVideo,
+  images,
+  pixel,
+  providerBody,
+  sse,
+  tempRoots,
+  toolCalls,
+  type ProviderBody,
+} from './chat-fixture.js';
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const temp = tempRoots('read-input');
 async function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/read-input-'));
-  roots.push(root);
+  const root = temp();
   await sharp({ create: { width: 32, height: 24, channels: 3, background: 'red' } })
     .png()
     .toFile(path.join(root, 'photo.png'));
-  await transcode([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=red:s=64x64:r=10:d=4',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=blue:s=64x64:r=10:d=2',
-    '-filter_complex',
-    '[0:v][1:v]concat=n=2:v=1:a=0[v]',
-    '-map',
-    '[v]',
-    '-c:v',
-    'libx264',
-    '-pix_fmt',
-    'yuv420p',
-    path.join(root, 'movie.mp4'),
+  await colorVideo(path.join(root, 'movie.mp4'), '64x64', [
+    ['red', 4],
+    ['blue', 2],
   ]);
   const records = [
     { id: 'photo', kind: 'image', relative_path: 'photo.png' },
@@ -69,8 +57,8 @@ it('returns actual frames from a requested later clip through its known alias', 
   const frames = result.content.filter((part) => part.type === 'image');
   expect(frames).toHaveLength(3);
   for (const image of frames) {
-    const pixel = await sharp(Buffer.from(image.data, 'base64')).resize(1, 1).raw().toBuffer();
-    expect(pixel[2]!).toBeGreaterThan(pixel[0]! + 100);
+    const color = await pixel(image.data);
+    expect(color[2]!).toBeGreaterThan(color[0]! + 100);
   }
   expect(JSON.stringify(result.details)).toContain('Audio has not been supplied');
 }, 30000);
