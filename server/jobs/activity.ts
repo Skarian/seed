@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { writeFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import type { StudioPaths } from '../core/storage.js';
+import { readJson, type StudioPaths } from '../core/storage.js';
 import type { Jobs } from './jobs.js';
 import type { LoraImports } from '../loras/imports.js';
 import type { WorkerPool } from '../pool/pool.js';
-import type { ClearedActivity } from '../../shared/contracts/jobs.js';
+import { ClearedActivity } from '../../shared/contracts/jobs.js';
 import {
   emptyClearedActivity,
   finishedActivityJob,
@@ -17,21 +17,9 @@ export class Activity {
   private cleared: ClearedActivity;
   constructor(paths: StudioPaths) {
     this.file = path.join(paths.config, 'activity-cleared.json');
-    try {
-      const saved = JSON.parse(readFileSync(this.file, 'utf8'));
-      const strings = (map: unknown) =>
-        map &&
-        typeof map === 'object' &&
-        !Array.isArray(map) &&
-        Object.values(map).every((v) => typeof v === 'string');
-      if (!saved || !['jobs', 'imports', 'workers'].every((key) => strings(saved[key])))
-        throw Error();
-      this.cleared = saved;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw Error('Cannot read activity-cleared.json.');
-      this.cleared = emptyClearedActivity();
-    }
+    this.cleared =
+      readJson(this.file, 'Cannot read activity-cleared.json.', ClearedActivity) ??
+      emptyClearedActivity();
   }
   snapshot() {
     return this.cleared;

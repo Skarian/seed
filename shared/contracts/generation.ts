@@ -8,6 +8,8 @@ export const isImageSize = (value: unknown): value is ImageSize =>
   ImageSize.enum.some((size) => size === value);
 export const VideoSize = Type.Enum(['480p', '768p']);
 export type VideoSize = Static<typeof VideoSize>;
+export const isVideoSize = (value: unknown): value is VideoSize =>
+  VideoSize.enum.some((size) => size === value);
 export const ResolutionSize = Type.Union([ImageSize, VideoSize]);
 export type ResolutionSize = Static<typeof ResolutionSize>;
 export const GeneratePreferences = Type.Object({ image: ImageSize, video: VideoSize });
