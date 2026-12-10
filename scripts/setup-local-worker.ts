@@ -1,5 +1,5 @@
 /** Explicit native Windows setup and the installation lease. Never run at application startup. */
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, writeFile, rename, stat, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn, type SpawnOptions } from 'node:child_process';
@@ -11,7 +11,6 @@ import { Value } from 'typebox/value';
 import spec from '../worker/engine.json' with { type: 'json' };
 import hardware from '../worker/hardware.json' with { type: 'json' };
 import imageModels from '../worker/models-image.json' with { type: 'json' };
-import videoModels from '../worker/models-video.json' with { type: 'json' };
 import qwen from '../worker/qwen-model.json' with { type: 'json' };
 
 /** This file, which the server runs as the setup process. */
@@ -35,15 +34,31 @@ export const LocalInstallation = Type.Object({
 });
 export type LocalInstallation = Static<typeof LocalInstallation>;
 
+const ModelManifest = Type.Array(
+  Type.Object({
+    path: Type.String(),
+    url: Type.String(),
+    size: Type.Number(),
+    sha256: Type.String(),
+  }),
+);
+/** The model manifest a hardware profile names, from the worker directory beside this script. */
+function profileModels(name: string) {
+  const file = path.join(import.meta.dirname, '../worker', name);
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw Error(`The model manifest ${name} is missing or unreadable.`, { cause: error });
+  }
+  if (!Value.Check(ModelManifest, value)) throw Error(`The model manifest ${name} is damaged.`);
+  return value;
+}
 /** Every model file for `gpu`, or for the first hardware profile when no GPU is known yet. */
 export function modelFiles(gpu?: string) {
   const profile =
     gpu === undefined ? hardware[0] : hardware.find((item) => new RegExp(item.gpu, 'i').test(gpu));
-  const manifests: Record<string, typeof videoModels | undefined> = {
-    'models-video.json': videoModels,
-  };
-  const video = profile ? manifests[profile.manifest] : [];
-  if (!video) throw Error(`No model manifest for ${gpu ?? 'this GPU'}.`);
+  const video = profile ? profileModels(profile.manifest) : [];
   const base = `https://huggingface.co/${qwen.repository}/resolve/${qwen.revision}/`;
   const edit = qwen.files.map((file) => ({ ...file, url: base + file.path }));
   const files = [...imageModels, ...video, ...edit];
@@ -211,7 +226,8 @@ async function runtime() {
   log({ ready: true, ...ready });
 }
 
-if (import.meta.main) {
+// Node before 24.2 has no import.meta.main, so compare the entry point with this file.
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const mode = process.argv[2] || 'runtime';
   if (mode !== 'runtime' && mode !== 'models') throw Error('Use runtime or models.');
   if (process.platform !== 'win32') throw Error('Local setup currently targets Windows.');

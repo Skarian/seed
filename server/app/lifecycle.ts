@@ -3,18 +3,28 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
-import { isRecord, type StudioPaths } from '../core/storage.js';
+import { errorCode, isRecord, parseJson, type StudioPaths } from '../core/storage.js';
 import { credentialFields } from '../core/credential-store.js';
 
 const integer = Type.Integer(),
   text = Type.String();
 const Running = Type.Object({ port: integer, token: text, url: text, pid: integer });
 const stateFile = (paths: StudioPaths) => path.join(paths.config, 'running.json');
+/** The saved control state, or null when Seed has none. Throws when the file is damaged. */
+export function savedRunning(paths: StudioPaths) {
+  let saved: string;
+  try {
+    saved = readFileSync(stateFile(paths), 'utf8');
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return null;
+    throw error;
+  }
+  return parseJson(saved, Running, `Seed's control state ${stateFile(paths)} is damaged.`);
+}
+/** The saved control state, or null when it is missing or damaged. */
 export function readRunning(paths: StudioPaths) {
   try {
-    const state: unknown = JSON.parse(readFileSync(stateFile(paths), 'utf8'));
-    return Value.Check(Running, state) ? state : null;
+    return savedRunning(paths);
   } catch {
     return null;
   }

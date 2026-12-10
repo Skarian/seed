@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { StudioPaths } from '../core/storage.js';
+import type { Diagnostics } from '../core/diagnostics.js';
 import { errorMessage } from '../core/http.js';
 import { cancelIntent } from '../core/db.js';
 import { LocalRuntime, type StopOutcome } from './runtime.js';
@@ -31,16 +32,38 @@ export class LocalWorker {
   private unreachableSince?: number;
   private loras: Loras;
   private db: Db;
-  constructor(db: Db, paths: StudioPaths, options: { runtime?: Runtime; now?: () => number } = {}) {
+  private diagnostics?: Diagnostics;
+  private reportedDamage = false;
+  constructor(
+    db: Db,
+    paths: StudioPaths,
+    options: { runtime?: Runtime; now?: () => number; diagnostics?: Diagnostics } = {},
+  ) {
     this.db = db;
     this.now = options.now ?? Date.now;
+    this.diagnostics = options.diagnostics;
     this.loras = new Loras(paths);
     this.runtime = options.runtime ?? new LocalRuntime(paths);
     // Containment ended any engine from a previous coordinator.
     this.update(local.restarted);
   }
+  /** The saved reservation. A damaged one reads as none, so it cannot stop startup or the pool. */
   get(): Reservation | null {
-    return local.read(this.db);
+    const row = local.read(this.db);
+    if (row && !row.record) this.reportDamage(row.id);
+    return row?.record ?? null;
+  }
+  /** Records once, with metadata only, that the saved local worker record is damaged. */
+  private reportDamage(id: string) {
+    if (this.reportedDamage) return;
+    this.reportedDamage = true;
+    this.diagnostics?.event({
+      category: 'worker',
+      operation: 'local.damaged',
+      worker_id: id,
+      level: 'error',
+      data: { message: 'The saved local worker record is damaged and was skipped.' },
+    });
   }
   private update(change: (record: Reservation) => void) {
     const record = this.get();
@@ -79,6 +102,11 @@ export class LocalWorker {
   async enable(enabled: boolean) {
     if (this.changing) throw Error('Wait for the local worker operation to finish.');
     let record = this.get();
+    // Never replace a damaged record: it may name a job and attempt the GPU still holds.
+    if (enabled && !record && local.read(this.db))
+      throw Error(
+        'The saved local worker record is damaged. Seed keeps it for review, so This PC cannot be enabled until it is repaired.',
+      );
     if (enabled) {
       if (record?.issue?.code === 'local_stop_pending')
         throw Error('Wait for local shutdown to finish before enabling it.');
@@ -136,14 +164,18 @@ export class LocalWorker {
     this.runtime.keepAwake(Boolean(record.current_job_id));
     if (record.issue?.code === 'local_stop_pending' && !this.runtime.alive) this.stopped();
     if (this.get()?.issue) return;
-    const held = (value = this.get()) =>
-      !this.closing &&
-      value !== null &&
-      value.current_job_id === record.current_job_id &&
-      value.attempt_id === record.attempt_id;
+    const sameAssignment = (value: Reservation) =>
+      value.current_job_id === record.current_job_id && value.attempt_id === record.attempt_id;
+    // Check `closing` before reading: a reply that settles after close must not touch the database.
     const assignment: Assignment = {
-      held: () => held(),
-      update: (change) => this.update((value) => held(value) && change(value)),
+      held: () => {
+        if (this.closing) return false;
+        const current = this.get();
+        return current !== null && sameAssignment(current);
+      },
+      update: (change) => {
+        if (!this.closing) this.update((value) => sameAssignment(value) && change(value));
+      },
     };
     const job = record.current_job_id;
     const task = (job ? this.serve(record, job, assignment) : this.idle(record))
@@ -225,7 +257,7 @@ export class LocalWorker {
   private async prepareAdapters(record: Reservation, job: string, assignment: Assignment) {
     const sources = record.adapter_sources ?? [];
     const abandoned = () =>
-      cancelIntent(this.db, job) || this.closing || this.get()?.quit_mode === 'now';
+      this.closing || cancelIntent(this.db, job) || this.get()?.quit_mode === 'now';
     assignment.update((value) => {
       value.ready = false;
       local.move(value, 'preparing');
@@ -263,10 +295,15 @@ export class LocalWorker {
   }
   replay(job: string, persist: (attempt: string) => void) {
     const record = this.get();
-    const held = record?.current_job_id === job && record.interrupted && record.attempt_id;
-    if (!record || !held || !this.runtime.recovering)
+    if (
+      !record ||
+      record.current_job_id !== job ||
+      !record.interrupted ||
+      !record.attempt_id ||
+      !this.runtime.recovering
+    )
       throw Error('The prior local executor has not stopped.');
-    const spool = path.join(this.runtime.workspace, '.seed/spool/outputs/seed', held);
+    const spool = path.join(this.runtime.workspace, '.seed/spool/outputs/seed', record.attempt_id);
     const files = existsSync(spool) ? readdirSync(spool) : [];
     if (files.some((file) => !file.endsWith('.part') && !file.endsWith('.tmp')))
       throw Error('An output file exists without its terminal receipt. Review it before retrying.');

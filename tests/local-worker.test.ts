@@ -3,11 +3,13 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { LocalWorker } from '../server/local/worker.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
+import { openDatabase } from '../server/core/db.js';
 import {
   capabilities,
+  catalog,
   deferred,
   fixture,
-  installation,
   loraEntry,
   workerStatus,
 } from './local-fixture.js';
@@ -44,6 +46,48 @@ it('treats a job from a previous coordinator as interrupted without starting gen
     rewrite({ id: legacy.id, state: 'lost' });
     expect(new LocalWorker(db, paths, { runtime: engine }).get()).toBeNull();
   }));
+it('reports a damaged record once and refuses to enable over the job it may hold', () =>
+  fixture(async ({ engine, local, db, paths, request, job, rewrite }) => {
+    await local.enable(true);
+    local.claim(job(), request);
+    const damaged = { ...local.get(), state: 'lost' };
+    rewrite(damaged);
+    const diagnostics = new Diagnostics(db, paths);
+    const event = vi.spyOn(diagnostics, 'event');
+    const restored = new LocalWorker(db, paths, { runtime: engine, diagnostics });
+    expect(restored.get()).toBeNull();
+    await expect(restored.enable(true)).rejects.toThrow('damaged');
+    expect(event).toHaveBeenCalledOnce();
+    expect(event.mock.lastCall?.[0]).toMatchObject({ operation: 'local.damaged', level: 'error' });
+    const saved = db.prepare<[], string>('SELECT snapshot_json FROM pool_workers').pluck().get();
+    expect(saved).toBe(JSON.stringify(damaged));
+  }));
+it.each(['status', 'download'])('ignores a %s reply that settles after close', (stage) =>
+  fixture(async ({ engine, paths, runtime, status, request, job }) => {
+    const db = openDatabase(paths.data);
+    const local = new LocalWorker(db, paths, { runtime: engine });
+    const late = deferred<void>(),
+      rejected = vi.fn();
+    process.on('unhandledRejection', rejected);
+    try {
+      await local.enable(true);
+      const loras = stage === 'download' ? catalog(paths, ['a']) : undefined;
+      local.claim(job(), { ...request, loras });
+      const reply = stage === 'status' ? status : runtime.prepareAdapters;
+      if (stage === 'status') status.mockReturnValueOnce(late.promise.then(() => workerStatus()));
+      else runtime.prepareAdapters.mockReturnValueOnce(late.promise.then(() => []));
+      local.start();
+      await vi.waitFor(() => expect(reply).toHaveBeenCalled());
+      await local.close();
+      db.close();
+      late.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(rejected).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', rejected);
+    }
+  }),
+);
 it('keeps a stopping engine reserved until its exit is confirmed', () =>
   fixture(async ({ local, runtime, request, job }) => {
     await local.enable(true);
@@ -91,19 +135,6 @@ it('keeps Windows awake only while a job is assigned', () =>
     await local.tick();
     expect(runtime.keepAwake).toHaveBeenLastCalledWith(false);
   }));
-it('runs every video setting on a GPU with a hardware profile', () =>
-  fixture(async ({ local, request, job }) => {
-    await local.enable(true);
-    const video: GenerationRequest = {
-      ...request,
-      workflow: 'text-to-video',
-      output: { size: '768p', aspect: '16:9', duration_seconds: 15 },
-    };
-    for (const steps of [10, 15, 20, 30] as const)
-      for (const detail of ['standard', 'full'] as const)
-        expect(local.supports({ ...video, steps, detail })).toBe(true);
-    expect(local.claim(job(), { ...video, steps: 15, detail: 'full' })?.profile).toBe('h3-full-15');
-  }));
 it('runs video LoRAs for their own route and never for image editing', () =>
   fixture(async ({ local, paths, request, job }) => {
     await local.enable(true);
@@ -139,40 +170,6 @@ it('runs video LoRAs for their own route and never for image editing', () =>
     expect(claimed?.state).toBe('preparing');
     expect(claimed?.worker_class).toBe('video');
     expect(claimed?.adapter_sources?.map((item) => item.route)).toEqual(['fl']);
-  }));
-it('offers images only on a GPU without a hardware profile and refreshes saved capabilities', () =>
-  fixture(async ({ engine, db, paths, runtime, request, job, rewrite }) => {
-    runtime.installation.mockResolvedValue({
-      ...installation,
-      gpu: 'NVIDIA Fixture GPU',
-      vram_bytes: 48 * 1024 ** 3,
-    });
-    const local = new LocalWorker(db, paths, { runtime: engine });
-    await local.enable(true);
-    expect(local.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
-    for (const size of ['image-480', 'image-768', '2mp', 'image-1440'] as const)
-      for (const aspect of ['16:9', '9:16'] as const)
-        expect(local.supports({ ...request, output: { size, aspect } })).toBe(true);
-    expect(
-      local.supports({
-        ...request,
-        workflow: 'image-to-image',
-        output: { size: 'image-768', aspect: 'source' },
-        references: [{ id: 'source', asset_id: 'asset', kind: 'image', role: 'source' }],
-      }),
-    ).toBe(true);
-    for (const workflow of ['text-to-video', 'reference-to-video'] as const)
-      expect(
-        local.supports({
-          ...request,
-          workflow,
-          output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
-        }),
-      ).toBe(false);
-    expect(local.claim(job(), request)?.profile).toBe('krea-turbo-int8-v1');
-    rewrite({ ...local.get(), workflows: [] });
-    const restored = new LocalWorker(db, paths, { runtime: engine });
-    expect(restored.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
   }));
 it('never force-stops: cancellation keeps the job until the engine confirms its exit', () =>
   fixture(async (f) => {

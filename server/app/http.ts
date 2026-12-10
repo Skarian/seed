@@ -134,7 +134,7 @@ export async function createApp(options: {
     };
     const pool = new WorkerPool(db, new Loras(paths), dependencies, diagnostics);
     const localSetup = new LocalSetup(paths);
-    if (!options.poolDependencies) pool.local = new LocalWorker(db, paths);
+    if (!options.poolDependencies) pool.local = new LocalWorker(db, paths, { diagnostics });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
     const activity = new Activity(paths);

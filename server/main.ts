@@ -36,10 +36,11 @@ try {
 } catch (error) {
   process.exitCode = 1;
   app.seedDiagnostics.error('server.listen', error);
-  await stop();
+  // Report before stopping: a managed stop exits the process.
   if (errorCode(error) === 'EADDRINUSE')
     console.error(
       `Port ${port} is already in use. Use the existing seed instance or choose another port.`,
     );
   else console.error('seed could not start. Check its installation and data directory.');
+  await stop();
 }

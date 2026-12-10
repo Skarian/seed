@@ -93,10 +93,10 @@ describe('explicit remote address settings', () => {
   ])('rejects invalid or ambiguous origin %j without changing settings', (value) => {
     const access = new HttpAccess(paths, '127.0.0.1', 4311);
     const before = readFileSync(path.join(paths.config, 'settings.json'), 'utf8');
-    // The route's schema admits only strings; the parser itself rejects anything else.
-    const attempt = () =>
-      typeof value === 'string' ? access.update(value) : normalizePublicOrigin(value, localUrl);
-    expect(attempt).toThrow(/HTTPS address|remote URL/);
+    // An untyped call, as from parsed input, reaches the runtime check for non-strings too.
+    expect(() => void Reflect.apply(access.update.bind(access), undefined, [value])).toThrow(
+      /HTTPS address|remote URL/,
+    );
     expect(access.snapshot()).toEqual({ localUrl, publicOrigin: null });
     expect(readFileSync(path.join(paths.config, 'settings.json'), 'utf8')).toBe(before);
   });

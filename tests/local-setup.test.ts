@@ -1,5 +1,6 @@
 import { afterEach, it, expect, vi } from 'vitest';
 import {
+  execFile,
   spawn,
   type ChildProcessWithoutNullStreams,
   type SpawnOptionsWithoutStdio,
@@ -7,6 +8,7 @@ import {
 import { rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { prepareLocalAdapters, type AdapterProgress } from '../server/local/adapters.js';
 import { LocalSetup } from '../server/local/setup.js';
 import { LocalRuntime } from '../server/local/runtime.js';
@@ -14,11 +16,20 @@ import type { LoraSourceManifest } from '../shared/loras.js';
 import { tempStudio } from './fake-pool.js';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { localLease, modelFiles } from '../scripts/setup-local-worker.js';
-import { engineSpec } from '../shared/hardware.js';
+import { engineSpec, type HardwareProfile } from '../shared/hardware.js';
+import { LocalWorker } from '../server/local/worker.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
+import { fixture as workerFixture, installation } from './local-fixture.js';
 
 vi.mock('../scripts/setup-local-worker.js', async (original) => {
   const actual = await original<typeof import('../scripts/setup-local-worker.js')>();
   return { ...actual, modelFiles: vi.fn(actual.modelFiles) };
+});
+// One more profile whose manifest is not models-video.json, as a new GPU profile would add.
+vi.mock('../worker/hardware.json', async (original) => {
+  const { default: profiles } = await original<{ default: HardwareProfile[] }>();
+  const added = { ...profiles[0], gpu: 'Fixture Profile GPU', manifest: 'models-image.json' };
+  return { default: [...profiles, added] };
 });
 
 afterEach(() => vi.mocked(modelFiles).mockRestore());
@@ -94,8 +105,57 @@ it('picks models for the detected GPU and removes duplicates', () =>
     expect(imageOnly).toContain(image);
     expect(imageOnly).not.toContain(video);
     expect((await setup.status()).files_total).toBe(imageOnly.length);
+    // The manifest comes from the profile in hardware.json, not from a fixed list.
+    expect(modelFiles('Fixture Profile GPU').map((file) => file.path)).toEqual(imageOnly);
   }));
 
+it('runs every video setting on a GPU with a hardware profile', () =>
+  workerFixture(async ({ local, request, job }) => {
+    await local.enable(true);
+    const video: GenerationRequest = {
+      ...request,
+      workflow: 'text-to-video',
+      output: { size: '768p', aspect: '16:9', duration_seconds: 15 },
+    };
+    for (const steps of [10, 15, 20, 30] as const)
+      for (const detail of ['standard', 'full'] as const)
+        expect(local.supports({ ...video, steps, detail })).toBe(true);
+    expect(local.claim(job(), { ...video, steps: 15, detail: 'full' })?.profile).toBe('h3-full-15');
+  }));
+it('offers images only on a GPU without a hardware profile and refreshes saved capabilities', () =>
+  workerFixture(async ({ engine, db, paths, runtime, request, job, rewrite }) => {
+    runtime.installation.mockResolvedValue({
+      ...installation,
+      gpu: 'NVIDIA Fixture GPU',
+      vram_bytes: 48 * 1024 ** 3,
+    });
+    const local = new LocalWorker(db, paths, { runtime: engine });
+    await local.enable(true);
+    expect(local.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
+    for (const size of ['image-480', 'image-768', '2mp', 'image-1440'] as const)
+      for (const aspect of ['16:9', '9:16'] as const)
+        expect(local.supports({ ...request, output: { size, aspect } })).toBe(true);
+    expect(
+      local.supports({
+        ...request,
+        workflow: 'image-to-image',
+        output: { size: 'image-768', aspect: 'source' },
+        references: [{ id: 'source', asset_id: 'asset', kind: 'image', role: 'source' }],
+      }),
+    ).toBe(true);
+    for (const workflow of ['text-to-video', 'reference-to-video'] as const)
+      expect(
+        local.supports({
+          ...request,
+          workflow,
+          output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
+        }),
+      ).toBe(false);
+    expect(local.claim(job(), request)?.profile).toBe('krea-turbo-int8-v1');
+    rewrite({ ...local.get(), workflows: [] });
+    const restored = new LocalWorker(db, paths, { runtime: engine });
+    expect(restored.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
+  }));
 it('serializes setup and cleanup while preserving saved media and durable recovery data', () =>
   inRoot('local-setup-', async (root) => {
     const paths = resolvePaths(root);
@@ -278,3 +338,17 @@ it('does not launch a downloader when credentials are unreadable or sources are 
     await expect(prepareLocalAdapters(options, launch)).rejects.toThrow('pinned');
     expect(launch).not.toHaveBeenCalled();
   }));
+it('does not launch a downloader for a source with an unknown route', () =>
+  fixture(async (options, source) => {
+    const launch = vi.fn<Spawn>();
+    Object.assign(source, { route: 'video' });
+    await expect(prepareLocalAdapters(options, launch)).rejects.toThrow('pinned');
+    expect(launch).not.toHaveBeenCalled();
+  }));
+it('runs setup when the script is started directly, on every supported Node release', async () => {
+  // Node before 24.2 has no import.meta.main, so the script compares its entry point instead.
+  const script = path.resolve('scripts/setup-local-worker.ts');
+  await expect(promisify(execFile)(process.execPath, [script, 'unknown'])).rejects.toThrow(
+    'Use runtime or models.',
+  );
+});
