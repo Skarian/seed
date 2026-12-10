@@ -8,8 +8,9 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, isRecord, type StudioPaths } from '../core/storage.js';
 import { WorkerConnection } from '../worker/connection.js';
+import { parseJson } from '../worker/contracts.js';
 import { engineSpec } from '../core/hardware.js';
 import { ffmpegPath as ffmpeg, packageRoot } from '../core/runtime.js';
 import { LocalInstallation, localLease } from '../../scripts/setup-local-worker.js';
@@ -37,7 +38,6 @@ type Session = {
 };
 
 const execute = promisify(execFile);
-/** The managed local installation directory. */
 export const localRoot = (paths: StudioPaths, root?: string) =>
   path.resolve(root ?? process.env.SEED_LOCAL_ROOT ?? path.join(paths.data, 'local-worker'));
 /** Whether `file` resolves outside `root`, or to `root` itself. */
@@ -106,8 +106,7 @@ async function pairGateway(connection: WorkerConnection, origin: string, pairing
     .join(';');
   await unlock.body?.cancel();
   const mint = await post('pairing-codes', '{}', 'Local worker pairing failed.', cookie);
-  const code: unknown = await mint.json();
-  if (!Value.Check(PairingCode, code)) throw Error('Local worker pairing failed.');
+  const code = parseJson(PairingCode, await mint.text(), 'Local worker pairing failed.');
   await connection.pair(code.connection_code);
 }
 
@@ -132,11 +131,10 @@ export class LocalRuntime {
         await readFile(path.join(this.root, 'runtime-ready.json'), 'utf8'),
       );
       const spec = engineSpec();
-      if (!Value.Check(LocalInstallation, value))
-        throw Error('Local runtime metadata does not match the release.');
-      if (value.revision !== spec.revision)
+      if (!isRecord(value) || value.revision !== spec.revision)
         throw Error('The local engine changed. Run setup again.');
       if (
+        !Value.Check(LocalInstallation, value) ||
         value.device_count !== 1 ||
         value.torch !== spec.packages.torch ||
         value.kitchen !== spec.packages['comfy-kitchen'] ||
@@ -161,7 +159,7 @@ export class LocalRuntime {
         );
       return value;
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+      if (errorCode(error) === 'ENOENT') return null;
       throw error;
     }
   }
@@ -286,7 +284,6 @@ export class LocalRuntime {
     const child = spawn(installed.base_python, [...supervisor, ...options, '--', ...gateway], {
       cwd: packageRoot,
       windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...childEnvironment(),
         PYTHONUNBUFFERED: '1',
@@ -315,7 +312,7 @@ export class LocalRuntime {
     createInterface({ input: child.stdout }).on('line', (line) => {
       try {
         const value: unknown = JSON.parse(line);
-        const event = typeof value === 'object' && value && 'event' in value && value.event;
+        const event = isRecord(value) && value.event;
         if (event === 'started') session.started = true;
         else if (event === 'gateway_exit' && !session.stop) {
           session.error = Error('The local gateway stopped unexpectedly.');

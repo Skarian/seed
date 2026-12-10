@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { StudioPaths } from '../core/storage.js';
+import { isRecord, type StudioPaths } from '../core/storage.js';
 import { credentialFields } from '../core/credential-store.js';
 
 const integer = Type.Integer(),
@@ -31,8 +31,7 @@ export async function control(paths: StudioPaths, action: 'status' | 'stop') {
     });
     if (!response.ok) return null;
     const result: unknown = await response.json();
-    const token = typeof result === 'object' && result && 'token' in result && result.token;
-    return token === state.token ? state : null;
+    return isRecord(result) && result.token === state.token ? state : null;
   } catch {
     return null;
   }

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, type StudioPaths } from '../core/storage.js';
 import {
   LocalInstallation,
   localLease,
@@ -22,17 +22,15 @@ const Model = Type.Object({ path: Type.String(), size: Type.Number(), sha256: Ty
 const Verified = Type.Object({ files: Type.Array(Model) });
 /** Status needs only the probed GPU and engine revision of a runtime, even a partial one. */
 const Runtime = Type.Partial(Type.Pick(LocalInstallation, ['revision', 'gpu']));
-/** A JSON file of `schema`, or undefined when it is missing or unreadable. */
-async function readJson<T extends TSchema>(file: string, schema: T) {
+/** A small JSON file of `schema`, or undefined when it is missing or unreadable. */
+function readJson<T extends TSchema>(file: string, schema: T) {
   try {
-    const value: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
+    const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
     return Value.Check(schema, value) ? value : undefined;
   } catch {
     return undefined;
   }
 }
-const missing = (error: unknown) =>
-  error instanceof Error && 'code' in error && error.code === 'ENOENT';
 /** Explicit installation only; observing setup never starts a download or GPU. */
 export class LocalSetup {
   readonly root: string;
@@ -40,16 +38,11 @@ export class LocalSetup {
   private task?: Promise<void>;
   private starting = false;
   private closing = false;
-  private progress: Static<typeof Progress> = { state: 'idle', phase: 'Not set up' };
+  private progress: Static<typeof Progress>;
   constructor(paths: StudioPaths, root?: string) {
     this.root = localRoot(paths, root);
-    let saved: unknown;
-    try {
-      saved = JSON.parse(readFileSync(path.join(this.root, 'setup-status.json'), 'utf8'));
-    } catch {
-      /* Setup has not run yet. */
-    }
-    if (Value.Check(Progress, saved)) this.progress = saved;
+    const saved = readJson(path.join(this.root, 'setup-status.json'), Progress);
+    this.progress = saved ?? { state: 'idle', phase: 'Not set up' };
     if (this.progress.state === 'running')
       this.progress = {
         state: 'failed',
@@ -63,7 +56,7 @@ export class LocalSetup {
     await fs.rename(file + '.tmp', file);
   }
   async status(): Promise<LocalSetupStatus> {
-    const ready = await readJson(path.join(this.root, 'runtime-ready.json'), Runtime);
+    const ready = readJson(path.join(this.root, 'runtime-ready.json'), Runtime);
     // The detected GPU picks the profile once the runtime exists; until then show the first estimate.
     const models = modelFiles(ready?.gpu);
     let bytes = 0,
@@ -76,12 +69,12 @@ export class LocalSetup {
           if (!suffix && size === model.size) complete++;
           break;
         } catch (error) {
-          if (!missing(error)) throw error;
+          if (errorCode(error) !== 'ENOENT') throw error;
         }
       }
     }
     const runtime = ready?.revision === engineSpec().revision;
-    const saved = await readJson(path.join(this.root, 'models-verified.json'), Verified);
+    const saved = readJson(path.join(this.root, 'models-verified.json'), Verified);
     const verified = models.every((model) =>
       saved?.files.some(
         (entry) =>
@@ -138,16 +131,15 @@ export class LocalSetup {
             const parent = String(process.pid);
             const child = spawn(process.execPath, [setupScript, mode], {
               windowsHide: true,
-              stdio: ['pipe', 'pipe', 'pipe'],
               env: { ...childEnvironment(), SEED_LOCAL_ROOT: this.root, SEED_SETUP_PARENT: parent },
             });
             this.child = child;
             let stderr = '';
-            child.stdin?.on('error', () => {});
-            child.stderr?.on('data', (chunk: Buffer) => {
+            child.stdin.on('error', () => {});
+            child.stderr.on('data', (chunk: Buffer) => {
               stderr = (stderr + chunk.toString()).slice(-4000);
             });
-            child.stdout?.on('data', () => {});
+            child.stdout.resume();
             child.on('error', reject);
             const failed = `Local ${mode} setup failed. Retry to resume verified downloads. `;
             child.on('exit', (code) => {
@@ -208,7 +200,7 @@ export class LocalSetup {
           )
             throw Error('Cleanup refuses a redirected path: ' + name);
         } catch (error) {
-          if (missing(error)) continue;
+          if (errorCode(error) === 'ENOENT') continue;
           throw error;
         }
       }

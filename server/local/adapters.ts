@@ -49,20 +49,8 @@ export const childEnvironment = () =>
       ([key]) => !/(KEY|TOKEN|SECRET|PASSWORD)/i.test(key) && !key.startsWith('T3_'),
     ),
   );
-/** Whether `url` names exactly one Civitai file, with nothing that could redirect or leak. */
-function civitaiFile(url: string) {
-  const location = new URL(url);
-  return (
-    location.protocol === 'https:' &&
-    location.host === 'civitai.com' &&
-    !location.username &&
-    !location.password &&
-    !location.hash &&
-    /^\/api\/download\/models\/\d+$/.test(location.pathname) &&
-    [...location.searchParams.keys()].join(',') === 'fileId' &&
-    /^\d+$/.test(location.searchParams.get('fileId') ?? '')
-  );
-}
+/** Exactly one pinned Civitai file, with nothing that could redirect or leak credentials. */
+const civitaiFile = /^https:\/\/civitai\.com\/api\/download\/models\/\d+\?fileId=\d+$/;
 /** The files to transfer: each pinned Civitai source once, with every route it serves. */
 function transferEntries(sources: LoraSourceManifest[]) {
   const entries = new Map<string, Entry>();
@@ -76,7 +64,7 @@ function transferEntries(sources: LoraSourceManifest[]) {
       !sized
     )
       throw Error('This LoRA needs a valid pinned source. Update it in Admin.');
-    if (!civitaiFile(url))
+    if (!civitaiFile.test(url))
       throw Error('This LoRA needs an exact Civitai file source. Update it in Admin.');
     const prior = entries.get(file);
     if (prior && (prior.url !== url || prior.size !== size))
@@ -182,13 +170,12 @@ export async function prepareLocalAdapters(
             item.routes.includes(source.route),
         ),
       );
-      const error = aborted
-        ? 'LoRA download cancelled. Downloaded files are kept for the next attempt.'
-        : code !== 0 || !inventory || failure
-          ? (failure ?? 'LoRA preparation did not finish. Retry the download.')
-          : !verified && 'The downloader did not verify every selected LoRA. Retry the download.';
-      if (error || !inventory) {
-        reject(Error(error || 'LoRA preparation did not finish. Retry the download.'));
+      if (aborted)
+        failure = 'LoRA download cancelled. Downloaded files are kept for the next attempt.';
+      else if (code === 0 && inventory && !verified)
+        failure ??= 'The downloader did not verify every selected LoRA. Retry the download.';
+      if (failure || code !== 0 || !inventory) {
+        reject(Error(failure ?? 'LoRA preparation did not finish. Retry the download.'));
         return;
       }
       report('Selected LoRAs are ready');

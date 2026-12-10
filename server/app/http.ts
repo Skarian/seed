@@ -15,7 +15,7 @@ import { openDatabase } from '../core/db.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { fail } from '../core/http.js';
 import { packageRoot } from '../core/runtime.js';
-import { prepareStorage, type StudioPaths } from '../core/storage.js';
+import { isRecord, parseJson, prepareStorage, type StudioPaths } from '../core/storage.js';
 import { Activity } from '../jobs/activity.js';
 import { Jobs } from '../jobs/jobs.js';
 import { registerJobs } from '../jobs/routes.js';
@@ -167,8 +167,8 @@ export async function createApp(options: {
       if (reply.statusCode >= 400 && request.routeOptions.url !== clientFailurePath) {
         let detail: unknown;
         try {
-          const body: unknown = typeof payload === 'string' ? JSON.parse(payload) : undefined;
-          if (typeof body === 'object' && body && 'error' in body) detail = body.error;
+          const body = typeof payload === 'string' ? parseJson(payload) : undefined;
+          if (isRecord(body)) detail = body.error;
         } catch {
           /* Not a JSON error body. */
         }

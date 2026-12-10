@@ -1,5 +1,5 @@
 import { createApp } from './app/http.js';
-import { resolvePaths } from './core/storage.js';
+import { errorCode, resolvePaths } from './core/storage.js';
 import { settings } from './core/settings.js';
 import { validateAddress } from './app/address.js';
 import { startControl } from './app/lifecycle.js';
@@ -40,7 +40,7 @@ try {
   process.exitCode = 1;
   app.seedDiagnostics.error('server.listen', error);
   await stop();
-  if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')
+  if (errorCode(error) === 'EADDRINUSE')
     console.error(
       `Port ${port} is already in use. Use the existing seed instance or choose another port.`,
     );

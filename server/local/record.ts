@@ -8,6 +8,7 @@ import { LocalWorkerState, LocalWorkerView } from '../../shared/contracts/pool.j
 import { enginePhase, workerPhaseLabel } from '../../shared/generation-progress.js';
 import { LOCAL_MODEL_IDLE_MINUTES } from '../../shared/local-worker.js';
 import { engineSpec, hardwareProfile } from '../core/hardware.js';
+import { parseJson } from '../core/storage.js';
 import { transition, type Transitions } from '../core/states.js';
 import type { WorkerStatus } from '../worker/connection.js';
 import type { LocalInstallation } from '../../scripts/setup-local-worker.js';
@@ -55,25 +56,25 @@ export const move = (record: LocalWorkerRecord, next: LocalWorkerState) =>
 /** Where a worker without a running engine waits. */
 export const resting = (record: LocalWorkerRecord): LocalWorkerState =>
   record.current_job_id ? 'recovering' : record.enabled && !record.paused ? 'sleeping' : 'disabled';
-/** Records that the engine stopped: no session, no idle deadline, resting. */
 export const rest = (record: LocalWorkerRecord) => {
   record.ready = false;
   delete record.session_id;
   delete record.idle_deadline;
   move(record, resting(record));
 };
-/** Stops a worker on a retryable issue. */
 export const attention = (record: LocalWorkerRecord, code: string, message: string) => {
   record.ready = false;
   move(record, 'needs_attention');
   record.issue = { code, message, retryable: true };
 };
 
+const workflowsFor = (gpu: string) => [
+  'text-to-image',
+  'image-to-image',
+  ...(hardwareProfile(gpu) ? ['text-to-video', 'reference-to-video'] : []),
+];
 /** A newly enabled device: asleep, image-only until its capabilities are known. */
-export const newLocalRecord = (
-  installed: Pick<LocalInstallation, 'gpu_uuid' | 'gpu' | 'vram_bytes'>,
-  now: number,
-): LocalWorkerRecord => ({
+export const create = (installed: LocalInstallation, now: number): LocalWorkerRecord => ({
   executor: 'local',
   id: 'local-' + installed.gpu_uuid,
   enabled: true,
@@ -88,17 +89,8 @@ export const newLocalRecord = (
   created_at: new Date(now).toISOString(),
   runtime_revision: engineSpec().revision,
 });
-const workflowsFor = (gpu: string) => [
-  'text-to-image',
-  'image-to-image',
-  ...(hardwareProfile(gpu) ? ['text-to-video', 'reference-to-video'] : []),
-];
 /** Enables `record` on the installed runtime; a held job keeps its state and issue. */
-export function enable(
-  record: LocalWorkerRecord,
-  installed: Pick<LocalInstallation, 'gpu_uuid' | 'gpu' | 'revision'>,
-  alive: boolean,
-) {
+export function enable(record: LocalWorkerRecord, installed: LocalInstallation, alive: boolean) {
   if (record.id !== 'local-' + installed.gpu_uuid)
     throw Error('This profile belongs to a different GPU. Review the local installation.');
   record.enabled = true;
@@ -154,18 +146,18 @@ const LOCAL_ROWS =
   "SELECT snapshot_json FROM pool_workers WHERE json_extract(snapshot_json,'$.executor')='local'";
 const UPSERT =
   'INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json';
-/** The one local physical device recorded in `db`, if any. */
-export function readLocalRecord(db: Db): LocalWorkerRecord | null {
-  const rows = db.prepare(LOCAL_ROWS).pluck().all();
+/**
+ * The one local physical device recorded in `db`, if any. A damaged record reads as
+ * none, so it cannot stop startup or the pool; enabling This PC again replaces it.
+ */
+export function read(db: Db): LocalWorkerRecord | null {
+  const rows = db.prepare<[], string>(LOCAL_ROWS).pluck().all();
   if (rows.length > 1) throw Error('More than one local physical device is recorded.');
-  if (!rows.length) return null;
-  const record: unknown = typeof rows[0] === 'string' ? JSON.parse(rows[0]) : undefined;
-  if (!Value.Check(LocalWorkerRecord, record)) throw Error('The local worker record is invalid.');
-  return record;
+  const record = rows[0] === undefined ? null : parseJson(rows[0]);
+  return Value.Check(LocalWorkerRecord, record) ? record : null;
 }
-export const saveLocalRecord = (db: Db, record: LocalWorkerRecord) =>
+export const save = (db: Db, record: LocalWorkerRecord) =>
   db.prepare(UPSERT).run(record.id, JSON.stringify(record));
-/** Records a new active attempt of `job` on `record`'s device and returns its id. */
 export function recordAttempt(db: Db, job: string, record: LocalWorkerRecord, now: number) {
   const id = randomUUID();
   const { worker_class: role, profile, runtime_revision } = record;
@@ -180,11 +172,10 @@ export function retryAttempt(db: Db, job: string, record: LocalWorkerRecord, now
   db.prepare(
     "UPDATE job_attempts SET state='interrupted' WHERE worker_id=? AND state='active'",
   ).run(record.id);
-  const attempt = recordAttempt(db, job, record, now);
-  record.attempt_id = attempt;
+  record.attempt_id = recordAttempt(db, job, record, now);
   record.interrupted = false;
   record.ready = false;
   move(record, 'starting');
   delete record.session_id;
-  return attempt;
+  return record.attempt_id;
 }

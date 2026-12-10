@@ -3,11 +3,9 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, type StudioPaths } from '../core/storage.js';
 
 const Owner = Type.Object({ pid: Type.Integer({ minimum: 1 }) });
-const errorCode = (error: unknown) =>
-  error instanceof Error && 'code' in error ? error.code : undefined;
 /** Fence before opening a database or starting any paid-operation owner. */
 export function acquireCoordinator(paths: StudioPaths) {
   const file = path.join(paths.data, 'coordinator.lock'),
