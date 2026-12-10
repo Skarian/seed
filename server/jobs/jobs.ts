@@ -63,7 +63,8 @@ export class Jobs {
   }
   get = (id: string) => this.store.get(id);
   all = () => this.store.all();
-  list = (limit?: number, cursor?: string) => this.store.list(limit, cursor);
+  open = (id: string) => this.store.open(id);
+  page = (limit: number, cursor?: string) => this.store.page(limit, cursor);
   save = (job: Job) => this.store.save(job);
   isInFlight = (id: string) => this.store.isInFlight(id);
   publicJob = (job: Job) => this.recovery.publicJob(job);
@@ -93,7 +94,7 @@ export class Jobs {
     await this.store.tasks();
   }
   retrySave(id: string) {
-    const job = this.get(id);
+    const job = this.open(id);
     if (!job?.recovery_blocked || !job.worker?.receipt)
       throw Error('This output does not need saving again.');
     job.recovery_blocked = false;
@@ -102,7 +103,7 @@ export class Jobs {
     return job;
   }
   continueRequest(id: string) {
-    const job = this.get(id);
+    const job = this.open(id);
     if (!job || job.state !== 'blocked') throw Error('This request is not waiting for action.');
     const batch = () => this.all().filter((j) => j.submission_id === job.submission_id);
     for (const item of batch())
@@ -207,7 +208,7 @@ export class Jobs {
     })();
   }
   cancel(id: string) {
-    if (!this.get(id)) throw Error('Job not found.');
+    if (!this.open(id)) throw Error('Job not found.');
     this.stopJobs([id]);
     void this.tick();
     const job = this.get(id);

@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { addLora, eventually, fixture, gate, hold } from './jobs-fixture.js';
+import { JobStore } from '../server/jobs/store.js';
 it('accepts requests without workers or generation-price approval and waits without acquiring resources', () =>
   fixture(async (f) => {
     const job = await f.one('waiting-request-fixture');
@@ -361,4 +362,17 @@ it('retains accepted cancellation across restart when terminal acknowledgement w
     } finally {
       held.release();
     }
+  }));
+it('reports a failed task for a damaged job without rejecting, and never overwrites it', () =>
+  fixture(async (f) => {
+    const job = (await f.one('damaged-task-fixture'))!;
+    f.db.prepare('UPDATE jobs SET snapshot_json=\'{"id":1}\' WHERE id=?').run(job.id);
+    const store = new JobStore(f.db, f.pool);
+    expect(store.get(job.id)).toBeNull();
+    expect(() => store.open(job.id)).toThrow('This saved job is damaged and cannot be opened.');
+    await expect(store.track(job.id, () => Promise.reject(Error('lost')))).resolves.toBeUndefined();
+    expect(() => store.save(job)).toThrow('This saved job is damaged and cannot be changed.');
+    expect(f.db.prepare('SELECT snapshot_json FROM jobs WHERE id=?').get(job.id)).toEqual({
+      snapshot_json: '{"id":1}',
+    });
   }));

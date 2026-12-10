@@ -110,7 +110,8 @@ describe('records saved by older versions', () => {
     ] as const)
       insert.run(id, job(id, size, seed), id);
     expect(jobs.all().map((j) => j.request.output.size)).toEqual(['1mp', '0.5mp']);
-    expect(() => jobs.get('c')).toThrow('This saved job is damaged');
+    expect(jobs.get('c')).toBeNull();
+    expect(() => jobs.open('c')).toThrow('This saved job is damaged');
     await jobs.close();
     db.prepare("INSERT INTO assets VALUES ('old','image','Generated image','old.png',?,?)").run(
       JSON.stringify({ job_id: 'j0', sha256: 'f'.repeat(64), size: 1234, mode: 'sfw' }),

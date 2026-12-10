@@ -54,7 +54,7 @@ export class JobRecovery {
     return 'submission_unknown';
   }
   recover(id: string): Job {
-    const job = this.store.get(id);
+    const job = this.store.open(id);
     if (!job) throw Error('Job not found.');
     const previous = this.store.task(id);
     if (previous?.recovery || [...terminal, 'running', 'copying'].includes(job.state))

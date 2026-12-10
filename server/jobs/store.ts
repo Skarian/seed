@@ -104,10 +104,11 @@ export class JobStore {
   cancelled(id: string) {
     return cancelIntent(this.db, id);
   }
-  private snapshots(sql: string, ...values: unknown[]): Job[] {
-    const rows = this.db
-      .prepare<unknown[], { id: string; snapshot_json: string }>(sql)
-      .all(...values);
+  private rows(sql: string, ...values: unknown[]) {
+    return this.db.prepare<unknown[], { id: string; snapshot_json: string }>(sql).all(...values);
+  }
+  /** The readable jobs among `rows`. A damaged one is skipped and reported once. */
+  private readable(rows: { id: string; snapshot_json: string }[]): Job[] {
     return rows.flatMap(({ id, snapshot_json }) => {
       try {
         const job = parseSavedRequests(snapshot_json);
@@ -121,19 +122,31 @@ export class JobStore {
       }
     });
   }
-  list(limit = 50, cursor = ''): Job[] {
-    return this.snapshots(PAGE, cursor, cursor, limit);
+  /** A page of up to `limit` jobs. The cursor counts damaged rows too, so paging reaches every job. */
+  page(limit: number, cursor = '') {
+    const rows = this.rows(PAGE, cursor, cursor, limit + 1);
+    const next = rows.length > limit ? (rows[limit - 1]?.id ?? null) : null;
+    return { items: this.readable(rows.slice(0, limit)), next_cursor: next };
   }
   all(): Job[] {
-    return this.snapshots(
-      'SELECT id,snapshot_json FROM jobs ORDER BY created_at, submission_index',
+    return this.readable(
+      this.rows('SELECT id,snapshot_json FROM jobs ORDER BY created_at, submission_index'),
     );
   }
+  private lookup(id: string) {
+    const rows = this.rows('SELECT id,snapshot_json FROM jobs WHERE id = ?', id);
+    const [job = null] = this.readable(rows);
+    return { job, damaged: rows.length > 0 && !job };
+  }
+  /** Job `id`, or null when it is missing or damaged. */
   get(id: string): Job | null {
-    const [job] = this.snapshots('SELECT id,snapshot_json FROM jobs WHERE id = ?', id);
-    if (!job && this.damaged.has(id))
-      throw Error('This saved job is damaged and cannot be opened.');
-    return job ?? null;
+    return this.lookup(id).job;
+  }
+  /** Job `id` for a request that opens it; a damaged job is refused rather than reported missing. */
+  open(id: string): Job | null {
+    const { job, damaged } = this.lookup(id);
+    if (damaged) throw Error('This saved job is damaged and cannot be opened.');
+    return job;
   }
   isInFlight(id: string) {
     return this.inFlight.has(id);
@@ -151,6 +164,7 @@ export class JobStore {
       .then(action)
       .catch((error: unknown) => {
         this.pool.diagnostics?.error('job.background', error, {
+          job_id: id,
           worker_id: this.get(id)?.worker?.id,
         });
       })
@@ -161,7 +175,9 @@ export class JobStore {
     return task;
   }
   save(job: Job) {
-    const latest = this.get(job.id);
+    const { job: latest, damaged } = this.lookup(job.id);
+    // Only Seed writes jobs, so a damaged record is kept for review, never overwritten.
+    if (damaged) throw Error('This saved job is damaged and cannot be changed.');
     this.applyStop(job, latest);
     if (job.metrics && terminal.includes(job.state) && !job.metrics.terminal_at) {
       job.metrics.terminal_at = new Date().toISOString();
