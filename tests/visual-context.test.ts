@@ -155,15 +155,16 @@ it('keeps separate ranges of one asset bound to their input instances', async ()
     ['opening', 1.85],
     ['ending', 5.85],
   ]);
-  for (let i = 0; i < result.images.length; i++) {
-    const color = await sharp(Buffer.from(result.images[i]!.data, 'base64'))
-      .resize(1, 1)
-      .raw()
-      .toBuffer();
-    if (result.evidence[i]!.input_id === 'opening')
-      expect(color[0]!).toBeGreaterThan(color[2]! + 100);
-    else expect(color[2]!).toBeGreaterThan(color[0]! + 100);
-  }
+  const colors = await Promise.all(
+    result.images.map(async ({ data }) => {
+      const [red = 0, , blue = 0] = await sharp(Buffer.from(data, 'base64'))
+        .resize(1, 1)
+        .raw()
+        .toBuffer();
+      return red > blue + 100 ? 'red' : blue > red + 100 ? 'blue' : 'mixed';
+    }),
+  );
+  expect(colors).toEqual(result.evidence.map((e) => (e.input_id === 'opening' ? 'red' : 'blue')));
 }, 30000);
 
 it('reserves a visual sample for later inputs before taking extra video frames', async () => {

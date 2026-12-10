@@ -1,7 +1,12 @@
-import { Agent, type AgentTool, type AgentMessage } from '@earendil-works/pi-agent-core';
+import {
+  Agent,
+  type AgentEvent,
+  type AgentTool,
+  type AgentMessage,
+} from '@earendil-works/pi-agent-core';
 import type { Model } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
-import type { ChatAccounting } from '../../shared/contracts/chat.js';
+import type { ChatAccounting, TurnStep, TurnTranscript } from '../../shared/contracts/chat.js';
 
 export const CHAT_MODEL = 'google/gemma-4-31b-it';
 
@@ -88,7 +93,7 @@ function accountingFetch(
 }
 
 /** The text parts of a message, joined. */
-export const textOf = (content: Array<{ type: string; text?: string }>, separator = '\n') =>
+const textOf = (content: Array<{ type: string; text?: string }>, separator = '\n') =>
   content
     .filter((p) => p.type === 'text')
     .map((p) => p.text)
@@ -169,7 +174,7 @@ export function createChatAgent(options: {
         timeoutMs: 600_000,
         fetch: accountingFetch(options.fetch ?? fetch, options.onAccounting ?? (() => {})),
         onPayload(payload) {
-          const body = payload as Record<string, unknown>;
+          const body = record(payload);
           // OpenRouter's strict parameter routing uses max_tokens and does not
           // advertise OpenAI's response-storage parameter for these endpoints.
           body.max_tokens = body.max_completion_tokens ?? 8192;
@@ -185,3 +190,94 @@ export function createChatAgent(options: {
     },
   });
 }
+// Keep display data structured; never persist binary media from tool output here.
+function displayResult(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(displayResult);
+  if (value && typeof value === 'object') {
+    const v = record(value);
+    if (v.type === 'image' || v.type === 'audio') return { type: v.type, mimeType: v.mimeType };
+    return Object.fromEntries(Object.entries(v).map(([k, item]) => [k, displayResult(item)]));
+  }
+  return value;
+}
+export function recordTurnEvent(
+  turn: TurnTranscript,
+  event: AgentEvent,
+  messageIndex: number,
+  at = new Date().toISOString(),
+) {
+  if (turn.state !== 'running') return;
+  if (
+    (event.type === 'message_update' || event.type === 'message_end') &&
+    event.message.role === 'assistant'
+  ) {
+    event.message.content.forEach((part, index) => {
+      if (part.type !== 'thinking' && part.type !== 'text') return;
+      if (part.type === 'thinking' && part.redacted) return;
+      const id = `message-${messageIndex}-${index}`,
+        text = part.type === 'thinking' ? part.thinking : part.text;
+      let step = turn.steps.find((s) => s.id === id);
+      if (!step) {
+        step = { id, kind: part.type === 'thinking' ? 'reasoning' : 'text', started_at: at };
+        turn.steps.push(step);
+      }
+      step.text = text;
+      if (event.type === 'message_end') step.ended_at = at;
+    });
+  }
+  if (event.type === 'tool_execution_start' && !turn.steps.some((s) => s.id === event.toolCallId))
+    turn.steps.push({
+      id: event.toolCallId,
+      kind: 'tool',
+      name: event.toolName,
+      input: displayResult(event.args),
+      state: 'running',
+      started_at: at,
+    });
+  if (event.type === 'tool_execution_update' || event.type === 'tool_execution_end') {
+    const step = turn.steps.find((s) => s.id === event.toolCallId);
+    if (step) {
+      step.result = displayResult(
+        event.type === 'tool_execution_end' ? event.result : event.partialResult,
+      );
+      if (event.type === 'tool_execution_end') {
+        step.state = event.isError ? 'failed' : 'succeeded';
+        step.ended_at = at;
+      }
+    }
+  }
+}
+export function finishTurn(
+  turn: TurnTranscript,
+  state: 'completed' | 'failed' | 'stopped',
+  at = new Date().toISOString(),
+) {
+  turn.state = state;
+  turn.ended_at = at;
+  for (const step of turn.steps)
+    if (step.state === 'running') {
+      step.state = 'stopped';
+      step.ended_at = at;
+    }
+}
+/** The text of an agent's completed final reply. */
+export function finalText(agent: Agent, incomplete: string, separator = '\n') {
+  const final = agent.state.messages.at(-1);
+  if (final?.role !== 'assistant' || final.stopReason !== 'stop') throw Error(incomplete);
+  return textOf(final.content, separator);
+}
+export const stepText = (steps: TurnStep[], kind: TurnStep['kind']) =>
+  steps
+    .filter((s) => s.kind === kind)
+    .map((s) => s.text ?? '')
+    .join('\n');
+// Text following the latest tool is the currently streamed response.
+export const replyText = (steps: TurnStep[]) =>
+  stepText(steps.slice(steps.map((s) => s.kind).lastIndexOf('tool') + 1), 'text');
+/** Why a reply that ended early failed. */
+export const stopError = (final: { stopReason: string; errorMessage?: string }) =>
+  final.stopReason === 'length'
+    ? 'Agent output limit reached. Send feedback to continue.'
+    : final.errorMessage?.includes('timed out')
+      ? 'The model response timed out after 10 minutes. Saved request changes are preserved; send a follow-up to continue.'
+      : final.errorMessage || 'The model response was interrupted. Send a follow-up to continue.';
