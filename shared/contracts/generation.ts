@@ -10,7 +10,10 @@ export const VideoSize = Type.Enum(['480p', '768p']);
 export type VideoSize = Static<typeof VideoSize>;
 export const isVideoSize = (value: unknown): value is VideoSize =>
   VideoSize.enum.some((size) => size === value);
-export const ResolutionSize = Type.Union([ImageSize, VideoSize]);
+/** Sizes earlier releases offered. Saved requests keep them; menus show one only while selected. */
+export const LegacyImageSize = Type.Enum(['0.5mp', '1mp']);
+const RequestImageSize = Type.Union([ImageSize, LegacyImageSize]);
+export const ResolutionSize = Type.Union([RequestImageSize, VideoSize]);
 export type ResolutionSize = Static<typeof ResolutionSize>;
 export const GeneratePreferences = Type.Object({ image: ImageSize, video: VideoSize });
 export type GeneratePreferences = Static<typeof GeneratePreferences>;
@@ -63,7 +66,7 @@ export const GenerationRequest = Type.Union([
   Type.Object({
     ...fields,
     workflow: Type.Literal('image-to-image'),
-    output: Type.Object({ aspect: Type.Literal('source'), size: ImageSize, ...output }),
+    output: Type.Object({ aspect: Type.Literal('source'), size: RequestImageSize, ...output }),
   }),
   Type.Object({
     ...fields,

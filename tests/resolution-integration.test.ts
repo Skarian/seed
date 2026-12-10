@@ -21,7 +21,7 @@ afterEach(() => vi.unstubAllEnvs());
 const CatalogEntry = {
   id: Type.String(),
   released: Type.Boolean(),
-  internal: Type.Optional(Type.Boolean()),
+  legacy: Type.Optional(Type.Boolean()),
 };
 const source: InputReference = { id: 'source', asset_id: 'photo', kind: 'image', role: 'source' };
 const auxiliary: InputReference = { ...source, id: 'aux', role: 'reference' };
@@ -51,7 +51,7 @@ function requestFor(workflow: string, size: unknown, aspect = '16:9', refs: Inpu
 
 describe('request and graph resolution contracts', () => {
   it.each(['', '0', 'true', '1'])(
-    'accepts only approved user resolutions independently of the qualification flag %j',
+    'accepts approved and saved legacy resolutions independently of the qualification flag %j',
     (flag) => {
       vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', flag);
       for (const workflow of workflows) {
@@ -72,7 +72,8 @@ describe('request and graph resolution contracts', () => {
             editing ? 'source' : '16:9',
             editing ? [source] : workflow === 'reference-to-video' ? [auxiliary] : [],
           );
-          const accepted = sizes.some((s) => s === size);
+          const accepted =
+            sizes.some((s) => s === size) || (!video && (size === '1mp' || size === '0.5mp'));
           expect(resultOf(() => imageRequest(raw).output.size)).toBe(accepted ? size : 'rejected');
         }
       }
@@ -396,7 +397,7 @@ it('copies the catalog into an isolated app package and includes its Python cons
       Type.Object({ image: Type.Array(Type.Object(CatalogEntry)) }),
       JSON.parse(readFileSync(path.join(isolated, 'worker/resolutions.json'), 'utf8')),
     );
-    expect(catalog.image.filter((p) => !p.internal).map((p) => [p.id, p.released])).toEqual([
+    expect(catalog.image.filter((p) => !p.legacy).map((p) => [p.id, p.released])).toEqual([
       ['image-480', true],
       ['image-768', true],
       ['2mp', true],

@@ -13,8 +13,8 @@ import type {
 import { optional, type Mode } from '../../shared/contracts/common.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
 import type { WorkflowId } from '../../shared/studio.js';
-import { isRecord, type StudioPaths } from '../core/storage.js';
-import { imageRequest, type GenerationRequest } from '../requests/workflows.js';
+import type { StudioPaths } from '../core/storage.js';
+import { imageRequest, parseSavedRequests, type GenerationRequest } from '../requests/workflows.js';
 import type { Jobs } from '../jobs/jobs.js';
 import { finishTurn } from './provider.js';
 
@@ -47,23 +47,6 @@ export type ChatUpdate = Pick<ChatView, 'version' | 'activity' | 'error'> & {
   stream_message?: ChatMessage;
 };
 const storedChat = Compile(StoredChat);
-/** Output sizes and formats that only releases before October 2026 wrote into chat requests. */
-const legacyOutput: Record<string, Record<string, string> | undefined> = {
-  size: { '1mp': 'image-768', '0.5mp': 'image-480', '720p': '768p', native: '768p' },
-  format: { images: 'video' },
-};
-/** Parses a saved chat, giving each request output written by an older release its current value. */
-const parseChat = (text: string): unknown =>
-  JSON.parse(text, (key, value: unknown) =>
-    key === 'output' && isRecord(value)
-      ? Object.fromEntries(
-          Object.entries(value).map(([field, v]) => [
-            field,
-            (typeof v === 'string' && legacyOutput[field]?.[v]) || v,
-          ]),
-        )
-      : value,
-  );
 
 export const latest = (card: ChatCard): ChatRevision => {
   const revision = card.revisions.at(-1);
@@ -232,7 +215,7 @@ export class ChatStore {
       .prepare<[string], { body_json: string }>('SELECT body_json FROM chats WHERE id=?')
       .get(id);
     if (!row) throw Error('Chat not found.');
-    const chat = parseChat(row.body_json);
+    const chat = parseSavedRequests(row.body_json);
     if (!storedChat.Check(chat)) throw Error('This chat record is damaged.');
     return chat;
   }

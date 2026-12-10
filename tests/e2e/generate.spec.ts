@@ -45,6 +45,22 @@ test('drafts survive a reload and the remembered resolution applies everywhere',
   await expect(page.getByRole('button', { name: 'Create video ↗' })).toBeDisabled();
 });
 
+test('a repeated request keeps its legacy size until another is chosen', async ({ page }) => {
+  const request = { workflow: 'text-to-image', prompt: 'Old canvas', output: { size: '1mp' } };
+  await page.evaluate(
+    (saved) => {
+      localStorage.setItem('seed.drafts.v3', JSON.stringify({ 'text-to-image': saved }));
+    },
+    { sourceJob: 'historic-job', request },
+  );
+  await page.reload();
+  const resolution = page.getByLabel('Resolution');
+  await expect(resolution).toHaveValue('1mp');
+  await expect(resolution.getByRole('option', { name: '1280 × 720' })).toHaveCount(1);
+  await resolution.selectOption({ label: '1920 × 1080' });
+  await expect(resolution.getByRole('option', { name: '1280 × 720' })).toHaveCount(0);
+});
+
 test('a failed generation explains itself', async ({ page, seed }) => {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');

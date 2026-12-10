@@ -77,7 +77,7 @@ describe('records saved by older versions', () => {
     const paths = fixture(),
       db = openDatabase(paths.data),
       jobs = new Jobs(db, paths, fakePool(db, paths).pool);
-    // Image jobs saved before 2026-12-09 named the retired 1mp and 0.5mp sizes.
+    // Image jobs saved before 2026-12-09 named the legacy 1mp and 0.5mp sizes, which Repeat keeps.
     const job = (id: string, size: string, seed: unknown) =>
       JSON.stringify({
         id,
@@ -109,7 +109,7 @@ describe('records saved by older versions', () => {
       ['c', '2mp', 3],
     ] as const)
       insert.run(id, job(id, size, seed), id);
-    expect(jobs.all().map((j) => j.request.output.size)).toEqual(['image-768', 'image-480']);
+    expect(jobs.all().map((j) => j.request.output.size)).toEqual(['1mp', '0.5mp']);
     expect(() => jobs.get('c')).toThrow('This saved job is damaged');
     await jobs.close();
     db.prepare("INSERT INTO assets VALUES ('old','image','Generated image','old.png',?,?)").run(

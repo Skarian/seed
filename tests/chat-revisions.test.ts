@@ -317,7 +317,7 @@ it('opens chats saved by the first release and skips a damaged one', () =>
     const restarted = new Chats(db, paths, jobs);
     const outputs = allCards(restarted.view('old')).map((c) => c.revisions[0]!.request.output);
     expect(outputs.map((o) => [o.size, o.format])).toEqual([
-      ['image-768', undefined],
+      ['1mp', undefined],
       ['768p', 'video'],
       ['768p', 'video'],
     ]);

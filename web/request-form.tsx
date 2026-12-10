@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type {
-  GeneratePreferences,
-  GenerationRequest,
-  ImageSize,
-  ResolutionSize,
+import {
+  isVideoSize,
+  type GeneratePreferences,
+  type GenerationRequest,
+  type ResolutionSize,
 } from '../shared/contracts/generation.js';
 import { isResolutionSize, resolutionOptions } from '../shared/resolution.js';
 import {
@@ -76,14 +76,13 @@ export function requestIssues(request: GenerationRequest, context: Context & { m
 }
 
 type OutputChange = { size?: ResolutionSize; aspect?: '16:9' | '9:16'; duration_seconds?: number };
-const isImageSize = (size: ResolutionSize): size is ImageSize => !size.endsWith('p');
 /** A change to the output settings that keeps each workflow's output shape. */
 export function outputPatch(
   request: GenerationRequest,
   change: OutputChange,
 ): Partial<GenerationRequest> {
   if (request.workflow !== 'image-to-image') return { output: { ...request.output, ...change } };
-  const size = change.size && isImageSize(change.size) ? change.size : request.output.size;
+  const size = change.size && !isVideoSize(change.size) ? change.size : request.output.size;
   return { output: { ...request.output, size } };
 }
 

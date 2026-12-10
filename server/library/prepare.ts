@@ -53,15 +53,10 @@ export async function prepareReference(
   ref: InputReference,
   aspect: string,
   seconds: number | undefined,
-  size: ResolutionSize | typeof editAuxiliarySize = aspect === 'source'
-    ? editAuxiliarySize
-    : '768p',
+  size: ResolutionSize = aspect === 'source' ? editAuxiliarySize : '768p',
 ): Promise<PreparedReference> {
   const qualify = process.env.SEED_QUALIFY_RESOLUTIONS === '1';
-  if (
-    size !== editAuxiliarySize &&
-    !isResolutionSize(aspect === 'source' ? 'image' : 'video', size, qualify)
-  )
+  if (!isResolutionSize(aspect === 'source' ? 'image' : 'video', size, qualify))
     throw Error('Choose a supported resolution.');
   const item = await media.describe(ref.asset_id);
   if (!item || (item.metadata.state ?? 'ready') !== 'ready' || item.kind !== ref.kind)
@@ -70,7 +65,6 @@ export async function prepareReference(
     folder = path.join(media.paths.data, 'media/prepared');
   mkdirSync(folder, { recursive: true });
   if (aspect === 'source') return prepareEditImage(ref, source, folder, size);
-  if (size === editAuxiliarySize) throw Error('Choose a supported resolution.');
   if (seconds === undefined) throw Error('Choose a video length.');
   return prepareVideoInput(ref, source, folder, { aspect, seconds, size });
 }
@@ -80,7 +74,7 @@ async function prepareEditImage(
   ref: InputReference,
   source: Source,
   folder: string,
-  size: ResolutionSize | typeof editAuxiliarySize,
+  size: ResolutionSize,
 ): Promise<PreparedReference> {
   if (ref.kind !== 'image') throw Error('Image editing accepts images only.');
   const { width, height } = editDimensions(

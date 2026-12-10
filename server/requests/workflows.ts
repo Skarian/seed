@@ -6,6 +6,24 @@ import { randomBytes } from 'node:crypto';
 import { isResolutionSize } from '../../shared/resolution.js';
 import { isRecord } from '../core/storage.js';
 
+/** Output values only releases before October 2026 saved, mapped to their current equivalents. */
+const retiredOutput: Record<string, Record<string, string> | undefined> = {
+  size: { '720p': '768p', native: '768p' },
+  format: { images: 'video' },
+};
+/** Parses a saved chat or job, giving each request output from an earlier release its current value. */
+export const parseSavedRequests = (text: string): unknown =>
+  JSON.parse(text, (key, value: unknown) =>
+    key === 'output' && isRecord(value)
+      ? Object.fromEntries(
+          Object.entries(value).map(([field, v]) => [
+            field,
+            (typeof v === 'string' && retiredOutput[field]?.[v]) || v,
+          ]),
+        )
+      : value,
+  );
+
 const onlyKeys = (value: Record<string, unknown>, allowed: string[]) =>
   Object.keys(value).every((k) => allowed.includes(k));
 const validLora = (l: unknown) =>

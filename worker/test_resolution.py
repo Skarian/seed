@@ -28,13 +28,14 @@ def module_at(name, filename):
 
 
 @pytest.mark.parametrize("flag", ["", "0", "true", "1"])
-def test_approved_and_internal_sizes_work_without_qualification(monkeypatch, flag):
+def test_approved_and_legacy_sizes_work_without_qualification(monkeypatch, flag):
     monkeypatch.setenv("SEED_QUALIFY_RESOLUTIONS", flag)
     assert [entry["id"] for entry in size_choices("image")] == [
         "image-480",
         "image-768",
         "2mp",
         "image-1440",
+        "0.5mp",
         "1mp",
     ]
     assert [entry["id"] for entry in size_choices("video")] == ["480p", "768p"]
