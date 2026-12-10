@@ -362,3 +362,33 @@ it('offers Retry saving after recovering a completed receipt with a local write 
     expect(f.worker.submit).toHaveBeenCalledTimes(1);
     expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
   }));
+it('keeps a completed receipt that lacks its digest, so its output can be saved again', () =>
+  fixture(async (f) => {
+    await f.ready();
+    const submit = f.worker.submit.getMockImplementation()!;
+    f.worker.submit.mockImplementationOnce(async (...args) => {
+      await submit(...args);
+      for (const receipt of f.receipts.values()) delete receipt.manifest_digest;
+    });
+    const job = await f.one('missing-digest-fixture');
+    await f.settle();
+    expect(f.jobs.get(job!.id)).toMatchObject({
+      recovery_blocked: true,
+      worker: { receipt: { manifest: { state: 'completed' } } },
+    });
+    expect(f.worker.download).not.toHaveBeenCalled();
+  }));
+it('checks each output of a receipt before downloading it', () =>
+  fixture(async (f) => {
+    await f.ready();
+    const submit = f.worker.submit.getMockImplementation()!;
+    f.worker.submit.mockImplementationOnce(async (...args) => {
+      await submit(...args);
+      for (const { manifest } of f.receipts.values())
+        if (manifest?.outputs[0]) manifest.outputs[0].size = 0;
+    });
+    const job = await f.one('empty-output-fixture');
+    await f.settle();
+    expect(f.jobs.get(job!.id)).toMatchObject({ recovery_blocked: true, outputs: [] });
+    expect(f.worker.download).not.toHaveBeenCalled();
+  }));
