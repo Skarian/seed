@@ -72,34 +72,33 @@ describe('persistent local storage', () => {
 });
 
 // Synthetic records in the oldest shapes Seed's writers produced, taken from git history.
+// Image jobs saved before 2026-12-09 named the legacy 1mp and 0.5mp sizes, which Repeat keeps.
+const savedJob = (id: string, size: string, seed: unknown) => ({
+  id,
+  state: 'completed',
+  submission_id: id,
+  submission_index: 0,
+  seed,
+  outputs: [],
+  error: null,
+  created_at: id,
+  updated_at: id,
+  activity: 'Generating',
+  request: {
+    workflow: 'text-to-image',
+    prompt: 'p',
+    mode: 'sfw',
+    seed: 'random',
+    count: 1,
+    output: { aspect: '16:9', size },
+  },
+  worker: { loras: [], submission: { route: 'image', loras: [] }, acknowledged: true },
+});
 describe('records saved by older versions', () => {
   it('reads old jobs, file details and rental history, and skips damaged ones', async () => {
     const paths = fixture(),
       db = openDatabase(paths.data),
       jobs = new Jobs(db, paths, fakePool(db, paths).pool);
-    // Image jobs saved before 2026-12-09 named the legacy 1mp and 0.5mp sizes, which Repeat keeps.
-    const job = (id: string, size: string, seed: unknown) =>
-      JSON.stringify({
-        id,
-        state: 'completed',
-        submission_id: id,
-        submission_index: 0,
-        seed,
-        outputs: [],
-        error: null,
-        created_at: id,
-        updated_at: id,
-        activity: 'Generating',
-        request: {
-          workflow: 'text-to-image',
-          prompt: 'p',
-          mode: 'sfw',
-          seed: 'random',
-          count: 1,
-          output: { aspect: '16:9', size },
-        },
-        worker: { loras: [], submission: { route: 'image', loras: [] }, acknowledged: true },
-      });
     const insert = db.prepare(
       "INSERT INTO jobs VALUES (?,'text-to-image','completed',?,'c','u',?,0)",
     );
@@ -108,7 +107,7 @@ describe('records saved by older versions', () => {
       ['b', '0.5mp', '2'],
       ['c', '2mp', 3],
     ] as const)
-      insert.run(id, job(id, size, seed), id);
+      insert.run(id, JSON.stringify(savedJob(id, size, seed)), id);
     expect(jobs.all().map((j) => j.request.output.size)).toEqual(['1mp', '0.5mp']);
     expect(jobs.get('c')).toBeNull();
     expect(() => jobs.open('c')).toThrow('This saved job is damaged');
@@ -123,6 +122,48 @@ describe('records saved by older versions', () => {
     history.run('w1', 'c', 'vast', 'image', JSON.stringify({ ...snapshot, created_at: 'c' }));
     history.run('w2', 'c', 'vast', 'image', JSON.stringify({ ...snapshot, hourly: 'free' }));
     expect(new Diagnostics(db, paths).history().items.map((w) => w.hourly)).toEqual([0.5]);
+    db.close();
+  });
+
+  it('reads receipts saved whole and unchecked before 2026-12-10', async () => {
+    const paths = fixture(),
+      db = openDatabase(paths.data),
+      jobs = new Jobs(db, paths, fakePool(db, paths).pool);
+    // The worker's whole job record, as the transport returned it. Its empty output was
+    // refused at download, so the job kept its receipt and waits for Retry save.
+    const manifest = {
+      job_id: 'r',
+      workspace_id: 'w',
+      engine_session_id: 's',
+      prompt_id: 'r',
+      state: 'completed',
+      outputs: [
+        { id: '0', path: 'seed/r/0.png', size: 0, sha256: 'e'.repeat(64), mime_type: 'image/png' },
+      ],
+      error: null,
+    };
+    const receipt = {
+      submission: { job_id: 'r', workspace_id: 'w', engine_session_id: 's', graph: {}, loras: [] },
+      manifest_bytes: JSON.stringify(manifest),
+      manifest_digest: 'd'.repeat(64),
+      manifest,
+    };
+    const job = savedJob('r', 'image-768', '1');
+    const saved = {
+      ...job,
+      state: 'copying',
+      recovery_blocked: true,
+      worker: { ...job.worker, id: 'w1', submitted: true, acknowledged: false, receipt },
+    };
+    db.prepare("INSERT INTO jobs VALUES ('r','text-to-image','copying',?,'c','u','r',0)").run(
+      JSON.stringify(saved),
+    );
+    expect(jobs.get('r')).toMatchObject({
+      state: 'copying',
+      worker: { receipt: { manifest_digest: 'd'.repeat(64) } },
+    });
+    expect(jobs.retrySave('r').recovery_blocked).toBe(false);
+    await jobs.close();
     db.close();
   });
 

@@ -2,6 +2,7 @@
 import { existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
+import type { Static } from 'typebox';
 import {
   executionProfile,
   executionRoute,
@@ -15,15 +16,24 @@ import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest as digest } from '../core/runtime.js';
 import { probe } from '../library/media.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
-import type { WorkerOutput, WorkerReceipt } from '../worker/contracts.js';
+import { OutputManifest, type WorkerReceipt } from '../worker/contracts.js';
 import { actionableTransfer, TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
-import type { StudioPaths } from '../core/storage.js';
+import { matches, type StudioPaths } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { WorkerPool } from '../pool/pool.js';
 import { graphFor } from './graphs.js';
-import { assignment, executionId, JobStore, move, terminal, type Job } from './store.js';
+import {
+  assignment,
+  executionId,
+  JobStore,
+  move,
+  terminal,
+  type Job,
+  type Receipt,
+} from './store.js';
 
-type Manifest = NonNullable<WorkerReceipt['manifest']>;
+type Manifest = NonNullable<Receipt['manifest']>;
+const WorkerOutput = OutputManifest.properties.outputs.items;
 type Driver = ReturnType<WorkerPool['executionDriver']>;
 
 /** Runs one attempt of a job on its worker, and settles the job from what the worker reports. */
@@ -155,9 +165,10 @@ export class JobRunner {
     const { manifest, manifest_digest } = record;
     if (!manifest) return this.awaitManifest(job, w, driver, record, engineSession);
     if (this.engineStopped(job, w, manifest)) return;
-    if (!manifest_digest) throw new TransferIntegrityError('Unexpected worker receipt.');
     delete assignment(job).interruption;
     assignment(job).receipt = record;
+    // Saved with the receipt, so that a completed output stays retained for Retry save.
+    if (!manifest_digest) throw new TransferIntegrityError('Unexpected worker receipt.');
     // A cancelled job still acknowledges its receipt below, but never publishes an output.
     if (!this.finishCancellation(job)) await this.finish(job, w, manifest);
     if (this.store.get(job.id)?.worker?.quit_now) return;
@@ -186,7 +197,7 @@ export class JobRunner {
     job: Job,
     w: ExecutionWorker,
     driver: Driver,
-    record: WorkerReceipt,
+    record: Receipt,
     engineSession?: string | null,
   ) {
     // A recorded acceptance from a dead engine is not an executing request.
@@ -255,11 +266,11 @@ export class JobRunner {
     this.store.save(job);
     return true;
   }
-  private async retrieve(job: Job, w: ExecutionWorker, outputs: WorkerOutput[]) {
+  private async retrieve(job: Job, w: ExecutionWorker, outputs: unknown[]) {
     const image = !isVideoWorkflow(job.request.workflow),
       [output] = outputs;
     if (
-      !output ||
+      !matches(WorkerOutput, output) ||
       outputs.length !== 1 ||
       output.id !== '0' ||
       output.mime_type !== (image ? 'image/png' : 'video/mp4')
@@ -319,7 +330,7 @@ async function verifyVideo(file: string) {
   return m;
 }
 /** How an output was made, saved with it in the Library. */
-function outputMetadata(job: Job, w: ExecutionWorker, output: WorkerOutput) {
+function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof WorkerOutput>) {
   const edit =
     job.request.workflow === 'image-to-image'
       ? {

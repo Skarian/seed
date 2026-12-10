@@ -1,6 +1,7 @@
 // Job records: their saved form, their states and how they are read and written.
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
+import { maybe, optional } from '../../shared/contracts/common.js';
 import { LoraSelection } from '../../shared/contracts/generation.js';
 import { JobRecord, type JobState } from '../../shared/contracts/jobs.js';
 import { nextProgress } from '../../shared/generation-progress.js';
@@ -12,16 +13,25 @@ import { parseSavedRequests } from '../requests/workflows.js';
 import { cancelIntent } from '../core/db.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { WorkerPool } from '../pool/pool.js';
-import { JobRecord as WorkerJob, OutputManifest } from '../worker/contracts.js';
+import { OutputManifest } from '../worker/contracts.js';
 
-const text = Type.Optional(Type.String()),
-  flag = Type.Optional(Type.Boolean());
-/** What a worker reports about one attempt: its acceptance and, once done, its outputs. */
+/**
+ * What a worker reported about one attempt. Older releases saved the worker's record
+ * unchecked, so only the fields the runner reads are checked here; each output is
+ * checked when it is retrieved.
+ */
 const Receipt = Type.Object({
-  submission: Type.Optional(Type.Partial(WorkerJob.properties.submission)),
-  manifest: Type.Optional(Type.Pick(OutputManifest, ['state', 'outputs', 'error'])),
-  manifest_digest: text,
+  submission: Type.Optional(Type.Object({ engine_session_id: maybe.string })),
+  manifest: Type.Optional(
+    Type.Object({
+      state: OutputManifest.properties.state,
+      outputs: Type.Array(Type.Unknown()),
+      error: Type.Optional(Type.Unknown()),
+    }),
+  ),
+  manifest_digest: optional.string,
 });
+export type Receipt = Static<typeof Receipt>;
 const GraphLora = Type.Object({
   filename: Type.String(),
   sha256: Type.String(),
@@ -30,17 +40,17 @@ const GraphLora = Type.Object({
 /** The worker assignment saved with a job: its route, graph, submission and receipt. */
 const Assignment = Type.Object({
   ...JobRecord.properties.worker.properties,
-  execution_id: text,
-  local_retry_count: Type.Optional(Type.Number()),
-  local_preparation_blocked: flag,
+  execution_id: optional.string,
+  local_retry_count: optional.number,
+  local_preparation_blocked: optional.boolean,
   loras: Type.Array(LoraSelection),
   graph: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   submission: Type.Optional(Type.Object({ route: Type.String(), loras: Type.Array(GraphLora) })),
   interruption: Type.Optional(Type.Literal('engine_interrupted')),
-  submitted: flag,
+  submitted: optional.boolean,
   receipt: Type.Optional(Receipt),
-  acknowledged: flag,
-  quit_now: flag,
+  acknowledged: optional.boolean,
+  quit_now: optional.boolean,
 });
 const StoredJob = Type.Object({
   ...JobRecord.properties,
