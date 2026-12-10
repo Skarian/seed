@@ -124,9 +124,12 @@ it('failed later preparation admits zero jobs', () =>
     const [a, b] = c.groups[0]!.cards;
     await chats.decide(c.id, a!.id, 1, 'approved');
     const prepare = jobs.prepareSubmission.bind(jobs);
-    let attempts = 0;
-    jobs.prepareSubmission = (...args) =>
-      ++attempts === 2 ? Promise.reject(Error('Preparation failed')) : prepare(...args);
+    let attempts = 0,
+      preparing = 0;
+    jobs.prepareSubmission = (...args) => {
+      preparing = chats.view(c.id).version;
+      return ++attempts === 2 ? Promise.reject(Error('Preparation failed')) : prepare(...args);
+    };
     await chats.decide(c.id, b!.id, 1, 'approved');
     expect(jobs.all()).toHaveLength(0);
     const failed = chats.view(c.id),
@@ -134,12 +137,15 @@ it('failed later preparation admits zero jobs', () =>
         (card) => card.revisions.at(-1)!.request.resolved_seeds!,
       );
     expect(failed.groups[0]!.submission_error).toBe('Preparation failed');
+    // Each outcome is a new version, so a read taken while preparing cannot replace it.
+    expect(failed.version).toBeGreaterThan(preparing);
     expect(failed.error).toBeNull();
     expect(failed.activity).toBe('idle');
     expect(chats.list('sfw')[0]!.error).toBe('Preparation failed');
     const retried = await chats.decide(c.id, b!.id, 1, 'approved');
     expect(retried.groups[0]!.submission_error).toBeUndefined();
     expect(retried.groups[0]!.state).toBe('released');
+    expect(retried.version).toBeGreaterThan(preparing);
     expect(jobs.all().map((job) => job.seed)).toEqual(savedSeeds);
     await expect(chats.decide(c.id, b!.id, 1, 'approved')).rejects.toThrow(stale);
     expect(jobs.all()).toHaveLength(2);

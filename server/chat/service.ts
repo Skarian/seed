@@ -277,6 +277,8 @@ export class Chats {
           moveGroup(group, 'released');
           chat.activity = 'idle';
           delete group.submission_error;
+          // A new version, so a read taken while preparing cannot replace the accepted jobs.
+          chat.version++;
           this.store.save(chat);
         })();
       });
@@ -286,6 +288,7 @@ export class Chats {
       if (chat.epoch === epoch && group?.state === 'reviewing') {
         group.submission_error = errorMessage(error);
         chat.activity = 'idle';
+        chat.version++;
         this.store.save(chat);
       }
     } finally {
