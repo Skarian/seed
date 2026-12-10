@@ -33,9 +33,7 @@ export function LoraFileMappings({
           <div className="lora-file-name">
             <strong>{file.name}</strong>
             <small>
-              {file.size_bytes !== undefined
-                ? formatBytes(file.size_bytes)
-                : ''}
+              {file.size_bytes !== undefined ? formatBytes(file.size_bytes) : ''}
               {file.supported === false ? ' · Unsupported file type' : ''}
             </small>
           </div>

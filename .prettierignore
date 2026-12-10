@@ -1,0 +1,7 @@
+package-lock.json
+worker/*.lock
+docs/assets/
+tests/fixtures/
+dist/
+.local/
+prompting/

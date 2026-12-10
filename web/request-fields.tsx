@@ -5,7 +5,7 @@ import type { ComposerHandle } from './inline-composer.js';
 import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
 import React, { useRef } from 'react';
 import type { ImageRequest } from '../shared/generation.js';
-import {patchGeneration} from '../shared/generation.js';
+import { patchGeneration } from '../shared/generation.js';
 import type { PreviewRequestInput } from './request-preview.js';
 import { RequestInputs } from './request-inputs.js';
 export type RequestAsset = {
@@ -60,12 +60,14 @@ export function RequestFields({
         ) || Number(a.id.endsWith(':audio')) - Number(b.id.endsWith(':audio')),
   );
   const change = (values: Partial<ImageRequest>) =>
-    onChange(patchGeneration(request,{
-      ...values,
-      ...(values.count !== undefined || values.seed !== undefined
-        ? { resolved_seeds: undefined }
-        : {}),
-    }));
+    onChange(
+      patchGeneration(request, {
+        ...values,
+        ...(values.count !== undefined || values.seed !== undefined
+          ? { resolved_seeds: undefined }
+          : {}),
+      }),
+    );
   return (
     <fieldset disabled={disabled}>
       <div>
@@ -83,7 +85,7 @@ export function RequestFields({
       </div>
       {usesInputs(request.workflow) && (
         <RequestInputs
-          editingImage={request.workflow==='image-to-image'}
+          editingImage={request.workflow === 'image-to-image'}
           references={request.references ?? []}
           assets={assets}
           labels={labels}
@@ -101,10 +103,18 @@ export function RequestFields({
           onPreview={onPreview}
         />
       )}
-      <RequestSettings request={request} onChange={change} source={(() => {
-        const source = assets.find(a => a.id === request.references?.find(r => r.role === 'source')?.asset_id)?.metadata;
-        return source?.width && source.height ? { width: source.width, height: source.height } : undefined;
-      })()} />
+      <RequestSettings
+        request={request}
+        onChange={change}
+        source={(() => {
+          const source = assets.find(
+            (a) => a.id === request.references?.find((r) => r.role === 'source')?.asset_id,
+          )?.metadata;
+          return source?.width && source.height
+            ? { width: source.width, height: source.height }
+            : undefined;
+        })()}
+      />
       <details className="review-disclosure" open={request.note?.trim() ? true : undefined}>
         <summary>Note</summary>
         <label>

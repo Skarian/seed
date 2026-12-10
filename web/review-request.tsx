@@ -70,24 +70,38 @@ export function Review({
       (m) => !new Set(inputLabels(request.references ?? []).values()).has(m[0]),
     );
   let resolutionError = '';
-  const source = assets.find(a => a.id === request.references?.find(r => r.role === 'source')?.asset_id)?.metadata;
-  if (!isResolutionSize(request.workflow, request.output.size, candidates)) resolutionError = 'Choose a supported resolution.';
-  else try { resolveDimensions(request.workflow, request.output.size, request.output.aspect, source?.width && source.height ? {width: source.width, height: source.height} : undefined); }
-  catch (error) { resolutionError = (error as Error).message; }
-  const invalid = resolutionError || (missing
-    ? 'Remove or replace the missing input mentions.'
-    : !request.prompt.trim()
-      ? 'Enter a prompt.'
-      : !validSeed
-        ? 'Use a valid starting seed for the requested quantity.'
-        : request.count < 1 || request.count > 16
-          ? 'Choose a quantity from 1 to 16.'
-          : video &&
-              (!Number.isInteger(request.output.duration_seconds) ||
-                request.output.duration_seconds! < 5 ||
-                request.output.duration_seconds! > 15)
-            ? 'Choose a supported length between 5 and 15 seconds.'
-            : '');
+  const source = assets.find(
+    (a) => a.id === request.references?.find((r) => r.role === 'source')?.asset_id,
+  )?.metadata;
+  if (!isResolutionSize(request.workflow, request.output.size, candidates))
+    resolutionError = 'Choose a supported resolution.';
+  else
+    try {
+      resolveDimensions(
+        request.workflow,
+        request.output.size,
+        request.output.aspect,
+        source?.width && source.height ? { width: source.width, height: source.height } : undefined,
+      );
+    } catch (error) {
+      resolutionError = (error as Error).message;
+    }
+  const invalid =
+    resolutionError ||
+    (missing
+      ? 'Remove or replace the missing input mentions.'
+      : !request.prompt.trim()
+        ? 'Enter a prompt.'
+        : !validSeed
+          ? 'Use a valid starting seed for the requested quantity.'
+          : request.count < 1 || request.count > 16
+            ? 'Choose a quantity from 1 to 16.'
+            : video &&
+                (!Number.isInteger(request.output.duration_seconds) ||
+                  request.output.duration_seconds! < 5 ||
+                  request.output.duration_seconds! > 15)
+              ? 'Choose a supported length between 5 and 15 seconds.'
+              : '');
   return (
     <RequestDialog
       title={jobName(card.workflow)}

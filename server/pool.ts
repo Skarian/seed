@@ -1,11 +1,11 @@
-import type Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import type { StudioPaths } from "./storage.js";
-import type { Loras, LoraSelection } from "./loras.js";
-import type { CredentialField } from "../shared/credentials.js";
+import type Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { StudioPaths } from './storage.js';
+import type { Loras, LoraSelection } from './loras.js';
+import type { CredentialField } from '../shared/credentials.js';
 import type {
   InstalledLora,
   LaunchRequest,
@@ -15,45 +15,61 @@ import type {
   PoolWorker,
   WorkerClass,
   Provider,
-} from "../shared/pool.js";
-import type {
-  PoolDependencies,
-  RentalRecord,
-  ModelSource,
-} from "./pool-contracts.js";
-import { PoolError, poolIssue, WorkerStarting } from "./pool-errors.js";
-import {Diagnostics} from './diagnostics.js';
-import {StartupLogs} from './startup-logs.js';
+} from '../shared/pool.js';
+import type { PoolDependencies, RentalRecord, ModelSource } from './pool-contracts.js';
+import { PoolError, poolIssue, WorkerStarting } from './pool-errors.js';
+import { Diagnostics } from './diagnostics.js';
+import { StartupLogs } from './startup-logs.js';
 import { isRejectedLaunch } from '../shared/worker-outcome.js';
-import type {LocalWorker} from './local-worker.js';
-import {bindExecutor,localExecutor,LocalTransport,type ExecutionWorker} from './executors.js';
-import type {ImageRequest} from './workflows.js';
+import type { LocalWorker } from './local-worker.js';
+import { bindExecutor, localExecutor, LocalTransport, type ExecutionWorker } from './executors.js';
+import type { ImageRequest } from './workflows.js';
 
-const stopped = (w: RentalRecord) => w.state === "released";
+const stopped = (w: RentalRecord) => w.state === 'released';
 export class WorkerPool {
-  local?:LocalWorker;
-  async localAction(action:'enable'|'disable'|'pause'|'cancel'|'recover'|'unload'){
-    if(!this.local)throw Error('Local workers are unavailable.');
-    if(action==='enable'||action==='disable')await this.local.enable(action==='enable');
-    else if(action==='pause')await this.local.pause();
-    else if(action==='recover')await this.local.recover();
-    else if(action==='unload')await this.local.unload();
-    else await this.local.cancelNow(id=>this.cancelJobs(id));
+  local?: LocalWorker;
+  async localAction(action: 'enable' | 'disable' | 'pause' | 'cancel' | 'recover' | 'unload') {
+    if (!this.local) throw Error('Local workers are unavailable.');
+    if (action === 'enable' || action === 'disable') await this.local.enable(action === 'enable');
+    else if (action === 'pause') await this.local.pause();
+    else if (action === 'recover') await this.local.recover();
+    else if (action === 'unload') await this.local.unload();
+    else await this.local.cancelNow((id) => this.cancelJobs(id));
     return this.snapshot();
   }
-  executor(id:string):ExecutionWorker|null {const local=this.local?.get();return local?.id===id?local:this.get(id);}
-  assignedExecutor(job:string):ExecutionWorker|null {const local=this.local?.get();return local?.current_job_id===job?local:this.assigned(job);}
-  executionDriver(worker:ExecutionWorker){
-    if(localExecutor(worker)){if(!this.local)throw Error('Local worker is unavailable.');return bindExecutor(new LocalTransport(this.local.runtime),worker);}
-    return bindExecutor(this.dependencies.worker,worker);
+  executor(id: string): ExecutionWorker | null {
+    const local = this.local?.get();
+    return local?.id === id ? local : this.get(id);
   }
-  claimExecutor(job:string,request:ImageRequest,loras:LoraSelection[],created_at:string):ExecutionWorker|null {
-    if(request.target!=='local'){
-      const video=request.workflow.endsWith('video');
-      const rented=this.claim(job,video?'video':'image',loras,created_at,request.workflow);
-      if(rented)return rented;
+  assignedExecutor(job: string): ExecutionWorker | null {
+    const local = this.local?.get();
+    return local?.current_job_id === job ? local : this.assigned(job);
+  }
+  executionDriver(worker: ExecutionWorker) {
+    if (localExecutor(worker)) {
+      if (!this.local) throw Error('Local worker is unavailable.');
+      return bindExecutor(new LocalTransport(this.local.runtime), worker);
     }
-    return request.target==='cloud'?null:this.local?.claim(job,request)??null;
+    return bindExecutor(this.dependencies.worker, worker);
+  }
+  claimExecutor(
+    job: string,
+    request: ImageRequest,
+    loras: LoraSelection[],
+    created_at: string,
+  ): ExecutionWorker | null {
+    if (request.target !== 'local') {
+      const video = request.workflow.endsWith('video');
+      const rented = this.claim(
+        job,
+        video ? 'video' : 'image',
+        loras,
+        created_at,
+        request.workflow,
+      );
+      if (rented) return rented;
+    }
+    return request.target === 'cloud' ? null : (this.local?.claim(job, request) ?? null);
   }
   private timer?: ReturnType<typeof setInterval>;
   private closing = false;
@@ -66,7 +82,10 @@ export class WorkerPool {
   private accessChecks = new Map<string, number>();
   private pending: (w: RentalRecord) => boolean = () => false;
   private cancelJobs: (id?: string) => void = () => {};
-  private assignedJob: (id: string) => { unknown: boolean; recovering: boolean } = () => ({ unknown: false, recovering: false });
+  private assignedJob: (id: string) => { unknown: boolean; recovering: boolean } = () => ({
+    unknown: false,
+    recovering: false,
+  });
   readonly now: () => number;
   readonly startupLogs: StartupLogs;
   constructor(
@@ -78,10 +97,13 @@ export class WorkerPool {
   ) {
     this.now = dependencies.now ?? Date.now;
     this.startupLogs = new StartupLogs(db, diagnostics, this.now);
-    if(diagnostics) for(const w of this.all()) {
-      const known=this.db.prepare('SELECT worker_id FROM acquisition_history WHERE worker_id=?').get(w.id);
-      if(!known)diagnostics.acquisition(w,null,true);
-    }
+    if (diagnostics)
+      for (const w of this.all()) {
+        const known = this.db
+          .prepare('SELECT worker_id FROM acquisition_history WHERE worker_id=?')
+          .get(w.id);
+        if (!known) diagnostics.acquisition(w, null, true);
+      }
   }
   bindJobs(hooks: {
     pending: (w: RentalRecord) => boolean;
@@ -97,27 +119,28 @@ export class WorkerPool {
   }
   all(): RentalRecord[] {
     return (
-      this.db
-        .prepare("SELECT snapshot_json FROM pool_workers ORDER BY rowid")
-        .all() as { snapshot_json: string }[]
-    ).map((r) => JSON.parse(r.snapshot_json)).filter(w=>w.executor!=='local');
+      this.db.prepare('SELECT snapshot_json FROM pool_workers ORDER BY rowid').all() as {
+        snapshot_json: string;
+      }[]
+    )
+      .map((r) => JSON.parse(r.snapshot_json))
+      .filter((w) => w.executor !== 'local');
   }
   get(id: string): RentalRecord | null {
-    const r = this.db
-      .prepare("SELECT snapshot_json FROM pool_workers WHERE id=?")
-      .get(id) as { snapshot_json: string } | undefined;
-    const worker=r ? JSON.parse(r.snapshot_json) : null;
-    return worker?.executor==='local'?null:worker;
+    const r = this.db.prepare('SELECT snapshot_json FROM pool_workers WHERE id=?').get(id) as
+      { snapshot_json: string } | undefined;
+    const worker = r ? JSON.parse(r.snapshot_json) : null;
+    return worker?.executor === 'local' ? null : worker;
   }
   private save(w: RentalRecord) {
-    const previous=this.get(w.id);
+    const previous = this.get(w.id);
     this.db
       .prepare(
-        "INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json",
+        'INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json',
       )
       .run(w.id, JSON.stringify(w));
-    this.diagnostics?.acquisition(w,previous);
-    this.startupLogs.observe(w,previous);
+    this.diagnostics?.acquisition(w, previous);
+    this.startupLogs.observe(w, previous);
   }
   private update(id: string, fn: (w: RentalRecord) => void) {
     const w = this.get(id);
@@ -128,71 +151,78 @@ export class WorkerPool {
   }
   snapshot(): PoolSnapshot {
     const workers = this.all().map((w) => this.publicWorker(w)),
-      active = workers.filter((w) => w.state !== "released");
+      active = workers.filter((w) => w.state !== 'released');
     return {
       server_time: this.date(),
-      ...(this.local?{local:this.local.get()}:{}),
+      ...(this.local ? { local: this.local.get() } : {}),
       workers,
       summary: {
         active: active.length,
-        ready: active.filter((w) => w.state === "ready").length,
-        busy: active.filter((w) =>
-          ["generating", "saving", "finishing"].includes(w.state),
-        ).length,
-        preparing: active.filter((w) =>
-          ["starting", "preparing", "reconnecting"].includes(w.state),
-        ).length,
-        needs_attention: active.filter((w) => w.state === "needs_attention")
+        ready: active.filter((w) => w.state === 'ready').length,
+        busy: active.filter((w) => ['generating', 'saving', 'finishing'].includes(w.state)).length,
+        preparing: active.filter((w) => ['starting', 'preparing', 'reconnecting'].includes(w.state))
           .length,
-        hourly: active.reduce(
-          (n, w) => n + (this.get(w.id)?.create_sent ? w.hourly : 0),
-          0,
-        ),
+        needs_attention: active.filter((w) => w.state === 'needs_attention').length,
+        hourly: active.reduce((n, w) => n + (this.get(w.id)?.create_sent ? w.hourly : 0), 0),
         estimated_spend: active.reduce((n, w) => n + w.estimated_spend, 0),
-        image: active.filter((w) => w.worker_class === "image").length,
-        video: active.filter((w) => w.worker_class === "video").length,
+        image: active.filter((w) => w.worker_class === 'image').length,
+        video: active.filter((w) => w.worker_class === 'video').length,
       },
     };
   }
   private publicWorker(w: RentalRecord): PoolWorker {
     const assigned = w.current_job_id ? this.assignedJob(w.current_job_id) : null;
-    if (assigned && (assigned.unknown || assigned.recovering) && !w.quit_mode && !w.issue && ['generating', 'saving'].includes(w.state))
-      w = { ...w, state: 'needs_attention', current_activity: assigned.recovering ? 'Checking request…' : 'Request status unknown' };
+    if (
+      assigned &&
+      (assigned.unknown || assigned.recovering) &&
+      !w.quit_mode &&
+      !w.issue &&
+      ['generating', 'saving'].includes(w.state)
+    )
+      w = {
+        ...w,
+        state: 'needs_attention',
+        current_activity: assigned.recovering ? 'Checking request…' : 'Request status unknown',
+      };
     const elapsed = w.create_sent
       ? Math.max(
           0,
-          (Date.parse(w.released_at ?? this.date()) -
-            Date.parse(w.allocated_at ?? w.created_at)) /
+          (Date.parse(w.released_at ?? this.date()) - Date.parse(w.allocated_at ?? w.created_at)) /
             1000,
         )
       : 0;
     const actions: PoolAction[] = stopped(w)
-      ? isRejectedLaunch(w) && !w.resource && !w.launch_failure_dismissed_at ? ['dismiss_launch_failure'] : []
-      : w.quit_mode || w.state === "releasing" ? ["quit"] : ["finish", "quit"];
-    if (!w.quit_mode && ((w.state === "needs_attention" && w.issue?.code !== "preparation_failed") || w.state === "reconnecting"))
-      actions.unshift("reconnect");
+      ? isRejectedLaunch(w) && !w.resource && !w.launch_failure_dismissed_at
+        ? ['dismiss_launch_failure']
+        : []
+      : w.quit_mode || w.state === 'releasing'
+        ? ['quit']
+        : ['finish', 'quit'];
     if (
-      !w.quit_mode && !stopped(w) && (w.preparation?.error ||
-        w.preparation?.files.some((f) => f.error && !f.omitted)) &&
+      !w.quit_mode &&
+      ((w.state === 'needs_attention' && w.issue?.code !== 'preparation_failed') ||
+        w.state === 'reconnecting')
+    )
+      actions.unshift('reconnect');
+    if (
+      !w.quit_mode &&
+      !stopped(w) &&
+      (w.preparation?.error || w.preparation?.files.some((f) => f.error && !f.omitted)) &&
       !(w.adapters_frozen ?? w.ready)
     ) {
       actions.unshift(
-        "retry_preparation",
+        'retry_preparation',
         ...(w.preparation.files.some((f) => f.optional && f.error && !f.omitted)
-          ? ["omit_loras" as const]
+          ? ['omit_loras' as const]
           : []),
       );
       if (
         this.dependencies.worker.fallbackBaseModels &&
         w.preparation.files.some(
-          (f) =>
-            !f.optional &&
-            !f.ready &&
-            !f.omitted &&
-            (f.error || w.preparation?.error),
+          (f) => !f.optional && !f.ready && !f.omitted && (f.error || w.preparation?.error),
         )
       )
-        actions.unshift("local_fallback");
+        actions.unshift('local_fallback');
     }
     return {
       id: w.id,
@@ -230,46 +260,37 @@ export class WorkerPool {
   release(role: WorkerClass) {
     const injected = this.dependencies.releases?.[role];
     if (injected) return injected;
-    const root = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../worker",
-    );
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../worker');
     let entry: { image?: string; disk_gb: number };
     try {
-      entry = JSON.parse(
-        readFileSync(path.join(root, "releases.json"), "utf8"),
-      )[role];
+      entry = JSON.parse(readFileSync(path.join(root, 'releases.json'), 'utf8'))[role];
     } catch {
       throw new PoolError({
-        code: "release_unavailable",
+        code: 'release_unavailable',
         message:
-          "Worker images have not been published. Build and publish the image and video releases before renting a GPU.",
+          'Worker images have not been published. Build and publish the image and video releases before renting a GPU.',
         retryable: false,
       });
     }
     if (!entry?.image || !/@sha256:[a-f0-9]{64}$/.test(entry.image))
       throw new PoolError({
-        code: "release_unavailable",
-        message:
-          "Worker images must have a published, pinned release before renting a GPU.",
+        code: 'release_unavailable',
+        message: 'Worker images must have a published, pinned release before renting a GPU.',
         retryable: false,
       });
     const extraBytes = [
-      ...new Map(
-        this.loras.manifestSources(role).map((s) => [s.sha256, s.size_bytes]),
-      ).values(),
+      ...new Map(this.loras.manifestSources(role).map((s) => [s.sha256, s.size_bytes])).values(),
     ].reduce((a, b) => a + b, 0);
     return {
       image: entry.image,
       disk_gb: entry.disk_gb + Math.ceil((extraBytes * 1.2) / 1e9),
       manifest: JSON.parse(
-        readFileSync(path.join(root, `models-${role}.json`), "utf8"),
+        readFileSync(path.join(root, `models-${role}.json`), 'utf8'),
       ) as ModelSource[],
     };
   }
   async offers(role: WorkerClass): Promise<OffersResponse> {
-    if (!["image", "video"].includes(role))
-      throw Error("Choose an image or video worker.");
+    if (!['image', 'video'].includes(role)) throw Error('Choose an image or video worker.');
     let release;
     try {
       release = this.release(role);
@@ -281,41 +302,45 @@ export class WorkerPool {
       };
     }
     const replies = await Promise.allSettled(
-      (["vast", "runpod"] as const).map(async (provider) => {
+      (['vast', 'runpod'] as const).map(async (provider) => {
         const driver = this.dependencies.providers[provider];
         if (!driver.configured())
           throw new PoolError({
-            code: "missing_credentials",
-            message: `Add your ${provider === "vast" ? "Vast" : "RunPod"} key in Admin to see available GPUs.`,
+            code: 'missing_credentials',
+            message: `Add your ${provider === 'vast' ? 'Vast' : 'RunPod'} key in Admin to see available GPUs.`,
             provider,
             retryable: false,
           });
-        try { return await driver.offers(role, release); }
-        catch (error) {
-          this.diagnostics?.error('offers',error,{provider});
+        try {
+          return await driver.offers(role, release);
+        } catch (error) {
+          this.diagnostics?.error('offers', error, { provider });
           if (error instanceof PoolError) throw error;
           throw new PoolError({
-            code: "availability_unavailable",
-            message: `${provider === "vast" ? "Vast" : "RunPod"} availability could not be loaded. Results from other providers remain available.`,
+            code: 'availability_unavailable',
+            message: `${provider === 'vast' ? 'Vast' : 'RunPod'} availability could not be loaded. Results from other providers remain available.`,
             provider,
             retryable: true,
-            action: "Refresh offers",
+            action: 'Refresh offers',
           });
         }
       }),
     );
-    const items: OffersResponse["items"] = [],
-      issues: OffersResponse["issues"] = [];
+    const items: OffersResponse['items'] = [],
+      issues: OffersResponse['issues'] = [];
     for (const reply of replies) {
-      if (reply.status === "rejected") {
+      if (reply.status === 'rejected') {
         issues.push(poolIssue(reply.reason));
         continue;
       }
       for (const result of reply.value) {
         // Base files only: adapters, container layers and retries are additional.
-        result.offer.model_download_bytes = release.manifest.reduce((sum, file) => sum + file.size, 0);
+        result.offer.model_download_bytes = release.manifest.reduce(
+          (sum, file) => sum + file.size,
+          0,
+        );
         this.db
-          .prepare("INSERT OR REPLACE INTO pool_offers VALUES (?,?)")
+          .prepare('INSERT OR REPLACE INTO pool_offers VALUES (?,?)')
           .run(result.offer.id, JSON.stringify(result));
         items.push(result.offer);
       }
@@ -327,7 +352,7 @@ export class WorkerPool {
     };
   }
   async launch(input: LaunchRequest, key: string) {
-    if (!/^[\w-]{16,128}$/.test(key)) throw Error("A launch key is required.");
+    if (!/^[\w-]{16,128}$/.test(key)) throw Error('A launch key is required.');
     if (
       !input ||
       !Array.isArray(input.selections) ||
@@ -336,14 +361,13 @@ export class WorkerPool {
       !Number.isFinite(input.max_hourly) ||
       input.max_hourly < 0
     )
-      throw Error("Choose workers and review the total hourly rate.");
+      throw Error('Choose workers and review the total hourly rate.');
     const body = JSON.stringify(input),
       prior = this.db
-        .prepare("SELECT body_json FROM pool_launches WHERE idempotency_key=?")
+        .prepare('SELECT body_json FROM pool_launches WHERE idempotency_key=?')
         .get(key) as { body_json: string } | undefined;
     if (prior) {
-      if (prior.body_json !== body)
-        throw Error("This launch key belongs to another selection.");
+      if (prior.body_json !== body) throw Error('This launch key belongs to another selection.');
       return this.snapshot();
     }
     let total = 0,
@@ -352,30 +376,27 @@ export class WorkerPool {
       seen = new Set<string>(),
       launch_id = randomUUID();
     for (const selection of input.selections) {
-      if (seen.has(selection.offer_id))
-        throw Error("Choose each offer only once.");
+      if (seen.has(selection.offer_id)) throw Error('Choose each offer only once.');
       seen.add(selection.offer_id);
       const row = this.db
-        .prepare("SELECT snapshot_json FROM pool_offers WHERE id=?")
+        .prepare('SELECT snapshot_json FROM pool_offers WHERE id=?')
         .get(selection.offer_id) as { snapshot_json: string } | undefined;
-      if (!row) throw Error("Refresh available GPUs before starting workers.");
+      if (!row) throw Error('Refresh available GPUs before starting workers.');
       const { offer, data } = JSON.parse(row.snapshot_json);
       if (!offer.available || Date.parse(offer.expires_at) <= this.now())
-        throw Error("This quote expired. Refresh available GPUs.");
+        throw Error('This quote expired. Refresh available GPUs.');
       if (
         !Number.isInteger(selection.quantity) ||
         selection.quantity < 1 ||
         selection.quantity > offer.max_quantity
       )
-        throw Error("Choose an available quantity.");
+        throw Error('Choose an available quantity.');
       count += selection.quantity;
-      if (count > 16) throw Error("Start at most 16 workers at a time.");
+      if (count > 16) throw Error('Start at most 16 workers at a time.');
       total += selection.quantity * offer.hourly;
       const release = this.release(offer.worker_class);
       if (release.image !== offer.image || release.disk_gb > offer.disk_gb)
-        throw Error(
-          "Worker release or adapter storage changed. Refresh available GPUs.",
-        );
+        throw Error('Worker release or adapter storage changed. Refresh available GPUs.');
       await this.dependencies.worker.preflight(offer.worker_class);
       const sources = this.loras.manifestSources(offer.worker_class),
         manifest = structuredClone(release.manifest);
@@ -409,15 +430,15 @@ export class WorkerPool {
           gpu: offer.gpu,
           vram_gb: offer.vram_gb,
           region: offer.region,
-          state: "starting",
+          state: 'starting',
           hourly: offer.hourly,
           compute_hourly: offer.compute_hourly,
           storage_hourly: offer.storage_hourly,
           created_at: this.date(),
           console_url:
-            offer.provider === "vast"
-              ? "https://cloud.vast.ai/instances/"
-              : "https://console.runpod.io/pods",
+            offer.provider === 'vast'
+              ? 'https://cloud.vast.ai/instances/'
+              : 'https://console.runpod.io/pods',
           installed_loras: [],
           requested_loras: requested,
           offer,
@@ -428,19 +449,17 @@ export class WorkerPool {
         });
     }
     if (total > input.max_hourly + 0.000001)
-      throw Error(
-        "The hourly quote exceeds the approved amount. Refresh available GPUs.",
-      );
+      throw Error('The hourly quote exceeds the approved amount. Refresh available GPUs.');
     this.db.transaction(() => {
       const duplicate = this.db
-        .prepare("SELECT body_json FROM pool_launches WHERE idempotency_key=?")
+        .prepare('SELECT body_json FROM pool_launches WHERE idempotency_key=?')
         .get(key) as { body_json: string } | undefined;
       if (duplicate) {
-        if (duplicate.body_json !== body) throw Error("Launch key conflict.");
+        if (duplicate.body_json !== body) throw Error('Launch key conflict.');
         return;
       }
       this.db
-        .prepare("INSERT INTO pool_launches VALUES (?,?,?,?)")
+        .prepare('INSERT INTO pool_launches VALUES (?,?,?,?)')
         .run(launch_id, key, body, JSON.stringify(records.map((w) => w.id)));
       records.forEach((w) => this.save(w));
     })();
@@ -452,24 +471,38 @@ export class WorkerPool {
     this.timer = setInterval(() => void this.tick(), 2000);
     void this.tick();
   }
-  async close(options:{skipLocal?:boolean}={}) {
+  async close(options: { skipLocal?: boolean } = {}) {
     this.closing = true;
     this.startupLogs.close();
     clearInterval(this.timer);
-    if(!options.skipLocal)try{await this.local?.close();}catch{this.diagnostics?.event({category:'worker',operation:'local.close_pending',data:{message:'Local shutdown remains unconfirmed.'}});}
-    try{await this.dependencies.worker.close();}finally{
-    await Promise.allSettled([
-      ...this.inFlight.values(),
-      ...this.quitting.values(),
-    ]);
+    if (!options.skipLocal)
+      try {
+        await this.local?.close();
+      } catch {
+        this.diagnostics?.event({
+          category: 'worker',
+          operation: 'local.close_pending',
+          data: { message: 'Local shutdown remains unconfirmed.' },
+        });
+      }
+    try {
+      await this.dependencies.worker.close();
+    } finally {
+      await Promise.allSettled([...this.inFlight.values(), ...this.quitting.values()]);
     }
   }
   async tick() {
     if (this.closing) return;
     for (const w of this.all().filter((w) => !stopped(w))) {
       void this.startupLogs.collect(w, this.dependencies.providers[w.provider]).catch(() =>
-        this.diagnostics?.event({category:'startup',operation:'startup.collection_unavailable',worker_id:w.id,data:{message:'Startup logs are temporarily unavailable.'}}));
-      if (w.quit_mode === "now") {
+        this.diagnostics?.event({
+          category: 'startup',
+          operation: 'startup.collection_unavailable',
+          worker_id: w.id,
+          data: { message: 'Startup logs are temporarily unavailable.' },
+        }),
+      );
+      if (w.quit_mode === 'now') {
         this.releaseNow(w.id);
         continue;
       }
@@ -477,13 +510,22 @@ export class WorkerPool {
       const task = this.advance(w.id)
         .catch((error) => {
           if (error instanceof WorkerStarting) {
-            this.diagnostics?.event({category:'worker',operation:'transport.starting',worker_id:w.id,provider:w.provider,data:{error}});
+            this.diagnostics?.event({
+              category: 'worker',
+              operation: 'transport.starting',
+              worker_id: w.id,
+              provider: w.provider,
+              data: { error },
+            });
             return;
           }
-          this.diagnostics?.error('worker.advance',error,{worker_id:w.id,provider:w.provider});
+          this.diagnostics?.error('worker.advance', error, {
+            worker_id: w.id,
+            provider: w.provider,
+          });
           this.update(w.id, (current) => {
-            if (!stopped(current) && current.quit_mode !== "now") {
-              current.state = "needs_attention";
+            if (!stopped(current) && current.quit_mode !== 'now') {
+              current.state = 'needs_attention';
               current.issue = poolIssue(error, current.id);
             }
           });
@@ -501,7 +543,7 @@ export class WorkerPool {
       if (this.changingCredentials.has(w.provider)) return;
       const auth = await this.dependencies.worker.auth(w);
       w = this.get(id)!;
-      if (w.quit_mode === "now") return;
+      if (w.quit_mode === 'now') return;
       if (this.changingCredentials.has(w.provider)) return;
       w.create_sent = true;
       w.allocated_at = this.date();
@@ -518,14 +560,14 @@ export class WorkerPool {
           this.update(id, (current) => {
             current.create_rejected = true;
             current.create_sent = false;
-            current.state = "released";
+            current.state = 'released';
             current.released_at = this.date();
             current.issue = poolIssue(error, id);
           });
         throw error;
       }
       w = this.get(id)!;
-      if (w.quit_mode === "now") {
+      if (w.quit_mode === 'now') {
         this.releaseNow(id);
         return;
       }
@@ -533,46 +575,46 @@ export class WorkerPool {
     // Provider control-plane reads are independent of the two-second worker
     // health loop. Quit/release deliberately bypasses this cache and backoff.
     let resource = w.last_verified_at ? w.resource : undefined;
-    if (this.now() >= Math.max(this.providerChecks.get(id) ?? 0,
-      this.providerBackoff.get(w.provider) ?? 0)) {
+    if (
+      this.now() >=
+      Math.max(this.providerChecks.get(id) ?? 0, this.providerBackoff.get(w.provider) ?? 0)
+    ) {
       this.providerChecks.set(id, this.now() + 15_000);
       try {
-        resource = await provider.find(w) ?? undefined;
+        resource = (await provider.find(w)) ?? undefined;
       } catch (error) {
         if (error instanceof PoolError && error.issue.code === 'rate_limited')
           this.providerBackoff.set(w.provider, this.now() + 60_000);
         throw error;
       }
       const verified = resource;
-      if (verified) this.update(id, current => {
-        current.resource = verified;
-        current.provider_id = verified.id;
-        current.last_verified_at = this.date();
-        if (current.issue?.code === 'rate_limited') current.issue = undefined;
-      });
+      if (verified)
+        this.update(id, (current) => {
+          current.resource = verified;
+          current.provider_id = verified.id;
+          current.last_verified_at = this.date();
+          if (current.issue?.code === 'rate_limited') current.issue = undefined;
+        });
     } else if (!resource) return;
     w = this.get(id)!;
     if (!resource) {
       if (w.resource) {
-        this.markReleased(
-          id,
-          "The provider reports that this rental no longer exists.",
-        );
+        this.markReleased(id, 'The provider reports that this rental no longer exists.');
         return;
       }
       throw new PoolError({
-        code: "launch_uncertain",
+        code: 'launch_uncertain',
         message:
-          "The provider has not confirmed this launch. Seed will keep checking without creating another rental. You can still choose Quit now.",
+          'The provider has not confirmed this launch. Seed will keep checking without creating another rental. You can still choose Quit now.',
         retryable: true,
       });
     }
     w = this.get(id)!;
-    if (w.quit_mode === "now") {
+    if (w.quit_mode === 'now') {
       this.releaseNow(id);
       return;
     }
-    if (w.quit_mode === "finish" && !w.current_job_id && !this.pending(w)) {
+    if (w.quit_mode === 'finish' && !w.current_job_id && !this.pending(w)) {
       this.releaseNow(id);
       return;
     }
@@ -590,21 +632,29 @@ export class WorkerPool {
       const auth = await this.dependencies.worker.auth(w);
       if (this.get(id)?.quit_mode === 'now') return;
       await provider.prepareAccess(w, auth.public_key);
-      this.update(id, current => { current.access_prepared = true; });
+      this.update(id, (current) => {
+        current.access_prepared = true;
+      });
       w = this.get(id)!;
       if (stopped(w) || w.quit_mode === 'now') return;
     }
     const health = await this.dependencies.worker.prepare(w);
     w = this.get(id)!;
-    if (stopped(w) || w.quit_mode === "now") return;
+    if (stopped(w) || w.quit_mode === 'now') return;
     this.update(id, (current) => {
       current.preparation = health.preparation;
-      if(current.current_job_id && health.active_job_id===current.current_job_id){current.current_activity=health.activity;if(health.phase)current.current_phase=health.phase;else delete current.current_phase;}
-      else{delete current.current_phase;if(current.current_activity!=='Downloading base models through this PC')delete current.current_activity;}
+      if (current.current_job_id && health.active_job_id === current.current_job_id) {
+        current.current_activity = health.activity;
+        if (health.phase) current.current_phase = health.phase;
+        else delete current.current_phase;
+      } else {
+        delete current.current_phase;
+        if (current.current_activity !== 'Downloading base models through this PC')
+          delete current.current_activity;
+      }
       current.workflows = health.workflows;
       current.session_id = health.session_id;
-      current.preparation_revision =
-        health.revision ?? current.preparation_revision;
+      current.preparation_revision = health.revision ?? current.preparation_revision;
       if (health.ready) {
         const installed = current.requested_loras.filter((l) =>
           health.installed_loras.some(
@@ -618,9 +668,7 @@ export class WorkerPool {
           (current.adapters_frozen ?? current.ready) &&
           JSON.stringify(installed) !== JSON.stringify(current.installed_loras)
         )
-          throw Error(
-            "The worker adapter inventory changed. Reconnect to the original worker.",
-          );
+          throw Error('The worker adapter inventory changed. Reconnect to the original worker.');
         current.installed_loras = installed;
         current.adapters_frozen = true;
       }
@@ -629,35 +677,34 @@ export class WorkerPool {
         health.preparation.files.some((f) => f.error && !f.omitted);
       const foreignBusy =
         Boolean(health.busy) &&
-        (!health.active_job_id ||
-          health.active_job_id !== current.current_job_id);
+        (!health.active_job_id || health.active_job_id !== current.current_job_id);
       current.ready = health.ready && !failed && !foreignBusy;
       if (current.ready && !current.ready_at) current.ready_at = this.date();
       current.state =
         foreignBusy || failed
-          ? "needs_attention"
+          ? 'needs_attention'
           : current.current_job_id
-            ? current.state === "saving"
-              ? "saving"
-              : "generating"
-            : current.quit_mode === "finish"
-              ? "finishing"
+            ? current.state === 'saving'
+              ? 'saving'
+              : 'generating'
+            : current.quit_mode === 'finish'
+              ? 'finishing'
               : current.ready
-                ? "ready"
-                : "preparing";
+                ? 'ready'
+                : 'preparing';
       current.issue = foreignBusy
         ? {
-            code: "worker_busy",
+            code: 'worker_busy',
             message:
-              "This worker is executing a request outside its recorded assignment. Reconnect or quit it before using it again.",
+              'This worker is executing a request outside its recorded assignment. Reconnect or quit it before using it again.',
             retryable: true,
           }
         : failed
           ? {
-              code: "preparation_failed",
+              code: 'preparation_failed',
               message:
                 health.preparation.error ??
-                "Worker preparation needs attention. Check the file details below and choose a recovery action.",
+                'Worker preparation needs attention. Check the file details below and choose a recovery action.',
               retryable: true,
             }
           : undefined;
@@ -665,64 +712,61 @@ export class WorkerPool {
   }
   async action(id: string, action: PoolAction, paths?: string[]) {
     const w = this.get(id);
-    if (!w) throw Error("Worker not found.");
+    if (!w) throw Error('Worker not found.');
     if (action === 'dismiss_launch_failure') {
       if (!isRejectedLaunch(w) || w.resource)
         throw Error('Only a confirmed rejected launch can be dismissed.');
       if (!w.launch_failure_dismissed_at) {
-        this.update(id, current => { current.launch_failure_dismissed_at = this.date(); });
+        this.update(id, (current) => {
+          current.launch_failure_dismissed_at = this.date();
+        });
         this.diagnostics?.action(id, action);
       }
       return this.snapshot();
     }
     if (stopped(w)) return this.snapshot();
-    this.diagnostics?.action(id,action);
-    this.startupLogs.action(id,action);
-    if (action === "finish") {
+    this.diagnostics?.action(id, action);
+    this.startupLogs.action(id, action);
+    if (action === 'finish') {
       this.update(id, (current) => {
-        if (current.quit_mode !== "now") {
-          current.quit_mode = "finish";
+        if (current.quit_mode !== 'now') {
+          current.quit_mode = 'finish';
           current.finish_before ??= this.date();
-          current.state = "finishing";
+          current.state = 'finishing';
         }
       });
       void this.tick();
-    } else if (action === "quit") {
+    } else if (action === 'quit') {
       this.update(id, (current) => {
-        current.quit_mode = "now";
-        current.state = "releasing";
+        current.quit_mode = 'now';
+        current.state = 'releasing';
       });
       this.cancelJobs(id);
       this.releaseNow(id);
-    } else if (action === "reconnect") {
+    } else if (action === 'reconnect') {
       await this.dependencies.worker.reconnect(w);
       this.update(id, (current) => {
         current.issue = undefined;
-        current.state = "reconnecting";
+        current.state = 'reconnecting';
       });
       void this.tick();
-    } else if (action === "local_fallback") {
+    } else if (action === 'local_fallback') {
       const fallback = this.dependencies.worker.fallbackBaseModels;
       if (
         !fallback ||
         (w.adapters_frozen ?? w.ready) ||
         w.current_job_id ||
         !w.preparation?.files.some(
-          (f) =>
-            !f.optional &&
-            !f.ready &&
-            !f.omitted &&
-            (f.error || w.preparation?.error),
+          (f) => !f.optional && !f.ready && !f.omitted && (f.error || w.preparation?.error),
         )
       )
         throw Error(
-          "Local fallback is available only for failed base models before a worker becomes ready.",
+          'Local fallback is available only for failed base models before a worker becomes ready.',
         );
-      if (this.inFlight.has(id))
-        throw Error("Wait for the current worker check to finish.");
+      if (this.inFlight.has(id)) throw Error('Wait for the current worker check to finish.');
       this.update(id, (current) => {
-        current.state = "preparing";
-        current.current_activity = "Downloading base models through this PC";
+        current.state = 'preparing';
+        current.current_activity = 'Downloading base models through this PC';
         current.issue = undefined;
       });
       const task = Promise.resolve()
@@ -730,23 +774,25 @@ export class WorkerPool {
         .then(() => {
           this.update(id, (current) => {
             delete current.current_activity;
-            if (!stopped(current) && current.quit_mode !== "now")
-              current.state = "preparing";
+            if (!stopped(current) && current.quit_mode !== 'now') current.state = 'preparing';
           });
         })
         .catch((error) => {
-          this.diagnostics?.error('worker.local_fallback',error,{worker_id:id,provider:w.provider});
+          this.diagnostics?.error('worker.local_fallback', error, {
+            worker_id: id,
+            provider: w.provider,
+          });
           this.update(id, (current) => {
             delete current.current_activity;
-            if (!stopped(current) && current.quit_mode !== "now") {
-              current.state = "needs_attention";
+            if (!stopped(current) && current.quit_mode !== 'now') {
+              current.state = 'needs_attention';
               current.issue =
                 error instanceof PoolError
                   ? error.issue
                   : {
-                      code: "preparation_failed",
+                      code: 'preparation_failed',
                       message:
-                        "The base model transfer failed. Retry preparation or the local fallback after checking your connection and storage.",
+                        'The base model transfer failed. Retry preparation or the local fallback after checking your connection and storage.',
                       retryable: true,
                     };
             }
@@ -757,13 +803,13 @@ export class WorkerPool {
           void this.tick();
         });
       this.inFlight.set(id, task);
-    } else if (action === "retry_preparation" || action === "omit_loras") {
+    } else if (action === 'retry_preparation' || action === 'omit_loras') {
       if ((w.adapters_frozen ?? w.ready) || w.current_job_id)
         throw Error(
-          "Adapter preparation is frozen after the worker becomes ready. Start a new worker for new LoRAs.",
+          'Adapter preparation is frozen after the worker becomes ready. Start a new worker for new LoRAs.',
         );
       if (
-        action === "omit_loras" &&
+        action === 'omit_loras' &&
         (!paths?.length ||
           paths.some(
             (p) =>
@@ -772,43 +818,48 @@ export class WorkerPool {
               ),
           ))
       )
-        throw Error("Choose failed optional LoRAs to omit.");
-      if (this.inFlight.has(id))
-        throw Error("Wait for the current worker check to finish.");
+        throw Error('Choose failed optional LoRAs to omit.');
+      if (this.inFlight.has(id)) throw Error('Wait for the current worker check to finish.');
       const task = (async () => {
         const health = await this.dependencies.worker.prepare(
           w,
-          action === "retry_preparation" ? { retry: true } : { omit: paths },
+          action === 'retry_preparation' ? { retry: true } : { omit: paths },
         );
         this.update(id, (current) => {
-          if (stopped(current) || current.quit_mode === "now") return;
+          if (stopped(current) || current.quit_mode === 'now') return;
           current.preparation = health.preparation;
-      if(current.current_job_id && health.active_job_id===current.current_job_id){current.current_activity=health.activity;if(health.phase)current.current_phase=health.phase;else delete current.current_phase;}
-      else{delete current.current_phase;if(current.current_activity!=='Downloading base models through this PC')delete current.current_activity;}
+          if (current.current_job_id && health.active_job_id === current.current_job_id) {
+            current.current_activity = health.activity;
+            if (health.phase) current.current_phase = health.phase;
+            else delete current.current_phase;
+          } else {
+            delete current.current_phase;
+            if (current.current_activity !== 'Downloading base models through this PC')
+              delete current.current_activity;
+          }
           current.preparation_revision = health.revision ?? current.preparation_revision;
-          current.state = "preparing";
+          current.state = 'preparing';
           current.issue = undefined;
         });
       })().finally(() => this.inFlight.delete(id));
       this.inFlight.set(id, task);
       await task;
       void this.tick();
-    } else throw Error("Unknown worker action.");
+    } else throw Error('Unknown worker action.');
     return this.snapshot();
   }
-  async actionAll(action: "finish" | "quit") {
-    if (!["finish", "quit"].includes(action))
-      throw Error("Choose a quit action.");
+  async actionAll(action: 'finish' | 'quit') {
+    if (!['finish', 'quit'].includes(action)) throw Error('Choose a quit action.');
     const workers = this.all().filter((w) => !stopped(w)),
       cutoff = this.date();
-    if (action === "finish") {
+    if (action === 'finish') {
       this.db.transaction(() => {
         for (const w of workers)
           this.update(w.id, (current) => {
-            if (current.quit_mode !== "now") {
-              current.quit_mode = "finish";
+            if (current.quit_mode !== 'now') {
+              current.quit_mode = 'finish';
               current.finish_before ??= cutoff;
-              current.state = "finishing";
+              current.state = 'finishing';
             }
           });
       })();
@@ -825,11 +876,16 @@ export class WorkerPool {
       let w = this.get(id)!;
       if (stopped(w)) return;
       this.update(id, (current) => {
-        current.state = "releasing";
+        current.state = 'releasing';
       });
       // Stop local transfers immediately; provider termination does not depend
       // on SSH health, a model download, or an output-save operation finishing.
-      void this.dependencies.worker.disconnect(w).catch(error => this.diagnostics?.error('worker.disconnect',error,{worker_id:w.id,provider:w.provider}));
+      void this.dependencies.worker.disconnect(w).catch((error) =>
+        this.diagnostics?.error('worker.disconnect', error, {
+          worker_id: w.id,
+          provider: w.provider,
+        }),
+      );
       if (!w.create_sent && !w.resource) {
         this.markReleased(id);
         return;
@@ -843,9 +899,9 @@ export class WorkerPool {
           return;
         }
         throw new PoolError({
-          code: "launch_uncertain",
+          code: 'launch_uncertain',
           message:
-            "Waiting for the provider to resolve this launch. Any rental that appears will be terminated automatically.",
+            'Waiting for the provider to resolve this launch. Any rental that appears will be terminated automatically.',
           retryable: true,
         });
       }
@@ -859,26 +915,26 @@ export class WorkerPool {
       const remaining = await driver.find(w);
       if (remaining)
         throw new PoolError({
-          code: "release_pending",
+          code: 'release_pending',
           message:
-            "The provider is still terminating this rental. Charges remain estimated until termination is confirmed.",
+            'The provider is still terminating this rental. Charges remain estimated until termination is confirmed.',
           retryable: true,
         });
       this.markReleased(id);
     })()
       .catch((error) => {
-        if(error instanceof PoolError && error.issue.code==='rate_limited')
-          this.releaseChecks.set(id,this.now()+(error.retryAfterMs??5000));
-        this.diagnostics?.error('worker.release',error,{worker_id:id});
+        if (error instanceof PoolError && error.issue.code === 'rate_limited')
+          this.releaseChecks.set(id, this.now() + (error.retryAfterMs ?? 5000));
+        this.diagnostics?.error('worker.release', error, { worker_id: id });
         this.update(id, (w) => {
           if (!stopped(w)) {
-            w.state = "releasing";
+            w.state = 'releasing';
             const issue = poolIssue(error, id);
             w.issue = {
               ...issue,
-              code: "termination_unconfirmed",
-              message: `Termination is not confirmed. ${error instanceof PoolError ? issue.message + " " : ""}This rental may still be billed; Seed will keep checking.`,
-              action: "Open provider console",
+              code: 'termination_unconfirmed',
+              message: `Termination is not confirmed. ${error instanceof PoolError ? issue.message + ' ' : ''}This rental may still be billed; Seed will keep checking.`,
+              action: 'Open provider console',
             };
           }
         });
@@ -888,35 +944,29 @@ export class WorkerPool {
   }
   private markReleased(id: string, message?: string) {
     const worker = this.update(id, (w) => {
-      w.state = "released";
+      w.state = 'released';
       w.released_at = this.date();
       w.ready = false;
       delete w.current_activity;
       delete w.current_phase;
-      w.issue = message
-        ? { code: "rental_gone", message, retryable: false }
-        : undefined;
+      w.issue = message ? { code: 'rental_gone', message, retryable: false } : undefined;
     });
     if (worker)
-      void this.dependencies.worker.disconnect(worker).catch(error => this.diagnostics?.error('worker.disconnect',error,{worker_id:worker.id,provider:worker.provider}));
+      void this.dependencies.worker.disconnect(worker).catch((error) =>
+        this.diagnostics?.error('worker.disconnect', error, {
+          worker_id: worker.id,
+          provider: worker.provider,
+        }),
+      );
   }
-  compatible(
-    w: RentalRecord,
-    role: WorkerClass,
-    loras: LoraSelection[],
-    created_at: string,
-  ) {
+  compatible(w: RentalRecord, role: WorkerClass, loras: LoraSelection[], created_at: string) {
     return (
       w.worker_class === role &&
       w.ready &&
-      ["ready", "finishing", "generating", "saving"].includes(w.state) &&
-      w.quit_mode !== "now" &&
+      ['ready', 'finishing', 'generating', 'saving'].includes(w.state) &&
+      w.quit_mode !== 'now' &&
       (!w.finish_before || created_at <= w.finish_before) &&
-      loras.every((l) =>
-        w.installed_loras.some(
-          (i) => i.id === l.id && i.revision === l.revision,
-        ),
-      )
+      loras.every((l) => w.installed_loras.some((i) => i.id === l.id && i.revision === l.revision))
     );
   }
   claim(
@@ -928,26 +978,27 @@ export class WorkerPool {
   ) {
     return this.db.transaction(() => {
       const w = this.all().find(
-        (w) => !w.current_job_id && this.compatible(w, role, loras, created_at) && (workflow!=='image-to-image'||w.workflows?.includes(workflow)),
+        (w) =>
+          !w.current_job_id &&
+          this.compatible(w, role, loras, created_at) &&
+          (workflow !== 'image-to-image' || w.workflows?.includes(workflow)),
       );
       if (!w) return null;
       const id = randomUUID();
-      this.db
-        .prepare("INSERT INTO job_attempts VALUES (?,?,?,?,?)")
-        .run(
+      this.db.prepare('INSERT INTO job_attempts VALUES (?,?,?,?,?)').run(
+        id,
+        job,
+        w.id,
+        'active',
+        JSON.stringify({
           id,
-          job,
-          w.id,
-          "active",
-          JSON.stringify({
-            id,
-            job_id: job,
-            worker_id: w.id,
-            created_at: this.date(),
-          }),
-        );
+          job_id: job,
+          worker_id: w.id,
+          created_at: this.date(),
+        }),
+      );
       w.current_job_id = job;
-      w.state = "generating";
+      w.state = 'generating';
       this.save(w);
       return w;
     })();
@@ -956,59 +1007,45 @@ export class WorkerPool {
     return this.all().find((w) => w.current_job_id === job) ?? null;
   }
   saving(job: string) {
-    if(this.local?.get()?.current_job_id===job){this.local.saving(job);return;}
+    if (this.local?.get()?.current_job_id === job) {
+      this.local.saving(job);
+      return;
+    }
     const w = this.assigned(job);
     if (w && !stopped(w))
       this.update(w.id, (current) => {
-        current.state = "saving";
+        current.state = 'saving';
       });
   }
   complete(job: string) {
-    if(this.local?.get()?.current_job_id===job){this.local.complete(job);return;}
+    if (this.local?.get()?.current_job_id === job) {
+      this.local.complete(job);
+      return;
+    }
     const w = this.assigned(job);
     if (!w) return;
     this.db.transaction(() => {
       this.db
-        .prepare(
-          "UPDATE job_attempts SET state='finished' WHERE job_id=? AND state='active'",
-        )
+        .prepare("UPDATE job_attempts SET state='finished' WHERE job_id=? AND state='active'")
         .run(job);
       this.update(w.id, (current) => {
         delete current.current_job_id;
-        if (!stopped(current) && current.quit_mode !== "now")
+        if (!stopped(current) && current.quit_mode !== 'now')
           current.state =
-            current.quit_mode === "finish"
-              ? "finishing"
-              : current.ready
-                ? "ready"
-                : "reconnecting";
+            current.quit_mode === 'finish' ? 'finishing' : current.ready ? 'ready' : 'reconnecting';
       });
     })();
   }
-  async beforeCredentialChange(
-    field: CredentialField,
-    next: string | null,
-    _previous: string,
-  ) {
-    const provider =
-      field === "vastApiKey"
-        ? "vast"
-        : field === "runpodApiKey"
-          ? "runpod"
-          : null;
+  async beforeCredentialChange(field: CredentialField, next: string | null, _previous: string) {
+    const provider = field === 'vastApiKey' ? 'vast' : field === 'runpodApiKey' ? 'runpod' : null;
     if (!provider) return;
-    const workers = this.all().filter(
-      (w) => w.provider === provider && !stopped(w),
-    );
+    const workers = this.all().filter((w) => w.provider === provider && !stopped(w));
     if (!workers.length) return;
-    if (!next)
-      throw Error(
-        "Quit all workers from this provider before removing its key.",
-      );
+    if (!next) throw Error('Quit all workers from this provider before removing its key.');
     const validate = this.dependencies.providers[provider].validateCredential;
     if (!validate)
       throw Error(
-        "This provider cannot verify replacement keys while workers are active. Quit those workers first.",
+        'This provider cannot verify replacement keys while workers are active. Quit those workers first.',
       );
     await validate.call(this.dependencies.providers[provider], next, workers);
   }
@@ -1018,18 +1055,13 @@ export class WorkerPool {
     previous: string,
     commit: () => void,
   ) {
-    const provider =
-      field === "vastApiKey"
-        ? "vast"
-        : field === "runpodApiKey"
-          ? "runpod"
-          : null;
+    const provider = field === 'vastApiKey' ? 'vast' : field === 'runpodApiKey' ? 'runpod' : null;
     if (!provider) {
       commit();
       return;
     }
     if (this.changingCredentials.has(provider))
-      throw Error("Wait for the current provider credential update to finish.");
+      throw Error('Wait for the current provider credential update to finish.');
     // Freeze new purchases before yielding. Existing create calls finish using
     // the current key, then the replacement must still own every rental.
     this.changingCredentials.add(provider);

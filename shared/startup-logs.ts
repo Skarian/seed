@@ -11,6 +11,11 @@ export type StartupLogSnapshot = {
   sealed_reason?: 'ready' | 'quit' | 'released' | 'rejected' | 'legacy';
   reason?: string;
   truncated: boolean;
-  sections: Array<{source: string; captured_at: string; text: string}>;
+  sections: Array<{ source: string; captured_at: string; text: string }>;
 };
-export type ProviderStartupLog = {source: string; text: string; truncated: boolean; cursor?: string};
+export type ProviderStartupLog = {
+  source: string;
+  text: string;
+  truncated: boolean;
+  cursor?: string;
+};

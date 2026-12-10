@@ -5,14 +5,23 @@ export function poolStatusText(workers: PoolWorker[]) {
   for (const worker of workers) {
     if (worker.state === 'released') continue;
     if (worker.quit_mode || worker.state === 'releasing') groups.quitting++;
-    else if (worker.issue || worker.state === 'needs_attention' || worker.state === 'reconnecting') groups.attention++;
+    else if (worker.issue || worker.state === 'needs_attention' || worker.state === 'reconnecting')
+      groups.attention++;
     else if (worker.state === 'ready') groups.ready++;
     else if (worker.state === 'generating' || worker.state === 'saving') groups.busy++;
     else groups.preparing++;
   }
-  return [groups.preparing && `${groups.preparing} preparing`, groups.ready && `${groups.ready} ready`,
-    groups.busy && `${groups.busy} busy`, groups.attention && `${groups.attention} need attention`,
-    groups.quitting && `${groups.quitting} finishing`].filter(Boolean).join(' · ') || 'No workers running';
+  return (
+    [
+      groups.preparing && `${groups.preparing} preparing`,
+      groups.ready && `${groups.ready} ready`,
+      groups.busy && `${groups.busy} busy`,
+      groups.attention && `${groups.attention} need attention`,
+      groups.quitting && `${groups.quitting} finishing`,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'No workers running'
+  );
 }
 
 export function downloadTime(seconds: number) {

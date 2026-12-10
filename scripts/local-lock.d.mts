@@ -1,1 +1,1 @@
-export function localLease(root:string):Promise<()=>Promise<void>>;
+export function localLease(root: string): Promise<() => Promise<void>>;

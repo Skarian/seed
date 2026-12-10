@@ -4,7 +4,12 @@ import './admin.css';
 import { AdminLoras } from './admin-loras.js';
 import { AdminAccess } from './admin-access.js';
 import { adminApi as api } from './admin-api.js';
-import { credentialDefinitions, type AdminSettings, type CredentialField, type CredentialStatuses } from '../shared/credentials.js';
+import {
+  credentialDefinitions,
+  type AdminSettings,
+  type CredentialField,
+  type CredentialStatuses,
+} from '../shared/credentials.js';
 export function Admin() {
   const { spicy } = useSpicy(),
     mode = spicy ? 'nsfw' : 'sfw';
@@ -66,7 +71,9 @@ export function Admin() {
                   {...provider}
                   url={provider.keyUrl}
                   configured={settings.credentials[provider.id]?.configured}
-                  onChange={(credentials) => setSettings((old) => old ? ({ ...old, credentials }) : old)}
+                  onChange={(credentials) =>
+                    setSettings((old) => (old ? { ...old, credentials } : old))
+                  }
                 />
               ))}
             </div>
@@ -81,7 +88,9 @@ export function Admin() {
             <code>{settings?.storage.data}</code>
           </details>
         </>
-      ) : section === 'access' ? <AdminAccess /> : (
+      ) : section === 'access' ? (
+        <AdminAccess />
+      ) : (
         <AdminLoras key={mode} mode={mode} />
       )}
     </section>
@@ -115,9 +124,13 @@ function Credential({
         await api('/credentials/' + id + '/check', 'POST', {});
         setMessage('Connection verified.');
       } else {
-        const result = await api<{ credentials: CredentialStatuses }>('/credentials/' + id, 'PATCH', {
-          value: action === 'remove' ? null : value,
-        });
+        const result = await api<{ credentials: CredentialStatuses }>(
+          '/credentials/' + id,
+          'PATCH',
+          {
+            value: action === 'remove' ? null : value,
+          },
+        );
         onChange(result.credentials);
         setValue('');
         setMessage(action === 'remove' ? 'Key removed.' : 'Key saved.');

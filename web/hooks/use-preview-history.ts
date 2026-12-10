@@ -1,5 +1,5 @@
-import {useEffect, useRef} from 'react';
-import {clientId} from '../identity.js';
+import { useEffect, useRef } from 'react';
+import { clientId } from '../identity.js';
 
 const key = 'seedMediaPreviews';
 const stack = (): string[] => history.state?.[key] ?? [];
@@ -8,14 +8,20 @@ const stack = (): string[] => history.state?.[key] ?? [];
 export function usePreviewHistory(onClose: () => void, enabled = true) {
   const callback = useRef(onClose);
   callback.current = onClose;
-  const entry = useRef({id: clientId(), registered: false, mounted: false, closing: false, after: undefined as (() => void) | undefined});
+  const entry = useRef({
+    id: clientId(),
+    registered: false,
+    mounted: false,
+    closing: false,
+    after: undefined as (() => void) | undefined,
+  });
 
   useEffect(() => {
     if (!enabled) return;
     const current = entry.current;
     current.mounted = true;
     if (!current.registered) {
-      history.pushState({...history.state, [key]: [...stack(), current.id]}, '');
+      history.pushState({ ...history.state, [key]: [...stack(), current.id] }, '');
       current.registered = true;
     }
     const pop = () => {

@@ -13,7 +13,10 @@ function load() {
     // Older local drafts remain importable; all new writes use storageKey.
     return restoreGenerationDrafts(
       JSON.parse(
-        localStorage.getItem(storageKey) ?? localStorage.getItem('seed.drafts.fal.v2') ?? localStorage.getItem('seed.drafts.fal.v1') ?? '{}',
+        localStorage.getItem(storageKey) ??
+          localStorage.getItem('seed.drafts.fal.v2') ??
+          localStorage.getItem('seed.drafts.fal.v1') ??
+          '{}',
       ),
     );
   } catch {

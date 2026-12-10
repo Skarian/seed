@@ -4,7 +4,17 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/v1/studio', (route) =>
     route.fulfill({
       json: {
-        pool: { active: 0, ready: 0, busy: 0, preparing: 0, needs_attention: 0, hourly: 0, estimated_spend: 0, image: 0, video: 0 },
+        pool: {
+          active: 0,
+          ready: 0,
+          busy: 0,
+          preparing: 0,
+          needs_attention: 0,
+          hourly: 0,
+          estimated_spend: 0,
+          image: 0,
+          video: 0,
+        },
         activity: { active: 0, waiting: 0, needs_attention: 0 },
         outputs: { pending: 0 },
       },
@@ -38,8 +48,8 @@ test('workflow drafts survive navigation and reload without waiting for prices',
   await expect(page.getByRole('button', { name: /^Create 4 images/ })).toBeEnabled();
   await expect(page.locator('.cost-preview')).toHaveCount(0);
   await page.getByRole('button', { name: 'Text to video', exact: true }).click();
-  await expect(page.getByLabel('Steps', {exact:true})).toHaveValue('20');
-  await page.getByLabel('Steps', {exact:true}).selectOption('15');
+  await expect(page.getByLabel('Steps', { exact: true })).toHaveValue('20');
+  await page.getByLabel('Steps', { exact: true }).selectOption('15');
   await expect(page.getByLabel('Run on', { exact: true })).toHaveValue('auto');
   await page.getByLabel('Prompt', { exact: true }).fill('A video draft');
   await page.getByLabel('Length', { exact: true }).selectOption('10');
@@ -48,7 +58,7 @@ test('workflow drafts survive navigation and reload without waiting for prices',
   await page.goBack();
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue('A video draft');
   await expect(page.getByLabel('Length', { exact: true })).toHaveValue('10');
-  await expect(page.getByLabel('Steps', {exact:true})).toHaveValue('15');
+  await expect(page.getByLabel('Steps', { exact: true })).toHaveValue('15');
   await page.getByRole('button', { name: 'Text to image', exact: true }).click();
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue('An image draft');
   await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('4');

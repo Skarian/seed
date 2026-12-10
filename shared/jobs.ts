@@ -1,17 +1,29 @@
-import type { GenerationProgress } from "./generation-progress.js";
-import type { ImageRequest, LoraSelection } from "./generation.js";
+import type { GenerationProgress } from './generation-progress.js';
+import type { ImageRequest, LoraSelection } from './generation.js';
 import type {
   HistoricalProviderIssue as ProviderIssue,
   HistoricalFalReceipt as Receipt,
   HistoricalEstimate as Estimate,
-} from "./job-history.js";
+} from './job-history.js';
 export type JobRecord = {
   output_dimensions?: { width: number; height: number };
-  worker?: { id?: string;executor?:'local'|'cloud';profile?:string;runtime_revision?:string };
+  worker?: {
+    id?: string;
+    executor?: 'local' | 'cloud';
+    profile?: string;
+    runtime_revision?: string;
+  };
   recovery?: {
     pending: boolean;
     action?: 'retry' | 'retry_local';
-    reason: 'submission_unknown' | 'worker_unavailable' | 'submission_unavailable' | 'engine_interrupted' | 'local_preparation_failed' | 'local_stop_pending' | 'cancelled';
+    reason:
+      | 'submission_unknown'
+      | 'worker_unavailable'
+      | 'submission_unavailable'
+      | 'engine_interrupted'
+      | 'local_preparation_failed'
+      | 'local_stop_pending'
+      | 'cancelled';
     worker_id?: string;
   };
   /** Older records only. Replaced by progress. */
@@ -77,47 +89,44 @@ export type JobRecord = {
   recovery_blocked?: boolean;
 };
 export function jobState(job: JobRecord) {
-  if (job.state === "completed") return "completed";
-  if (job.recovery_blocked) return "failed";
+  if (job.state === 'completed') return 'completed';
+  if (job.recovery_blocked) return 'failed';
   return (
     (
       {
-        needs_attention: "unknown",
-        uploading: "starting",
-        submitting: "starting",
-        copying: "saving",
-        cancel_requested: "cancelling",
+        needs_attention: 'unknown',
+        uploading: 'starting',
+        submitting: 'starting',
+        copying: 'saving',
+        cancel_requested: 'cancelling',
       } as Record<string, string>
     )[job.state] ?? job.state
   );
 }
 export const jobStateLabels: Record<string, string> = {
-  queued: "Queued",
-  starting: "Starting",
-  running: "Generating",
-  saving: "Saving",
-  cancelling: "Cancelling",
-  completed: "Complete",
-  failed: "Failed",
-  blocked: "Needs action",
-  unknown: "Status unknown",
-  cancelled: "Cancelled",
+  queued: 'Queued',
+  starting: 'Starting',
+  running: 'Generating',
+  saving: 'Saving',
+  cancelling: 'Cancelling',
+  completed: 'Complete',
+  failed: 'Failed',
+  blocked: 'Needs action',
+  unknown: 'Status unknown',
+  cancelled: 'Cancelled',
 };
 export const jobActive = (j: JobRecord) =>
-  !["completed", "failed", "cancelled", "unknown", "blocked"].includes(
-    jobState(j),
-  );
+  !['completed', 'failed', 'cancelled', 'unknown', 'blocked'].includes(jobState(j));
 /** Acknowledging old API history must not hide unresolved worker assignments. */
 export const jobNeedsAttention = (job: JobRecord) =>
   ['failed', 'blocked'].includes(jobState(job)) ||
-  (jobState(job) === 'unknown' && (Boolean(job.worker || job.recovery) || !job.uncertainty_acknowledged));
+  (jobState(job) === 'unknown' &&
+    (Boolean(job.worker || job.recovery) || !job.uncertainty_acknowledged));
 export function groupJobs(jobs: JobRecord[]) {
   const groups = new Map<string, JobRecord[]>();
   for (const job of jobs) {
     const key = job.submission_id || job.id;
     groups.set(key, [...(groups.get(key) ?? []), job]);
   }
-  return [...groups.values()].map((g) =>
-    g.sort((a, b) => a.submission_index - b.submission_index),
-  );
+  return [...groups.values()].map((g) => g.sort((a, b) => a.submission_index - b.submission_index));
 }

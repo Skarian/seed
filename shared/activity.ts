@@ -9,9 +9,13 @@ export type ClearedActivity = {
 };
 export const emptyClearedActivity = (): ClearedActivity => ({ jobs: {}, imports: {}, workers: {} });
 export const finishedActivityJob = (job: JobRecord) =>
-  ['completed', 'failed', 'cancelled'].includes(job.state) && !job.recovery_blocked && !job.recovery?.pending;
-export const finishedActivityImport = (job: LoraImportActivity) => ['ready', 'failed'].includes(job.state);
-export const workerActivityRevision = (worker: PoolWorker) => worker.released_at ?? worker.created_at;
+  ['completed', 'failed', 'cancelled'].includes(job.state) &&
+  !job.recovery_blocked &&
+  !job.recovery?.pending;
+export const finishedActivityImport = (job: LoraImportActivity) =>
+  ['ready', 'failed'].includes(job.state);
+export const workerActivityRevision = (worker: PoolWorker) =>
+  worker.released_at ?? worker.created_at;
 export const visibleActivityJob = (job: JobRecord, cleared: ClearedActivity) =>
   !finishedActivityJob(job) || cleared.jobs[job.id] !== job.updated_at;
 export const visibleActivityImport = (job: LoraImportActivity, cleared: ClearedActivity) =>

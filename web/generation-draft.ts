@@ -3,7 +3,12 @@ import type { ImageRequest } from '../shared/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import { workflowIds, type WorkflowId } from '../shared/studio.js';
 import { defaultPreferences, type ResolutionSize } from '../shared/resolution.js';
-import { DEFAULT_VIDEO_STEPS, isVideoSteps, isVideoDetail, DEFAULT_VIDEO_DETAIL } from '../shared/video-settings.js';
+import {
+  DEFAULT_VIDEO_STEPS,
+  isVideoSteps,
+  isVideoDetail,
+  DEFAULT_VIDEO_DETAIL,
+} from '../shared/video-settings.js';
 
 export type GenerationDraft = { request: ImageRequest; sourceJob?: string };
 export type GenerationDrafts = Record<WorkflowId, GenerationDraft>;
@@ -13,7 +18,18 @@ export type DraftAction =
   | { type: 'reset'; workflow: WorkflowId };
 
 export function emptyGeneration(workflow: WorkflowId): GenerationDraft {
-  if(workflow==='image-to-image')return {request:{workflow,mode:'sfw',prompt:'',seed:'random',count:1,references:[],output:{aspect:'source',size:defaultPreferences.image}}};
+  if (workflow === 'image-to-image')
+    return {
+      request: {
+        workflow,
+        mode: 'sfw',
+        prompt: '',
+        seed: 'random',
+        count: 1,
+        references: [],
+        output: { aspect: 'source', size: defaultPreferences.image },
+      },
+    };
   const video = isVideoWorkflow(workflow);
   return {
     request: {
@@ -28,7 +44,13 @@ export function emptyGeneration(workflow: WorkflowId): GenerationDraft {
         size: video ? defaultPreferences.video : defaultPreferences.image,
         ...(video ? { duration_seconds: 5 } : {}),
       },
-      ...(video ? { steps: DEFAULT_VIDEO_STEPS, detail: DEFAULT_VIDEO_DETAIL, audio: { output: 'generated' } } : {}),
+      ...(video
+        ? {
+            steps: DEFAULT_VIDEO_STEPS,
+            detail: DEFAULT_VIDEO_DETAIL,
+            audio: { output: 'generated' },
+          }
+        : {}),
     },
   };
 }
@@ -41,7 +63,7 @@ export function generationDraftReducer(
     return { ...state, [action.workflow]: emptyGeneration(action.workflow) };
   if (action.type === 'replace') return { ...state, [action.workflow]: action.draft };
   const draft = state[action.workflow],
-    request = patchGeneration(draft.request,action.patch);
+    request = patchGeneration(draft.request, action.patch);
   if (action.patch.seed !== undefined || action.patch.count !== undefined)
     delete request.resolved_seeds;
   return { ...state, [action.workflow]: { ...draft, request } };
@@ -62,7 +84,7 @@ export function restoreGenerationDrafts(saved: Record<string, any> = {}): Genera
         ...fresh.request,
         prompt: typeof old.prompt === 'string' ? old.prompt : '',
         note: typeof old.note === 'string' ? old.note : '',
-        target:['auto','local','cloud'].includes(old.target)?old.target:'auto',
+        target: ['auto', 'local', 'cloud'].includes(old.target) ? old.target : 'auto',
         count,
         seed:
           typeof old.seed === 'string' && (entry?.request || old.randomSeed === false)
@@ -72,7 +94,9 @@ export function restoreGenerationDrafts(saved: Record<string, any> = {}): Genera
         output: {
           ...fresh.request.output,
           // Preserve unknown saved IDs too: the editor must flag them, not silently downgrade.
-          size: (typeof old.output?.size === 'string' ? old.output.size : fresh.request.output.size) as ResolutionSize,
+          size: (typeof old.output?.size === 'string'
+            ? old.output.size
+            : fresh.request.output.size) as ResolutionSize,
           aspect: (old.output?.aspect ?? old.aspect) === '9:16' ? '9:16' : '16:9',
           ...(video
             ? {

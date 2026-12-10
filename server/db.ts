@@ -10,19 +10,35 @@ export function openDatabase(dataDirectory: string) {
     db.pragma('synchronous = FULL');
     db.pragma('foreign_keys = ON');
     db.pragma('busy_timeout = 5000');
-    db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)',
+    );
     db.transaction(() => {
-      const latest = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get() as {version:number|null};
-      if (latest.version === 7 || latest.version === 8 || latest.version === 9 || latest.version === 10) return;
+      const latest = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get() as {
+        version: number | null;
+      };
+      if (
+        latest.version === 7 ||
+        latest.version === 8 ||
+        latest.version === 9 ||
+        latest.version === 10
+      )
+        return;
       if (latest.version === 6) {
         // Preserve old held requests instead of unexpectedly submitting them during migration.
-        const state=db.prepare('SELECT paused FROM dispatcher_state WHERE id=1').get() as {paused:number};
-        if(state.paused)db.exec(`UPDATE jobs SET state='blocked', snapshot_json=json_set(snapshot_json,'$.state','blocked','$.error','Review this request before continuing.') WHERE state='queued'`);
+        const state = db.prepare('SELECT paused FROM dispatcher_state WHERE id=1').get() as {
+          paused: number;
+        };
+        if (state.paused)
+          db.exec(
+            `UPDATE jobs SET state='blocked', snapshot_json=json_set(snapshot_json,'$.state','blocked','$.error','Review this request before continuing.') WHERE state='queued'`,
+          );
         db.exec('DROP TABLE dispatcher_state');
         db.prepare('INSERT INTO schema_migrations VALUES (7,?)').run(new Date().toISOString());
         return;
       }
-      if (latest.version !== null) throw Error('This database belongs to another Seed schema. Use a fresh data directory.');
+      if (latest.version !== null)
+        throw Error('This database belongs to another Seed schema. Use a fresh data directory.');
       db.exec(`
         CREATE TABLE assets (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('image','video','audio')), name TEXT NOT NULL, relative_path TEXT NOT NULL UNIQUE, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
         CREATE TABLE jobs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL, state TEXT NOT NULL, snapshot_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submission_id TEXT NOT NULL, submission_index INTEGER NOT NULL);
@@ -36,11 +52,15 @@ export function openDatabase(dataDirectory: string) {
       `);
       db.prepare('INSERT INTO schema_migrations VALUES (7,?)').run(new Date().toISOString());
     })();
-    const version=(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get() as {version:number}).version;
-    if(version===7) {
-      const backup=path.join(dataDirectory,'studio-before-pool.sqlite');
-      if(!existsSync(backup))db.prepare('VACUUM INTO ?').run(backup);
-      db.transaction(()=>{
+    const version = (
+      db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get() as {
+        version: number;
+      }
+    ).version;
+    if (version === 7) {
+      const backup = path.join(dataDirectory, 'studio-before-pool.sqlite');
+      if (!existsSync(backup)) db.prepare('VACUUM INTO ?').run(backup);
+      db.transaction(() => {
         db.exec(`CREATE TABLE pool_workers (id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
           CREATE TABLE pool_launches (id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, body_json TEXT NOT NULL, worker_ids_json TEXT NOT NULL);
           CREATE TABLE pool_offers (id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
@@ -68,7 +88,9 @@ export function openDatabase(dataDirectory: string) {
           worker_id TEXT NOT NULL, signature TEXT NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
           occurrences INTEGER NOT NULL, operation TEXT NOT NULL, data_json TEXT NOT NULL,
           PRIMARY KEY(worker_id,signature));`);
-      db.prepare('INSERT OR IGNORE INTO schema_migrations VALUES (9,?)').run(new Date().toISOString());
+      db.prepare('INSERT OR IGNORE INTO schema_migrations VALUES (9,?)').run(
+        new Date().toISOString(),
+      );
     })();
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS asset_favorites (
@@ -81,7 +103,9 @@ export function openDatabase(dataDirectory: string) {
           asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
           PRIMARY KEY(collection_id,asset_id));
         CREATE INDEX IF NOT EXISTS asset_collections ON collection_assets(asset_id);`);
-      db.prepare('INSERT OR IGNORE INTO schema_migrations VALUES (10,?)').run(new Date().toISOString());
+      db.prepare('INSERT OR IGNORE INTO schema_migrations VALUES (10,?)').run(
+        new Date().toISOString(),
+      );
     })();
     return db;
   } catch (error) {
@@ -90,8 +114,17 @@ export function openDatabase(dataDirectory: string) {
   }
 }
 
-export function listAssets(db: Database.Database, cursor = '', limit = 50, mode?: 'sfw' | 'nsfw', kind?:string, filters: {favorites?:boolean;collection_id?:string} = {}): LibraryAsset[] {
-  const rows = db.prepare(`WITH items AS (
+export function listAssets(
+  db: Database.Database,
+  cursor = '',
+  limit = 50,
+  mode?: 'sfw' | 'nsfw',
+  kind?: string,
+  filters: { favorites?: boolean; collection_id?: string } = {},
+): LibraryAsset[] {
+  const rows = db
+    .prepare(
+      `WITH items AS (
     SELECT a.id, a.kind, a.name, a.created_at,
       json_extract(a.metadata_json, '$.executor') AS executor,
       json_extract(a.metadata_json, '$.execution_profile') AS execution_profile,
@@ -106,7 +139,24 @@ export function listAssets(db: Database.Database, cursor = '', limit = 50, mode?
     AND (?=0 OR favorite=1)
     AND (? IS NULL OR EXISTS(SELECT 1 FROM collection_assets ca JOIN collections c ON c.id=ca.collection_id WHERE ca.asset_id=items.id AND c.id=? AND c.mode=items.mode))
     AND (? = '' OR (created_at,id) < (SELECT created_at,id FROM items WHERE id=?))
-    ORDER BY created_at DESC,id DESC LIMIT ?`).all(mode??null,mode??null,kind??null,kind??null,filters.favorites?1:0,filters.collection_id??null,filters.collection_id??null,cursor,cursor,limit) as Array<Omit<LibraryAsset,'favorite'> & {favorite:number}>;
-  return rows.map(({executor,execution_profile,...row})=>({...row,favorite:Boolean(row.favorite),
-    ...(executor==='local'||executor==='cloud'?{executor}:{}),...(typeof execution_profile==='string'?{execution_profile}:{})}));
+    ORDER BY created_at DESC,id DESC LIMIT ?`,
+    )
+    .all(
+      mode ?? null,
+      mode ?? null,
+      kind ?? null,
+      kind ?? null,
+      filters.favorites ? 1 : 0,
+      filters.collection_id ?? null,
+      filters.collection_id ?? null,
+      cursor,
+      cursor,
+      limit,
+    ) as Array<Omit<LibraryAsset, 'favorite'> & { favorite: number }>;
+  return rows.map(({ executor, execution_profile, ...row }) => ({
+    ...row,
+    favorite: Boolean(row.favorite),
+    ...(executor === 'local' || executor === 'cloud' ? { executor } : {}),
+    ...(typeof execution_profile === 'string' ? { execution_profile } : {}),
+  }));
 }

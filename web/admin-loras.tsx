@@ -213,7 +213,10 @@ function ImportLora({
   return (
     <section className="admin-import" aria-label="Import LoRA">
       <h3>Add from Civitai</h3>
-      <p>Choose a version, then map its files to the workflows you want to use. New workers download enabled LoRAs directly from Civitai when they start.</p>
+      <p>
+        Choose a version, then map its files to the workflows you want to use. New workers download
+        enabled LoRAs directly from Civitai when they start.
+      </p>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -437,21 +440,30 @@ function LoraEditor({
               </a>
             )}
           </footer>
-          <p className="admin-hint">Changes apply to newly started workers. Existing workers keep their prepared LoRAs.</p>
-          {group.files.some(file=>file.source_status==='needs_source')&&<p role="status" className="admin-hint">This older import needs a pinned Civitai source. Choose Change files to reimport it before starting a new worker.</p>}
+          <p className="admin-hint">
+            Changes apply to newly started workers. Existing workers keep their prepared LoRAs.
+          </p>
+          {group.files.some((file) => file.source_status === 'needs_source') && (
+            <p role="status" className="admin-hint">
+              This older import needs a pinned Civitai source. Choose Change files to reimport it
+              before starting a new worker.
+            </p>
+          )}
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      {deleting && <ConfirmDialog
-        title={`Delete ${group.name}?`}
-        description="Remove this LoRA and all its workflow mappings from Admin, Generate, and Chat. Saved media and copies on existing workers stay. Queued requests may need this LoRA reimported."
-        action="Delete LoRA"
-        onConfirm={async () => {
-          await adminApi('/loras/' + encodeURIComponent(group.id), 'DELETE');
-          onDeleted();
-        }}
-        onClose={() => setDeleting(false)}
-      />}
+      {deleting && (
+        <ConfirmDialog
+          title={`Delete ${group.name}?`}
+          description="Remove this LoRA and all its workflow mappings from Admin, Generate, and Chat. Saved media and copies on existing workers stay. Queued requests may need this LoRA reimported."
+          action="Delete LoRA"
+          onConfirm={async () => {
+            await adminApi('/loras/' + encodeURIComponent(group.id), 'DELETE');
+            onDeleted();
+          }}
+          onClose={() => setDeleting(false)}
+        />
+      )}
     </article>
   );
 }

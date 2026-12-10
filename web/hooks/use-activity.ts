@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JobRecord } from '../../shared/jobs.js';
 import type { LoraImportActivity } from '../../shared/loras.js';
-import { emptyClearedActivity, visibleActivityJob, visibleActivityImport, type ClearedActivity } from '../../shared/activity.js';
+import {
+  emptyClearedActivity,
+  visibleActivityJob,
+  visibleActivityImport,
+  type ClearedActivity,
+} from '../../shared/activity.js';
 
 export function useActivity(mode: string) {
   const [state, setState] = useState<{
@@ -29,7 +34,9 @@ export function useActivity(mode: string) {
         );
         if (responses.some((response) => !response.ok))
           throw Error('Could not load Activity. Retrying…');
-        const [jobs, imports, cleared] = await Promise.all(responses.map((response) => response.json()));
+        const [jobs, imports, cleared] = await Promise.all(
+          responses.map((response) => response.json()),
+        );
         if (!controller.signal.aborted && generation.current === current)
           setState({ jobs: jobs.items, imports: imports.items, cleared, loaded: true });
       } catch (error) {
@@ -50,18 +57,24 @@ export function useActivity(mode: string) {
     generation.current++;
     try {
       const response = await fetch('/api/v1/activity/clear', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({mode}),
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
       });
       const data = await response.json();
       if (!response.ok) throw Error(data.error?.message ?? 'Could not clear activity. Try again.');
       generation.current++;
-      setState(current => ({ ...current, cleared: data }));
+      setState((current) => ({ ...current, cleared: data }));
       window.dispatchEvent(new Event('seed:activity-changed'));
-    } finally { refresh(); }
+    } finally {
+      refresh();
+    }
   }
-  return { ...state,
-    jobs: state.jobs.filter(job => visibleActivityJob(job,state.cleared)),
-    imports: state.imports.filter(job => visibleActivityImport(job,state.cleared)),
-    refresh, clear,
+  return {
+    ...state,
+    jobs: state.jobs.filter((job) => visibleActivityJob(job, state.cleared)),
+    imports: state.imports.filter((job) => visibleActivityImport(job, state.cleared)),
+    refresh,
+    clear,
   };
 }

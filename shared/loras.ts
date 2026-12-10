@@ -1,12 +1,24 @@
 export type LoraFamily = 'krea2' | 'h3';
 export type LoraRoute = 'image' | 'fl' | 'ref';
 export type LoraSource = {
-  provider: 'civitai'; model_id: number; version_id: number; file_id: number;
-  url: string; sha256: string; size_bytes: number;
+  provider: 'civitai';
+  model_id: number;
+  version_id: number;
+  file_id: number;
+  url: string;
+  sha256: string;
+  size_bytes: number;
 };
 export type LoraSourceManifest = {
-  id: string; name: string; revision: string; route: LoraRoute; path: string;
-  url: string; sha256: string; size_bytes: number; source: LoraSource;
+  id: string;
+  name: string;
+  revision: string;
+  route: LoraRoute;
+  path: string;
+  url: string;
+  sha256: string;
+  size_bytes: number;
+  source: LoraSource;
 };
 export const loraWorkflowLabels: Record<LoraRoute, string> = {
   image: 'Images',
@@ -50,12 +62,7 @@ export type LoraGroup = LoraGuidance & {
   }>;
 };
 export type ImportState =
-  | 'queued'
-  | 'downloading'
-  | 'validating'
-  | 'uploading'
-  | 'ready'
-  | 'failed';
+  'queued' | 'downloading' | 'validating' | 'uploading' | 'ready' | 'failed';
 export type LoraImportActivity = {
   id: string;
   name: string;

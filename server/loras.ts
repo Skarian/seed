@@ -1,5 +1,5 @@
-import type {LoraSelection} from '../shared/generation.js';
-export type {LoraSelection} from '../shared/generation.js';
+import type { LoraSelection } from '../shared/generation.js';
+export type { LoraSelection } from '../shared/generation.js';
 import {
   createReadStream,
   readFileSync,
@@ -10,10 +10,14 @@ import {
 } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { LoraGroup, LoraGuidance, LoraSource, LoraSourceManifest, LoraRoute } from '../shared/loras.js';
+import type {
+  LoraGroup,
+  LoraGuidance,
+  LoraSource,
+  LoraSourceManifest,
+  LoraRoute,
+} from '../shared/loras.js';
 import type { StudioPaths } from './storage.js';
-
-
 
 export type Lora = {
   group_id?: string;
@@ -46,8 +50,32 @@ export async function digest(file: string) {
   return hash.digest('hex');
 }
 export function sourceReady(source: LoraSource | undefined): source is LoraSource {
-  if(!source||source.provider!=='civitai'||!['model_id','version_id','file_id'].every(key=>Number.isSafeInteger(source[key as 'model_id'])&&source[key as 'model_id']>0)||!Number.isSafeInteger(source.size_bytes)||source.size_bytes<=0||source.size_bytes>8*1024**3||!/^[a-f0-9]{64}$/.test(source.sha256))return false;
-  try{const url=new URL(source.url);return url.protocol==='https:'&&url.hostname==='civitai.com'&&!url.username&&!url.password&&!url.port&&url.pathname===`/api/download/models/${source.version_id}`&&[...url.searchParams.keys()].every(key=>['type','format','size','fp'].includes(key));}catch{return false;}
+  if (
+    !source ||
+    source.provider !== 'civitai' ||
+    !['model_id', 'version_id', 'file_id'].every(
+      (key) => Number.isSafeInteger(source[key as 'model_id']) && source[key as 'model_id'] > 0,
+    ) ||
+    !Number.isSafeInteger(source.size_bytes) ||
+    source.size_bytes <= 0 ||
+    source.size_bytes > 8 * 1024 ** 3 ||
+    !/^[a-f0-9]{64}$/.test(source.sha256)
+  )
+    return false;
+  try {
+    const url = new URL(source.url);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === 'civitai.com' &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      url.pathname === `/api/download/models/${source.version_id}` &&
+      [...url.searchParams.keys()].every((key) => ['type', 'format', 'size', 'fp'].includes(key))
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function loraGroupId(
@@ -80,19 +108,38 @@ export class Loras {
       if (!Array.isArray(entries)) throw Error();
       // Older imports already persisted pinned metadata. Recover that metadata
       // without reading, converting, downloading or deleting their local files.
-      let changed=false;
-      let imports:any[]=[];
-      try{const saved=JSON.parse(readFileSync(path.join(this.paths.config,'lora-imports.json'),'utf8'));if(Array.isArray(saved))imports=saved;}catch{}
-      for(const entry of entries as Lora[]){
-        if(entry.source)continue;
-        for(const job of imports){
-          const file=job.files?.find((f:any)=>f.lora_id===entry.id&&f.sha256===entry.revision);
-          const modelId=Number(String(job.source_url??'').match(/\/models\/(\d+)/)?.[1]);
-          const source:LoraSource={provider:'civitai',model_id:modelId,version_id:job.version_id,file_id:file?.file_id,url:file?.download_url,sha256:file?.sha256,size_bytes:file?.total};
-          if(sourceReady(source)){entry.source=source;changed=true;break;}
+      let changed = false;
+      let imports: any[] = [];
+      try {
+        const saved = JSON.parse(
+          readFileSync(path.join(this.paths.config, 'lora-imports.json'), 'utf8'),
+        );
+        if (Array.isArray(saved)) imports = saved;
+      } catch {}
+      for (const entry of entries as Lora[]) {
+        if (entry.source) continue;
+        for (const job of imports) {
+          const file = job.files?.find(
+            (f: any) => f.lora_id === entry.id && f.sha256 === entry.revision,
+          );
+          const modelId = Number(String(job.source_url ?? '').match(/\/models\/(\d+)/)?.[1]);
+          const source: LoraSource = {
+            provider: 'civitai',
+            model_id: modelId,
+            version_id: job.version_id,
+            file_id: file?.file_id,
+            url: file?.download_url,
+            sha256: file?.sha256,
+            size_bytes: file?.total,
+          };
+          if (sourceReady(source)) {
+            entry.source = source;
+            changed = true;
+            break;
+          }
         }
       }
-      if(changed)this.save(entries);
+      if (changed) this.save(entries);
       return entries;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
@@ -115,10 +162,12 @@ export class Loras {
       )
       .map(({ file, upload, ...entry }) => ({
         ...entry,
-        source_status: sourceReady(entry.source) ? 'ready' as const : 'needs_source' as const,
+        source_status: sourceReady(entry.source) ? ('ready' as const) : ('needs_source' as const),
         enabled: entry.enabled !== false,
         availability: entry.availability ?? 'all',
-        compatibility: entry.verification?.endpoint.startsWith('worker:') ? entry.compatibility : 'untested',
+        compatibility: entry.verification?.endpoint.startsWith('worker:')
+          ? entry.compatibility
+          : 'untested',
         min_scale: 0,
         max_scale: 4,
         default_scale: entry.default_scale ?? 1,
@@ -167,7 +216,7 @@ export class Loras {
   }
   deleteGroup(groupId: string) {
     const entries = this.all();
-    const remaining = entries.filter(entry => loraGroupId(entry) !== groupId);
+    const remaining = entries.filter((entry) => loraGroupId(entry) !== groupId);
     // Remove every mapping, including superseded ones. Jobs and existing workers
     // keep their own pinned snapshots; never delete their files or import history.
     if (remaining.length !== entries.length) this.save(remaining);
@@ -197,42 +246,125 @@ export class Loras {
           id: e.id,
           name: e.filename ?? 'Imported adapter',
           route: e.route,
-          compatibility: e.verification?.endpoint.startsWith('worker:') ? e.compatibility : 'untested',
+          compatibility: e.verification?.endpoint.startsWith('worker:')
+            ? e.compatibility
+            : 'untested',
           source_status: sourceReady(e.source) ? 'ready' : 'needs_source',
         })),
       };
     });
   }
   manifestSources(role: 'image' | 'video'): LoraSourceManifest[] {
-    return this.all().filter(entry=>!entry.archived&&!entry.staged&&entry.enabled!==false&&(role==='image'?entry.route==='image':entry.route!=='image')&&sourceReady(entry.source)).map(entry=>{
-      const source=entry.source!;
-      // The worker protocol pins one exact file, not Civitai's default file for
-      // a version. Legacy catalog URLs may omit selectors or name another file.
-      const url=`https://civitai.com/api/download/models/${source.version_id}?fileId=${source.file_id}`;
-      return {id:entry.id,name:entry.name,revision:entry.revision,route:entry.route,path:`loras/seed-${source.sha256}.safetensors`,url,sha256:source.sha256,size_bytes:source.size_bytes,source:{...source}};
-    });
+    return this.all()
+      .filter(
+        (entry) =>
+          !entry.archived &&
+          !entry.staged &&
+          entry.enabled !== false &&
+          (role === 'image' ? entry.route === 'image' : entry.route !== 'image') &&
+          sourceReady(entry.source),
+      )
+      .map((entry) => {
+        const source = entry.source!;
+        // The worker protocol pins one exact file, not Civitai's default file for
+        // a version. Legacy catalog URLs may omit selectors or name another file.
+        const url = `https://civitai.com/api/download/models/${source.version_id}?fileId=${source.file_id}`;
+        return {
+          id: entry.id,
+          name: entry.name,
+          revision: entry.revision,
+          route: entry.route,
+          path: `loras/seed-${source.sha256}.safetensors`,
+          url,
+          sha256: source.sha256,
+          size_bytes: source.size_bytes,
+          source: { ...source },
+        };
+      });
   }
-  applySources(groupId:string,files:Array<{name:string;route:LoraRoute;source:LoraSource}>,details:LoraGuidance&{availability:'all'|'spicy';enabled:boolean;version?:string;source_url?:string}) {
-    if(!files.length||new Set(files.map(f=>f.route)).size!==files.length||files.some(f=>!sourceReady(f.source)))throw Error('Choose pinned adapter sources and map one file per workflow.');
-    const selected=files.map(file=>({
-      ...details,group_id:groupId,id:`${file.route}-${file.source.sha256.slice(0,16)}-${groupId}`,
-      filename:file.name,route:file.route,revision:file.source.sha256,format:'unknown' as const,
-      compatibility:'untested' as const,source:{...file.source},staged:false,archived:false,
+  applySources(
+    groupId: string,
+    files: Array<{ name: string; route: LoraRoute; source: LoraSource }>,
+    details: LoraGuidance & {
+      availability: 'all' | 'spicy';
+      enabled: boolean;
+      version?: string;
+      source_url?: string;
+    },
+  ) {
+    if (
+      !files.length ||
+      new Set(files.map((f) => f.route)).size !== files.length ||
+      files.some((f) => !sourceReady(f.source))
+    )
+      throw Error('Choose pinned adapter sources and map one file per workflow.');
+    const selected = files.map((file) => ({
+      ...details,
+      group_id: groupId,
+      id: `${file.route}-${file.source.sha256.slice(0, 16)}-${groupId}`,
+      filename: file.name,
+      route: file.route,
+      revision: file.source.sha256,
+      format: 'unknown' as const,
+      compatibility: 'untested' as const,
+      source: { ...file.source },
+      staged: false,
+      archived: false,
     }));
-    const entries=this.all();
-    for(const entry of selected){
-      const previous=entries.find(e=>e.id===entry.id);
-      if(previous)Object.assign(entry,{...previous,...entry,compatibility:previous.compatibility??'untested'});
+    const entries = this.all();
+    for (const entry of selected) {
+      const previous = entries.find((e) => e.id === entry.id);
+      if (previous)
+        Object.assign(entry, {
+          ...previous,
+          ...entry,
+          compatibility: previous.compatibility ?? 'untested',
+        });
     }
-    this.save([...entries.filter(e=>!selected.some(s=>s.id===e.id)).map(e=>loraGroupId(e)===groupId?{...e,archived:true,enabled:false}:e),...selected]);
+    this.save([
+      ...entries
+        .filter((e) => !selected.some((s) => s.id === e.id))
+        .map((e) => (loraGroupId(e) === groupId ? { ...e, archived: true, enabled: false } : e)),
+      ...selected,
+    ]);
   }
-  remapGroup(groupId:string,files:Array<{id:string;route:LoraRoute}>,details:LoraGuidance&{availability:'all'|'spicy';enabled:boolean;version?:string;source_url?:string}) {
-    const entries=this.all(),selected=files.map(file=>{
-      const old=entries.find(e=>e.id===file.id&&loraGroupId(e)===groupId&&!e.archived&&!e.staged);
-      if(!old)throw Error('A selected file is not part of this LoRA.');
-      return {...old,...details,route:file.route,id:file.route===old.route?old.id:`${file.route}-${old.revision.slice(0,16)}-${groupId}`,staged:false,archived:false,...(file.route===old.route?{}:{compatibility:'untested' as const,verification:undefined})};
-    });
-    this.save([...entries.filter(e=>!selected.some(s=>s.id===e.id)).map(e=>loraGroupId(e)===groupId?{...e,archived:true,enabled:false}:e),...selected]);
+  remapGroup(
+    groupId: string,
+    files: Array<{ id: string; route: LoraRoute }>,
+    details: LoraGuidance & {
+      availability: 'all' | 'spicy';
+      enabled: boolean;
+      version?: string;
+      source_url?: string;
+    },
+  ) {
+    const entries = this.all(),
+      selected = files.map((file) => {
+        const old = entries.find(
+          (e) => e.id === file.id && loraGroupId(e) === groupId && !e.archived && !e.staged,
+        );
+        if (!old) throw Error('A selected file is not part of this LoRA.');
+        return {
+          ...old,
+          ...details,
+          route: file.route,
+          id:
+            file.route === old.route
+              ? old.id
+              : `${file.route}-${old.revision.slice(0, 16)}-${groupId}`,
+          staged: false,
+          archived: false,
+          ...(file.route === old.route
+            ? {}
+            : { compatibility: 'untested' as const, verification: undefined }),
+        };
+      });
+    this.save([
+      ...entries
+        .filter((e) => !selected.some((s) => s.id === e.id))
+        .map((e) => (loraGroupId(e) === groupId ? { ...e, archived: true, enabled: false } : e)),
+      ...selected,
+    ]);
   }
   setAvailability(id: string, availability: unknown) {
     if (availability !== 'all' && availability !== 'spicy')

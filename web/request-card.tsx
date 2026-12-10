@@ -13,10 +13,19 @@ type CardProps = {
   footer?: React.ReactNode;
   onEdit: () => void;
 };
-export function RequestCard({ request, header, actions, footer, onEdit, className = '' }: CardProps) {
+export function RequestCard({
+  request,
+  header,
+  actions,
+  footer,
+  onEdit,
+  className = '',
+}: CardProps) {
   return (
     <EditableItem
-      className={'job-request-card request-card-surface ' + className + (footer ? ' has-footer' : '')}
+      className={
+        'job-request-card request-card-surface ' + className + (footer ? ' has-footer' : '')
+      }
       label="Edit request"
       onEdit={onEdit}
     >

@@ -9,7 +9,7 @@ export function useBranchedGeneration(
   replace: (workflow: WorkflowId, draft: GenerationDraft) => void,
   references: ReturnType<typeof useReferences>,
   onWorkflowChange: (workflow: WorkflowId) => void,
-  editingReferences?:ReturnType<typeof useReferences>,
+  editingReferences?: ReturnType<typeof useReferences>,
 ) {
   const [error, setError] = useState<{ mode: string; workflow: WorkflowId; message: string }>();
   useEffect(() => {
@@ -72,7 +72,10 @@ export function useBranchedGeneration(
             query.get('seed') === 'new' ? undefined : originals.map((output) => output.seed),
         },
       });
-      (job.request.workflow==='image-to-image'?editingReferences??references:references).replace(refs);
+      (job.request.workflow === 'image-to-image'
+        ? (editingReferences ?? references)
+        : references
+      ).replace(refs);
       onWorkflowChange(job.request.workflow);
       if (refs.some((ref) => ref.name === 'No longer available'))
         setError({

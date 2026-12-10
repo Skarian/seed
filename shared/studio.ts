@@ -1,5 +1,10 @@
-export const workflowIds = ['text-to-image', 'image-to-image', 'text-to-video', 'reference-to-video'] as const;
-export type WorkflowId = typeof workflowIds[number];
+export const workflowIds = [
+  'text-to-image',
+  'image-to-image',
+  'text-to-video',
+  'reference-to-video',
+] as const;
+export type WorkflowId = (typeof workflowIds)[number];
 
 export interface StudioSnapshot {
   loras_revision?: number;
@@ -15,7 +20,7 @@ export interface LibraryAsset {
   created_at: string;
   mode?: 'sfw' | 'nsfw';
   favorite?: boolean;
-  executor?: 'local'|'cloud';
+  executor?: 'local' | 'cloud';
   execution_profile?: string;
 }
 
@@ -34,6 +39,9 @@ export interface AssetCollection {
 }
 
 export interface FrameSequence {
-  id: string; revision: number; mode: 'sfw' | 'nsfw'; cleanup_pending?: boolean;
+  id: string;
+  revision: number;
+  mode: 'sfw' | 'nsfw';
+  cleanup_pending?: boolean;
   frames: Array<{ id: string; index: number; time: number; width: number; height: number }>;
 }

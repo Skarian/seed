@@ -30,8 +30,12 @@
   grid-column: 1 / -1;
   margin: 0;
 }
-.request-card-body .request-card-title strong { white-space: normal; }
-.request-card-body .request-card-title-row > .job-button { flex-shrink: 0; }
+.request-card-body .request-card-title strong {
+  white-space: normal;
+}
+.request-card-body .request-card-title-row > .job-button {
+  flex-shrink: 0;
+}
 .has-footer > .request-card-body {
   border-bottom: 0;
   border-radius: 14px 14px 0 0;
@@ -46,13 +50,32 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.request-start-footer p { margin: 0 0 10px; color: #edceb0; }
-.request-start-footer > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.request-start-footer button { max-width: 100%; margin: 0; white-space: normal; }
-.job-start-failed { color: #edceb0; font-size: 13px; }
+.request-start-footer p {
+  margin: 0 0 10px;
+  color: #edceb0;
+}
+.request-start-footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.request-start-footer button {
+  max-width: 100%;
+  margin: 0;
+  white-space: normal;
+}
+.job-start-failed {
+  color: #edceb0;
+  font-size: 13px;
+}
 @media (max-width: 600px) {
-  .request-start-footer { padding: 10px; }
-  .request-start-footer button { min-height: 44px; }
+  .request-start-footer {
+    padding: 10px;
+  }
+  .request-start-footer button {
+    min-height: 44px;
+  }
 }
 .request-card-body > .job-controls {
   display: flex;

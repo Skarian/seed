@@ -1,25 +1,25 @@
-import type {EnginePhase} from './generation-progress.js';
-export type WorkerClass = "image" | "video";
-export type Provider = "vast" | "runpod";
+import type { EnginePhase } from './generation-progress.js';
+export type WorkerClass = 'image' | 'video';
+export type Provider = 'vast' | 'runpod';
 export type WorkerState =
-  | "starting"
-  | "preparing"
-  | "ready"
-  | "generating"
-  | "saving"
-  | "reconnecting"
-  | "finishing"
-  | "releasing"
-  | "released"
-  | "needs_attention";
+  | 'starting'
+  | 'preparing'
+  | 'ready'
+  | 'generating'
+  | 'saving'
+  | 'reconnecting'
+  | 'finishing'
+  | 'releasing'
+  | 'released'
+  | 'needs_attention';
 export type PoolAction =
-  | "dismiss_launch_failure"
-  | "reconnect"
-  | "retry_preparation"
-  | "omit_loras"
-  | "local_fallback"
-  | "finish"
-  | "quit";
+  | 'dismiss_launch_failure'
+  | 'reconnect'
+  | 'retry_preparation'
+  | 'omit_loras'
+  | 'local_fallback'
+  | 'finish'
+  | 'quit';
 export type PoolIssue = {
   code: string;
   message: string;
@@ -53,9 +53,9 @@ export type WorkerOffer = {
   model_download_bytes?: number;
   reliability?: number;
   verified?: boolean;
-  cloud?: "secure" | "community";
-  stock?: "HIGH" | "MEDIUM" | "LOW";
-  locations?: Array<{ id: string; name: string; stock: "HIGH" | "MEDIUM" | "LOW" }>;
+  cloud?: 'secure' | 'community';
+  stock?: 'HIGH' | 'MEDIUM' | 'LOW';
+  locations?: Array<{ id: string; name: string; stock: 'HIGH' | 'MEDIUM' | 'LOW' }>;
   min_ram_gb?: number;
   machine_id?: string;
   image: string;
@@ -64,7 +64,7 @@ export type WorkerOffer = {
 export type InstalledLora = {
   id: string;
   revision: string;
-  route: "image" | "fl" | "ref";
+  route: 'image' | 'fl' | 'ref';
   name: string;
   filename: string;
   sha256: string;
@@ -101,18 +101,19 @@ export type PoolWorker = {
   released_at?: string;
   create_rejected?: boolean;
   launch_failure_dismissed_at?: string;
-  startup_stage?: "downloading_container" | "verifying_container" | "retrying_container" | "waiting_for_ssh";
+  startup_stage?:
+    'downloading_container' | 'verifying_container' | 'retrying_container' | 'waiting_for_ssh';
   provider_id?: string;
   current_job_id?: string;
   current_activity?: string;
   /** Engine phase of the current output. Phase and percent only. */
   current_phase?: EnginePhase;
-  quit_mode?: "finish" | "now";
+  quit_mode?: 'finish' | 'now';
   issue?: PoolIssue;
   preparation?: {
     error?: string;
     phase: string;
-    stage?: "pending" | "downloading" | "verifying" | "starting_engine";
+    stage?: 'pending' | 'downloading' | 'verifying' | 'starting_engine';
     bytes_per_second?: number;
     eta_seconds?: number | null;
     stalled?: boolean;
@@ -126,7 +127,7 @@ export type PoolWorker = {
   console_url: string;
 };
 export type PoolSnapshot = {
-  local?:import('./local-worker.js').LocalWorkerView|null;
+  local?: import('./local-worker.js').LocalWorkerView | null;
   server_time: string;
   workers: PoolWorker[];
   summary: {
@@ -151,21 +152,21 @@ export type LaunchRequest = {
   max_hourly: number;
 };
 export const workerStateLabels: Record<WorkerState, string> = {
-  starting: "Starting",
-  preparing: "Preparing",
-  ready: "Ready",
-  generating: "Generating",
-  saving: "Saving",
-  reconnecting: "Reconnecting",
-  finishing: "Finishing",
-  releasing: "Releasing",
-  released: "Released",
-  needs_attention: "Needs attention",
+  starting: 'Starting',
+  preparing: 'Preparing',
+  ready: 'Ready',
+  generating: 'Generating',
+  saving: 'Saving',
+  reconnecting: 'Reconnecting',
+  finishing: 'Finishing',
+  releasing: 'Releasing',
+  released: 'Released',
+  needs_attention: 'Needs attention',
 };
 export const workerClassLabels: Record<WorkerClass, string> = {
-  image: "Image",
-  video: "Video",
+  image: 'Image',
+  video: 'Video',
 };
 export function workerClassFor(workflow: string): WorkerClass {
-  return workflow === "text-to-image" || workflow === "image-to-image" ? "image" : "video";
+  return workflow === 'text-to-image' || workflow === 'image-to-image' ? 'image' : 'video';
 }

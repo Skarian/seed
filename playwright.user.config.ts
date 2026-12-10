@@ -9,9 +9,18 @@ export default defineConfig({
   retries: 0,
   // One shared backend; widths run in sequence.
   workers: 1,
-  use: { baseURL: process.env.SEED_USER_TEST_URL ?? 'http://127.0.0.1:4312', headless: true, trace: 'off', screenshot: 'off', video: 'off' },
+  use: {
+    baseURL: process.env.SEED_USER_TEST_URL ?? 'http://127.0.0.1:4312',
+    headless: true,
+    trace: 'off',
+    screenshot: 'off',
+    video: 'off',
+  },
   projects: [
-    { name: 'phone', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+    {
+      name: 'phone',
+      use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+    },
     { name: 'tablet', use: { viewport: { width: 820, height: 1180 }, hasTouch: true } },
     { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
   ],
