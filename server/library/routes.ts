@@ -68,7 +68,7 @@ export function listAssets(
   }));
 }
 
-export async function registerLibrary(
+export function registerLibrary(
   app: FastifyInstance,
   db: Database.Database,
   paths: StudioPaths,
@@ -77,7 +77,7 @@ export async function registerLibrary(
   jobs: LibraryJobs,
   sweepCaches: () => void,
 ) {
-  await media.register(app);
+  media.register(app);
   const asset = (id: string) =>
     db
       .prepare<[string], AssetRow>('SELECT relative_path, metadata_json FROM assets WHERE id=?')

@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest';
 import { imageRequest } from '../server/requests/workflows.js';
 import { graphFor } from '../server/jobs/graphs.js';
-import type { PreparedReference } from '../server/library/media.js';
+import type { PreparedReference } from '../server/library/prepare.js';
 import { videoProfile } from '../shared/video-settings.js';
 import { hardwareProfile, hardwareProfiles } from '../server/core/hardware.js';
 const hardware = hardwareProfile('NVIDIA GeForce RTX 5090')!;

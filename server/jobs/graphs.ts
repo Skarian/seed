@@ -1,13 +1,18 @@
 import type { GenerationRequest } from '../requests/workflows.js';
-import type { PreparedReference } from '../library/media.js';
+import type { PreparedReference } from '../library/prepare.js';
 import { loraRoute } from '../../shared/workflows.js';
 import { editAuxiliarySize, resolveDimensions } from '../../shared/resolution.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
 import type { HardwareProfile } from '../core/hardware.js';
 export type GraphLora = { filename: string; sha256: string; strength_model: number };
-type Graph = Record<string, { class_type: string; inputs: Record<string, any> }>;
-type Link = [string, number];
-const node = (class_type: string, inputs: Graph[string]['inputs']) => ({ class_type, inputs });
+/** A link to output `index` of node `id`. */
+type Link = [id: string, index: number];
+/** A ComfyUI API-format node input: a literal value or a link to another node's output. */
+type Input = string | number | boolean | Link;
+type Inputs = Record<string, Input>;
+/** A ComfyUI API-format prompt: nodes keyed by id. Every graph is built whole, never patched. */
+type Graph = Record<string, { class_type: string; inputs: Inputs }>;
+const node = (class_type: string, inputs: Inputs) => ({ class_type, inputs });
 const loadNodes = {
   image: ['LoadImage', 'image'],
   video: ['SeedLoadVideo', 'filename'],
@@ -45,14 +50,16 @@ function sampleImage(
     '9': node('SaveImage', { images: ['8', 0], filename_prefix: 'seed/' + id + '/image' }),
   };
 }
-function withLoras(graph: Graph, loras: GraphLora[], base: string) {
+/** Nodes 30 onward: one LoRA loader per adapter, chained from the model at node `base`. */
+function loraChain(loras: GraphLora[], base: string) {
+  const nodes: Graph = {};
   let model: Link = [base, 0];
   loras.forEach(({ filename: lora_name, strength_model }, i) => {
     const key = String(30 + i);
-    graph[key] = node('LoraLoaderModelOnly', { model, lora_name, strength_model });
+    nodes[key] = node('LoraLoaderModelOnly', { model, lora_name, strength_model });
     model = [key, 0];
   });
-  return model;
+  return { nodes, model };
 }
 export function graphFor(
   request: GenerationRequest,
@@ -61,13 +68,14 @@ export function graphFor(
   loras: GraphLora[],
   references: PreparedReference[] = [],
   hardware?: HardwareProfile,
-) {
+): Graph {
   if (request.workflow === 'image-to-image') return editGraph(request, id, seed, references);
   if (request.workflow !== 'text-to-image')
     return videoGraph(request, id, seed, loras, references, hardware);
   const { size, aspect } = request.output;
   const { width, height } = resolveDimensions(request.workflow, size, aspect);
-  const graph: Graph = {
+  const chain = loraChain(loras, '1');
+  return {
     ...loaders(
       'krea2_turbo_int8_convrot.safetensors',
       'qwen3vl_4b_fp8_scaled.safetensors',
@@ -77,10 +85,9 @@ export function graphFor(
     '4': node('CLIPTextEncode', { clip: ['2', 0], text: request.prompt }),
     '5': node('ConditioningZeroOut', { conditioning: ['4', 0] }),
     '6': node('EmptyLatentImage', { width, height, batch_size: 1 }),
-    ...sampleImage(id, seed, 8, ['1', 0], ['5', 0], ['6', 0]),
+    ...sampleImage(id, seed, 8, chain.model, ['5', 0], ['6', 0]),
+    ...chain.nodes,
   };
-  graph['7']!.inputs.model = withLoras(graph, loras, '1');
-  return graph;
 }
 
 function editGraph(
@@ -88,10 +95,21 @@ function editGraph(
   id: string,
   seed: string,
   refs: PreparedReference[],
-) {
+): Graph {
   if (!refs.length || refs[0]?.role !== 'source')
     throw Error('A prepared source image is required.');
-  const graph: Graph = {
+  // Nodes 100 onward load the source and then each reference image.
+  const images: Graph = {},
+    imageInputs: Inputs = {};
+  refs.forEach((r, index) => {
+    const key = String(100 + index);
+    images[key] = node('SeedLoadEditImage', {
+      image: 'seed/' + id + '/' + r.filename,
+      size: index === 0 ? request.output.size : editAuxiliarySize,
+    });
+    imageInputs['images.image_' + (index + 1)] = [key, 0];
+  });
+  return {
     ...loaders(
       'qwen_image_2.1_int8_convrot.safetensors',
       'qwen3vl_8b_int8_convrot.safetensors',
@@ -104,19 +122,80 @@ function editGraph(
       prompt: request.prompt,
       negative_prompt: '',
       resolution: 0,
+      ...imageInputs,
     }),
     '6': node('QwenImage21Cache', { model: ['1', 0], device: 'auto', dtype: 'default' }),
     ...sampleImage(id, seed, 25, ['6', 0], ['4', 1], ['4', 2]),
+    ...images,
   };
-  refs.forEach((r, index) => {
-    const key = String(100 + index);
-    graph[key] = node('SeedLoadEditImage', {
-      image: 'seed/' + id + '/' + r.filename,
-      size: index === 0 ? request.output.size : editAuxiliarySize,
-    });
-    graph['4']!.inputs['images.image_' + (index + 1)] = [key, 0];
-  });
-  return graph;
+}
+
+/** The sampling model: LoRAs, then for Fast detail Kitchen attention and Sol (nodes 17 and 19). */
+function videoModel(request: GenerationRequest, loras: GraphLora[], hardware: HardwareProfile) {
+  const chain = loraChain(loras, '1');
+  // Full is Comfy's template with default attention. Fast adds Kitchen and Sol.
+  if (videoDetail(request) !== 'standard') return chain;
+  const { tau, ...attention } = hardware.attention;
+  const nodes: Graph = {
+    ...chain.nodes,
+    '17': node('ModelAttentionBackend', {
+      model: chain.model,
+      attention: 'comfy kitchen attention',
+    }),
+    // DynamicCombo inputs use the flat API form, not its normalized Python dictionary.
+    '19': node('BlockSparseAttention', {
+      model: ['17', 0],
+      selection: 'sol-attn',
+      'selection.tau': tau,
+      ...attention,
+      verbose: false,
+    }),
+  };
+  return { nodes, model: ['19', 0] satisfies Link };
+}
+
+/**
+ * Nodes 40 onward load each reference. Frame guides either feed the first/last-frame
+ * route directly or chain `MiniMaxH3AddGuide` nodes onto the positive conditioning.
+ */
+function videoReferences(refs: PreparedReference[], id: string, route: string) {
+  const nodes: Graph = {},
+    conditioning: Inputs = {},
+    used = { image: 0, video: 0, audio: 0 };
+  let next = 40,
+    positive: Link = ['6', 0];
+  for (const ref of refs) {
+    const key = String(next++),
+      [type, input] = loadNodes[ref.kind];
+    nodes[key] = node(type, { [input]: 'seed/' + id + '/' + ref.filename });
+    if (ref.role === 'first_frame' || ref.role === 'last_frame') {
+      if (route === 'fl') {
+        conditioning[ref.role] = [key, 0];
+        continue;
+      }
+      const guide = String(next++);
+      nodes[guide] = node('MiniMaxH3AddGuide', {
+        positive,
+        latent: ['6', 1],
+        vae: ['3', 0],
+        audio_vae: ['4', 0],
+        image: [key, 0],
+        frame_idx: ref.role === 'first_frame' ? 0 : -1,
+      });
+      positive = [guide, 0];
+    } else if (ref.kind === 'image')
+      conditioning['ref_images.ref_image_' + used.image++] = [key, 0];
+    else if (ref.kind === 'video') {
+      const video = used.video++;
+      conditioning['ref_videos.ref_video_' + video] = [key, 0];
+      if (ref.audio_filename) {
+        const a = String(next++);
+        nodes[a] = node('LoadAudio', { audio: 'seed/' + id + '/' + ref.audio_filename });
+        conditioning['ref_video_audios.ref_video_audio_' + video] = [a, 0];
+      }
+    } else conditioning['ref_audios.ref_audio_' + used.audio++] = [key, 0];
+  }
+  return { nodes, conditioning, positive };
 }
 
 function videoGraph(
@@ -126,15 +205,16 @@ function videoGraph(
   loras: GraphLora[],
   refs: PreparedReference[] = [],
   hardware?: HardwareProfile,
-) {
+): Graph {
   if (!hardware) throw Error('Video needs a hardware profile.');
-  const route = loraRoute(request);
-  const { size, aspect } = request.output,
-    seconds = request.output.duration_seconds!;
-  const { width, height } = resolveDimensions(request.workflow, size, aspect);
-  const { models } = hardware,
-    steps = videoSteps(request);
-  const graph: Graph = {
+  const { size, aspect, duration_seconds: seconds } = request.output;
+  if (seconds === undefined) throw Error('Video needs a duration.');
+  const route = loraRoute(request),
+    { width, height } = resolveDimensions(request.workflow, size, aspect),
+    { models } = hardware,
+    model = videoModel(request, loras, hardware),
+    inputs = videoReferences(refs, id, route);
+  return {
     ...loaders(
       models.video.replace('{route}', route),
       models.text_encoder,
@@ -150,11 +230,17 @@ function videoGraph(
       height,
       length: 17 * Math.ceil((seconds * 24 - 5) / 17) + 5,
       ...(route === 'ref' ? { audio_vae: ['4', 0], ref_image_size: 'match' } : {}),
+      ...inputs.conditioning,
     }),
-    '7': node('BasicGuider', { model: ['1', 0], conditioning: ['6', 0] }),
+    '7': node('BasicGuider', { model: model.model, conditioning: inputs.positive }),
     '8': node('RandomNoise', { noise_seed: Number(seed) }),
     '9': node('KSamplerSelect', { sampler_name: 'res_multistep' }),
-    '10': node('BasicScheduler', { model: ['1', 0], scheduler: 'simple', steps, denoise: 1 }),
+    '10': node('BasicScheduler', {
+      model: model.model,
+      scheduler: 'simple',
+      steps: videoSteps(request),
+      denoise: 1,
+    }),
     '11': node('SamplerCustomAdvanced', {
       noise: ['8', 0],
       guider: ['7', 0],
@@ -172,61 +258,7 @@ function videoGraph(
       audio_mode: request.audio?.output ?? 'generated',
       export_version: 'native-v1',
     }),
+    ...model.nodes,
+    ...inputs.nodes,
   };
-  let sampled = withLoras(graph, loras, '1');
-  // Full is Comfy's template with default attention. Fast adds Kitchen and Sol.
-  if (videoDetail(request) === 'standard') {
-    const { tau, ...attention } = hardware.attention;
-    graph['17'] = node('ModelAttentionBackend', {
-      model: sampled,
-      attention: 'comfy kitchen attention',
-    });
-    // DynamicCombo inputs use the flat API form, not its normalized Python dictionary.
-    graph['19'] = node('BlockSparseAttention', {
-      model: ['17', 0],
-      selection: 'sol-attn',
-      'selection.tau': tau,
-      ...attention,
-      verbose: false,
-    });
-    sampled = ['19', 0];
-  }
-  graph['7']!.inputs.model = graph['10']!.inputs.model = sampled;
-  const used = { image: 0, video: 0, audio: 0 };
-  let next = 40,
-    positive: Link = ['6', 0];
-  const conditioning = graph['6']!.inputs;
-  for (const ref of refs) {
-    const key = String(next++),
-      [type, input] = loadNodes[ref.kind];
-    graph[key] = node(type, { [input]: 'seed/' + id + '/' + ref.filename });
-    if (ref.role === 'first_frame' || ref.role === 'last_frame') {
-      if (route === 'fl') {
-        conditioning[ref.role] = [key, 0];
-        continue;
-      }
-      const guide = String(next++);
-      graph[guide] = node('MiniMaxH3AddGuide', {
-        positive,
-        latent: ['6', 1],
-        vae: ['3', 0],
-        audio_vae: ['4', 0],
-        image: [key, 0],
-        frame_idx: ref.role === 'first_frame' ? 0 : -1,
-      });
-      positive = [guide, 0];
-    } else if (ref.kind === 'image')
-      conditioning['ref_images.ref_image_' + used.image++] = [key, 0];
-    else if (ref.kind === 'video') {
-      const video = used.video++;
-      conditioning['ref_videos.ref_video_' + video] = [key, 0];
-      if (ref.audio_filename) {
-        const a = String(next++);
-        graph[a] = node('LoadAudio', { audio: 'seed/' + id + '/' + ref.audio_filename });
-        conditioning['ref_video_audios.ref_video_audio_' + video] = [a, 0];
-      }
-    } else conditioning['ref_audios.ref_audio_' + used.audio++] = [key, 0];
-  }
-  graph['7']!.inputs.conditioning = positive;
-  return graph;
 }

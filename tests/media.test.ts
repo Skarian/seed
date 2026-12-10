@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import sharp from 'sharp';
 import { Media, transcode, verifyMediaTools } from '../server/library/media.js';
+import { prepareReference } from '../server/library/prepare.js';
 import { openDatabase } from '../server/core/db.js';
 import { prepareStorage } from '../server/core/storage.js';
 import path from 'node:path';
@@ -102,7 +103,8 @@ it('prepares oriented phone photos without stretching and expires abandoned rese
       JSON.stringify({ state: 'ready', sha256: 'a'.repeat(64) }),
       new Date().toISOString(),
     );
-    const prepared = await media.prepare(
+    const prepared = await prepareReference(
+      media,
       { id: 'ref', asset_id: 'photo', kind: 'image', role: 'reference' },
       '16:9',
       5,
@@ -173,7 +175,8 @@ it('prepares a saved generation that has no upload state metadata', async () => 
       JSON.stringify({ sha256: 'b'.repeat(64), mime_type: 'image/png', job_id: 'old-job' }),
       new Date().toISOString(),
     );
-    const prepared = await media.prepare(
+    const prepared = await prepareReference(
+      media,
       { id: 'ref', asset_id: 'saved', kind: 'image', role: 'reference' },
       '16:9',
       5,
@@ -225,7 +228,8 @@ it('restores saved video metadata and prepares its soundtrack from the Library',
       height: 64,
       duration: 3,
     });
-    const prepared = await media.prepare(
+    const prepared = await prepareReference(
+      media,
       {
         id: 'video',
         asset_id: 'video',

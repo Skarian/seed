@@ -7,7 +7,8 @@ import { imageRequest } from '../server/requests/workflows.js';
 import { graphFor } from '../server/jobs/graphs.js';
 import { hardwareProfile } from '../server/core/hardware.js';
 import { editDimensions } from '../shared/resolution.js';
-import { Media, probe, transcode, type PreparedReference } from '../server/library/media.js';
+import { Media, probe, transcode } from '../server/library/media.js';
+import { prepareReference, type PreparedReference } from '../server/library/prepare.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
 import { resolvePaths } from '../server/core/storage.js';
@@ -206,8 +207,8 @@ it('prepares only the Qwen source at its selected target, preserving alpha and i
     const sources: PreparedReference[] = [],
       auxiliaries: PreparedReference[] = [];
     for (const [size, width, height] of expected) {
-      const prepared = await media.prepare(source, 'source', 5, size),
-        aux = await media.prepare(auxiliary, 'source', 5, size);
+      const prepared = await prepareReference(media, source, 'source', 5, size),
+        aux = await prepareReference(media, auxiliary, 'source', 5, size);
       sources.push(prepared);
       auxiliaries.push(aux);
       expect(prepared).toMatchObject({ width, height });
@@ -238,7 +239,9 @@ it('prepares only the Qwen source at its selected target, preserving alpha and i
     }
     expect(new Set(sources.map((r) => r.filename)).size).toBe(expected.length);
     expect(new Set(auxiliaries.map((r) => r.filename)).size).toBe(1);
-    expect((await media.prepare(source, 'source', 5)).filename).toBe(auxiliaries[0]!.filename);
+    expect((await prepareReference(media, source, 'source', 5)).filename).toBe(
+      auxiliaries[0]!.filename,
+    );
   }));
 
 it('reuses equivalent small-source preparations and follows EXIF orientation and JS half rounding', async () => {
@@ -248,7 +251,7 @@ it('reuses equivalent small-source preparations and follows EXIF orientation and
     await photo(media, db, 512, 512);
     const names = [];
     for (const [size] of imageSizes) {
-      const prepared = await media.prepare(source, 'source', 5, size);
+      const prepared = await prepareReference(media, source, 'source', 5, size);
       names.push(prepared.filename);
       expect(prepared).toMatchObject({ width: 512, height: 512 });
     }
@@ -263,7 +266,7 @@ it('reuses equivalent small-source preparations and follows EXIF orientation and
       ['image-1440', 1344, 2720],
     ] as const) {
       expect(
-        await sharp((await media.prepare(source, 'source', 5, size)).file).metadata(),
+        await sharp((await prepareReference(media, source, 'source', 5, size)).file).metadata(),
       ).toMatchObject({ width, height });
     }
   });
@@ -279,15 +282,21 @@ it.each(videoSizes)(
         for (const role of ['first_frame', 'last_frame'] as const)
           for (const framing of ['fit', 'fill'] as const) {
             const ref = { ...source, role, framing },
-              prepared = await media.prepare(ref, aspect, 5, size);
+              prepared = await prepareReference(media, ref, aspect, 5, size);
             expect(await sharp(prepared.file).metadata()).toMatchObject({
               width: aspect === '16:9' ? width : height,
               height: aspect === '16:9' ? height : width,
             });
-            const other = await media.prepare(ref, aspect, 5, size === '480p' ? '768p' : '480p');
+            const other = await prepareReference(
+              media,
+              ref,
+              aspect,
+              5,
+              size === '480p' ? '768p' : '480p',
+            );
             expect(other.filename).not.toBe(prepared.filename);
           }
-        const prepared = await media.prepare(auxiliary, aspect, 5, size);
+        const prepared = await prepareReference(media, auxiliary, aspect, 5, size);
         expect(await sharp(prepared.file).metadata()).toMatchObject(
           size === '480p' ? { width: 896, height: 448 } : { width: 1440, height: 704 },
         );
@@ -337,7 +346,7 @@ it('separates video preparation sizes while preserving reference timing, soundtr
     const files = [];
     for (const [size, width, height] of videoSizes)
       for (const aspect of ['16:9', '9:16']) {
-        const prepared = await media.prepare(ref, aspect, 5, size);
+        const prepared = await prepareReference(media, ref, aspect, 5, size);
         files.push(prepared.filename);
         expect(prepared.effective_frames).toBe(39);
         expect(await probe(prepared.file)).toMatchObject({
@@ -356,8 +365,8 @@ it('separates video preparation sizes while preserving reference timing, soundtr
       asset_id: 'audio',
       include_audio: undefined,
     };
-    expect((await media.prepare(sound, '16:9', 5, '480p')).filename).toBe(
-      (await media.prepare(sound, '16:9', 5, '768p')).filename,
+    expect((await prepareReference(media, sound, '16:9', 5, '480p')).filename).toBe(
+      (await prepareReference(media, sound, '16:9', 5, '768p')).filename,
     );
   }));
 

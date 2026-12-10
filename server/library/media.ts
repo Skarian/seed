@@ -1,47 +1,31 @@
-import type {
-  InputReference,
-  ImageSize,
-  ResolutionSize,
-} from '../../shared/contracts/generation.js';
 export type { InputReference } from '../../shared/contracts/generation.js';
-import type { IdParams, Mode } from '../../shared/contracts/common.js';
-import type { SavedFrame } from '../../shared/contracts/library.js';
-export type PreparedReference = InputReference & {
-  file: string;
-  filename: string;
-  sha256: string;
-  width?: number;
-  height?: number;
-  audio_file?: string;
-  audio_filename?: string;
-  effective_frames?: number;
-};
-import {
-  editDimensions,
-  isResolutionSize,
-  resolveDimensions,
-  editAuxiliarySize,
-} from '../../shared/resolution.js';
+import type { IdParams } from '../../shared/contracts/common.js';
+import { StoredMetadata } from '../../shared/contracts/library.js';
 import { assetOrganization } from './organization.js';
 
 import type Database from 'better-sqlite3';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Server } from '@tus/server';
 import { FileStore } from '@tus/file-store';
-import { randomUUID, createHash } from 'node:crypto';
-import { mkdirSync, existsSync, renameSync, statSync, statfsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, existsSync, statSync, statfsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import sharp, { type Metadata } from 'sharp';
+import sharp from 'sharp';
+import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
-import type { StudioPaths } from '../core/storage.js';
+import { parseJson, type StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
-export type AssetMetadata = Omit<SavedFrame, 'id' | 'url' | 'time_seconds' | 'mode'> & {
-  mode?: Mode;
-  [field: string]: unknown;
-};
+export type AssetMetadata = Static<typeof StoredMetadata>;
+/** Only Seed writes asset metadata, so metadata that does not match is damaged. */
+export function parseMetadata(json: string): AssetMetadata {
+  const metadata = parseJson(json);
+  if (!Value.Check(StoredMetadata, metadata)) throw Error('Saved file details are damaged.');
+  return metadata;
+}
 type AssetRecord = {
   id: string;
   kind: 'image' | 'video' | 'audio';
@@ -64,19 +48,31 @@ export async function verifyMediaTools(encoder = ffmpeg, inspector = ffprobePath
     );
   }
 }
+const text = Type.Optional(Type.String());
+/** The parts of `ffprobe -show_streams -show_format -of json` that Seed reads. */
+const ProbeOutput = Type.Object({
+  streams: Type.Array(
+    Type.Object({
+      codec_type: text,
+      avg_frame_rate: text,
+      width: Type.Optional(Type.Number()),
+      height: Type.Optional(Type.Number()),
+    }),
+  ),
+  format: Type.Object({ duration: text, format_name: text }),
+});
 export async function probe(file: string) {
   const { stdout } = await exec(
     ffprobePath,
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file],
     { maxBuffer: 2 * 1024 * 1024, timeout: 60000, windowsHide: true },
   );
-  type Stream = { codec_type?: string; avg_frame_rate?: string; width?: number; height?: number };
-  const data: { streams: Stream[]; format: { duration?: string; format_name?: string } } =
-    JSON.parse(stdout);
+  const data = parseJson(stdout);
+  if (!Value.Check(ProbeOutput, data)) throw Error('FFprobe returned an unexpected result.');
   const video = data.streams.find((s) => s.codec_type === 'video'),
     audio = data.streams.find((s) => s.codec_type === 'audio');
-  const [numerator, denominator] = (video?.avg_frame_rate ?? '0/1').split('/').map(Number),
-    fps = denominator ? numerator! / denominator : 0;
+  const [numerator = 0, denominator = 0] = (video?.avg_frame_rate ?? '0/1').split('/').map(Number),
+    fps = denominator ? numerator / denominator : 0;
   return {
     duration: Number(data.format.duration || 0),
     width: video?.width,
@@ -92,9 +88,11 @@ export const assetFile = (data: string, relative: string) => {
   const file = path.resolve(data, relative);
   return file.startsWith(path.resolve(data) + path.sep) ? file : null;
 };
-/** Display width and height, after EXIF rotation. */
-const oriented = (m: Metadata): [number, number] =>
-  (m.orientation ?? 0) >= 5 ? [m.height ?? 0, m.width ?? 0] : [m.width ?? 0, m.height ?? 0];
+/** Display width and height of an image file, after EXIF rotation. */
+export async function orientedSize(file: string): Promise<[number, number]> {
+  const m = await sharp(file, { limitInputPixels: false }).metadata();
+  return (m.orientation ?? 0) >= 5 ? [m.height ?? 0, m.width ?? 0] : [m.width ?? 0, m.height ?? 0];
+}
 export async function transcode(args: string[]) {
   if (!ffmpeg) throw new Error('FFmpeg is unavailable.');
   await exec(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args], {
@@ -103,6 +101,41 @@ export async function transcode(args: string[]) {
     windowsHide: true,
   });
 }
+/** tus answers a thrown error with its `status_code` and `body`. */
+const uploadError = (status_code: number, body: string) =>
+  Object.assign(new Error(body), { status_code, body });
+const containerTypes: Record<string, (kind: string) => string> = {
+  mov: (kind) => kind + '/mp4',
+  webm: (kind) => kind + '/webm',
+  wav: () => 'audio/wav',
+  mp3: () => 'audio/mpeg',
+  flac: () => 'audio/flac',
+  ogg: () => 'audio/ogg',
+};
+/** Decodes an uploaded file and describes it, or throws when it is not usable media. */
+async function verify(kind: string, file: string): Promise<AssetMetadata> {
+  if (kind === 'image') {
+    const info = await sharp(file, { limitInputPixels: false }).metadata();
+    const format = info.format === 'heif' ? 'heic' : info.format;
+    if (!info.width || !info.height || !/^(jpeg|png|webp|gif|avif|heic|tiff)$/.test(format))
+      throw Error('Undecodable image.');
+    const [width, height] = await orientedSize(file);
+    return { width, height, mime_type: 'image/' + format };
+  }
+  const probed = await probe(file);
+  if (
+    !probed.duration ||
+    (kind === 'video' && !probed.has_video) ||
+    (kind === 'audio' && !probed.has_audio)
+  )
+    throw Error('Undecodable media.');
+  const formats = probed.format.split(','),
+    container = Object.keys(containerTypes).find((f) => formats.includes(f));
+  return {
+    ...probed,
+    mime_type: container ? (containerTypes[container]?.(kind) ?? '') : 'application/octet-stream',
+  };
+}
 export class Media {
   directory: string;
   private chain: Promise<unknown> = Promise.resolve();
@@ -110,7 +143,7 @@ export class Media {
   private activeUploads = new Set<string>();
   private store?: FileStore;
   private db: Database.Database;
-  private paths: StudioPaths;
+  readonly paths: StudioPaths;
   constructor(db: Database.Database, paths: StudioPaths) {
     this.db = db;
     this.paths = paths;
@@ -120,8 +153,7 @@ export class Media {
   get(id: string) {
     const row = this.db.prepare<[string], AssetRecord>('SELECT * FROM assets WHERE id=?').get(id);
     if (!row) return null;
-    const metadata: AssetMetadata = JSON.parse(row.metadata_json);
-    return { ...row, metadata };
+    return { ...row, metadata: parseMetadata(row.metadata_json) };
   }
   async describe(id: string) {
     const item = this.get(id);
@@ -137,12 +169,13 @@ export class Media {
     }
     return item;
   }
-  private original(relative: string) {
+  /** The path of a stored file. */
+  original(relative: string) {
     const file = assetFile(this.paths.data, relative);
     if (!file) throw new Error('Invalid input path');
     return file;
   }
-  async register(app: FastifyInstance) {
+  register(app: FastifyInstance) {
     this.store = new FileStore({ directory: this.directory });
     const tus = new Server({
       path: '/api/v1/uploads',
@@ -150,32 +183,33 @@ export class Media {
       datastore: this.store,
       namingFunction: () => randomUUID(),
       disableTerminationForFinishedUploads: true,
-      onUploadCreate: async (_req, upload) => {
-        const kind = upload.metadata?.kind;
+      onUploadCreate: (_req, upload) => {
+        const kind = upload.metadata?.kind,
+          size = upload.size ?? 0;
         if (
           !['image', 'video', 'audio'].includes(kind ?? '') ||
-          !Number.isSafeInteger(upload.size) ||
-          upload.size! < 1
+          !Number.isSafeInteger(size) ||
+          size < 1
         )
-          throw { status_code: 400, body: 'Choose a supported media file.' };
+          throw uploadError(400, 'Choose a supported media file.');
         const disk = statfsSync(this.paths.data);
-        const available = Number(disk.bavail) * Number(disk.bsize);
+        const available = disk.bavail * disk.bsize;
         const reservations = this.db
           .prepare<[], { id: string; metadata_json: string }>(
             "SELECT id,metadata_json FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
           )
           .all()
           .reduce((n, row) => {
-            const m: AssetMetadata = JSON.parse(row.metadata_json);
-            const f = path.join(this.directory, row.id);
-            return n + Math.max(0, Number(m.size) - (existsSync(f) ? statSync(f).size : 0));
+            const reserved = parseMetadata(row.metadata_json).size ?? 0,
+              f = path.join(this.directory, row.id);
+            return n + Math.max(0, reserved - (existsSync(f) ? statSync(f).size : 0));
           }, 0);
-        if (upload.size! + reservations > available)
-          throw { status_code: 507, body: 'Not enough free disk space for this upload.' };
+        if (size + reservations > available)
+          throw uploadError(507, 'Not enough free disk space for this upload.');
         this.db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
           upload.id,
           kind,
-          String(upload.metadata?.filename ?? 'Upload').slice(0, 255),
+          (upload.metadata?.filename ?? 'Upload').slice(0, 255),
           'media/originals/' + upload.id,
           JSON.stringify({
             state: 'uploading',
@@ -185,12 +219,12 @@ export class Media {
           }),
           new Date().toISOString(),
         );
-        return {};
+        return Promise.resolve({});
       },
-      onUploadFinish: async (_req, upload) => {
+      onUploadFinish: (_req, upload) => {
         this.mark(upload.id, { state: 'verifying' });
         void this.scan();
-        return {};
+        return Promise.resolve({});
       },
     });
     app.addContentTypeParser('application/offset+octet-stream', (_request, _payload, done) =>
@@ -241,10 +275,10 @@ export class Media {
   scan() {
     const task = this.chain.then(async () => {
       for (const row of this.db
-        .prepare(
+        .prepare<[], { id: string }>(
           "SELECT id FROM assets WHERE json_extract(metadata_json,'$.state') IN ('uploading','verifying')",
         )
-        .all() as { id: string }[]) {
+        .all()) {
         const item = this.get(row.id),
           file = path.join(this.directory, row.id);
         if (!item || this.activeUploads.has(row.id)) continue;
@@ -259,39 +293,7 @@ export class Media {
         }
         if (!existsSync(file) || statSync(file).size !== item.metadata.size) continue;
         try {
-          let metadata: AssetMetadata;
-          if (item.kind === 'image') {
-            const info = await sharp(file, { limitInputPixels: false }).metadata();
-            const format = info.format === 'heif' ? 'heic' : (info.format ?? '');
-            const mime = /^(jpeg|png|webp|gif|avif|heic|tiff)$/.test(format)
-              ? 'image/' + format
-              : undefined;
-            if (!info.width || !info.height || !mime) throw Error();
-            const [width, height] = oriented(info);
-            metadata = { width, height, mime_type: mime };
-          } else {
-            const probed = await probe(file);
-            if (
-              !probed.duration ||
-              (item.kind === 'video' && !probed.has_video) ||
-              (item.kind === 'audio' && !probed.has_audio)
-            )
-              throw Error();
-            const formats = probed.format.split(',');
-            const container = ['mov', 'webm', 'wav', 'mp3', 'flac', 'ogg'].find((f) =>
-              formats.includes(f),
-            );
-            metadata = {
-              ...probed,
-              mime_type: !container
-                ? 'application/octet-stream'
-                : container === 'mov' || container === 'webm'
-                  ? `${item.kind}/${container === 'mov' ? 'mp4' : 'webm'}`
-                  : container === 'mp3'
-                    ? 'audio/mpeg'
-                    : 'audio/' + container,
-            };
-          }
+          const metadata = await verify(item.kind, file);
           this.mark(item.id, { ...metadata, state: 'ready', sha256: await fileDigest(file) });
         } catch {
           this.mark(item.id, {
@@ -304,145 +306,5 @@ export class Media {
     });
     this.chain = task.catch(() => {});
     return task;
-  }
-  async prepare(
-    ref: InputReference,
-    aspect: string,
-    seconds: number,
-    size: ResolutionSize | typeof editAuxiliarySize = aspect === 'source'
-      ? editAuxiliarySize
-      : '768p',
-  ): Promise<PreparedReference> {
-    if (
-      size !== editAuxiliarySize &&
-      !isResolutionSize(
-        aspect === 'source' ? 'image' : 'video',
-        size,
-        process.env.SEED_QUALIFY_RESOLUTIONS === '1',
-      )
-    )
-      throw Error('Choose a supported resolution.');
-    const item = await this.describe(ref.asset_id);
-    if (!item || (item.metadata.state ?? 'ready') !== 'ready' || item.kind !== ref.kind)
-      throw new Error('Wait for references to finish uploading.');
-    const original = this.original(item.relative_path),
-      folder = path.join(this.paths.data, 'media/prepared');
-    mkdirSync(folder, { recursive: true });
-    const key = (recipe: object) =>
-      createHash('sha256').update(JSON.stringify(recipe)).digest('hex');
-    // Each prepared file is written once, through a temporary file.
-    const produce = async (
-      file: string,
-      write: (temporary: string) => Promise<unknown>,
-      temporary = file + '.tmp',
-    ) => {
-      if (existsSync(file)) return;
-      await write(temporary);
-      renameSync(temporary, file);
-    };
-    if (aspect === 'source') {
-      if (ref.kind !== 'image') throw Error('Image editing accepts images only.');
-      const base = sharp(original, { limitInputPixels: 100_000_000 }).rotate();
-      const { width, height } = editDimensions(
-        ...oriented(await base.metadata()),
-        ref.role === 'source' ? (size as ImageSize) : editAuxiliarySize,
-      );
-      const filename =
-          key({ source: item.metadata.sha256, width, height, recipe: 'qwen-edit-1' }) + '.png',
-        file = path.join(folder, filename);
-      await produce(
-        file,
-        (temporary) => base.resize(width, height, { fit: 'fill' }).png().toFile(temporary),
-        file + '.' + randomUUID() + '.tmp',
-      );
-      return { ...ref, file, filename, sha256: await fileDigest(file), width, height };
-    }
-    if (size === editAuxiliarySize) throw Error('Choose a supported resolution.');
-    const { width, height } = resolveDimensions('video', size, aspect);
-    const name = key({
-      ref,
-      aspect,
-      seconds,
-      source: item.metadata.sha256,
-      ...(ref.kind !== 'audio' ? { width, height } : {}),
-      recipe: 5,
-    });
-    const filename =
-        name + (ref.kind === 'image' ? '.png' : ref.kind === 'video' ? '.mp4' : '.wav'),
-      file = path.join(folder, filename);
-    let effective_frames: number | undefined,
-      audio_file: string | undefined,
-      audio_filename: string | undefined;
-    if (ref.kind === 'image')
-      await produce(file, async (temporary) => {
-        const base = sharp(original, { limitInputPixels: false }).rotate();
-        if (ref.role !== 'reference')
-          return base
-            .resize(width, height, {
-              fit: ref.framing === 'fill' ? 'cover' : 'contain',
-              background: '#000000',
-            })
-            .png()
-            .toFile(temporary);
-        const [w, h] = oriented(await base.metadata());
-        const scale = Math.min(1, Math.sqrt((width * height) / (w * h))),
-          snap = (side: number) => Math.max(32, Math.round((side * scale) / 32) * 32);
-        return base
-          .resize({ width: snap(w), height: snap(h), fit: 'fill' })
-          .png()
-          .toFile(temporary);
-      });
-    else {
-      const range = ref.range;
-      if (
-        !range ||
-        range.start_seconds < 0 ||
-        range.duration_seconds < 2 ||
-        range.duration_seconds > 15 ||
-        range.start_seconds + range.duration_seconds > Number(item.metadata.duration) + 0.01
-      )
-        throw new Error('Choose a valid 2–15 second reference range.');
-      const source = ['-ss', String(range.start_seconds), '-i', original];
-      const wav = (duration: number) => (temporary: string) =>
-        transcode([
-          ...source,
-          '-t',
-          String(duration),
-          ...'-vn -ar 32000 -ac 2 -f wav'.split(' '),
-          temporary,
-        ]);
-      if (ref.kind === 'audio') await produce(file, wav(range.duration_seconds));
-      else {
-        const frames =
-          17 * Math.floor((Math.min(range.duration_seconds, seconds) * 24 - 5) / 17) + 5;
-        effective_frames = frames;
-        await produce(file, (temporary) =>
-          transcode([
-            ...source,
-            '-vf',
-            `fps=24,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
-            '-frames:v',
-            String(frames),
-            ...'-an -c:v libx264 -crf 18 -pix_fmt yuv420p -f mp4'.split(' '),
-            temporary,
-          ]),
-        );
-        if (ref.include_audio) {
-          if (!item.metadata.has_audio) throw new Error('This video has no audio track.');
-          audio_filename = name + '-audio.wav';
-          audio_file = path.join(folder, audio_filename);
-          await produce(audio_file, wav(frames / 24));
-        }
-      }
-    }
-    return {
-      ...ref,
-      file,
-      filename,
-      sha256: await fileDigest(file),
-      audio_file,
-      audio_filename,
-      effective_frames,
-    };
   }
 }

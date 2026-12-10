@@ -1,5 +1,6 @@
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
-import { Media, type PreparedReference, probe } from '../library/media.js';
+import { Media, probe } from '../library/media.js';
+import { prepareReference, type PreparedReference } from '../library/prepare.js';
 import {
   loraRoute,
   executionProfile,
@@ -440,7 +441,7 @@ export class Jobs {
       if (!asset || (request.mode === 'sfw' && asset.metadata.mode === 'nsfw'))
         throw Error('This input is unavailable. Choose another image.');
       const { aspect, duration_seconds, size } = request.output;
-      prepared.push(await this.media.prepare(ref, aspect, duration_seconds!, size));
+      prepared.push(await prepareReference(this.media, ref, aspect, duration_seconds!, size));
     }
     const dimensions =
       request.workflow === 'image-to-image'
