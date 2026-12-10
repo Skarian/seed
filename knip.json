@@ -1,0 +1,23 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "server/main.ts",
+    "server/cli.ts",
+    "web/main.tsx",
+    "scripts/*.{mjs,cjs}",
+    "scripts/eval/*.{mjs,cjs}",
+    "scripts/local-lock.d.mts"
+  ],
+  "project": [
+    "server/**/*.ts",
+    "shared/**/*.ts",
+    "web/**/*.{ts,tsx}",
+    "scripts/**/*.{mjs,cjs,mts}",
+    "tests/**/*.ts"
+  ],
+  "ignoreBinaries": ["nvidia-smi", "uvx"],
+  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
+  "playwright": {
+    "config": ["playwright.config.ts", "playwright.user.config.ts"]
+  }
+}

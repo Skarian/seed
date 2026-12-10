@@ -208,7 +208,7 @@ Spend figures are elapsed-rate estimates, not invoices or transfer-inclusive tot
 ## Running verification
 
 ```sh
-npm run verify
+npm run check
 npm pack --pack-destination .local
 npm run test:package -- .local/skarian-seed-0.1.0.tgz
 npm run test:browser

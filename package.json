@@ -23,8 +23,14 @@
     "test:transport": "npm run build && node scripts/test-container-transport.mjs",
     "check:publication": "node scripts/check-publication.mjs",
     "prepack": "npm run build",
-    "verify": "node scripts/verify.mjs",
-    "test:package": "node scripts/test-package.mjs"
+    "test:package": "node scripts/test-package.mjs",
+    "format": "prettier --write . && uvx ruff format worker scripts",
+    "format:check": "prettier --check . && uvx ruff format --check worker scripts",
+    "lint": "node scripts/lint.mjs",
+    "lint:py": "uvx ruff check worker scripts",
+    "knip": "knip",
+    "budget": "node scripts/budget.mjs",
+    "check": "npm run format:check && npm run lint && npm run lint:py && npm run typecheck && npm run knip && npm run budget && npm test && npm run check:publication"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.85.1",

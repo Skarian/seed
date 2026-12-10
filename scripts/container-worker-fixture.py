@@ -9,16 +9,18 @@ import asyncio
 import importlib.util
 import json
 import os
-from pathlib import Path
 import sys
 import threading
 import types
 import uuid
+from pathlib import Path
+
 from aiohttp import web
-from worker.app import create_app, atomic_json
+
+import worker.spool as spool
+from worker.app import atomic_json, create_app
 from worker.entrypoint import start_ssh
 from worker.preparation import MANAGER
-import worker.spool as spool
 
 workspace = Path("/qa-workspace")
 runtime = Path("/qa-runtime")

@@ -28,3 +28,32 @@ a separate worktree with a new feature branch and leave the original worktree
 untouched. When the feature is complete, merge the latest target branch into
 the feature branch if you used a separate worktree. In either case, push the
 feature branch and open a pull request against the target branch.
+
+The live Seed service runs from the `E:\projects\seed` checkout and serves its
+`dist/`. Never build, install packages or switch branches there. Do feature work
+in a separate worktree.
+
+# Engineering rules
+
+CI enforces these on every pull request. Run `npm run check` before pushing.
+
+- **Smaller is better.** `budget.json` caps files and non-blank lines per area.
+  Prefer deleting and reusing code to adding it. Raising a budget needs a reason
+  in the pull request description. Lower it with `npm run budget -- --write` after
+  a cut.
+- **No new lint debt.** `npm run lint` runs oxlint with type information.
+  `lint-baseline.json` lists older violations per file and rule, and those counts
+  may only fall. Never add entries to it, and never add disable comments to get
+  past a rule. Run `npm run lint -- --update` after fixing old violations.
+- **No dead code.** `npm run knip` fails on unused files, exports and
+  dependencies. Delete them; do not export something only for later.
+- **No new dependencies** without the owner's approval in the pull request.
+- **No abstraction without two callers.** Inline single-use helpers, wrappers and
+  files. Do not split code into small files that only one place imports.
+- **Typed boundaries.** No `any`, no non-null `!`, no unchecked casts of
+  `response.json()`. `web/` reaches the server only over HTTP, and `shared/`
+  imports nothing from `web/` or `server/`.
+- **Formatting is automatic.** Prettier for TypeScript, CSS, JSON and Markdown;
+  Ruff for Python. Never hand-format. `prompting/` is runtime prompt text and is
+  not formatted.
+- **Delete compatibility code** for retired behaviour instead of keeping shims.

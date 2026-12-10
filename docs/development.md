@@ -25,11 +25,32 @@ directory when developing against disposable application data. Provider and
 worker tests use injected transports and fixtures unless a command explicitly
 states that it performs paid live qualification.
 
-## Verification
+## Checks
+
+`npm run check` runs everything CI runs on a pull request, except the worker
+tests:
+
+| Command                     | What it enforces                                                                                                                                                   |
+| :-------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run format:check`      | Prettier for TypeScript, CSS, JSON and Markdown; Ruff for Python. `npm run format` fixes it.                                                                       |
+| `npm run lint`              | oxlint with type information. Older violations are listed in `lint-baseline.json`; a file's count may only fall. `npm run lint -- --update` lowers it after fixes. |
+| `npm run lint:py`           | Ruff lint rules for the worker.                                                                                                                                    |
+| `npm run typecheck`         | TypeScript, strict.                                                                                                                                                |
+| `npm run knip`              | No unused files, exports or dependencies.                                                                                                                          |
+| `npm run budget`            | File and line budgets per area in `budget.json`. `npm run budget -- --write` lowers them after a cut.                                                              |
+| `npm test`                  | Unit tests.                                                                                                                                                        |
+| `npm run check:publication` | No credentials, personal details or local paths in tracked files.                                                                                                  |
+
+Ruff runs through `uvx`, so install [uv](https://docs.astral.sh/uv/). Run the
+worker tests with:
 
 ```sh
-npm run verify
-python -m pytest worker
+uv run --no-project --with-requirements worker/requirements-test.txt python -m pytest worker
+```
+
+## Other tests
+
+```sh
 npm pack --pack-destination .local
 npm run test:package -- .local/skarian-seed-0.1.0.tgz
 npm run test:browser

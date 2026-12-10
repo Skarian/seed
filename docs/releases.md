@@ -11,7 +11,7 @@ Run the complete verification suite, build the package, and test the packed
 artifact before tagging an application release:
 
 ```sh
-npm run verify
+npm run check
 npm pack --pack-destination .local
 npm run test:package -- .local/skarian-seed-0.1.0.tgz
 ```
