@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
 
 /** A view switcher tab. */
 export const tab = (scope: Locator, name: string) => scope.getByRole('tab', { name, exact: true });
@@ -83,3 +83,72 @@ export async function openPreview(page: Page, name: string) {
 /** Generate's prompt field: a text box, or a mention composer in workflows with inputs. */
 export const prompt = (page: Page) =>
   page.getByRole('textbox', { name: 'Prompt' }).or(page.getByRole('combobox', { name: 'Prompt' }));
+
+/** No sideways scrolling, and every control is at least 44 × 44 CSS px. Elements behind an open
+ *  dialog are aria-hidden and skipped. Links inside running text are exempt, as in WCAG 2.5.8. */
+export async function expectPhoneLayout(page: Page, where: string) {
+  const screen = page.viewportSize()?.width ?? 0;
+  const problems = await page.evaluate(async (width) => {
+    // Dialogs grow from 98 % as they open. Spinners and pulses never finish.
+    const opening = document
+      .getAnimations()
+      .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.allSettled(opening.map((animation) => animation.finished));
+    const found: string[] = [];
+    // Not innerWidth: a phone widens its layout viewport to fit content that overflows.
+    if (document.documentElement.scrollWidth > width)
+      found.push(`the page is ${document.documentElement.scrollWidth}px wide`);
+    for (const element of document.querySelectorAll<HTMLElement>('body *')) {
+      const { overflowX } = getComputedStyle(element);
+      const scrolls = overflowX === 'auto' || overflowX === 'scroll';
+      if (scrolls && element.scrollWidth > element.clientWidth + 1)
+        found.push(`${element.tagName} "${element.className}" scrolls sideways`);
+    }
+    const controls =
+      'button, a[href], input, select, textarea, summary, [role=tab], [role=menuitem]';
+    for (const control of document.querySelectorAll<HTMLElement>(controls)) {
+      if (control.closest('[aria-hidden=true]')) continue;
+      if (control.tagName === 'A' && getComputedStyle(control).display === 'inline') continue;
+      // A checkbox's target is its label.
+      const box = (control.closest('label') ?? control).getBoundingClientRect();
+      if (!box.width || !box.height) continue; // Not shown.
+      // 43.5: at the Pixel 7's 2.625 device pixel ratio, 44 px can snap to 43.8.
+      if (box.width < 43.5 || box.height < 43.5) {
+        const name = control.getAttribute('aria-label') ?? control.textContent?.trim();
+        found.push(
+          `${control.tagName} "${name}" is ${Math.round(box.width)}×${Math.round(box.height)}`,
+        );
+      }
+    }
+    return found;
+  }, screen);
+  expect(problems, where).toEqual([]);
+}
+
+type Point = { x: number; y: number };
+/** One finger dragged across the screen, or two fingers moved apart, as the touch screen sends
+ *  them. Each finger moves from its start to its end point in a few steps. */
+export async function gesture(touch: CDPSession, fingers: Array<{ from: Point; to: Point }>) {
+  const at = (t: number) =>
+    fingers.map(({ from, to }, id) => ({
+      id,
+      x: from.x + (to.x - from.x) * t,
+      y: from.y + (to.y - from.y) * t,
+    }));
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+  for (const t of [0.25, 0.5, 0.75, 1])
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(t) });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/** Moves the open preview to the previous or next file: a swipe on a phone, where the arrow
+ *  buttons are hidden, and the arrow button on desktop. */
+export async function stepPreview(page: Page, preview: Locator, noun: string, by: -1 | 1) {
+  if (!isPhone(page))
+    return preview.getByRole('button', { name: `${by < 0 ? 'Previous' : 'Next'} ${noun}` }).click();
+  const { width = 0, height = 0 } = page.viewportSize() ?? {};
+  const from = { x: width / 2, y: height / 2 };
+  const touch = await page.context().newCDPSession(page);
+  await gesture(touch, [{ from, to: { x: from.x - 150 * by, y: from.y } }]);
+  await touch.detach();
+}

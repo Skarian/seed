@@ -1,13 +1,14 @@
 // A real Seed server on a fresh profile with fake GPUs and services. Journey tests
 // start one per test; `npm run demo` starts one to click through by hand.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import Database from 'better-sqlite3';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { createApp } from '../../../server/app/http.js';
 import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
 import type { OffersResponse } from '../../../shared/contracts/pool.js';
-import { fakeGpu } from './fake-gpu.js';
+import { fakeGpu, fixtureMedia } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
 
 /** Hosts the server may reach. Anything else fails instead of reaching the internet. */
@@ -91,6 +92,7 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       if (!response.ok) throw Error(`${method} ${route}: ${response.status}`);
+      if (response.status === 204) return {} as T;
       return (await response.json()) as T;
     },
     /** Rents fake workers through the API, for journeys that start with them running. */
@@ -126,6 +128,33 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       throw Error('The LoRA import did not finish.');
+    },
+    /** Saves `count` copies of the fixture image straight into the Library, named "Saved 1"
+     *  (oldest) to "Saved <count>", and returns their ids in that order. Generating that many
+     *  would take minutes of worker ticks. */
+    async saveImages(count: number) {
+      const { image } = await fixtureMedia();
+      const db = new Database(path.join(paths.data, 'studio.sqlite'));
+      db.pragma('busy_timeout = 5000');
+      const insert = db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)');
+      const ids: string[] = [];
+      for (let index = 1; index <= count; index++) {
+        const id = randomUUID();
+        ids.push(id);
+        const file = `media/originals/${id}.png`;
+        copyFileSync(image, path.join(paths.data, file));
+        const metadata = JSON.stringify({ mime_type: 'image/png', size: statSync(image).size });
+        insert.run(
+          id,
+          'image',
+          `Saved ${index}`,
+          file,
+          metadata,
+          new Date(index * 1000).toISOString(),
+        );
+      }
+      db.close();
+      return ids;
     },
     /** Generates outputs on a fresh worker through the API and waits until they are saved. */
     async create(workflow: 'text-to-image' | 'text-to-video' = 'text-to-image', count = 1) {
