@@ -1,8 +1,9 @@
 import React from 'react';
+import { Chat } from './chat.js';
 import { Generate } from './generate.js';
 import { navigate, type AdminSection, type Route } from './router.js';
 import { Library } from './library.js';
-import { Button, Empty, TabPanel, Tabs, TextArea, cx, icons } from './ui.js';
+import { Empty, TabPanel, Tabs, cx, icons } from './ui.js';
 
 // Placeholders that establish layout and type. Each area replaces its own in a later phase.
 const page = 'mx-auto w-full max-w-[1200px] px-4 pb-16 pt-6 sm:px-8 wide:pt-10';
@@ -23,32 +24,6 @@ function Header(props: { title: string; description: string; children?: React.Re
     </header>
   );
 }
-function Chat({ chatId }: { chatId?: string }) {
-  return (
-    <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[760px] flex-col px-4 pb-6 wide:min-h-dvh">
-      <div className="grid flex-1 place-items-center">
-        <Empty icon={icons.chat} title={chatId ? 'Opening chat' : 'Start a chat'}>
-          Talk through a film or an image set. The assistant drafts requests, and nothing runs until
-          you approve it.
-        </Empty>
-      </div>
-      <div className="rounded-lg border border-line-strong bg-surface p-2 shadow-float">
-        <TextArea
-          aria-label="Message"
-          rows={2}
-          placeholder="Describe what you want to make…"
-          className="min-h-0! resize-none! border-transparent! shadow-none focus-visible:ring-0!"
-        />
-        <div className="flex justify-end">
-          <Button variant="primary" disabled>
-            Send
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 const sections: Array<{ value: AdminSection; label: string; text: string }> = [
   { value: 'credentials', label: 'Credentials', text: 'API keys for Vast, RunPod and Civitai.' },
   { value: 'loras', label: 'LoRAs', text: 'Import, edit and remove LoRAs.' },

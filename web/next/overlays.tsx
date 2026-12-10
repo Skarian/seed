@@ -17,10 +17,12 @@ type DialogProps = {
   sheet?: boolean;
   size?: keyof typeof sizes;
   role?: 'dialog' | 'alertdialog';
+  /** The close button's name. Defaults to "Close <title>". */
+  closeLabel?: string;
 };
 /** Open while mounted; focus returns to whatever was focused when it opened. */
 export function Dialog({ title, description, onClose, children, footer, ...options }: DialogProps) {
-  const { sheet = true, size = 'md', role = 'dialog' } = options;
+  const { sheet = true, size = 'md', role = 'dialog', closeLabel = `Close ${title}` } = options;
   const [opener] = useState(() =>
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
@@ -63,7 +65,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
               )}
             </div>
             {sheet && (
-              <IconButton label={`Close ${title}`} className="-mr-2 -mt-1" onClick={onClose}>
+              <IconButton label={closeLabel} className="-mr-2 -mt-1" onClick={onClose}>
                 <CloseIcon />
               </IconButton>
             )}
@@ -83,8 +85,11 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
 /** Escape closes only this dialog, and nothing closes it while the action runs. */
 export function Confirm(props: {
   title: string;
-  description: string;
+  description?: string;
   action: string;
+  /** A field to fill in first, such as a new name. */
+  children?: React.ReactNode;
+  disabled?: boolean;
   onConfirm: () => Promise<void>;
   onClose: () => void;
   tone?: 'danger' | 'primary';
@@ -120,17 +125,24 @@ export function Confirm(props: {
           <Button disabled={busy} onClick={props.onClose}>
             Cancel
           </Button>
-          <Button variant={props.tone ?? 'danger'} disabled={busy} onClick={() => void confirm()}>
+          <Button
+            variant={props.tone ?? 'danger'}
+            disabled={busy || props.disabled}
+            onClick={() => void confirm()}
+          >
             {busy ? 'Working…' : props.action}
           </Button>
         </>
       }
     >
-      {error && (
-        <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
-          {error}
-        </p>
-      )}
+      <div className="grid gap-3">
+        {props.children}
+        {error && (
+          <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
+            {error}
+          </p>
+        )}
+      </div>
     </Dialog>
   );
 }
@@ -178,7 +190,7 @@ export function Menu(props: {
   align?: 'start' | 'end';
 }) {
   return (
-    <Dropdown.Root open={props.open} onOpenChange={props.onOpenChange}>
+    <Dropdown.Root modal={false} open={props.open} onOpenChange={props.onOpenChange}>
       <Dropdown.Trigger asChild>{props.trigger}</Dropdown.Trigger>
       <Dropdown.Portal>
         <Dropdown.Content align={props.align ?? 'start'} sideOffset={6} className={floating}>
@@ -248,7 +260,7 @@ export function ContextMenu(props: {
     press.cancel();
   };
   return (
-    <Context.Root>
+    <Context.Root modal={false}>
       <Context.Trigger
         asChild
         ref={trigger}

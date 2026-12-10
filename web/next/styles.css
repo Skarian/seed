@@ -163,3 +163,34 @@
     }
   }
 }
+
+/* Assistant replies: Streamdown's Markdown in the app's type. */
+@layer components {
+  .markdown {
+    @apply grid gap-3 leading-relaxed;
+    & a {
+      @apply font-medium text-accent-ink underline underline-offset-2;
+    }
+    & :is(ul, ol) {
+      @apply grid gap-1 pl-5;
+    }
+    & ul {
+      @apply list-disc;
+    }
+    & ol {
+      @apply list-decimal;
+    }
+    & :is(h1, h2, h3, h4) {
+      @apply font-semibold;
+    }
+    & code {
+      @apply rounded bg-sunken px-1 font-mono text-sm;
+    }
+    & pre {
+      @apply overflow-x-auto rounded-md bg-sunken p-3 text-sm;
+    }
+    & :is(th, td) {
+      @apply border border-line px-2 py-1 text-left;
+    }
+  }
+}

@@ -4,6 +4,7 @@ import type { Mode } from '../../shared/contracts/common.js';
 import type {
   GeneratePreferences,
   GenerationRequest,
+  InputReference,
   ResolutionSize,
 } from '../../shared/contracts/generation.js';
 import type { JobRecord, JobsPage, Submission } from '../../shared/contracts/jobs.js';
@@ -245,19 +246,10 @@ export function useResolution(scope: string, draft: GenerationDraft, pending?: G
   };
 }
 
-/** Loads `?fromJob=&seed=new|same&outputs=` as a draft and its inputs, checking that the
- *  request belongs to this mode and every output comes from the same submission. */
-async function loadBranch(search: string, mode: Mode) {
-  const query = new URLSearchParams(search);
-  const id = query.get('fromJob') ?? '';
-  const read = (job: string, message: string) =>
-    api<JobRecord>(`/jobs/${encode(job)}`, ['request', 'submission_id']).catch(() => {
-      throw new Error(message);
-    });
-  const job = await read(id, 'Original request is no longer available.');
-  if (job.request.mode !== mode) throw new Error('This request is not available here.');
-  const items = await Promise.all(
-    (job.request.references ?? []).map(async ({ range, ...ref }): Promise<InputItem> => {
+/** A request's saved inputs as input items, read from the Library. */
+export const referenceItems = (references: InputReference[] = []) =>
+  Promise.all(
+    references.map(async ({ range, ...ref }): Promise<InputItem> => {
       const asset = await api<AssetDetails>(`/assets/${encode(ref.asset_id)}`, ['kind']).catch(
         () => undefined,
       );
@@ -269,6 +261,19 @@ async function loadBranch(search: string, mode: Mode) {
       return { ...ref, name, type, url, start, end, duration, width, height, upload: 'ready' };
     }),
   );
+
+/** Loads `?fromJob=&seed=new|same&outputs=` as a draft and its inputs, checking that the
+ *  request belongs to this mode and every output comes from the same submission. */
+async function loadBranch(search: string, mode: Mode) {
+  const query = new URLSearchParams(search);
+  const id = query.get('fromJob') ?? '';
+  const read = (job: string, message: string) =>
+    api<JobRecord>(`/jobs/${encode(job)}`, ['request', 'submission_id']).catch(() => {
+      throw new Error(message);
+    });
+  const job = await read(id, 'Original request is no longer available.');
+  if (job.request.mode !== mode) throw new Error('This request is not available here.');
+  const items = await referenceItems(job.request.references);
   const ids = query.get('outputs')?.split(',') ?? [id];
   const outputs = await Promise.all(
     ids.map((output) => read(output, 'An original output is no longer available.')),

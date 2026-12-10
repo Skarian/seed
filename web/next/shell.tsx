@@ -5,6 +5,7 @@ import { useStore } from './store.js';
 import { Menu, useLongPress } from './overlays.js';
 import { Badge, ChevronIcon, IconButton, Toasts, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
+import { ChatList } from './chat-list.js';
 import { PageContent } from './pages.js';
 import { WorkerToasts, WorkersDialog, WorkersStatus } from './workers.js';
 import { navigate, useRoute, type Route } from './router.js';
@@ -194,19 +195,7 @@ function Sidebar({
           />
         ))}
       </nav>
-      <section aria-labelledby="chats-heading" className="mt-6 flex min-h-0 flex-1 flex-col px-2">
-        <div className="flex h-8 items-center justify-between pl-2.5">
-          <h2 id="chats-heading" className="text-xs font-medium text-subtle">
-            Chats
-          </h2>
-          <IconButton label="New chat" size="sm" onClick={() => go('/chat')}>
-            {icons.plus}
-          </IconButton>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <p className="px-2.5 py-1.5 text-sm text-subtle">Your chats will appear here.</p>
-        </div>
-      </section>
+      <ChatList go={go} />
       <div className="px-2 pb-1">
         <NavButton
           label="Admin"
