@@ -4,7 +4,7 @@ import { graphFor } from '../server/jobs/graphs.js';
 import type { PreparedReference } from '../server/library/prepare.js';
 import { videoProfile } from '../shared/video-settings.js';
 import profiles from '../worker/hardware.json' with { type: 'json' };
-import { hardwareProfile } from '../shared/hardware.js';
+import { engineSpec, hardwareProfile } from '../shared/hardware.js';
 const hardware = hardwareProfile('NVIDIA GeForce RTX 5090')!;
 const base = {
   workflow: 'text-to-video',
@@ -56,6 +56,11 @@ it('selects model files and attention tuning from the hardware profile', () => {
   const graph = graphFor(imageRequest({ ...base, detail: 'standard' }), 'job', '42', [], [], tuned);
   expect(graph['2']!.inputs.clip_name).toBe('other-encoder.safetensors');
   expect(graph['19']!.inputs['selection.tau']).toBe(2);
+});
+it('shares the shipped hardware and engine files read-only', () => {
+  expect(Object.isFrozen(hardware.attention)).toBe(true);
+  expect(Object.isFrozen(engineSpec().packages)).toBe(true);
+  expect(() => Object.assign(hardware.models, { video: 'changed' })).toThrow(TypeError);
 });
 it.each([10, 15, 20, 30] as const)(
   "runs Full detail at %i steps with Comfy's default attention",
