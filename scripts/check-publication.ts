@@ -17,16 +17,15 @@ const files = execFileSync(
 
 // Values of the owner's own keys, so a pasted key is caught even without a known prefix.
 const secretName = /key|token|secret/i;
-const known = [];
+const known: string[] = [];
 if (existsSync('.env'))
   for (const [name, value] of Object.entries(parseEnv(readFileSync('.env', 'utf8'))))
-    if (secretName.test(name) && value.length >= 16) known.push(value);
+    if (secretName.test(name) && value && value.length >= 16) known.push(value);
 const config = process.env.STUDIO_DEV_ROOT
   ? path.resolve(process.env.STUDIO_DEV_ROOT, 'config')
   : envPaths('Seed', { suffix: '' }).config;
 const credentials = path.join(config, 'credentials.json');
-/** @type {unknown} */
-const saved = existsSync(credentials) ? JSON.parse(readFileSync(credentials, 'utf8')) : {};
+const saved: unknown = existsSync(credentials) ? JSON.parse(readFileSync(credentials, 'utf8')) : {};
 if (typeof saved === 'object' && saved !== null)
   for (const [name, value] of Object.entries(saved))
     if (secretName.test(name) && typeof value === 'string' && value.length >= 16) known.push(value);

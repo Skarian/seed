@@ -14,7 +14,7 @@ registerHooks({
     }
   },
 });
-const { launch } = await import('../tests/e2e/support/backend.ts');
+const { launch } = await import('../tests/e2e/support/backend.js');
 const liveChat = process.env.OPENROUTER_API_KEY?.trim();
 const port = Number(process.env.SEED_DEMO_PORT ?? 4312);
 const seed = await launch({ port, ...(liveChat ? { liveChat } : {}) });

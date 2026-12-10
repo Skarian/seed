@@ -387,7 +387,7 @@ it('persists selected sizes and resolved dimensions in submitted job snapshots w
 it('copies the catalog into an isolated app package and includes its Python consumer in the worker image', () =>
   fixture(({ root }) => {
     const isolated = path.join(root, 'package');
-    execFileSync(process.execPath, [path.resolve('scripts/copy-worker-release.mjs'), isolated], {
+    execFileSync(process.execPath, [path.resolve('scripts/copy-worker-release.ts'), isolated], {
       windowsHide: true,
     });
     expect(readFileSync(path.join(isolated, 'worker/resolutions.json'), 'utf8')).toBe(

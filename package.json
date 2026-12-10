@@ -8,12 +8,12 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "node scripts/clean-build.mjs && tsc -p tsconfig.server.json && node scripts/copy-worker-release.mjs && vite build && node scripts/compress-web.ts",
+    "build": "node scripts/clean-build.ts && tsc -p tsconfig.server.json && node scripts/copy-worker-release.ts && vite build && node scripts/compress-web.ts",
     "typecheck": "tsc --noEmit",
     "start": "node dist/server/main.js",
     "dev": "npm run build && npm start",
     "test": "vitest run",
-    "check:publication": "node scripts/check-publication.mjs",
+    "check:publication": "node scripts/check-publication.ts",
     "prepack": "npm run build",
     "format": "prettier --write . && uvx ruff format worker scripts",
     "format:check": "prettier --check . && uvx ruff format --check worker scripts",
@@ -23,7 +23,7 @@
     "budget": "node scripts/budget.ts",
     "check": "npm run format:check && npm run lint && npm run lint:py && npm run typecheck && npm run knip && npm run budget && npm test && npm run check:publication",
     "test:e2e": "playwright test",
-    "demo": "node scripts/demo.mjs"
+    "demo": "node scripts/demo.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.85.1",
