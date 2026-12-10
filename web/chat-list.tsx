@@ -60,6 +60,7 @@ export function ChatList({ go }: { go: (path: string) => void }) {
   const start = () => {
     remembered.set(`selected.${mode}`, '');
     go('/chat');
+    requestAnimationFrame(() => document.getElementById('chat-message')?.focus());
   };
   return (
     <section aria-labelledby="chats-heading" className="mt-6 flex min-h-0 flex-1 flex-col px-2">
@@ -75,43 +76,51 @@ export function ChatList({ go }: { go: (path: string) => void }) {
         {!items.length && (
           <li className="px-2.5 py-1.5 text-sm text-subtle">Your chats will appear here.</li>
         )}
-        {items.map((item) => (
-          <li key={item.id}>
-            <ContextMenu
-              items={[
-                { label: 'Rename', onSelect: () => setRenaming(item) },
-                { label: 'Delete', danger: true, onSelect: () => setDeleting(item) },
-              ]}
-            >
-              <button
-                type="button"
-                aria-label={`Open chat: ${item.title}`}
-                aria-current={item.id === open ? 'page' : undefined}
-                onClick={() => go(`/chat?chat=${encodeURIComponent(item.id)}`)}
-                className={cx(
-                  'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-hover',
-                  item.id === open ? 'bg-selected text-fg' : 'text-muted hover:text-fg',
-                )}
+        {items.map((item) => {
+          const working = item.activity !== 'idle';
+          const news = !working && unread(item);
+          return (
+            <li key={item.id}>
+              <ContextMenu
+                items={[
+                  { label: 'Rename', onSelect: () => setRenaming(item) },
+                  { label: 'Delete', danger: true, onSelect: () => setDeleting(item) },
+                ]}
               >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{item.title}</span>
-                  {item.error && <span className="block text-xs text-warn">Needs attention</span>}
-                </span>
-                {item.activity !== 'idle' ? (
-                  <span
-                    role="status"
-                    aria-label="Working"
-                    className="size-2 animate-pulse rounded-full bg-accent"
-                  />
-                ) : (
-                  unread(item) && (
-                    <span aria-label="Unread" className="size-2 rounded-full bg-accent-ink" />
-                  )
-                )}
-              </button>
-            </ContextMenu>
-          </li>
-        ))}
+                <button
+                  type="button"
+                  aria-label={[
+                    `Open chat: ${item.title}`,
+                    item.error && 'Needs attention',
+                    working ? 'Working' : news && 'Unread',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  aria-current={item.id === open ? 'page' : undefined}
+                  onClick={() => go(`/chat?chat=${encodeURIComponent(item.id)}`)}
+                  className={cx(
+                    'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-hover',
+                    item.id === open ? 'bg-selected text-fg' : 'text-muted hover:text-fg',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{item.title}</span>
+                    {item.error && <span className="block text-xs text-warn">Needs attention</span>}
+                  </span>
+                  {(working || news) && (
+                    <span
+                      aria-hidden="true"
+                      className={cx(
+                        'size-2 rounded-full',
+                        working ? 'animate-pulse bg-accent' : 'bg-accent-ink',
+                      )}
+                    />
+                  )}
+                </button>
+              </ContextMenu>
+            </li>
+          );
+        })}
       </ul>
       {renaming && <Rename chat={renaming} onClose={() => setRenaming(undefined)} />}
       {deleting && (

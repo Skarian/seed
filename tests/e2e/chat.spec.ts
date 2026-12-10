@@ -127,3 +127,37 @@ test.describe('without an OpenRouter key', () => {
     await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
   });
 });
+
+test('read what the assistant did and send feedback with the request', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await page.getByRole('button', { name: /^Worked for/ }).click();
+  await page.getByText('Create request', { exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copy input' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy result' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit request' }).click();
+  await page.getByRole('button', { name: '↩ Provide feedback' }).click();
+  await expect(page.getByRole('button', { name: 'View feedback request' })).toBeVisible();
+  const composer = page.getByRole('combobox', { name: 'Chat message' });
+  await composer.pressSequentially('Make it warmer');
+  await composer.press('Enter');
+  await page.getByRole('button', { name: 'View attached request' }).click();
+  await expect(page.getByText('Request sent with this message · revision 1')).toBeVisible();
+});
+
+test('Chat says when it cannot reach Seed and reconnects', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
+  const lost = (route: { abort: () => Promise<void> }) => route.abort();
+  await page.route('**/api/v1/chats/*', lost);
+  await page.route('**/api/v1/chat-config', lost);
+  await expect(page.getByText('Can’t reach Seed')).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(page.getByText('Can’t reach Seed')).toBeVisible();
+
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+});

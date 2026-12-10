@@ -6,7 +6,7 @@ import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { api } from './api.js';
 import { workflowNames } from './format.js';
-import { JobDetails } from './job-details.js';
+import { RequestDialog } from './chat-request.js';
 import { navigate, useSearch } from './router.js';
 import { IconButton, icons } from './ui.js';
 
@@ -59,6 +59,23 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
   };
 }
 
+/** The branch draft as it will be proposed: its request for as many outputs, and their seeds. */
+function DraftDetails({ branch, onClose }: { branch: Branch; onClose: () => void }) {
+  const [first] = branch.jobs;
+  if (!first) return null;
+  const inputs = first.input_snapshot ?? [];
+  return (
+    <RequestDialog
+      caption="Draft · not sent"
+      request={{ ...first.request, count: branch.jobs.length }}
+      seed={branch.fresh ? 'Random' : branch.jobs.map((job) => job.seed).join(', ')}
+      names={inputs}
+      notes={Object.fromEntries(inputs.map((input) => [input.id, input.note]))}
+      onClose={onClose}
+    />
+  );
+}
+
 /** The attached request's row above the composer: open it, or remove it. */
 export function AttachedRequest(props: {
   feedback?: Feedback;
@@ -100,7 +117,7 @@ export function AttachedRequest(props: {
       >
         {icons.close}
       </IconButton>
-      {details && branch && <JobDetails jobs={branch.jobs} onClose={() => setDetails(false)} />}
+      {details && branch && <DraftDetails branch={branch} onClose={() => setDetails(false)} />}
     </div>
   );
 }

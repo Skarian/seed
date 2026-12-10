@@ -1,8 +1,10 @@
-import React, { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { marks } from './organize.js';
 import { cx } from './ui.js';
 
-// The chat composer: a contenteditable where slash commands and input mentions are atomic
-// chips. Its value is plain text with the raw tokens, which is also what copy yields.
+// A contenteditable where slash commands and input mentions are atomic chips: the chat
+// composer, and the prompt of requests with inputs. Its value is plain text with the raw
+// tokens, which is also what copy yields.
 
 const maxLength = 16000;
 /** A picker entry. `token` replaces the typed query; without one, only `onChoose` runs. */
@@ -11,21 +13,30 @@ export type Choice = {
   token?: string;
   label: string;
   detail?: string;
+  /** A thumbnail, and a tag such as "Earlier in chat". */
+  media?: { kind: 'image' | 'video' | 'audio'; url: string };
+  tag?: string;
   onChoose?: () => void;
 };
 /** How a token in the text shows as a chip. */
 export type Chip = { label: string; title?: string; missing?: boolean; onOpen?: () => void };
-export type ComposerHandle = { focus: () => void };
+export type ComposerHandle = { focus: () => void; insert: (text: string) => void };
 type Props = {
+  label: string;
+  id?: string;
+  disabled?: boolean;
+  className?: string;
   value: string;
   onChange: (value: string) => void;
   /** Every whole token, as one regex with a single capture group. */
   tokens: RegExp;
   chip: (token: string) => Chip | undefined;
-  commands: Choice[];
+  /** Without commands, `/` is plain text. */
+  commands?: Choice[];
   mentions: Choice[];
-  onSubmit: () => void;
-  onFiles: (files: File[]) => void;
+  /** Enter sends, and Shift+Enter starts a line. Without it, Enter starts a line. */
+  onSubmit?: () => void;
+  onFiles?: (files: File[]) => void;
   placeholder: string;
   ref?: React.Ref<ComposerHandle>;
 };
@@ -86,40 +97,75 @@ function chipNode(token: string, chip: Chip) {
   return node;
 }
 
+const Thumb = ({ media }: { media: NonNullable<Choice['media']> }) => (
+  <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-sm bg-sunken text-subtle">
+    {media.kind === 'image' ? (
+      <img src={media.url} alt="" loading="lazy" className="size-full object-cover" />
+    ) : (
+      marks[media.kind === 'video' ? 'play' : 'audio']
+    )}
+  </span>
+);
 function Picker(props: {
-  label: string;
-  choices: Choice[];
-  active: number;
+  id: string;
+  menu: ReturnType<typeof usePicker>;
   onChoose: (item: Choice) => void;
 }) {
+  const { picker: label, choices, active, unmatched } = props.menu;
   return (
     <ul
-      id="composer-picker"
+      id={props.id}
       role="listbox"
-      aria-label={props.label}
+      aria-label={label}
       onPointerDown={(event) => event.preventDefault()}
       className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-float"
     >
-      {props.choices.map((item, index) => (
+      {choices.map((item, index) => (
         <li
           key={item.id}
-          id={`composer-option-${index}`}
+          id={`${props.id}-${index}`}
           role="option"
-          aria-selected={index === props.active}
+          aria-selected={index === active}
           onClick={() => props.onChoose(item)}
           className="flex cursor-default items-center gap-2.5 rounded-sm px-2.5 py-1.5 aria-selected:bg-hover"
         >
+          {item.media && <Thumb media={item.media} />}
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
           <span className="truncate text-sm text-subtle">{item.detail}</span>
+          {item.tag && <span className="shrink-0 text-xs text-subtle">{item.tag}</span>}
         </li>
       ))}
-      {!props.choices.length && (
-        <li className="px-2.5 py-1.5 text-sm text-muted">
-          {props.label === 'Commands' ? 'No matching command' : 'No matching inputs'}
+      {!choices.length && (
+        <li
+          role={unmatched ? 'alert' : undefined}
+          className={cx('px-2.5 py-1.5 text-sm', unmatched ? 'text-danger' : 'text-muted')}
+        >
+          {label !== 'Commands'
+            ? 'No matching inputs'
+            : unmatched
+              ? 'No matching command. Edit the command or press Escape to dismiss it.'
+              : 'No matching command'}
         </li>
       )}
     </ul>
   );
+}
+
+/** The command or mention typed before the caret, and the picker’s choices for it. */
+function usePicker(before: string, commands: Choice[], mentions: Choice[]) {
+  const [index, setIndex] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const [unmatched, setUnmatched] = useState(false);
+  const command = commands.length ? /(?:^|\s)(\/[^\s/]*)$/.exec(before)?.[1] : undefined;
+  const mention = command === undefined ? /(?:^|\s)(@[^@\n]*)$/.exec(before)?.[1] : undefined;
+  const typed = command ?? mention;
+  const picker = typed === undefined || dismissed ? '' : command ? 'Commands' : 'Input references';
+  const query = typed?.slice(command ? 0 : 1).toLowerCase() ?? '';
+  const choices = (command ? commands : mentions).filter((item) =>
+    `${item.token ?? ''} ${item.label} ${item.detail ?? ''}`.toLowerCase().includes(query),
+  );
+  const active = choices.length ? index % choices.length : -1;
+  return { typed, picker, choices, active, setIndex, setDismissed, unmatched, setUnmatched };
 }
 
 /** The caret as a text offset, kept across renders, and the DOM selection as offsets. */
@@ -146,22 +192,13 @@ function useCaret(root: React.RefObject<HTMLDivElement | null>) {
   return { at, caret, track, selection, place };
 }
 
-export function Composer({ value, onChange, chip, ...props }: Props) {
+export function Composer({ value, onChange, chip, commands = [], ...props }: Props) {
+  const pickerId = useId();
   const root = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const { at, caret, track, selection, place } = useCaret(root);
-  const [index, setIndex] = useState(0);
-  const [dismissed, setDismissed] = useState(false);
-  const before = value.slice(0, at);
-  const command = /(?:^|\s)(\/[^\s/]*)$/.exec(before)?.[1];
-  const mention = command === undefined ? /(?:^|\s)(@[^@\n]*)$/.exec(before)?.[1] : undefined;
-  const typed = command ?? mention;
-  const picker = typed === undefined || dismissed ? '' : command ? 'Commands' : 'Input references';
-  const query = typed?.slice(command ? 0 : 1).toLowerCase() ?? '';
-  const choices = (command ? props.commands : props.mentions).filter((item) =>
-    `${item.token ?? ''} ${item.label} ${item.detail ?? ''}`.toLowerCase().includes(query),
-  );
-  const active = choices.length ? index % choices.length : -1;
+  const menu = usePicker(value.slice(0, at), commands, props.mentions);
+  const { typed, picker, choices, active, setIndex, setDismissed, setUnmatched } = menu;
   /** Replaces a span of the text and puts the caret after the replacement. */
   const replace = (start: number, end: number, text: string) => {
     const next = (value.slice(0, start) + text + value.slice(end)).slice(0, maxLength);
@@ -169,7 +206,14 @@ export function Composer({ value, onChange, chip, ...props }: Props) {
     setDismissed(false);
     onChange(next);
   };
-  useImperativeHandle(props.ref, () => ({ focus: () => place(caret.current) }));
+  useImperativeHandle(props.ref, () => ({
+    focus: () => place(caret.current),
+    insert: (text: string) => {
+      const { start, end } = selection();
+      root.current?.focus();
+      replace(start, end, text);
+    },
+  }));
 
   const parts = value.split(props.tokens);
   const signature = JSON.stringify(parts.map((part) => chip(part)));
@@ -208,6 +252,7 @@ export function Composer({ value, onChange, chip, ...props }: Props) {
   function input() {
     if (!root.current || composing.current) return;
     setDismissed(false);
+    setUnmatched(false);
     setIndex(0);
     track(Math.min(selection().end, maxLength));
     onChange(read(root.current).slice(0, maxLength));
@@ -219,6 +264,7 @@ export function Composer({ value, onChange, chip, ...props }: Props) {
     if (step && choices.length) return setIndex((active + step + choices.length) % choices.length);
     const item = choices[active];
     if (!step && item) choose(item);
+    else if (event.key === 'Enter' && !item) setUnmatched(true);
   }
   function keyDown(event: React.KeyboardEvent) {
     if (event.nativeEvent.isComposing || composing.current) return;
@@ -232,7 +278,7 @@ export function Composer({ value, onChange, chip, ...props }: Props) {
     const { start, end } = selection();
     if (event.key === 'Enter') {
       event.preventDefault();
-      return event.shiftKey ? replace(start, end, '\n') : props.onSubmit();
+      return event.shiftKey || !props.onSubmit ? replace(start, end, '\n') : props.onSubmit();
     }
     const span = start === end ? chipAt(event.key, start) : undefined;
     if (!span || (event.key !== 'Backspace' && event.key !== 'Delete')) return;
@@ -251,18 +297,20 @@ export function Composer({ value, onChange, chip, ...props }: Props) {
 
   return (
     <div className="relative">
-      {picker && <Picker label={picker} choices={choices} active={active} onChoose={choose} />}
+      {picker && <Picker id={pickerId} menu={menu} onChoose={choose} />}
       <div
         ref={root}
-        contentEditable
+        id={props.id}
+        contentEditable={!props.disabled}
+        aria-disabled={props.disabled || undefined}
         suppressContentEditableWarning
         role="combobox"
-        aria-label="Chat message"
+        aria-label={props.label}
         aria-multiline="true"
         aria-autocomplete="list"
         aria-expanded={!!picker}
-        aria-controls={picker ? 'composer-picker' : undefined}
-        aria-activedescendant={picker && active >= 0 ? `composer-option-${active}` : undefined}
+        aria-controls={picker ? pickerId : undefined}
+        aria-activedescendant={picker && active >= 0 ? `${pickerId}-${active}` : undefined}
         data-placeholder={props.placeholder}
         onInput={input}
         onCompositionStart={() => (composing.current = true)}
@@ -283,10 +331,13 @@ export function Composer({ value, onChange, chip, ...props }: Props) {
           event.preventDefault();
           const files = Array.from(event.clipboardData.files);
           const { start, end } = selection();
-          if (files.length) props.onFiles(files);
+          if (files.length) props.onFiles?.(files);
           else replace(start, end, event.clipboardData.getData('text/plain'));
         }}
-        className="max-h-[40vh] min-h-12 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2.5 text-[15px] leading-relaxed outline-none empty:before:pointer-events-none empty:before:text-subtle empty:before:content-[attr(data-placeholder)] max-sm:text-base"
+        className={cx(
+          'max-h-[40vh] min-h-12 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2.5 text-[15px] leading-relaxed outline-none empty:before:pointer-events-none empty:before:text-subtle empty:before:content-[attr(data-placeholder)] max-sm:text-base',
+          props.className,
+        )}
       />
     </div>
   );

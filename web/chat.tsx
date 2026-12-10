@@ -1,16 +1,24 @@
-import React, { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ChatDetails } from '../shared/contracts/chat.js';
 import { jobActive } from '../shared/jobs.js';
 import { workflowIds, type WorkflowId } from '../shared/studio.js';
 import { ApiError } from './api.js';
-import { remembered, useChat, useChatActions, useChatConfig } from './chat-api.js';
-import { isOpen, message as errorText } from './chat-cards.js';
-import { AttachedRequest, useBranchDraft, type Branch, type Feedback } from './chat-draft.js';
+import {
+  remembered,
+  useChat,
+  useChatActions,
+  useChatConfig,
+  useConnection,
+  type Connection,
+} from './chat-api.js';
+import { message as errorText } from './chat-cards.js';
+import { AttachedRequest, useBranchDraft, type Feedback } from './chat-draft.js';
 import { Attachments, useMentions } from './chat-inputs.js';
-import { AssetPreview, Timeline, commandName, mentionPattern, tokens } from './chat-timeline.js';
+import { useFollow, useSend } from './chat-send.js';
+import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
 import { Composer, type Choice, type ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
-import { useInputs, type Inputs } from './input-panel.js';
+import { useInputs } from './input-panel.js';
 import { Confirm } from './overlays.js';
 import { ReviewDialog } from './review.js';
 import { navigate, useSearch } from './router.js';
@@ -20,95 +28,9 @@ import { Button, Notice, Spinner, toast } from './ui.js';
 // Chat: talk through what to make; the assistant prepares requests and nothing runs until
 // they are approved. The view is keyed by chat, so switching chats starts clean.
 
-type Send = { state: 'compose' | 'uploading' | 'sending' | 'failed'; error?: string };
-type SendEvent = { type: 'upload' | 'send' | 'sent' } | { type: 'fail'; error: string };
-const states = { upload: 'uploading', send: 'sending', sent: 'compose' } as const;
-const sendStep = (_: Send, event: SendEvent): Send =>
-  event.type === 'fail' ? { state: 'failed', error: event.error } : { state: states[event.type] };
 const workflowIn = (text: string) =>
   workflowIds.find((id) => new RegExp(`(?<!\\S)/${id}(?=\\s|$)`).test(text));
 let unsaved = '';
-
-/** Keeps the newest content in view unless the user scrolled up to read. */
-function useFollow(signature: string) {
-  const following = useRef(true);
-  useEffect(() => {
-    const track = () => {
-      following.current = innerHeight + scrollY >= document.documentElement.scrollHeight - 80;
-    };
-    addEventListener('scroll', track, { passive: true });
-    return () => removeEventListener('scroll', track);
-  }, []);
-  useLayoutEffect(() => {
-    if (signature && following.current) scrollTo({ top: document.documentElement.scrollHeight });
-  }, [signature]);
-}
-
-type Attached = { feedback?: Feedback; branch?: Branch };
-/** Send: upload deferred files, create the chat on first send (or propose the branch draft,
- *  which creates it when needed), apply its settings, then post the message with its mentions,
- *  files and attached request. compose → uploading → sending → sent or failed. */
-function useSend(chat: ChatDetails | undefined, inputs: Inputs, done: (id: string) => void) {
-  const mode = useMode();
-  const actions = useChatActions();
-  const [send, dispatch] = useReducer(sendStep, { state: 'compose' });
-  async function submit(
-    text: string,
-    settings: Pick<ChatDetails, 'workflow' | 'reasoning'>,
-    attached: Attached,
-    binding: (token: string) => { input_id?: string; channel?: 'audio' },
-  ) {
-    let { feedback } = attached;
-    let created: ChatDetails | undefined;
-    try {
-      dispatch({ type: 'upload' });
-      let message = text.trim();
-      const references = inputs.items.length ? await inputs.commit() : [];
-      for (const { id, asset_id } of references)
-        message = message.replaceAll(`(asset:${id})`, `(asset:${asset_id})`);
-      dispatch({ type: 'send' });
-      const { branch } = attached;
-      let current = chat;
-      if (branch) {
-        current = created = await actions.branch(
-          branch.jobs.map((job) => job.id),
-          branch.fresh,
-        );
-        const card = current.groups.find(isOpen)?.cards[0];
-        const revision = card?.revisions.at(-1);
-        if (card && revision) feedback = { card, revision };
-      }
-      current ??= created = await actions.create(mode);
-      if (current.workflow !== settings.workflow || current.reasoning !== settings.reasoning)
-        current = await actions.settings(current.id, settings);
-      const found = [...message.matchAll(new RegExp(mentionPattern, 'g'))];
-      const bindings = [
-        ...new Map(
-          found.map(([token, , id = '']) => [token, { token, asset_id: id, ...binding(token) }]),
-        ).values(),
-      ];
-      await actions.send(current.id, {
-        text: message,
-        assets: [...new Set([...references, ...bindings].map((item) => item.asset_id))],
-        mention_bindings: bindings,
-        ...(feedback && {
-          card_id: feedback.card.id,
-          revision: feedback.revision.number,
-          attach_request: true,
-        }),
-      });
-      dispatch({ type: 'sent' });
-      done(current.id);
-    } catch (error) {
-      dispatch({ type: 'fail', error: errorText(error) });
-      if (!created) return;
-      remembered.set(`draft.${created.id}`, text);
-      toast.error(errorText(error));
-      navigate(`/chat?chat=${encodeURIComponent(created.id)}`, { replace: true });
-    }
-  }
-  return { ...send, busy: send.state === 'uploading' || send.state === 'sending', submit };
-}
 
 export function Chat({ chatId }: { chatId?: string }) {
   const mode = useMode();
@@ -171,6 +93,7 @@ function Conversation(
 function ChatView({ chatId }: { chatId?: string }) {
   const mode = useMode();
   const query = useChat(chatId);
+  const connection = useConnection(query);
   const chat = chatId ? query.data : undefined;
   const [review, setReview] = useState<{ card: string; revision?: number }>();
   const [feedback, setFeedback] = useState<Feedback>();
@@ -184,19 +107,28 @@ function ChatView({ chatId }: { chatId?: string }) {
     remembered.set(`selected.${mode}`, '');
     navigate('/chat', { replace: true });
   }, [gone, mode]);
-  useFollow(
+  const history = useRef<HTMLDivElement>(null);
+  const follow = useFollow(
+    history,
     JSON.stringify([chat?.version, chat?.partial?.length, chat?.jobs.map((job) => job.state)]),
   );
   const open = (ids: string[], initial: string) => setPreview({ ids, initial });
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[800px] flex-col px-4 wide:min-h-dvh sm:px-6">
       <h1 className="sr-only">{chat?.title ?? 'New chat'}</h1>
-      <div aria-live="polite" className="flex-1 py-6 wide:pt-10">
+      <div
+        ref={history}
+        aria-live="polite"
+        aria-label="Chat history"
+        tabIndex={0}
+        className="flex-1 py-6 outline-none wide:pt-10"
+      >
         <Conversation
           chat={chat}
           loading={!!chatId && !chat}
           onReview={(card, revision) => setReview({ card, revision })}
           onOpen={open}
+          onStop={stop.onStop}
         />
       </div>
       <ComposerBar
@@ -209,6 +141,8 @@ function ChatView({ chatId }: { chatId?: string }) {
         onReview={(card) => setReview({ card })}
         onOpen={open}
         onStop={stop.onStop}
+        onSent={follow}
+        connection={connection}
       />
       {review && chat && (
         <ReviewDialog
@@ -216,6 +150,7 @@ function ChatView({ chatId }: { chatId?: string }) {
           cardId={review.card}
           revision={review.revision}
           onClose={() => setReview(undefined)}
+          onStop={stop.onStop}
           onFeedback={(card, revision) => {
             if (draft.pending) draft.clear();
             setFeedback({ card, revision });
@@ -261,9 +196,11 @@ type BarProps = {
   onReview: (card: string) => void;
   onOpen: (ids: string[], initial: string) => void;
   onStop?: () => void;
+  onSent: () => void;
+  connection: { state: Connection; reconnect: () => void };
 };
 /** The message being written: its attached request and files, the text, and Send or Stop. */
-function ComposerBar({ chat, chatId, composer, feedback, draft, ...props }: BarProps) {
+function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...props }: BarProps) {
   const configured = useChatConfig().data?.configured !== false;
   const actions = useChatActions();
   const inputs = useInputs('reference-to-video', { defer: true });
@@ -273,14 +210,20 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, ...props }: BarP
   const { branch, attachedRequest, loading } = attachment(feedback, draft);
   const mentions = useMentions(chat, inputs, text, props.onOpen, attachedRequest);
   const reasoning = chat?.reasoning ?? local.reasoning;
-  const send = useSend(chat, inputs, (id) => {
-    write('');
-    props.onFeedback(undefined);
-    inputs.reset();
-    if (id !== chatId || draft.pending)
-      navigate(`/chat?chat=${encodeURIComponent(id)}`, { replace: true });
-    else composer.current?.focus();
-  });
+  const send = useSend(
+    chat,
+    inputs,
+    (id) => {
+      write('');
+      props.onFeedback(undefined);
+      inputs.reset();
+      props.onSent();
+      if (id !== chatId || draft.pending)
+        navigate(`/chat?chat=${encodeURIComponent(id)}`, { replace: true });
+      else composer.current?.focus();
+    },
+    connection.reconnect,
+  );
   const settings = (change: { workflow?: WorkflowId | null; reasoning?: boolean }) => {
     if (!chat) return setLocal((current) => ({ ...current, ...change }));
     actions.settings(chat.id, change).catch((error: unknown) => toast.error(errorText(error)));
@@ -294,10 +237,17 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, ...props }: BarP
     if (workflowIn(next) !== workflowIn(text)) settings({ workflow: workflowIn(next) ?? null });
     write(next);
   }
+  // A busy chat, a loading attachment or a lost connection holds the message back.
+  const held =
+    send.busy ||
+    (!!chat && chat.activity !== 'idle') ||
+    inputs.busy ||
+    loading ||
+    connection.state !== 'online';
   function submit() {
     const workflow =
       attachedRequest?.workflow ?? workflowIn(text) ?? chat?.workflow ?? local.workflow;
-    if (send.busy || !configured || mentions.missing || loading) return;
+    if (held || !configured || mentions.missing) return;
     if (text.trim())
       void send.submit(text, { workflow, reasoning }, { feedback, branch }, mentions.binding);
     else settings({ workflow, reasoning });
@@ -349,6 +299,8 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, ...props }: BarP
         />
         <Composer
           ref={composer}
+          id="chat-message"
+          label="Chat message"
           value={text}
           onChange={edit}
           tokens={tokens}
@@ -362,34 +314,52 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, ...props }: BarP
           onFiles={(files) => !send.busy && void inputs.add(files)}
           placeholder="Describe what you want to create… use / for workflows and commands"
         />
-        <div className="flex items-center gap-2 pb-2 pl-12 pr-2">
-          <span role="status" className="min-w-0 flex-1 truncate text-sm text-danger">
-            {send.state === 'uploading' ? (
-              <span className="text-muted">Uploading…</span>
-            ) : (
-              error && `Couldn’t send. ${error}`
-            )}
-          </span>
-          {props.onStop && (
-            <Button variant="danger-outline" onClick={props.onStop}>
-              Stop
-            </Button>
-          )}
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={
-              send.busy ||
-              chat?.activity === 'thinking' ||
-              !configured ||
-              !text.trim() ||
-              mentions.missing
-            }
-          >
-            {send.busy ? 'Sending…' : send.state === 'failed' ? 'Retry' : 'Send'}
-          </Button>
-        </div>
+        <Actions
+          connection={connection}
+          send={send}
+          error={error}
+          ready={!held && configured && !!text.trim() && !mentions.missing}
+          onStop={props.onStop}
+        />
       </form>
+    </div>
+  );
+}
+
+/** Where the message stands, and Stop, Reconnect or Send. */
+function Actions(props: {
+  connection: BarProps['connection'];
+  send: { state: string; busy: boolean };
+  error?: string;
+  ready: boolean;
+  onStop?: () => void;
+}) {
+  const { connection, send } = props;
+  return (
+    <div className="flex items-center gap-2 pb-2 pl-12 pr-2">
+      <span role="status" className="min-w-0 flex-1 truncate text-sm text-danger">
+        {connection.state !== 'online' ? (
+          <span className="text-muted">
+            {connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed'}
+          </span>
+        ) : send.state === 'uploading' ? (
+          <span className="text-muted">Uploading…</span>
+        ) : (
+          props.error && `Couldn’t send. ${props.error}`
+        )}
+      </span>
+      {props.onStop && (
+        <Button variant="danger-outline" onClick={props.onStop}>
+          Stop
+        </Button>
+      )}
+      {connection.state === 'offline' ? (
+        <Button onClick={connection.reconnect}>Reconnect</Button>
+      ) : (
+        <Button type="submit" variant="primary" disabled={!props.ready}>
+          {send.busy ? 'Sending…' : send.state === 'failed' ? 'Retry' : 'Send'}
+        </Button>
+      )}
     </div>
   );
 }

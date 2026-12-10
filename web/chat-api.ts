@@ -1,5 +1,10 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 import type {
   ChatConfig,
   ChatDetails,
@@ -49,7 +54,9 @@ export const useChats = (mode: Mode) =>
     refetchInterval: 2000,
   });
 
-/** The open chat: read on open, polled as a fallback, and patched live by its event stream. */
+/** The open chat: read on open, polled as a fallback, and patched live by its event stream.
+ *  The stream stays open in hidden tabs, so polling there adds nothing. Each failed read
+ *  counts towards the connection state, so reads are not retried. */
 export function useChat(id: string | undefined) {
   const client = useQueryClient();
   const key = chatKeys.chat(id ?? '');
@@ -62,7 +69,7 @@ export function useChat(id: string | undefined) {
       ),
     enabled: !!id,
     refetchInterval: 2000,
-    retry: (count, error) => !('status' in error && error.status === 404) && count < 2,
+    retry: false,
   });
   useEffect(() => {
     if (!id) return undefined;
@@ -75,8 +82,8 @@ export function useChat(id: string | undefined) {
       const next = current && patch(current, event.data);
       if (!current || !next) return;
       client.setQueryData(cached, next);
-      const settled = next.activity !== current.activity && next.activity !== 'thinking';
-      if (next.version > current.version || settled) refresh();
+      // The stream carries the reply, not the cards and jobs: read those once a turn settles.
+      if (next.activity === 'idle' || next.activity === 'preparing') refresh();
     };
     return () => source.close();
   }, [client, id]);
@@ -112,14 +119,45 @@ function patch(current: ChatDetails, data: string): ChatDetails | undefined {
       ? current.messages.map((item) => (item.id === message.id ? message : item))
       : [...current.messages, message]
     : current.messages;
+  // A finished reply stays until the read that brings its message replaces it.
+  const idle = activity === 'idle';
   return {
     ...current,
     version: value.version,
     activity,
-    partial: text('partial'),
-    partial_reasoning: text('partial_reasoning'),
+    partial: idle ? current.partial : text('partial'),
+    partial_reasoning: idle ? current.partial_reasoning : text('partial_reasoning'),
     error: 'error' in value ? (text('error') ?? null) : current.error,
     messages,
+  };
+}
+
+export type Connection = 'online' | 'reconnecting' | 'offline';
+/** Reconnecting after a failed read, offline after five in a row, online again after a read
+ *  or a reconnect probe succeeds. */
+export function useConnection(query: UseQueryResult) {
+  const { errorUpdateCount: errors, errorUpdatedAt, dataUpdatedAt } = query;
+  const [seen, setSeen] = useState({ errors, dataUpdatedAt, failures: 0, probing: false });
+  if (seen.errors !== errors || seen.dataUpdatedAt !== dataUpdatedAt) {
+    const failed = errorUpdatedAt > dataUpdatedAt;
+    const failures = failed ? seen.failures + errors - seen.errors : 0;
+    setSeen({ ...seen, errors, dataUpdatedAt, failures });
+  }
+  const state: Connection =
+    seen.failures >= 5 ? 'offline' : seen.failures || seen.probing ? 'reconnecting' : 'online';
+  const settle = (failures: number) => setSeen((now) => ({ ...now, failures, probing: false }));
+  return {
+    state,
+    reconnect: () => {
+      setSeen((now) => ({ ...now, probing: true }));
+      api<ChatConfig>('/chat-config', ['configured']).then(
+        () => {
+          settle(0);
+          if (query.isEnabled) void query.refetch();
+        },
+        () => settle(5),
+      );
+    },
   };
 }
 

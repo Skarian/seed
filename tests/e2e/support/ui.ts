@@ -32,5 +32,6 @@ export async function openPreview(page: Page, name: string) {
   return preview;
 }
 
-/** Generate's prompt field. */
-export const prompt = (page: Page) => page.getByRole('textbox', { name: 'Prompt' });
+/** Generate's prompt field: a text box, or a mention composer in workflows with inputs. */
+export const prompt = (page: Page) =>
+  page.getByRole('textbox', { name: 'Prompt' }).or(page.getByRole('combobox', { name: 'Prompt' }));

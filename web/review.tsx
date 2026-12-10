@@ -5,11 +5,21 @@ import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import { useChatActions } from './chat-api.js';
 import { isOpen, message, requestStatus } from './chat-cards.js';
+import { RequestView } from './chat-request.js';
+import type { ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
 import { referenceItems } from './generation.js';
-import { InputsPanel, toReference, useInputs, usePromptLabels } from './input-panel.js';
+import {
+  InputsPanel,
+  toReference,
+  useInputs,
+  usePromptLabels,
+  type Inputs,
+} from './input-panel.js';
 import type { InputItem } from './inputs.js';
 import { Dialog } from './overlays.js';
+import { PromptComposer } from './prompt-composer.js';
+import { ChatFiles } from './review-files.js';
 import { RequestForm, requestIssues, usePreferences } from './request-form.js';
 import { Button, ChevronIcon, Field, IconButton, Notice, TextArea, TextInput } from './ui.js';
 
@@ -98,7 +108,7 @@ function RevisionNav({
   onShow: (n: number) => void;
 }) {
   return (
-    <div className="mb-4 flex items-center gap-1 text-sm text-muted">
+    <div className="flex items-center gap-1 text-sm text-muted">
       <IconButton
         label="Previous revision"
         size="sm"
@@ -136,6 +146,7 @@ type Props = {
   revision?: number;
   onClose: () => void;
   onFeedback: (card: ChatCard, revision: ChatRevision) => void;
+  onStop?: () => void;
 };
 export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Props) {
   const actions = useChatActions();
@@ -143,11 +154,11 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
   const draft = useDraft(chat, cardId, props.revision);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const field = useRef<HTMLTextAreaElement>(null);
   const { card, revision, request, inputs } = draft;
   const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
   if (!group || !card || !revision || !request) return null;
   const { total, historical, status, approve } = standing(chat, group, card, revision);
+  const working = ['thinking', 'preparing'].includes(chat.activity);
   const issues = requestIssues(request, {
     inputs: inputs?.items,
     candidates,
@@ -170,7 +181,7 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
       editable={isOpen(group) && !historical}
       historical={historical}
       dirty={draft.dirty}
-      busy={busy || ['thinking', 'preparing'].includes(chat.activity)}
+      busy={busy || working}
       approve={approve}
       blocked={issues.length > 0}
       onRestore={() => run(() => send(true).then(onClose))}
@@ -187,14 +198,8 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
       }
     />
   );
-  const insert = (label: string) => {
-    const prompt = field.current;
-    if (!prompt || !label) return;
-    prompt.focus();
-    prompt.setRangeText(`${label} `, prompt.selectionStart, prompt.selectionEnd, 'end');
-    draft.edit({ prompt: prompt.value });
-  };
   const notice = error || (!historical && (status?.error || issues[0]));
+  const stop = props.onStop;
   return (
     <Dialog
       title={workflowNames[card.workflow]}
@@ -203,33 +208,99 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
       onClose={onClose}
       footer={footer}
     >
-      {total > 1 && <RevisionNav number={revision.number} total={total} onShow={draft.show} />}
-      <fieldset disabled={historical || busy} className="grid gap-5">
+      <div className="mb-4 flex items-center gap-1 empty:hidden">
+        {total > 1 && <RevisionNav number={revision.number} total={total} onShow={draft.show} />}
+        {stop && working && (
+          <Button
+            size="sm"
+            variant="danger-outline"
+            className="ml-auto"
+            onClick={() => {
+              stop();
+              onClose();
+            }}
+          >
+            Stop
+          </Button>
+        )}
+      </div>
+      {historical ? (
+        <RequestView request={request} names={chat.asset_manifest} notes={revision.notes} />
+      ) : (
+        <EditForm chat={chat} request={request} inputs={inputs} busy={busy} onChange={draft.edit} />
+      )}
+      {notice && <ReviewNotice key={notice} tone={error ? 'danger' : 'warn'} text={notice} />}
+    </Dialog>
+  );
+}
+
+/** The current revision's request, to change. */
+function EditForm(props: {
+  chat: ChatDetails;
+  request: GenerationRequest;
+  inputs?: Inputs;
+  busy: boolean;
+  onChange: (patch: Partial<GenerationRequest>) => void;
+}) {
+  const { chat, request, inputs, busy, onChange } = props;
+  const composer = useRef<ComposerHandle>(null);
+  return (
+    <fieldset disabled={busy} className="grid gap-5">
+      {inputs ? (
+        <div className="grid gap-1.5">
+          <span className="text-sm font-medium">Prompt</span>
+          <PromptComposer
+            ref={composer}
+            inputs={inputs}
+            value={request.prompt}
+            onChange={(prompt) => onChange({ prompt })}
+            disabled={busy}
+            className="min-h-28 rounded-md border border-line-strong bg-surface"
+          />
+        </div>
+      ) : (
         <Field label="Prompt">
           <TextArea
-            ref={field}
             rows={5}
             value={request.prompt}
-            onChange={(event) => draft.edit({ prompt: event.target.value })}
+            onChange={(event) => onChange({ prompt: event.target.value })}
           />
         </Field>
-        {inputs && <InputsPanel inputs={inputs} onInsert={insert} />}
-        <RequestForm request={request} onChange={draft.edit} inputs={inputs?.items} />
-        <Field label="Note">
-          <TextInput
-            maxLength={4000}
-            placeholder="Optional note for the generated assets"
-            value={request.note ?? ''}
-            onChange={(event) => draft.edit({ note: event.target.value })}
+      )}
+      {inputs && (
+        <div className="grid gap-1">
+          <InputsPanel
+            inputs={inputs}
+            onInsert={(label) => composer.current?.insert(`${label} `)}
           />
-        </Field>
-      </fieldset>
-      {notice && (
-        <div className="mt-4">
-          <Notice tone={error ? 'danger' : 'warn'}>{notice}</Notice>
+          <ChatFiles chat={chat} inputs={inputs} />
         </div>
       )}
-    </Dialog>
+      <RequestForm request={request} onChange={onChange} inputs={inputs?.items} />
+      <Field label="Note">
+        <TextInput
+          maxLength={4000}
+          placeholder="Optional note for the generated assets"
+          value={request.note ?? ''}
+          onChange={(event) => onChange({ note: event.target.value })}
+        />
+      </Field>
+    </fieldset>
+  );
+}
+
+/** A problem scrolls into view and takes focus, so it is not missed below the fold. Keyed by
+ *  its text, so each new one does. */
+function ReviewNotice({ text, tone }: { text: string; tone: 'danger' | 'warn' }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: 'nearest' });
+    box.current?.focus();
+  }, []);
+  return (
+    <div ref={box} tabIndex={-1} className="mt-4 outline-none">
+      <Notice tone={tone}>{text}</Notice>
+    </div>
   );
 }
 

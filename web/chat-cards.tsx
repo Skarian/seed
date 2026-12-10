@@ -5,6 +5,7 @@ import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import { useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { plural, workflowNames } from './format.js';
+import { FirstInput, LoraChips } from './chat-request.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs } from './jobs.js';
 import { ContextMenu, Popover } from './overlays.js';
@@ -73,10 +74,12 @@ type CardProps = {
   card: ChatCard;
   revision: ChatRevision;
   onReview: (card: string, revision?: number) => void;
+  onOpen: (ids: string[], initial: string) => void;
+  onStop?: () => void;
 };
 /** The buttons a request offers in its state. */
 function useCardActions(
-  { chat, group, card, revision, onReview }: CardProps,
+  { chat, group, card, revision, onReview, onStop }: Omit<CardProps, 'onOpen'>,
   jobs: JobRecord[],
   show: (job: string) => void,
 ) {
@@ -85,7 +88,9 @@ function useCardActions(
   const status = requestStatus(chat, group, card, revision);
   const decide = (approved: boolean) => actions.decide(chat.id, card.id, revision.number, approved);
   const running = jobs.filter((job) => jobActive(job) && jobState(job) !== 'cancelling');
-  const attention = jobs.find((job) => ['unknown', 'blocked'].includes(jobState(job)));
+  const attention = jobs.find(
+    (job) => job.recovery_blocked || ['unknown', 'blocked'].includes(jobState(job)),
+  );
   const list: Action[] = [];
   const pending = group.state === 'reviewing' && revision.decision === 'undecided' && !status;
   if (pending)
@@ -93,6 +98,8 @@ function useCardActions(
       { label: 'Deny', run: () => decide(false), tone: 'danger-outline' },
       { label: 'Approve', run: () => decide(true), tone: 'primary' },
     );
+  if (status?.label === 'Preparing…' && onStop)
+    list.push({ label: 'Stop', run: onStop, tone: 'danger-outline' });
   const next = status?.next;
   if (next) list.push({ label: 'Review next request', run: () => onReview(next.id) });
   if (status?.retry)
@@ -107,7 +114,7 @@ function useCardActions(
       run: () =>
         Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
     });
-  if (jobs.length && jobs.every((job) => jobState(job) === 'failed'))
+  if (jobs.length && !attention && jobs.every((job) => jobState(job) === 'failed'))
     list.push({ label: 'Retry', run: () => actions.retry(chat.id, card.id, revision.number) });
   if (attention) list.push({ label: 'Resolve issue', run: () => show(attention.id) });
   const branch =
@@ -172,7 +179,8 @@ type Shown = ReturnType<typeof useShownRevision>;
 type BodyProps = CardProps & { revisions: Shown };
 /** The card itself. Extra props come from the long-press menu's trigger. */
 function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof BodyProps>) {
-  const { chat, group, card, revision, onReview, revisions, className, ...rest } = props;
+  const { chat, group, card, revision, onReview, onOpen, onStop, revisions, className, ...rest } =
+    props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<string>();
@@ -181,7 +189,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
     .filter((job) => revision.job_ids.includes(job.id))
     .sort((a, b) => a.submission_index - b.submission_index);
   const { list, status, pending, editable, branch } = useCardActions(
-    { chat, group, card, revision, onReview },
+    { chat, group, card, revision, onReview, onStop },
     jobs,
     setDetails,
   );
@@ -205,6 +213,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
       )}
     >
       <header className="flex items-center gap-2 px-4 pt-3">
+        <FirstInput request={revision.request} onOpen={onOpen} />
         <button
           type="button"
           onClick={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
@@ -235,6 +244,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
       <p className="line-clamp-3 whitespace-pre-wrap px-4 pb-3 pt-1 text-muted">
         {revision.request.prompt}
       </p>
+      <LoraChips request={revision.request} />
       {jobs.length > 0 && (
         <div className="flex flex-wrap gap-2 px-4 pb-3">
           {jobs.map((job) => (

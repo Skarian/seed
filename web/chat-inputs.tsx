@@ -28,9 +28,15 @@ function requestInputs(chat: ChatDetails | undefined, request?: GenerationReques
   const labels = inputLabels(refs);
   const label = (key: string) => labels.get(key)?.slice(1, -1);
   return refs.flatMap((ref) => {
-    const name = chat?.asset_manifest.find((item) => item.id === ref.asset_id)?.name;
+    const file = chat?.asset_manifest.find((item) => item.id === ref.asset_id)?.name;
+    const { range } = ref;
+    // One file used twice names each clip.
+    const repeated = range && refs.filter((other) => other.asset_id === ref.asset_id).length > 1;
+    const span =
+      range && ` · ${range.start_seconds}–${range.start_seconds + range.duration_seconds} s`;
+    const name = `${file ?? 'Request input'}${(repeated && span) || ''}`;
     const base = { asset: ref.asset_id, kind: ref.kind, input_id: ref.id };
-    const clip = { ...base, id: ref.id, label: label(ref.id), name: name ?? 'Request input' };
+    const clip = { ...base, id: ref.id, label: label(ref.id), name };
     const audio = label(`${ref.id}:audio`);
     if (!audio) return [clip];
     const track = { ...base, id: `${ref.id}:audio`, label: audio, channel: 'audio' as const };
@@ -88,18 +94,26 @@ export function useMentions(
       input_id: item.input_id,
       ...(item.channel && { channel: item.channel }),
     });
-    return { id: item.id, token, label, detail: item.name };
+    const media = { kind: item.kind, url: content(item.asset) };
+    return { id: item.id, token, label, detail: item.name, media };
   });
   const others = sources.filter((source) => !instances.some((item) => item.asset === source.id));
-  const choices: Choice[] = others.map((source) => {
-    const label = used.get(source.id) ?? `${names[source.kind]} ${++counts[source.kind]}`;
-    return {
-      id: source.id,
-      token: `[${label}](asset:${source.id})`,
-      label,
-      detail: source.name,
-    };
-  });
+  const attachedHere = (id: string) =>
+    inputs.items.some((item) => (item.asset_id ?? item.id) === id);
+  // Files from earlier in the chat come last.
+  const choices: Choice[] = others
+    .map((source) => {
+      const label = used.get(source.id) ?? `${names[source.kind]} ${++counts[source.kind]}`;
+      return {
+        id: source.id,
+        token: `[${label}](asset:${source.id})`,
+        label,
+        detail: source.name,
+        media: { kind: source.kind, url: source.url },
+        tag: attachedHere(source.id) ? undefined : 'Earlier in chat',
+      };
+    })
+    .sort((a, b) => Number(!!a.tag) - Number(!!b.tag));
   const find = (token: string) => {
     const id = mentionPattern.exec(token)?.[2];
     return id === undefined ? undefined : (sources.find((source) => source.id === id) ?? null);

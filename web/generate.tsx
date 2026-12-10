@@ -3,10 +3,12 @@ import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { workflowIds, type WorkflowId } from '../shared/studio.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { usePool } from './api.js';
+import type { ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
 import { hasCapacity, useBranch, useResolution, useSubmission } from './generation.js';
 import { InputsPanel, useInputs, usePromptLabels, type Inputs } from './input-panel.js';
 import { Dialog } from './overlays.js';
+import { PromptComposer } from './prompt-composer.js';
 import { RequestForm, outputPatch, requestIssues, usePreferences } from './request-form.js';
 import { Results, useFeedback } from './results.js';
 import { useMode, useStore } from './store.js';
@@ -149,16 +151,8 @@ function PromptArea(props: {
   onReset: () => void;
   inputs?: Inputs;
 }) {
-  const field = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<ComposerHandle>(null);
   const unsaved = useStore((state) => state.draftsUnsaved);
-  /** Inserts at the caret; the field keeps its caret because React sees the same value. */
-  function insert(label: string) {
-    const textarea = field.current;
-    if (!textarea) return;
-    textarea.focus();
-    textarea.setRangeText(`${label} `, textarea.selectionStart, textarea.selectionEnd, 'end');
-    props.onChange(textarea.value);
-  }
   return (
     <section
       aria-label={workflowNames[props.workflow]}
@@ -182,18 +176,33 @@ function PromptArea(props: {
             </svg>
           </IconButton>
         </div>
-        <TextArea
-          ref={field}
-          id="prompt"
-          rows={7}
-          value={props.value}
-          placeholder={placeholders[props.workflow]}
-          onChange={(event) => props.onChange(event.target.value)}
-          className="min-h-40 text-[15px]"
-        />
+        {props.inputs ? (
+          <PromptComposer
+            ref={composer}
+            inputs={props.inputs}
+            value={props.value}
+            onChange={props.onChange}
+            placeholder={placeholders[props.workflow]}
+            className="min-h-40 rounded-md border border-line-strong bg-surface focus-visible:border-accent"
+          />
+        ) : (
+          <TextArea
+            id="prompt"
+            rows={7}
+            value={props.value}
+            placeholder={placeholders[props.workflow]}
+            onChange={(event) => props.onChange(event.target.value)}
+            className="min-h-40 text-[15px]"
+          />
+        )}
       </div>
       {unsaved && <Notice>Draft could not be saved. Keep a copy before closing.</Notice>}
-      {props.inputs && <InputsPanel inputs={props.inputs} onInsert={insert} />}
+      {props.inputs && (
+        <InputsPanel
+          inputs={props.inputs}
+          onInsert={(label) => composer.current?.insert(`${label} `)}
+        />
+      )}
     </section>
   );
 }
