@@ -1,5 +1,4 @@
-import { Type, type Static, type TSchema } from 'typebox';
-import { Value } from 'typebox/value';
+import { Type, type Static } from 'typebox';
 import type { WorkerStatus } from './connection.js';
 import {
   type EnginePhase,
@@ -9,21 +8,7 @@ import {
   WorkerOffer,
   type Provider,
 } from '../../shared/contracts/pool.js';
-import { Nullable, optional } from '../../shared/contracts/common.js';
-
-/** Optional fields a worker or provider may also send as null. */
-export const maybe = {
-  of: <T extends TSchema>(schema: T) => Type.Optional(Nullable(schema)),
-  number: Type.Optional(Nullable(Type.Number())),
-  string: Type.Optional(Nullable(Type.String())),
-  boolean: Type.Optional(Nullable(Type.Boolean())),
-};
-/** Parses JSON text that must match `schema`, or throws `invalid`. */
-export function parseJson<T extends TSchema>(schema: T, text: string, invalid: string) {
-  const value: unknown = JSON.parse(text);
-  if (!Value.Check(schema, value)) throw Error(invalid);
-  return value;
-}
+import { maybe, optional } from '../../shared/contracts/common.js';
 
 export const ModelSource = Type.Object({
   path: Type.String(),

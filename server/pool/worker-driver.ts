@@ -8,7 +8,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { StudioPaths } from '../core/storage.js';
+import { parseJson, type StudioPaths } from '../core/storage.js';
 import {
   Capabilities,
   Preparation,
@@ -16,7 +16,6 @@ import {
   type WorkerDriver,
   type WorkerHealth,
   type WorkerProbe,
-  parseJson,
   rental,
 } from '../worker/contracts.js';
 import { WorkerConnection, type WorkerStatus } from '../worker/connection.js';
@@ -233,7 +232,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     let original: Identity;
     try {
       const file = path.join(directory(this.paths, w.id), 'worker-connection.json');
-      original = parseJson(Identity, readFileSync(file, 'utf8'), 'Invalid worker identity.');
+      original = parseJson(readFileSync(file, 'utf8'), Identity, 'Invalid worker identity.');
     } catch {
       throw new TransferIntegrityError(
         'The original worker identity is unavailable. Recovery cannot pair a new worker.',

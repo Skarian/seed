@@ -7,7 +7,8 @@ import { Value } from 'typebox/value';
 import { transferFetch, tusUpload, WorkerHttpError, TransferIntegrityError } from './transfer.js';
 import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { boundedText } from '../core/diagnostics.js';
-import { type ModelSource, maybe } from './contracts.js';
+import type { ModelSource } from './contracts.js';
+import { maybe } from '../../shared/contracts/common.js';
 import { validateBaseModel } from './base-model.js';
 
 const Lora = Type.Object({

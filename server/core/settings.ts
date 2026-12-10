@@ -1,13 +1,13 @@
 import { renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Type, type Static } from 'typebox';
-import { Nullable } from '../../shared/contracts/common.js';
+import { maybe } from '../../shared/contracts/common.js';
 import { readJson, type StudioPaths } from './storage.js';
 
 const Settings = Type.Object({
   host: Type.String(),
   port: Type.Number(),
-  publicOrigin: Type.Optional(Nullable(Type.String())),
+  publicOrigin: maybe.string,
 });
 export type Settings = Static<typeof Settings>;
 const SavedSettings = Type.Partial(Settings);

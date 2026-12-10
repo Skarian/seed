@@ -1,13 +1,8 @@
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import {
-  type OfferResult,
-  type ProviderDriver,
-  type RentalResource,
-  maybe,
-} from '../worker/contracts.js';
+import { type OfferResult, type ProviderDriver, type RentalResource } from '../worker/contracts.js';
 import type { WorkerClass } from '../../shared/contracts/pool.js';
-import { Nullable } from '../../shared/contracts/common.js';
+import { maybe, Nullable } from '../../shared/contracts/common.js';
 import { PoolError, providerFailure } from '../worker/errors.js';
 import * as shared from './provider-api.js';
 

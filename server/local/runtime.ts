@@ -8,9 +8,8 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
-import { errorCode, isRecord, type StudioPaths } from '../core/storage.js';
+import { errorCode, isRecord, parseJson, type StudioPaths } from '../core/storage.js';
 import { WorkerConnection } from '../worker/connection.js';
-import { parseJson } from '../worker/contracts.js';
 import { engineSpec } from '../../shared/hardware.js';
 import { ffmpegPath as ffmpeg, packageRoot } from '../core/runtime.js';
 import { LocalInstallation, localLease } from '../../scripts/setup-local-worker.js';
@@ -106,7 +105,7 @@ async function pairGateway(connection: WorkerConnection, origin: string, pairing
     .join(';');
   await unlock.body?.cancel();
   const mint = await post('pairing-codes', '{}', 'Local worker pairing failed.', cookie);
-  const code = parseJson(PairingCode, await mint.text(), 'Local worker pairing failed.');
+  const code = parseJson(await mint.text(), PairingCode, 'Local worker pairing failed.');
   await connection.pair(code.connection_code);
 }
 

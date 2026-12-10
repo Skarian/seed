@@ -15,6 +15,13 @@ export const optional = {
   number: Type.Optional(Type.Number()),
   boolean: Type.Optional(Type.Boolean()),
 };
+/** Optional fields that may also be sent as null. */
+export const maybe = {
+  of: <T extends TSchema>(schema: T) => Type.Optional(Nullable(schema)),
+  string: Type.Optional(Nullable(Type.String())),
+  number: Type.Optional(Nullable(Type.Number())),
+  boolean: Type.Optional(Nullable(Type.Boolean())),
+};
 
 export const Mode = Type.Enum(['sfw', 'nsfw']);
 export type Mode = Static<typeof Mode>;

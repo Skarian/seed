@@ -1,5 +1,5 @@
 import { Type, type Static } from 'typebox';
-import { Closed, Nullable, optional } from './common.js';
+import { Closed, maybe, Nullable, optional } from './common.js';
 
 export const WorkerClass = Type.Enum(['image', 'video']);
 export type WorkerClass = Static<typeof WorkerClass>;
@@ -151,7 +151,7 @@ export const PoolWorker = Type.Object({
       phase: Type.String(),
       stage: Type.Optional(Type.Enum(['pending', 'downloading', 'verifying', 'starting_engine'])),
       bytes_per_second: optional.number,
-      eta_seconds: Type.Optional(Nullable(Type.Number())),
+      eta_seconds: maybe.number,
       stalled: optional.boolean,
       last_transfer_update_at: optional.string,
       bytes_done: Type.Number(),
@@ -203,7 +203,7 @@ export const PoolSummary = Type.Object({
   video: count,
 });
 export const PoolSnapshot = Type.Object({
-  local: Type.Optional(Nullable(LocalWorkerView)),
+  local: maybe.of(LocalWorkerView),
   server_time: Type.String(),
   workers: Type.Array(PoolWorker),
   summary: PoolSummary,

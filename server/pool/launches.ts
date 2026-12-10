@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { packageRoot } from '../core/runtime.js';
+import { parseJson } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import type { LoraSourceManifest } from '../../shared/loras.js';
@@ -14,12 +15,7 @@ import {
   type OffersResponse,
   type WorkerClass,
 } from '../../shared/contracts/pool.js';
-import {
-  ModelSource,
-  type PoolDependencies,
-  type RentalRecord,
-  parseJson,
-} from '../worker/contracts.js';
+import { ModelSource, type PoolDependencies, type RentalRecord } from '../worker/contracts.js';
 import { PoolError, poolError, poolIssue } from '../worker/errors.js';
 
 export type Release = { image: string; disk_gb: number; manifest: ModelSource[] };
@@ -27,6 +23,8 @@ const Pinned = Type.Object({
   image: Type.String({ pattern: '@sha256:[a-f0-9]{64}$' }),
   disk_gb: Type.Number(),
 });
+const Releases = Type.Record(Type.String(), Type.Unknown());
+const Manifest = Type.Array(ModelSource);
 /** A quote as `offers()` saved it: the offer and the provider's data to rent it. */
 const QuotedOffer = Type.Object({
   offer: WorkerOffer,
@@ -39,7 +37,7 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
   let entry: unknown;
   try {
     const file = readFileSync(path.join(root, 'releases.json'), 'utf8');
-    entry = parseJson(Type.Record(Type.String(), Type.Unknown()), file, 'Invalid releases.')[role];
+    entry = parseJson(file, Releases, 'Invalid releases.')[role];
   } catch {
     throw poolError(
       'release_unavailable',
@@ -60,7 +58,7 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
   return {
     image: entry.image,
     disk_gb: entry.disk_gb + Math.ceil((extraBytes * 1.2) / 1e9),
-    manifest: parseJson(Type.Array(ModelSource), models, 'The worker model manifest is invalid.'),
+    manifest: parseJson(models, Manifest, 'The worker model manifest is invalid.'),
   };
 }
 
@@ -152,7 +150,7 @@ export class Launches {
       )
       .get(id);
     if (!row) throw Error('Refresh available GPUs before starting workers.');
-    const quoted = parseJson(QuotedOffer, row.snapshot_json, 'Refresh available GPUs.');
+    const quoted = parseJson(row.snapshot_json, QuotedOffer, 'Refresh available GPUs.');
     if (!quoted.offer.available || Date.parse(quoted.offer.expires_at) <= this.now())
       throw Error('This quote expired. Refresh available GPUs.');
     return quoted;

@@ -2,9 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Type } from 'typebox';
-import type { StudioPaths } from '../core/storage.js';
+import { parseJson, type StudioPaths } from '../core/storage.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { type RentalRecord, parseJson, rental } from '../worker/contracts.js';
+import { type RentalRecord, rental } from '../worker/contracts.js';
 import { WorkerConnection } from '../worker/connection.js';
 
 export const running = (child: ChildProcess) =>
@@ -25,8 +25,8 @@ export const directory = (paths: StudioPaths, id: string) => path.join(paths.con
 /** A rental's saved tunnel port and pairing secret. */
 export const bootstrap = (paths: StudioPaths, id: string) =>
   parseJson(
-    Bootstrap,
     readFileSync(path.join(directory(paths, id), 'bootstrap.json'), 'utf8'),
+    Bootstrap,
     'The saved worker bootstrap is invalid.',
   );
 /** Starts this rental's private SSH tunnel, forwarding its loopback port to the gateway. */
@@ -99,7 +99,7 @@ export async function pairThrough(session: Session, pairing_secret: string) {
     .join(';');
   await unlocked.body?.cancel();
   const reply = await post('/worker/v1/pairing-codes', '{}', 'Worker pairing failed.', cookie);
-  const code = parseJson(PairingCode, await reply.text(), 'Invalid worker pairing response.');
+  const code = parseJson(await reply.text(), PairingCode, 'Invalid worker pairing response.');
   await session.connection.pair(code.connection_code, session.origin);
 }
 /** Starts this rental's tunnel and watches its SSH client for failures. */

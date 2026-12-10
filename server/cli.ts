@@ -4,10 +4,9 @@ import { openSync, closeSync, statSync, renameSync, rmSync, readFileSync } from 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { prepareStorage, resolvePaths } from './core/storage.js';
+import { parseJson, prepareStorage, resolvePaths } from './core/storage.js';
 import { settings, saveSettings } from './core/settings.js';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
 import { storedCredentials } from './core/credential-store.js';
 import { control, readRunning, webServerEnvironment } from './app/lifecycle.js';
 import { initializeChatPrompts } from './chat/prompts.js';
@@ -154,10 +153,11 @@ async function run() {
   if (Number(process.versions.node.split('.')[0]) < 24)
     throw new Error('seed requires Node 24 or newer. Install it from nodejs.org.');
   if (command === 'version') {
-    const manifest: unknown = JSON.parse(
+    const manifest = parseJson(
       readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+      Manifest,
+      'The seed package manifest is unreadable.',
     );
-    if (!Value.Check(Manifest, manifest)) throw Error('The seed package manifest is unreadable.');
     return json({
       package: manifest.name,
       version: manifest.version,
