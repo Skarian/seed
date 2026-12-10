@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
 import { useStore } from './store.js';
-import { Menu, useLongPress } from './overlays.js';
+import { LayerHost, Menu, useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
 import { Badge, CheckIcon, ChevronIcon, IconButton, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
@@ -235,6 +235,7 @@ export function Shell() {
   const drawer = drawerState.open && drawerState.wide === wide;
   const setDrawer = (open: boolean) => setDrawerState({ open, wide });
   const toggle = useRef<HTMLButtonElement>(null);
+  const [drawerHost, setDrawerHost] = useState<HTMLElement | null>(null);
   const workersOpen = useStore((state) => state.workers.open);
   const activityOpen = useStore((state) => state.activityOpen);
   useViewportHeight();
@@ -261,6 +262,7 @@ export function Shell() {
           <Drawer.Portal>
             <Drawer.Overlay className="fixed inset-0 z-40 animate-fade bg-scrim" />
             <Drawer.Content
+              ref={setDrawerHost}
               id="app-sidebar"
               aria-describedby={undefined}
               onCloseAutoFocus={(event) => {
@@ -271,7 +273,7 @@ export function Shell() {
               className="fixed inset-y-0 left-0 z-40 w-[min(300px,84vw)] animate-slide border-r border-line shadow-float outline-none"
             >
               <Drawer.Title className="sr-only">Sidebar</Drawer.Title>
-              {sidebar}
+              <LayerHost value={drawerHost}>{sidebar}</LayerHost>
             </Drawer.Content>
           </Drawer.Portal>
         </Drawer.Root>

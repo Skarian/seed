@@ -165,7 +165,6 @@ export function WorkersDialog() {
       title="GPU workers"
       description="Dedicated workers for your images and videos."
       size="lg"
-      touch
       onClose={() => setWorkers({ open: false })}
     >
       <div ref={top} className="mb-5 grid grid-cols-3 gap-2">

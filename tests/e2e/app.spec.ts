@@ -1,13 +1,21 @@
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, prompt } from './support/ui.js';
+import { clickInSidebar, expectWorkerStatus, prompt, sidebar } from './support/ui.js';
 
 test('Activity lists generations and workers, and clears finished ones', async ({ page, seed }) => {
   await seed.create();
-  await page.getByRole('button', { name: /^Activity/ }).click();
+  await clickInSidebar(page, /^Activity/);
   const activity = page.getByRole('dialog', { name: 'Activity' });
   await expect(activity.getByText('Text to image').first()).toBeVisible();
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
 
+  // The details offer the request again from a menu, which opens inside their dialog.
+  await activity.getByRole('button', { name: 'View details' }).click();
+  await page.getByRole('button', { name: 'Create another request' }).click();
+  await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
+  await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
+  await expect(page.getByLabel('Starting seed')).toHaveValue('42');
+
+  await clickInSidebar(page, /^Activity/);
   await activity.getByRole('button', { name: 'Clear activity' }).click();
   await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
   await expect(activity.getByText('Text to image')).toBeHidden();
@@ -31,13 +39,13 @@ test('a request in progress survives a restart of Seed', async ({ page, seed }) 
 });
 
 test('pages have their own addresses and history', async ({ page }) => {
-  await page.getByRole('button', { name: 'Admin' }).click();
+  await clickInSidebar(page, 'Admin');
   await expect(page).toHaveURL(/\/admin/);
   await page.goto('/library');
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
-  await page.getByRole('button', { name: 'Seed' }).click();
+  await (await sidebar(page)).getByRole('button', { name: 'Seed' }).click();
   await page.getByRole('menuitem', { name: /Chat/ }).click();
   await expect(page).toHaveURL(/\/chat/);
 });
@@ -62,12 +70,12 @@ test('opening dialogs logs no console errors', async ({ page }) => {
   });
   await page.reload();
   await expect(page.locator('body')).toHaveCSS('overflow', 'visible');
-  await page.getByRole('button', { name: /^GPU workers/ }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await clickInSidebar(page, /^GPU workers/);
+  await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeVisible();
   // The scroll lock's style element is admitted by the page's CSP nonce.
   await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
   await page.getByRole('button', { name: 'Close GPU workers' }).click();
-  await page.getByRole('button', { name: /^Activity/ }).click();
+  await clickInSidebar(page, /^Activity/);
   await expect(page.getByRole('dialog', { name: 'Activity' })).toBeVisible();
   await page.keyboard.press('Escape');
   expect(errors).toEqual([]);

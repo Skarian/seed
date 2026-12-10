@@ -65,7 +65,10 @@ renting and quitting workers, generating, chat requests, the Library, inputs,
 Admin and recovery after a restart. Each test starts its own Seed server from
 source with a fresh profile under `.local/e2e/`, fake GPU providers and workers,
 a fake Civitai and a fake OpenRouter. The server and the browser reject every
-outside call. Tests run in parallel; the suite takes about 15 seconds.
+outside call. Every journey runs twice, on a desktop window and on a Pixel 7 phone,
+where the sidebar is a drawer. Tag a journey `@desktop` only when the behavior does
+not exist on a phone, such as arrow keys, and `@phone` for touch gestures and the
+phone layout checks. Tests run in parallel; the suite takes about 30 seconds.
 
 The fakes live in `tests/e2e/support/`. Set a scenario on `seed.gpu.scenario`
 (for example `preparation = 'lora_failure'` or `generation = 'failure'`) to

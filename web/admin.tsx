@@ -22,7 +22,9 @@ import { Badge, Button, Disclosure, Notice, TabPanel, Tabs, TextInput, cx } from
 const settingsKey = ['admin'];
 const accessKey = ['admin', 'access'];
 const accessFields: Array<keyof AccessSettings> = ['localUrl', 'publicOrigin'];
-const link = 'text-sm font-medium text-accent-ink hover:underline';
+/** A standalone link, a full touch target on phones. */
+const link =
+  'inline-flex items-center text-sm font-medium text-accent-ink hover:underline pointer-coarse:min-h-11';
 const row = 'grid gap-3 p-4 sm:grid-cols-[minmax(0,220px)_1fr] sm:gap-6 sm:p-5';
 
 /** A success line, or an error read out as an alert. */

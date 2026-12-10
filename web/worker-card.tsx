@@ -233,7 +233,7 @@ function WorkerDetails({ worker }: { worker: PoolWorker }) {
           href={worker.console_url}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-2 inline-block text-sm font-medium text-accent-ink hover:underline"
+          className="mt-2 inline-flex items-center text-sm font-medium text-accent-ink hover:underline pointer-coarse:min-h-11"
         >
           Open {providerName(worker.provider)} ↗
         </a>
