@@ -6,14 +6,30 @@ import { WorkerConnection } from '../server/worker/connection.js';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
 import { openDatabase } from '../server/core/db.js';
-import type { RentalRecord } from '../server/worker/contracts.js';
-import { tempStudio } from './fake-pool.js';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
+import { rentalRecord, serverPort, tempStudio } from './fake-pool.js';
 
-const worker = {
+const worker = rentalRecord({
   id: 'worker-fixture',
   worker_class: 'image',
   session_id: 'engine-fixture',
-} as RentalRecord;
+});
+const SubmissionEvent = Type.Object({
+  stage: Type.String(),
+  outcome: Type.String(),
+  post_invoked: Type.Boolean(),
+  error_class: Type.Optional(Type.String()),
+  status: Type.Optional(Type.Number()),
+});
+/** Always hands out one prepared connection instead of opening an SSH tunnel. */
+class FixtureDriver extends PoolWorkerDriver {
+  fixed?: WorkerConnection;
+  protected override connection() {
+    if (!this.fixed) throw Error('The fixture connection is not ready.');
+    return Promise.resolve(this.fixed);
+  }
+}
 const envelope = {
   prompt_id: 'cbe792a7-8e18-486f-87f4-7c90c9234694',
   prompt: { private_fixture: 'synthetic-private-graph' },
@@ -41,28 +57,7 @@ it('retains terminal persistence failures through the real status parser without
     expect(JSON.stringify(status)).not.toContain('synthetic-private');
     expect(f.posts).toEqual([]);
   }));
-async function fixture(
-  run: (f: {
-    connection: WorkerConnection;
-    driver: PoolWorkerDriver;
-    state: {
-      stall: boolean;
-      identity: Record<string, unknown>;
-      postStatus: number;
-      postBody: string;
-      statusGate?: Promise<void>;
-    };
-    requests: Array<{ method: string; url: string }>;
-    posts: unknown[];
-    events: () => Array<{
-      stage: string;
-      outcome: string;
-      post_invoked: boolean;
-      error_class?: string;
-      status?: number;
-    }>;
-  }) => Promise<void>,
-) {
+async function setup() {
   const { root, paths } = tempStudio('worker-submission-');
   const db = openDatabase(paths.data);
   const requests: Array<{ method: string; url: string }> = [],
@@ -114,7 +109,7 @@ async function fixture(
     res.end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const origin = 'http://127.0.0.1:' + serverPort(server);
   const savedConnection = JSON.stringify({
     endpoint: origin,
     worker_credential: 'synthetic-worker-credential-'.repeat(3),
@@ -127,24 +122,35 @@ async function fixture(
   mkdirSync(workerDirectory, { recursive: true });
   writeFileSync(path.join(workerDirectory, 'worker-connection.json'), savedConnection);
   const connection = new WorkerConnection(paths, origin),
-    driver = new PoolWorkerDriver(paths, new Diagnostics(db, paths));
-  vi.spyOn(driver as any, 'connection').mockResolvedValue(connection);
+    driver = new FixtureDriver(paths, new Diagnostics(db, paths));
+  driver.fixed = connection;
   const events = () =>
     db
-      .prepare(
+      .prepare<[], { data_json: string }>(
         "SELECT data_json FROM diagnostic_events WHERE operation='submission.transport' ORDER BY id",
       )
       .all()
-      .map((row) => JSON.parse((row as { data_json: string }).data_json));
-  try {
-    await run({ connection, driver, state, requests, posts, events });
-  } finally {
+      .map((row) => {
+        const event: unknown = JSON.parse(row.data_json);
+        if (!Value.Check(SubmissionEvent, event)) throw Error('Unexpected submission event.');
+        return event;
+      });
+  const close = async () => {
     await driver.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     vi.restoreAllMocks();
     db.close();
     rmSync(root, { recursive: true, force: true });
+  };
+  return { connection, driver, state, requests, posts, events, close };
+}
+async function fixture(run: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
+  const f = await setup();
+  try {
+    await run(f);
+  } finally {
+    await f.close();
   }
 }
 

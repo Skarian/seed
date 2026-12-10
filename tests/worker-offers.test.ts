@@ -1,7 +1,6 @@
 import { it, expect } from 'vitest';
 import { compareOffers, modelDownloadCost } from '../shared/worker-offers.js';
-import type { WorkerOffer } from '../shared/contracts/pool.js';
-const offer = (values: Partial<WorkerOffer>) => ({ hourly: 1, ...values }) as WorkerOffer;
+import { fixtureOffer as offer } from './fake-pool.js';
 it('estimates decimal-GB base downloads, distinguishes unknown from free and keeps unknowns last', () => {
   const paid = offer({ model_download_bytes: 100e9, download_per_gb: 0.0026 });
   const free = offer({ model_download_bytes: 100e9, download_per_gb: 0 });
