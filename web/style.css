@@ -1247,6 +1247,7 @@ body { background:#171917; }
 .mobile-workflow-title{display:none}
 @media(max-width:650px){.mobile-workflow-title{display:block;font-size:13px;font-weight:500;color:#b8c7a7}.app-bar .sidebar-toggle{width:44px;height:44px}}
 .chat-history { padding-top:56px; scrollbar-gutter:stable both-edges; }
+.studio-shell:not(.page-chat)>main { padding-top:56px; }
 @media(max-width:650px) { .app-bar { padding:8px 12px; } }
 
 
