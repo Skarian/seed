@@ -10,6 +10,7 @@ import { readAsset } from '../server/library/media.js';
 import { listAssets } from '../server/library/routes.js';
 import { LoraImports } from '../server/loras/imports.js';
 import { Loras } from '../server/loras/loras.js';
+import { WorkerPool } from '../server/pool/pool.js';
 import { fakePool, tempStudio } from './fake-pool.js';
 
 const roots: string[] = [];
@@ -95,6 +96,32 @@ const savedJob = (id: string, size: string, seed: unknown) => ({
   worker: { loras: [], submission: { route: 'image', loras: [] }, acknowledged: true },
 });
 describe('records saved by older versions', () => {
+  it('reports each damaged job and rental once, without quoting what was saved', async () => {
+    const paths = fixture(),
+      db = openDatabase(paths.data),
+      { loras, deps } = fakePool(db, paths),
+      pool = new WorkerPool(db, loras, deps, new Diagnostics(db, paths)),
+      jobs = new Jobs(db, paths, pool);
+    // JSON.parse quotes text like this in its error message.
+    const unreadable = 'Private words';
+    db.prepare("INSERT INTO jobs VALUES ('j','text-to-image','completed',?,'c','u','s',0)").run(
+      unreadable,
+    );
+    db.prepare("INSERT INTO pool_workers(id,snapshot_json) VALUES ('w',?)").run(unreadable);
+    for (let read = 0; read < 3; read++) {
+      expect(jobs.all()).toEqual([]);
+      expect(pool.all()).toEqual([]);
+    }
+    const events = db
+      .prepare<[], { operation: string; data_json: string }>(
+        'SELECT operation, data_json FROM diagnostic_events ORDER BY id',
+      )
+      .all();
+    expect(events.map((e) => e.operation).sort()).toEqual(['job.damaged', 'rental.damaged']);
+    expect(JSON.stringify(events)).not.toContain('Private');
+    await jobs.close();
+    db.close();
+  });
   it('reads old jobs, file details and rental history, and skips damaged ones', async () => {
     const paths = fixture(),
       db = openDatabase(paths.data),

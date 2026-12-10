@@ -124,9 +124,12 @@ export class JobStore {
         const job = parseSavedRequests(snapshot_json);
         if (!matches(StoredJob, job)) throw Error('A saved job is damaged.');
         return [job];
-      } catch (error) {
+      } catch {
+        // The parse error can quote the saved text, which holds the prompt, so report only the id.
         if (!this.damaged.has(id))
-          this.pool.diagnostics?.error('job.damaged', error, { job_id: id });
+          this.pool.diagnostics?.error('job.damaged', Error('A saved job is damaged.'), {
+            job_id: id,
+          });
         this.damaged.add(id);
         return [];
       }

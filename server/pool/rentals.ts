@@ -173,6 +173,8 @@ export class RentalStore {
   private db: Database.Database;
   readonly startupLogs: StartupLogs;
   private diagnostics?: Diagnostics;
+  /** Damaged rentals already reported, so each is logged once rather than on every tick. */
+  private reported = new Set<string>();
   constructor(db: Database.Database, startupLogs: StartupLogs, diagnostics?: Diagnostics) {
     this.db = db;
     this.startupLogs = startupLogs;
@@ -191,6 +193,8 @@ export class RentalStore {
     return this.rows('ORDER BY rowid').flatMap((row) => {
       const w = readRental(row.snapshot_json);
       if (w) return [w];
+      if (this.reported.has(row.id)) return [];
+      this.reported.add(row.id);
       this.diagnostics?.event({
         category: 'worker',
         operation: 'rental.damaged',

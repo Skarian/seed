@@ -281,8 +281,8 @@ export class Media {
         let item;
         try {
           item = this.get(row.id);
-        } catch (error) {
-          this.damagedUpload(row.id, error);
+        } catch {
+          this.damagedUpload(row.id);
           continue;
         }
         const file = path.join(this.directory, row.id);
@@ -313,8 +313,9 @@ export class Media {
     return task;
   }
   /** Ends an upload whose details are damaged. Only its state changes; the details stay for review. */
-  private damagedUpload(id: string, error: unknown) {
-    const data = { asset_id: id, error };
+  private damagedUpload(id: string) {
+    // The parse error can quote the saved details, so report only the id.
+    const data = { asset_id: id, error: 'The upload details are damaged.' };
     this.diagnostics?.event({
       category: 'library',
       operation: 'upload.damaged',
