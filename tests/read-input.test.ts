@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { createReadInputTool } from '../server/chat/visual-context.js';
 import { createChatAgent } from '../server/chat/provider.js';
 import { Value } from 'typebox/value';
+import { validateToolArguments } from '@earendil-works/pi-ai';
 import {
   colorVideo,
   images,
@@ -46,6 +47,13 @@ async function fixture() {
 type ReadTool = ReturnType<typeof createReadInputTool>;
 const execute = (tool: ReadTool, raw: Parameters<ReadTool['execute']>[1]) =>
   tool.execute('test', raw);
+/** Calls the tool as the agent does: arguments are converted and checked first. */
+async function agentCall(tool: ReadTool, raw: Record<string, unknown>) {
+  const call = { type: 'toolCall' as const, id: 'test', name: tool.name, arguments: raw };
+  const args: unknown = validateToolArguments(tool, call);
+  if (!Value.Check(tool.parameters, args)) throw Error('The agent passed unchecked arguments.');
+  return await tool.execute('test', args);
+}
 
 it('returns actual frames from a requested later clip through its known alias', async () => {
   const { tool } = await fixture(),
@@ -60,7 +68,10 @@ it('returns actual frames from a requested later clip through its known alias', 
     const color = await pixel(image.data);
     expect(color[2]!).toBeGreaterThan(color[0]! + 100);
   }
-  expect(JSON.stringify(result.details)).toContain('Audio has not been supplied');
+  expect(result.details).toHaveProperty(
+    'evidence_note',
+    expect.stringContaining('Audio has not been supplied'),
+  );
 }, 30000);
 
 it('limits repeated inspections and rejects invented sources, audio and image clip fields', async () => {
@@ -79,10 +90,20 @@ it('limits repeated inspections and rejects invented sources, audio and image cl
   await expect(
     execute(tool(), { asset: 'movie', start_seconds: 5, duration_seconds: 2 }),
   ).rejects.toThrow('exceeds');
-  // The agent validates arguments against this schema before calling the tool.
-  expect(
-    Value.Check(tool().parameters, { asset: 'movie', start_seconds: '4', duration_seconds: 2 }),
-  ).toBe(false);
+  // The agent converts arguments to the tool schema before it calls the tool, so a numeric
+  // string is read as its number and a non-numeric one never reaches the tool.
+  const called = await agentCall(tool(), {
+    asset: 'movie',
+    start_seconds: '4',
+    duration_seconds: 2,
+  });
+  expect(called.details).toHaveProperty('requested_range', {
+    start_seconds: 4,
+    duration_seconds: 2,
+  });
+  await expect(
+    agentCall(tool(), { asset: 'movie', start_seconds: 'four', duration_seconds: 2 }),
+  ).rejects.toThrow('start_seconds');
 }, 30000);
 
 it('reports unreadable files without returning fabricated visual evidence', async () => {
@@ -99,7 +120,7 @@ it('reports unreadable files without returning fabricated visual evidence', asyn
     visual_evidence_in_order: [],
     unavailable_inputs: [{ asset_id: 'photo', reason: 'unreadable' }],
   });
-  expect(JSON.stringify(result)).toContain('No readable visual evidence');
+  expect(result).toHaveProperty('error', expect.stringContaining('No readable visual evidence'));
 }, 30000);
 
 it('passes read_input image results and timestamp metadata to the next actual provider payload', async () => {

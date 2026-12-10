@@ -249,7 +249,7 @@ describe('Chat resolution ownership', () => {
   });
   it('rejects tool size before persisting a revision and preserves a manual size on a correctly targeted edit', async () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
-    await withChats(async ({ chats, paths }) => {
+    await withChats(async ({ chats, paths, store }) => {
       writeFileSync(
         path.join(paths.config, 'generate-preferences.json'),
         JSON.stringify({ image: '2mp', video: '480p' }),
@@ -260,7 +260,7 @@ describe('Chat resolution ownership', () => {
         chat = chats.settings(chat.id, chat.version, { workflow });
         const tools = () =>
           requestTools(
-            chats,
+            store,
             { id: chat.id, epoch: chat.epoch, runId: 'fixture-run' },
             workflow,
             [],
@@ -275,9 +275,11 @@ describe('Chat resolution ownership', () => {
         let card = chats.view(chat.id).groups[0]!.cards[0]!;
         const { request } = card.revisions[0]!;
         expect(request.output.size).toBe(image ? 'image-768' : '768p');
+        // A Standard chat's review card sends its request without a mode.
+        const { mode, ...manual } = request;
+        expect(mode).toBe('sfw');
         chats.revise(chat.id, card.id, 1, {
-          ...request,
-          mode: undefined,
+          ...manual,
           output: { ...request.output, size: image ? '2mp' : '480p' },
         });
         card = chats.view(chat.id).groups[0]!.cards[0]!;

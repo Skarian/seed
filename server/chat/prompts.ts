@@ -10,6 +10,7 @@ import type { Mode } from '../../shared/contracts/common.js';
 import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import { VIDEO_DETAILS, VIDEO_STEPS } from '../../shared/video-settings.js';
 
+/** The editable guide file for each Chat workflow. */
 const chatWorkflows: Record<WorkflowId, string> = {
   'text-to-image': '06-text-to-image.md',
   'image-to-image': 'image-to-image.md',
@@ -30,6 +31,7 @@ const bundleRoot = () =>
   existsSync(path.join(bundled, 'chat/standard.md'))
     ? bundled
     : fileURLToPath(new URL('../../prompting/', import.meta.url));
+/** The owner's edited copy of a prompt file, else the bundled default. */
 function readPrompt(paths: StudioPaths, name: string) {
   const custom = path.join(paths.config, 'prompting', name);
   return readFileSync(existsSync(custom) ? custom : path.join(bundleRoot(), name), 'utf8');

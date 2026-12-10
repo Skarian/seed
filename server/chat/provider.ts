@@ -24,6 +24,7 @@ const model: Model<'openai-completions'> = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
+/** An object's fields; other JSON values have none. */
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? { ...value } : {};
 
@@ -91,6 +92,7 @@ function accountingFetch(
   };
 }
 
+/** The text parts of a message, joined. */
 const textOf = (content: Array<{ type: string; text?: string }>, separator = '\n') =>
   content
     .filter((p) => p.type === 'text')
@@ -258,6 +260,7 @@ export function finishTurn(
       step.ended_at = at;
     }
 }
+/** The text of an agent's completed final reply. */
 export function finalText(agent: Agent, incomplete: string, separator = '\n') {
   const final = agent.state.messages.at(-1);
   if (final?.role !== 'assistant' || final.stopReason !== 'stop') throw Error(incomplete);

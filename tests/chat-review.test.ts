@@ -175,7 +175,7 @@ it.each(['resolve', 'reject'])(
       expect(after.groups[0]!.submission_error).toBeUndefined();
       expect(after.error).toBeNull();
       expect(after.activity).toBe('idle');
-      expect(chats.get(c.id).activity).toBe('idle');
+      expect(studio.store.get(c.id).activity).toBe('idle');
     }),
 );
 
@@ -195,14 +195,16 @@ it('persists the preparing handoff and recovers it without automatically admitti
     const card = c.groups[0]!.cards[0]!,
       approval = chats.decide(c.id, card.id, 1, 'approved');
     await prepared.arrived;
-    const stored = chats.get(c.id),
-      snapshot = JSON.stringify(stored);
+    const snapshot = db
+        .prepare<[string], { body_json: string }>('SELECT body_json FROM chats WHERE id=?')
+        .get(c.id)?.body_json,
+      stored = studio.store.get(c.id);
     expect(stored.activity).toBe('preparing');
     expect(stored.groups[0]!.cards[0]!.revisions[0]!.decision).toBe('approved');
     expect(chats.view(c.id).activity).toBe('preparing');
     expect(jobs.all()).toHaveLength(0);
     await expect(chats.decide(c.id, card.id, 1, 'approved')).rejects.toThrow('Wait');
-    // Drain the old instance, then restore the pre-commit record a new process would read.
+    // Drain the old instance, then restore the exact pre-commit bytes a new process would read.
     chats.stop(c.id);
     prepared.open();
     await approval;
@@ -243,7 +245,7 @@ it.each([
   scripted(async (studio) => {
     const { jobs, db, paths } = studio;
     const c = await drafted(studio),
-      stored = studio.chats.get(c.id),
+      stored = studio.store.get(c.id),
       group = stored.groups[0]!;
     group.cards[0]!.revisions[0]!.decision = decision;
     if (error) group.submission_error = error;

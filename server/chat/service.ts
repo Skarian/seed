@@ -24,6 +24,7 @@ import {
   moveGroup,
   now,
   openGroup,
+  type ChatUpdate,
   type StoredChat,
 } from './store.js';
 import { ChatTurns } from './turn.js';
@@ -31,15 +32,26 @@ import { ChatTurns } from './turn.js';
 const terminal = ['completed', 'failed', 'cancelled'];
 
 /** Chats: their messages, agent turns and the review of the requests the agent prepares. */
-export class Chats extends ChatStore {
+export class Chats {
+  private store: ChatStore;
+  private db: Database.Database;
+  private paths: StudioPaths;
+  private jobs: Jobs;
   private preparing = new Set<string>();
   private turns: ChatTurns;
   constructor(db: Database.Database, paths: StudioPaths, jobs: Jobs, transport?: typeof fetch) {
-    super(db, paths, jobs);
-    this.turns = new ChatTurns(this, transport);
+    this.store = new ChatStore(db, paths, jobs);
+    this.db = db;
+    this.paths = paths;
+    this.jobs = jobs;
+    this.store.recover();
+    this.turns = new ChatTurns(this.store, transport);
+  }
+  subscribe(id: string, listener: (update: ChatUpdate) => void) {
+    return this.store.subscribe(id, listener);
   }
   private activeJobs(chat: ChatView) {
-    return this.chatJobs(chat).filter((job) => !terminal.includes(job.state));
+    return this.store.chatJobs(chat).filter((job) => !terminal.includes(job.state));
   }
   private generating(chat: ChatView) {
     return this.activeJobs(chat).some(
@@ -61,40 +73,34 @@ export class Chats extends ChatStore {
   }
   private commit(chat: StoredChat) {
     chat.version++;
-    this.save(chat);
+    this.store.save(chat);
     return this.view(chat.id);
   }
   view(id: string) {
-    const chat = this.get(id);
+    return this.details(this.store.get(id));
+  }
+  /** A chat as routes return it: its activity now, its attached files, jobs and cost. */
+  private details(chat: StoredChat) {
     const { runs, ...view } = chat;
-    view.activity = this.turns.running(id)
+    view.activity = this.turns.running(chat.id)
       ? 'thinking'
-      : this.preparing.has(id)
+      : this.preparing.has(chat.id)
         ? 'preparing'
         : this.generating(chat)
           ? 'generating'
           : 'idle';
-    this.collectOutputs(chat);
+    this.store.collectOutputs(chat);
     return {
       ...view,
-      asset_manifest: this.contextAssets(chat),
-      jobs: this.chatJobs(chat).map((job) => this.jobs.publicJob(job)),
+      asset_manifest: this.store.contextAssets(chat),
+      jobs: this.store.chatJobs(chat).map((job) => this.jobs.publicJob(job)),
       accounting: [...runs.flatMap((run) => run.accounting), ...(chat.title_accounting ?? [])],
     };
   }
   list(mode: Mode) {
-    return this.db
-      .prepare<[string], { id: string }>('SELECT id FROM chats WHERE mode=?')
+    return this.store
       .all(mode)
-      .flatMap(({ id }) => {
-        try {
-          return [this.view(id)];
-        } catch (error) {
-          // One damaged chat must not hide the others. Log its id, never its content.
-          console.warn(`Chat ${id} is left out of the list: ${errorMessage(error)}`);
-          return [];
-        }
-      })
+      .map((chat) => this.details(chat))
       .map((c) => ({
         id: c.id,
         title: c.title,
@@ -115,7 +121,7 @@ export class Chats extends ChatStore {
   }
   create(mode: Mode) {
     const id = randomUUID();
-    this.save({
+    this.store.save({
       id,
       mode,
       title: 'New chat',
@@ -135,7 +141,7 @@ export class Chats extends ChatStore {
     return this.view(id);
   }
   settings(id: string, version: number, values: Omit<ChatSettings, 'version'>) {
-    const chat = this.get(id);
+    const chat = this.store.get(id);
     this.checkVersion(chat, version);
     if (this.busy(chat)) throw Error('Stop this chat before changing its settings.');
     // The route schema bounds the title length and the workflow choices.
@@ -149,7 +155,7 @@ export class Chats extends ChatStore {
     return this.commit(chat);
   }
   delete(id: string) {
-    const chat = this.get(id);
+    const chat = this.store.get(id);
     if (this.busy(chat)) throw Error('Stop generation before deleting this chat, then try again.');
     if (this.activeJobs(chat).length)
       throw Error(
@@ -160,29 +166,29 @@ export class Chats extends ChatStore {
   }
   stop(id: string) {
     this.turns.abortTitle(id);
-    const chat = this.get(id);
+    const chat = this.store.get(id);
     chat.epoch++;
     chat.version++;
     chat.activity = 'idle';
     endRunning(chat, 'stopped', 'stopped');
     for (const group of chat.groups) if (group.state !== 'released') moveGroup(group, 'stopped');
     this.db.transaction(() => {
-      this.jobs.stopJobs(this.jobIds(chat));
-      this.save(chat);
+      this.jobs.stopJobs(this.store.jobIds(chat));
+      this.store.save(chat);
     })();
     this.turns.abort(id);
     return this.view(id);
   }
   send(id: string, input: ChatMessageBody) {
-    const chat = this.get(id);
+    const chat = this.store.get(id);
     this.checkVersion(chat, input.version);
     if (this.busy(chat)) throw Error('This chat is busy. Stop it before sending another message.');
     if (!input.text.trim() || input.text.length > 16000)
       throw Error('Write a message of 1–16000 characters.');
     const key = chatCredential(this.paths);
     if (!key) throw Error('Add your OpenRouter key in Admin → Credentials.');
-    this.collectOutputs(chat);
-    this.assertAssets(chat, input.assets);
+    this.store.collectOutputs(chat);
+    this.store.assertAssets(chat, input.assets);
     for (const asset of input.assets) if (!chat.assets.includes(asset)) chat.assets.push(asset);
     const target = input.card_id
       ? openGroup(chat)?.cards.find((c) => c.id === input.card_id)
@@ -196,18 +202,22 @@ export class Chats extends ChatStore {
     return this.view(id);
   }
   revise(id: string, cardId: string, number: number, raw: object) {
-    const chat = this.get(id);
+    const chat = this.store.get(id);
     if (this.working(id)) throw Error('Wait for the request to finish preparing.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
     if (!group || !card || latest(card).number !== number)
       throw Error('Request changed or already started.');
-    this.amend(chat, card, this.request(chat, card.workflow, raw, latest(card).request));
+    this.store.amend(
+      chat,
+      card,
+      this.store.request(chat, card.workflow, raw, latest(card).request),
+    );
     delete group.submission_error;
     return this.commit(chat);
   }
   async decide(id: string, cardId: string, number: number, decision: 'approved' | 'denied') {
-    const chat = this.get(id);
+    const chat = this.store.get(id);
     if (this.working(id)) throw Error('Wait for this chat to finish.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
@@ -215,7 +225,7 @@ export class Chats extends ChatStore {
       throw Error('Review the current completed proposal.');
     const revision = latest(card);
     if (decision === 'approved' && !revision.approved_snapshot) {
-      revision.notes = this.notes(chat, revision.request);
+      revision.notes = this.store.notes(chat, revision.request);
       revision.request.resolved_seeds = seeds(revision.request);
       revision.approved_snapshot = true;
     }
@@ -230,7 +240,7 @@ export class Chats extends ChatStore {
     }
     // Persist the handoff together with the final decision, before any async work.
     chat.version++;
-    this.save(chat);
+    this.store.save(chat);
     if (prepare) await this.release(id, group.id, chat.epoch);
     return this.view(id);
   }
@@ -238,13 +248,13 @@ export class Chats extends ChatStore {
     this.preparing.add(id);
     try {
       await this.jobs.serialize(async () => {
-        const chat = this.get(id),
+        const chat = this.store.get(id),
           group = chat.groups.find((g) => g.id === groupId);
         if (chat.epoch !== epoch || group?.state !== 'reviewing') return;
         const staged: Array<[ChatRevision, Awaited<ReturnType<Jobs['prepareSubmission']>>]> = [];
         for (const card of group.cards.filter((c) => latest(c).decision === 'approved')) {
           const revision = latest(card);
-          this.assertAssets(chat, assetIds(revision.request));
+          this.store.assertAssets(chat, assetIds(revision.request));
           const submission = await this.jobs.prepareSubmission(
             revision.request,
             `${group.id}-${card.id}-${revision.number}`,
@@ -258,7 +268,7 @@ export class Chats extends ChatStore {
           staged.push([revision, submission]);
         }
         // Recheck approval after asynchronous media preparation.
-        const final = this.get(id);
+        const final = this.store.get(id);
         if (final.epoch !== chat.epoch || final.version !== chat.version)
           throw Error('Review was stopped or changed.');
         this.db.transaction(() => {
@@ -267,22 +277,23 @@ export class Chats extends ChatStore {
           moveGroup(group, 'released');
           chat.activity = 'idle';
           delete group.submission_error;
-          this.save(chat);
+          this.store.save(chat);
         })();
       });
     } catch (error) {
-      const chat = this.get(id),
+      const chat = this.store.get(id),
         group = chat.groups.find((g) => g.id === groupId);
       if (chat.epoch === epoch && group?.state === 'reviewing') {
         group.submission_error = errorMessage(error);
         chat.activity = 'idle';
-        this.save(chat);
+        this.store.save(chat);
       }
     } finally {
       // Keep the guard until stopped preparation drains; its finally must not clear a newer attempt.
       this.preparing.delete(id);
     }
   }
+  /** Opens a review group holding one new card. */
   private propose(chat: StoredChat, card: Omit<ChatCard, 'id'>) {
     chat.groups.push({
       id: randomUUID(),
@@ -306,8 +317,8 @@ export class Chats extends ChatStore {
       throw Error('Choose outputs from one request.');
     return this.db.transaction(() => {
       const chat = original.source?.chat_id
-        ? this.get(original.source.chat_id)
-        : this.get(this.create(original.request.mode).id);
+        ? this.store.get(original.source.chat_id)
+        : this.store.get(this.create(original.request.mode).id);
       if (this.working(chat.id) || openGroup(chat))
         throw Error('Resolve or stop current proposals in the original chat first.');
       const request = {
@@ -321,12 +332,12 @@ export class Chats extends ChatStore {
       return this.propose(chat, {
         workflow: request.workflow,
         ...(draft ? { timeline_start: 2 } : {}),
-        revisions: [{ ...this.revision(chat, request, 1), source_job_id: original.id }],
+        revisions: [{ ...this.store.revision(chat, request, 1), source_job_id: original.id }],
       });
     })();
   }
   private pastRevision(id: string, cardId: string, number: number) {
-    const chat = this.get(id);
+    const chat = this.store.get(id);
     if (this.working(id) || openGroup(chat))
       throw Error('Resolve or stop current proposals first.');
     const card = allCards(chat).find((c) => c.id === cardId),
@@ -351,17 +362,17 @@ export class Chats extends ChatStore {
     };
     return this.propose(chat, {
       workflow: card.workflow,
-      revisions: [this.revision(chat, request, 1)],
+      revisions: [this.store.revision(chat, request, 1)],
     });
   }
   restore(id: string, cardId: string, number: number, raw: object) {
     const { chat, card, revision } = this.pastRevision(id, cardId, number);
-    const request = this.request(chat, card.workflow, raw, revision.request);
+    const request = this.store.request(chat, card.workflow, raw, revision.request);
     const next = latest(card).number + 1;
     return this.propose(chat, {
       timeline_start: next,
       workflow: card.workflow,
-      revisions: [...card.revisions, this.revision(chat, request, next)],
+      revisions: [...card.revisions, this.store.revision(chat, request, next)],
     });
   }
   async close() {

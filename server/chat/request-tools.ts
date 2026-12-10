@@ -32,12 +32,14 @@ import {
   type ToolAsset,
 } from './tool-inputs.js';
 
+/** The field issues an error carries, or one request-level issue. */
 const issuesOf = (error: unknown): RequestIssue[] =>
   error instanceof VideoRequestError
     ? error.issues
     : [{ field: 'request', message: errorMessage(error) }];
-/** What `prepareToolRequest` reads itself. Every other setting passes to `imageRequest`,
- * which reports each invalid value under its own field. */
+/** What `prepareToolRequest` reads itself. It is looser than the workflow's tool schema in
+ * prompts.ts so that unknown keys and invalid values come back as field issues with fixes:
+ * `checkArguments` reports keys, and `imageRequest` each other setting under its own field. */
 const ToolArguments = Type.Object({
   request_id: optional.string,
   prompt: optional.string,
@@ -86,40 +88,37 @@ function promptFor(context: RequestToolContext, args: ToolArguments, refs: Candi
     return next;
   });
 }
-function candidate(context: RequestToolContext, args: Record<string, unknown>) {
-  const video = isVideoWorkflow(context.workflow),
-    previous = context.previous && structuredClone(context.previous),
-    has = (key: string) => Object.hasOwn(args, key);
-  const request: Record<string, unknown> = {
-    ...(previous ?? {
-      mode: context.mode,
-      count: 1,
-      seed: 'random',
-      ...(video
-        ? {
-            steps: DEFAULT_VIDEO_STEPS,
-            detail: DEFAULT_VIDEO_DETAIL,
-            audio: { output: 'generated' },
-            references: [],
-          }
-        : {}),
-    }),
-    workflow: context.workflow,
-    ...Object.fromEntries(
-      ['steps', 'detail', 'loras', 'seed', 'note', 'mode'].filter(has).map((k) => [k, args[k]]),
-    ),
-    ...(has('batch_size') ? { count: args.batch_size } : {}),
-    output: {
-      ...(previous?.output ?? {
-        aspect: context.workflow === 'image-to-image' ? 'source' : '16:9',
-        size: video ? defaultPreferences.video : defaultPreferences.image,
-        ...(video ? { duration_seconds: 5, format: 'video' } : {}),
-      }),
-      ...(has('aspect_ratio') ? { aspect: args.aspect_ratio } : {}),
-      ...(has('duration_seconds') ? { duration_seconds: args.duration_seconds } : {}),
-    },
-    ...(has('audio_output') ? { audio: { output: args.audio_output } } : {}),
+/** A new request's settings before a tool call's own apply. */
+function newRequest({ workflow, mode }: RequestToolContext) {
+  const video = isVideoWorkflow(workflow);
+  const output = {
+    aspect: workflow === 'image-to-image' ? 'source' : '16:9',
+    size: video ? defaultPreferences.video : defaultPreferences.image,
+    ...(video ? { duration_seconds: 5, format: 'video' } : {}),
   };
+  const settings = { mode, count: 1, seed: 'random', output };
+  if (!video) return settings;
+  return {
+    ...settings,
+    steps: DEFAULT_VIDEO_STEPS,
+    detail: DEFAULT_VIDEO_DETAIL,
+    audio: { output: 'generated' },
+    references: [],
+  };
+}
+/** The previous request, or a new one, with a tool call's flat settings applied. */
+function candidate(context: RequestToolContext, args: Record<string, unknown>) {
+  const has = (key: string) => Object.hasOwn(args, key);
+  const base = context.previous ? structuredClone(context.previous) : newRequest(context);
+  const request: Record<string, unknown> = { ...base, workflow: context.workflow };
+  const output: Record<string, unknown> = { ...base.output };
+  for (const key of ['steps', 'detail', 'loras', 'seed', 'note', 'mode'])
+    if (has(key)) request[key] = args[key];
+  if (has('batch_size')) request.count = args.batch_size;
+  if (has('aspect_ratio')) output.aspect = args.aspect_ratio;
+  if (has('duration_seconds')) output.duration_seconds = args.duration_seconds;
+  if (has('audio_output')) request.audio = { output: args.audio_output };
+  request.output = output;
   // Resolved output seeds belong to the source job, not a changed batch or starting seed.
   if (has('seed') || has('batch_size')) delete request.resolved_seeds;
   return request;
@@ -184,9 +183,10 @@ function checkArguments(
     add('request', 'No changes were supplied.', 'Send at least one changed setting.');
 }
 /** Build and validate the entire candidate before callers save anything. Does not mutate context. */
-export function prepareToolRequest(context: RequestToolContext, raw: unknown): GenerationRequest {
-  const args = toolArguments(raw),
-    settings: Record<string, unknown> = args,
+export const prepareToolRequest = (context: RequestToolContext, raw: unknown) =>
+  prepareRequest(context, toolArguments(raw));
+function prepareRequest(context: RequestToolContext, args: ToolArguments): GenerationRequest {
+  const settings: Record<string, unknown> = args,
     issues: RequestIssue[] = [];
   const add: InputContext['add'] = (field, message, fix) => {
     issues.push({ field, message, ...(fix ? { fix } : {}) });
@@ -273,7 +273,7 @@ export function requestTools(
     const current = store.get(turn.id),
       args = toolArguments(raw),
       { group, card } = edited(current, operation, args.request_id);
-    const request = prepareToolRequest(
+    const request = prepareRequest(
       {
         workflow,
         mode: current.mode,
