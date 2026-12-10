@@ -9,11 +9,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 const BASELINE = 'lint-baseline.json';
 const args = new Set(process.argv.slice(2));
 
-if (!existsSync('dist/server')) {
-  // Scripts that import ../dist/server only get types after a build; without one the counts drift.
-  console.error('Run `npm run build` first: type-aware lint reads the compiled server in dist/.');
-  process.exit(1);
-}
+// Scripts that import ../dist/server only get types after a build; without one the counts drift.
+if (!existsSync('dist/server'))
+  throw Error('Run `npm run build` first: lint reads types from dist/.');
 
 function lint() {
   let output;
