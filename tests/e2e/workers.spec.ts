@@ -215,11 +215,15 @@ test('launch failures are announced as they happen, never again on a reload', as
 
   await page.reload();
   await expectWorkerStatus(page, '1 launch failed');
+  // By the next poll, a toast for the old failure would be showing. Checked once: a toast
+  // that shows would also hide again before an auto-retrying check gave up.
+  await page.waitForResponse(/\/api\/v1\/pool$/);
+  expect(await imageFailed.count()).toBe(0);
   await seed.rent('video', 'vast');
   await expect(
     page.getByText('Video worker launch failed. Open GPU workers for details.'),
   ).toBeVisible();
-  await expect(imageFailed).toBeHidden();
+  expect(await imageFailed.count()).toBe(0);
   await expectWorkerStatus(page, '2 launches failed');
 });
 
