@@ -3,7 +3,8 @@ import { imageRequest } from '../server/requests/workflows.js';
 import { graphFor } from '../server/jobs/graphs.js';
 import type { PreparedReference } from '../server/library/prepare.js';
 import { videoProfile } from '../shared/video-settings.js';
-import { hardwareProfile, hardwareProfiles } from '../server/core/hardware.js';
+import profiles from '../worker/hardware.json' with { type: 'json' };
+import { hardwareProfile } from '../shared/hardware.js';
 const hardware = hardwareProfile('NVIDIA GeForce RTX 5090')!;
 const base = {
   workflow: 'text-to-video',
@@ -40,7 +41,7 @@ it('rejects an unknown detail setting', () => {
   expect(() => imageRequest({ ...base, detail: 'dense' })).toThrow(/detail/);
 });
 it('builds the same graph for every host with a profile', () => {
-  const [first, second] = hardwareProfiles();
+  const [first, second] = profiles;
   expect(graphFor(imageRequest({ ...base, steps: 20 }), 'job', '42', [], [], first)).toEqual(
     graphFor(imageRequest({ ...base, steps: 20 }), 'job', '42', [], [], second),
   );

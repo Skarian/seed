@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Type, type Static, type TSchema } from 'typebox';
-import { Value } from 'typebox/value';
 import { isRecord, parseJson, readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { credential } from '../core/credential-store.js';
 import { Loras, civitaiHost, loraGroupId, sourceReady } from './loras.js';
@@ -22,6 +21,7 @@ const ImportJob = Type.Object({
   source_url: Type.Optional(Type.String()),
 });
 type ImportJob = Static<typeof ImportJob>;
+const ImportJobs = Type.Array(ImportJob);
 /** The fields Seed reads from Civitai's model and model-version responses. */
 const loose = Type.Optional(Type.Unknown());
 const CivitaiFile = Type.Object({
@@ -156,8 +156,7 @@ export class LoraImports {
     this.loras = loras;
     this.fetcher = fetcher;
     this.file = path.join(paths.config, 'lora-imports.json');
-    this.jobs =
-      readJson(this.file, 'Cannot read LoRA import history.', Type.Array(ImportJob)) ?? [];
+    this.jobs = readJson(this.file, 'Cannot read LoRA import history.', ImportJobs) ?? [];
   }
   list(mode: 'sfw' | 'nsfw'): LoraImportActivity[] {
     return this.jobs
@@ -211,14 +210,7 @@ export class LoraImports {
     }
     const text = await response.text();
     if (text.length > 4 * 1024 * 1024) throw Error('Civitai metadata is too large.');
-    let value: unknown;
-    try {
-      value = parseJson(text);
-    } catch {
-      /* Reported below with any other unexpected response. */
-    }
-    if (!Value.Check(schema, value)) throw Error('Civitai returned invalid metadata. Try again.');
-    return value;
+    return parseJson(text, schema, 'Civitai returned invalid metadata. Try again.');
   }
   async inspect(url: string): Promise<LoraPreview> {
     const location = civitaiLocation(url);

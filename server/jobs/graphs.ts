@@ -3,7 +3,7 @@ import type { PreparedReference } from '../library/prepare.js';
 import { loraRoute } from '../../shared/workflows.js';
 import { editAuxiliarySize, resolveDimensions } from '../../shared/resolution.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
-import type { HardwareProfile } from '../core/hardware.js';
+import type { HardwareProfile } from '../../shared/hardware.js';
 export type GraphLora = { filename: string; sha256: string; strength_model: number };
 /** A link to output `index` of node `id`. */
 type Link = [id: string, index: number];

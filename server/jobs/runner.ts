@@ -11,55 +11,94 @@ import {
   QWEN_SETTINGS,
 } from '../../shared/workflows.js';
 import { nextProgress } from '../../shared/generation-progress.js';
-import { hardwareProfile } from '../core/hardware.js';
+import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest as digest } from '../core/runtime.js';
 import { probe } from '../library/media.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { WorkerOutput, WorkerReceipt } from '../worker/contracts.js';
-import { TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
+import { actionableTransfer, TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
+import type { StudioPaths } from '../core/storage.js';
+import type { Loras } from '../loras/loras.js';
+import type { WorkerPool } from '../pool/pool.js';
 import { graphFor } from './graphs.js';
 import { assignment, executionId, JobStore, move, terminal, type Job } from './store.js';
 
 type Manifest = NonNullable<WorkerReceipt['manifest']>;
-type Driver = ReturnType<JobStore['pool']['executionDriver']>;
+type Driver = ReturnType<WorkerPool['executionDriver']>;
 
-export class JobRunner extends JobStore {
-  protected stopped = false;
-  protected inFlight = new Map<string, { task: Promise<void>; recovery: boolean }>();
-  isInFlight(id: string) {
-    return this.inFlight.has(id);
+/** Runs one attempt of a job on its worker, and settles the job from what the worker reports. */
+export class JobRunner {
+  private readonly store: JobStore;
+  private readonly pool: WorkerPool;
+  private readonly paths: StudioPaths;
+  private readonly loras: Loras;
+  constructor(store: JobStore, paths: StudioPaths, loras: Loras) {
+    this.store = store;
+    this.pool = store.pool;
+    this.paths = paths;
+    this.loras = loras;
   }
-  protected track(id: string, action: () => Promise<void>, recovery = false) {
-    // Reserve before action's first await; an older task cannot delete its successor.
-    const task = Promise.resolve()
-      .then(action)
-      .catch((error: unknown) => {
-        this.pool.diagnostics?.error('job.background', error, {
-          worker_id: this.get(id)?.worker?.id,
-        });
-      })
-      .finally(() => {
-        if (this.inFlight.get(id)?.task === task) this.inFlight.delete(id);
-      });
-    this.inFlight.set(id, { task, recovery });
-    return task;
+  async execute(job: Job, worker: ExecutionWorker) {
+    try {
+      if (localExecutor(worker) && worker.interrupted) {
+        const record = await this.pool.executionDriver(worker).receipt(executionId(job));
+        if (record?.manifest) return await this.advance(job, worker, record);
+        if (this.store.cancelled(job.id) || worker.quit_mode === 'now')
+          return this.store.settle(job, 'cancelled', null, true);
+        job.error =
+          'The local engine was interrupted. Saved output recovery was checked. Retry on This PC when you are ready; generation will not restart automatically.';
+        return this.store.settle(job, 'needs_attention');
+      }
+      if (job.state === 'uploading' && !assignment(job).submitted && !job.submission_pending)
+        await this.dispatch(job, worker);
+      else await this.advance(job, worker);
+    } catch (error) {
+      this.executionFailed(job, worker, error);
+    }
   }
-  protected submission(job: Job) {
+  private executionFailed(job: Job, worker: ExecutionWorker, error: unknown) {
+    this.pool.diagnostics?.error('job.execute', error, { worker_id: worker.id, job_id: job.id });
+    if (this.store.stopped) return;
+    if (job.worker?.receipt?.manifest && this.finishCancellation(job)) return;
+    if (this.retained(job, error)) return this.store.save(job);
+    if (localExecutor(worker) && worker.interrupted) {
+      move(job, 'needs_attention');
+      job.error = error instanceof Error ? error.message : 'Local recovery needs attention.';
+    } else if (job.submission_pending) {
+      move(job, 'needs_attention');
+      job.error =
+        'The worker has not confirmed this submission. Seed will check its receipt without generating it twice.';
+    } else {
+      job.error = localExecutor(worker)
+        ? 'Cannot reach This PC. Check its worker card for recovery options.'
+        : 'Cannot reach the assigned worker. Reconnect it or quit the rental; no replacement worker will be rented automatically.';
+    }
+    this.store.save(job);
+  }
+  /** A completed output that could not be saved stays on the worker for a later retry. */
+  retained(job: Job, error: unknown) {
+    if (job.worker?.receipt?.manifest?.state !== 'completed') return false;
+    job.recovery_blocked = actionableTransfer(error);
+    job.error =
+      'The output is retained on the worker. Retry saving after checking local storage or reconnecting.';
+    return true;
+  }
+  submission(job: Job) {
     if (!job.worker?.graph || !job.worker.submission)
       throw Error('The original submission is unavailable.');
     return { prompt_id: executionId(job), prompt: job.worker.graph, ...job.worker.submission };
   }
-  protected async dispatch(job: Job, w: ExecutionWorker) {
+  private async dispatch(job: Job, w: ExecutionWorker) {
     const driver = this.pool.executionDriver(w),
       attempt = executionId(job);
-    if (this.cancelled(job.id)) return this.settle(job, 'cancelled', undefined, true);
+    if (this.store.cancelled(job.id)) return this.store.settle(job, 'cancelled', undefined, true);
     for (const ref of job.prepared ?? []) {
       await driver.upload(attempt, ref.file, ref.filename);
       if (ref.audio_file && ref.audio_filename)
         await driver.upload(attempt, ref.audio_file, ref.audio_filename);
     }
-    if (this.stopped || this.get(job.id)?.worker?.quit_now) return;
-    if (this.cancelled(job.id)) return this.settle(job, 'cancelled', undefined, true);
+    if (this.store.stopped || this.store.get(job.id)?.worker?.quit_now) return;
+    if (this.store.cancelled(job.id)) return this.store.settle(job, 'cancelled', undefined, true);
     const loras = assignment(job).loras.map((l) => {
       const installed = w.installed_loras.find(
         (i) => i.id === l.id && i.revision === l.revision && i.route === loraRoute(job.request),
@@ -72,7 +111,7 @@ export class JobRunner extends JobStore {
     assignment(job).submission = { route: executionRoute(job.request), loras };
     job.submission_pending = true;
     if (job.metrics) job.metrics.submitted_at = new Date().toISOString();
-    this.settle(job, 'submitting');
+    this.store.settle(job, 'submitting');
     try {
       await driver.submit(this.submission(job));
     } catch (error) {
@@ -85,17 +124,17 @@ export class JobRunner extends JobStore {
         job.submission_pending = false;
         job.error =
           'The worker rejected these settings before generation. Review the request and worker version.';
-        return this.settle(job, 'failed', undefined, true);
+        return this.store.settle(job, 'failed', undefined, true);
       }
       throw error;
     }
     assignment(job).submitted = true;
     job.submission_pending = false;
-    this.settle(job, 'running');
+    this.store.settle(job, 'running');
     await this.advance(job, w);
   }
   /** Follows the job's receipt: waits while it runs, then saves or settles its result. */
-  protected async advance(
+  async advance(
     job: Job,
     w: ExecutionWorker,
     found?: WorkerReceipt,
@@ -103,13 +142,13 @@ export class JobRunner extends JobStore {
   ) {
     const driver = this.pool.executionDriver(w),
       attempt = executionId(job);
-    if (job.worker?.quit_now || this.get(job.id)?.worker?.quit_now) return;
-    if (this.cancelled(job.id) && !terminal.includes(job.state)) await driver.cancel(attempt);
+    if (job.worker?.quit_now || this.store.get(job.id)?.worker?.quit_now) return;
+    if (this.store.cancelled(job.id) && !terminal.includes(job.state)) await driver.cancel(attempt);
     const record = found ?? assignment(job).receipt ?? (await driver.receipt(attempt));
     if (!record) {
       job.error =
         'The worker has no receipt for this request. Retry checks the worker and safely resubmits the original request if needed.';
-      return this.settle(job, 'needs_attention');
+      return this.store.settle(job, 'needs_attention');
     }
     assignment(job).submitted = true;
     job.submission_pending = false;
@@ -121,11 +160,11 @@ export class JobRunner extends JobStore {
     assignment(job).receipt = record;
     // A cancelled job still acknowledges its receipt below, but never publishes an output.
     if (!this.finishCancellation(job)) await this.finish(job, w, manifest);
-    if (this.get(job.id)?.worker?.quit_now) return;
+    if (this.store.get(job.id)?.worker?.quit_now) return;
     this.finishCancellation(job);
     await driver.acknowledge(attempt, manifest_digest);
     assignment(job).acknowledged = true;
-    this.save(job);
+    this.store.save(job);
     this.pool.complete(job.id);
   }
   /**
@@ -133,12 +172,13 @@ export class JobRunner extends JobStore {
    * unacknowledged, so that it is preserved for explicit recovery.
    */
   private engineStopped(job: Job, w: ExecutionWorker, manifest: Manifest) {
-    if (!localExecutor(w) || manifest.state !== 'cancelled' || this.cancelled(job.id)) return false;
+    if (!localExecutor(w) || manifest.state !== 'cancelled' || this.store.cancelled(job.id))
+      return false;
     if (w.quit_mode === 'now') return false;
     assignment(job).interruption = 'engine_interrupted';
     job.error =
       'The local engine stopped without a cancellation request. The prior attempt and any output files are preserved. Retry on This PC after recovery.';
-    this.settle(job, 'needs_attention');
+    this.store.settle(job, 'needs_attention');
     return true;
   }
   /** An accepted request without a result: still running, or lost with its engine. */
@@ -159,20 +199,20 @@ export class JobRunner extends JobStore {
     if (accepted && session === null && !assignment(job).interruption) {
       job.error =
         'The worker has a receipt, but its engine is not ready. View the worker while Seed continues checking for a result.';
-      return this.settle(job, 'needs_attention');
+      return this.store.settle(job, 'needs_attention');
     }
     if (assignment(job).interruption || (session && accepted && session !== accepted)) {
       assignment(job).interruption = 'engine_interrupted';
       job.error =
         'The worker restarted after accepting this request, before saving a result. Automatic replay is unsafe; view the worker to reconnect or quit.';
-      return this.settle(job, 'needs_attention');
+      return this.store.settle(job, 'needs_attention');
     }
-    move(job, this.cancelled(job.id) ? 'cancel_requested' : 'running');
+    move(job, this.store.cancelled(job.id) ? 'cancel_requested' : 'running');
     const phase = w.current_phase?.phase ?? 'loading';
     if (job.state === 'running')
       job.progress = nextProgress(job.progress, phase, w.current_phase?.percent, new Date());
     job.error = null;
-    this.save(job);
+    this.store.save(job);
   }
   private async finish(job: Job, w: ExecutionWorker, manifest: Manifest) {
     if (manifest.state === 'completed') {
@@ -192,14 +232,14 @@ export class JobRunner extends JobStore {
     job.error = failed
       ? 'The worker could not generate this output. Review the request or reconnect the worker.'
       : null;
-    this.save(job);
+    this.store.save(job);
   }
   private outputFile(job: Job) {
     const extension = isVideoWorkflow(job.request.workflow) ? '.mp4' : '.png';
     return path.join(this.paths.data, 'media/outputs', job.id + '-0' + extension);
   }
-  protected finishCancellation(job: Job) {
-    if (!this.cancelled(job.id) || job.outputs.length) return false;
+  private finishCancellation(job: Job) {
+    if (!this.store.cancelled(job.id) || job.outputs.length) return false;
     move(job, 'cancelled');
     job.error = null;
     job.recovery_blocked = false;
@@ -212,7 +252,7 @@ export class JobRunner extends JobStore {
         this.pool.diagnostics?.error('job.cancel_cleanup', error, context);
       }
     }
-    this.save(job);
+    this.store.save(job);
     return true;
   }
   private async retrieve(job: Job, w: ExecutionWorker, outputs: WorkerOutput[]) {
@@ -226,7 +266,7 @@ export class JobRunner extends JobStore {
     )
       throw new TransferIntegrityError('Unexpected worker output.');
     const file = this.outputFile(job);
-    this.settle(job, 'copying');
+    this.store.settle(job, 'copying');
     this.pool.saving(job.id);
     const intact = async () =>
       statSync(file).size === output.size && (await digest(file)) === output.sha256;
@@ -235,7 +275,7 @@ export class JobRunner extends JobStore {
     if (this.finishCancellation(job)) return;
     if (!(await intact())) throw new TransferIntegrityError('Saved output checksum failed.');
     const media = image ? await verifyImage(file) : await verifyVideo(file);
-    if (this.get(job.id)?.worker?.quit_now || this.finishCancellation(job)) return;
+    if (this.store.get(job.id)?.worker?.quit_now || this.finishCancellation(job)) return;
     this.publish(job, w, file, { ...media, ...outputMetadata(job, w, output) });
     try {
       this.loras.markVerified(assignment(job).loras, job.id, 'worker:' + w.worker_class);
@@ -246,21 +286,22 @@ export class JobRunner extends JobStore {
   /** Adds the saved output to the Library and completes the job, in one transaction. */
   private publish(job: Job, w: ExecutionWorker, file: string, metadata: object) {
     const id = job.id + '-0';
-    this.db.transaction(() => {
+    this.store.db.transaction(() => {
       const kind = isVideoWorkflow(job.request.workflow) ? 'video' : 'image',
         relative = path.relative(this.paths.data, file).split(path.sep).join('/');
-      this.db
+      this.store.db
         .prepare('INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?)')
         .run(id, kind, 'Generated ' + kind, relative, JSON.stringify(metadata), job.created_at);
       const { note } = job.request;
-      if (note) this.db.prepare('INSERT OR IGNORE INTO asset_notes VALUES (?,?,0)').run(id, note);
+      if (note)
+        this.store.db.prepare('INSERT OR IGNORE INTO asset_notes VALUES (?,?,0)').run(id, note);
       job.outputs = [id];
       job.recovery_blocked = false;
       if (job.metrics) {
         job.metrics.saved_at = new Date().toISOString();
         job.metrics.elapsed_to_saved_seconds = (Date.now() - Date.parse(job.created_at)) / 1000;
       }
-      this.settle(job, 'completed', null);
+      this.store.settle(job, 'completed', null);
     })();
   }
 }

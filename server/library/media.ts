@@ -14,18 +14,14 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
-import { Value } from 'typebox/value';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
 import { parseJson, type StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
 export type AssetMetadata = Static<typeof StoredMetadata>;
 /** Only Seed writes asset metadata, so metadata that does not match is damaged. */
-export function parseMetadata(json: string): AssetMetadata {
-  const metadata = parseJson(json);
-  if (!Value.Check(StoredMetadata, metadata)) throw Error('Saved file details are damaged.');
-  return metadata;
-}
+export const parseMetadata = (json: string) =>
+  parseJson(json, StoredMetadata, 'Saved file details are damaged.');
 type AssetRecord = {
   id: string;
   kind: 'image' | 'video' | 'audio';
@@ -67,8 +63,7 @@ export async function probe(file: string) {
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file],
     { maxBuffer: 2 * 1024 * 1024, timeout: 60000, windowsHide: true },
   );
-  const data = parseJson(stdout);
-  if (!Value.Check(ProbeOutput, data)) throw Error('FFprobe returned an unexpected result.');
+  const data = parseJson(stdout, ProbeOutput, 'FFprobe returned an unexpected result.');
   const video = data.streams.find((s) => s.codec_type === 'video'),
     audio = data.streams.find((s) => s.codec_type === 'audio');
   const [numerator = 0, denominator = 0] = (video?.avg_frame_rate ?? '0/1').split('/').map(Number),

@@ -11,13 +11,14 @@ export const credentialFields = {
   civitaiKey: 'CIVITAI_API_KEY',
   huggingFaceToken: 'HF_TOKEN',
 } as const;
+const Credentials = Type.Record(Type.String(), Type.Unknown());
 const checks = new Map<string, { fingerprint: string; valid: boolean; at: string }>();
 export const isCredentialField = (value: string): value is CredentialField =>
   Object.hasOwn(credentialFields, value);
 export function storedCredentials(paths: StudioPaths): Record<string, unknown> {
   const message = 'Cannot read Seed credentials. Repair credentials.json before continuing.';
   const file = path.join(paths.config, 'credentials.json');
-  return readJson(file, message, Type.Record(Type.String(), Type.Unknown())) ?? {};
+  return readJson(file, message, Credentials) ?? {};
 }
 export function credential(
   paths: StudioPaths,

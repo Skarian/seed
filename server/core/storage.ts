@@ -2,8 +2,8 @@ import envPaths from 'env-paths';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Static, TSchema } from 'typebox';
-import { Value } from 'typebox/value';
+import { Type, type Static, type TSchema } from 'typebox';
+import { Compile, type Validator } from 'typebox/compile';
 
 export type StudioPaths = { [kind in 'data' | 'config' | 'cache' | 'log' | 'temp']: string };
 
@@ -29,16 +29,31 @@ export function resolvePaths(developmentRoot?: string): StudioPaths {
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-/** `JSON.parse` for text this application wrote; the caller narrows the result. */
-export const parseJson = (text: string): unknown => JSON.parse(text);
 /** The `code` of a Node system error, such as `ENOENT`. */
 export const errorCode = (error: unknown) =>
   isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
 
-/**
- * Parses a JSON file, or undefined when it does not exist. Any other failure, or a
- * value that does not match `schema`, throws `message`.
- */
+const validators = new WeakMap<TSchema, Validator>(),
+  anything = Type.Unknown();
+/** Parses JSON text. With a schema, text that is not JSON or does not match throws `message`. */
+export function parseJson(text: string): unknown;
+export function parseJson<T extends TSchema>(text: string, schema: T, message: string): Static<T>;
+export function parseJson(text: string, schema: TSchema = anything, message = 'Invalid JSON.') {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw Error(message, { cause: error });
+  }
+  // Compiled once per schema object, so callers keep schemas at module level: job lists
+  // check every saved snapshot on each scheduler tick.
+  const validator = validators.get(schema) ?? Compile(schema);
+  validators.set(schema, validator);
+  if (!validator.Check(value)) throw Error(message);
+  return value;
+}
+
+/** Parses a JSON file, or undefined when it does not exist. Any other failure throws `message`. */
 export function readJson(file: string, message: string): unknown;
 export function readJson<T extends TSchema>(
   file: string,
@@ -46,15 +61,14 @@ export function readJson<T extends TSchema>(
   schema: T,
 ): Static<T> | undefined;
 export function readJson(file: string, message: string, schema?: TSchema): unknown {
-  let value: unknown;
+  let text: string;
   try {
-    value = JSON.parse(readFileSync(file, 'utf8'));
+    text = readFileSync(file, 'utf8');
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return undefined;
     throw Error(message, { cause: error });
   }
-  if (schema && !Value.Check(schema, value)) throw Error(message);
-  return value;
+  return parseJson(text, schema ?? anything, message);
 }
 
 /** Replaces a JSON file atomically, readable only by its owner. */
