@@ -21,7 +21,7 @@ import {
   stepText,
   stopError,
 } from './provider.js';
-import { chatPromptSnapshot, chatTitlePrompt, referenceMode, requestToolRules } from './prompts.js';
+import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
 import { requestTools } from './request-tools.js';
 import {
   allCards,
@@ -36,24 +36,12 @@ import {
 } from './store.js';
 import { createReadInputTool, visualContext, type VisualRange } from './visual-context.js';
 
-/** One agent run of a chat, valid until the chat is stopped. */
 type Turn = { id: string; epoch: number; runId: string };
 const scope = (card: ChatCard): Scope => ({
   card_id: card.id,
   revision: latest(card).number,
   references: latest(card).request.references ?? [],
 });
-/** The chosen clips of each video the context requests use. */
-function visualRanges(cards: ChatCard[]) {
-  const ranges = new Map<string, VisualRange[]>();
-  for (const ref of cards.flatMap((c) => latest(c).request.references ?? []))
-    if (ref.range)
-      ranges.set(ref.asset_id, [
-        ...(ranges.get(ref.asset_id) ?? []),
-        { ...ref.range, input_id: ref.id },
-      ]);
-  return ranges;
-}
 /** Closes a finished turn: its transcript, where its revisions sit, and its review. */
 function completeTurn(chat: StoredChat, runId: string, failed: boolean) {
   const message = chat.messages.find((m) => m.id === runId);
@@ -93,7 +81,6 @@ export class ChatTurns {
   abort(id: string) {
     this.agents.get(id)?.abort();
   }
-  /** Records the user's message and starts the agent turn that answers it. */
   start(chat: StoredChat, input: ChatMessageBody, key: string, target?: ChatCard) {
     const group = openGroup(chat);
     const contextCards = target
@@ -108,12 +95,7 @@ export class ChatTurns {
     const mentioned = mentionBindings.map((binding) => binding.asset_id);
     this.store.assertAssets(chat, mentioned);
     const selected = this.selectedAssets(chat, input, mentioned, contextCards);
-    const snapshot = chatPromptSnapshot(
-      this.store.paths,
-      chat.mode,
-      chat.workflow,
-      requestToolRules(referenceMode(), chat.workflow ?? undefined),
-    );
+    const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, chat.workflow);
     chat.messages.push({
       id: randomUUID(),
       role: 'user',
@@ -122,12 +104,12 @@ export class ChatTurns {
       assets: input.assets,
       ...(input.attach_request && target
         ? {
-            request_attachment: {
+            request_attachment: structuredClone({
               card_id: target.id,
               revision: latest(target).number,
-              request: structuredClone(latest(target).request),
-              notes: structuredClone(latest(target).notes),
-            },
+              request: latest(target).request,
+              notes: latest(target).notes,
+            }),
           }
         : {}),
       created_at: now(),
@@ -189,15 +171,10 @@ export class ChatTurns {
       ? []
       : contextCards.flatMap((c) => latest(c).request.references?.map((r) => r.asset_id) ?? []);
     const priorInputs =
-      chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [];
-    const selected = [
-      ...new Set([
-        ...input.assets,
-        ...mentioned,
-        ...inherited,
-        ...(!input.assets.length && !inherited.length && !settingsOnly ? priorInputs : []),
-      ]),
-    ];
+      !input.assets.length && !inherited.length && !settingsOnly
+        ? (chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [])
+        : [];
+    const selected = [...new Set([...input.assets, ...mentioned, ...inherited, ...priorInputs])];
     if (selected.filter((asset) => this.store.jobs.media.get(asset)?.kind === 'image').length > 9)
       throw Error('Choose at most nine images for this message.');
     return selected;
@@ -244,20 +221,10 @@ export class ChatTurns {
         });
       const prepared = await this.prepare(turn, key, selected, contextCardIds, account);
       if (!prepared) return;
-      const agent = createChatAgent({
-        apiKey: key,
-        systemPrompt: prepared.system,
-        tools: prepared.tools,
-        reasoning: prepared.reasoning,
-        fetch: this.transport,
-        onAccounting: account,
-      });
+      const { agent, context, images } = prepared;
       this.agents.set(turn.id, agent);
       this.record(agent, turn);
-      await agent.prompt(
-        'Conversation and application context (data):\n' + prepared.context,
-        prepared.images,
-      );
+      await agent.prompt('Conversation and application context (data):\n' + context, images);
       this.finish(agent, turn);
     } catch (error) {
       const current = this.store.get(turn.id);
@@ -288,10 +255,18 @@ export class ChatTurns {
       chat = store.get(turn.id);
     const { prompt: snapshot, target_request_id: target } = runOf(chat, turn.runId);
     const contextCards = allCards(chat).filter((c) => contextCardIds.includes(c.id));
+    // Sample the clips the context requests chose from each video.
+    const ranges = new Map<string, VisualRange[]>();
+    for (const ref of contextCards.flatMap((c) => latest(c).request.references ?? []))
+      if (ref.range)
+        ranges.set(ref.asset_id, [
+          ...(ranges.get(ref.asset_id) ?? []),
+          { ...ref.range, input_id: ref.id },
+        ]);
     const visual = await visualContext(
       store.paths.data,
       selected.map((assetId) => store.jobs.media.get(assetId)).filter((asset) => asset !== null),
-      visualRanges(contextCards),
+      ranges,
     );
     if (store.get(turn.id).epoch !== turn.epoch) return undefined;
     const manifest = store.contextAssets(chat);
@@ -346,15 +321,16 @@ export class ChatTurns {
           getAsset: (assetId) => store.jobs.media.get(assetId) ?? undefined,
         }),
       );
-    return {
-      context,
-      images: visual.images,
+    const agent = createChatAgent({
+      apiKey: key,
+      systemPrompt: snapshot.system,
       tools,
-      system: snapshot.system,
       reasoning: chat.reasoning,
-    };
+      fetch: this.transport,
+      onAccounting: account,
+    });
+    return { agent, context, images: visual.images };
   }
-  /** Streams the agent's progress into the turn transcript. */
   private record(agent: Agent, turn: Turn) {
     let lastUpdate = 0,
       messageIndex = -1;
@@ -400,7 +376,6 @@ export class ChatTurns {
     for (const title of this.titles.values()) title.agent.abort();
     await Promise.allSettled([...this.titles.values()].map((t) => t.task));
   }
-  /** The chats with a working agent. */
   active() {
     return [...this.agents.keys()];
   }

@@ -13,7 +13,7 @@ import type {
 import { optional, type Mode } from '../../shared/contracts/common.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
 import type { WorkflowId } from '../../shared/studio.js';
-import type { StudioPaths } from '../core/storage.js';
+import { isRecord, type StudioPaths } from '../core/storage.js';
 import { imageRequest, type GenerationRequest } from '../requests/workflows.js';
 import type { Jobs } from '../jobs/jobs.js';
 import { finishTurn } from './provider.js';
@@ -41,13 +41,29 @@ const StoredChat = Type.Object({
   runs: Type.Array(ChatRun),
 });
 export type StoredChat = Static<typeof StoredChat>;
-/** What a chat's observers receive after each save. */
 export type ChatUpdate = Pick<ChatView, 'version' | 'activity' | 'error'> & {
   partial: string;
   partial_reasoning: string;
   stream_message?: ChatMessage;
 };
 const storedChat = Compile(StoredChat);
+/** Output sizes and formats that only releases before October 2026 wrote into chat requests. */
+const legacyOutput: Record<string, Record<string, string> | undefined> = {
+  size: { '1mp': 'image-768', '0.5mp': 'image-480', '720p': '768p', native: '768p' },
+  format: { images: 'video' },
+};
+/** Parses a saved chat, giving each request output written by an older release its current value. */
+const parseChat = (text: string): unknown =>
+  JSON.parse(text, (key, value: unknown) =>
+    key === 'output' && isRecord(value)
+      ? Object.fromEntries(
+          Object.entries(value).map(([field, v]) => [
+            field,
+            (typeof v === 'string' && legacyOutput[field]?.[v]) || v,
+          ]),
+        )
+      : value,
+  );
 
 export const latest = (card: ChatCard): ChatRevision => {
   const revision = card.revisions.at(-1);
@@ -216,7 +232,7 @@ export class ChatStore {
       .prepare<[string], { body_json: string }>('SELECT body_json FROM chats WHERE id=?')
       .get(id);
     if (!row) throw Error('Chat not found.');
-    const chat: unknown = JSON.parse(row.body_json);
+    const chat = parseChat(row.body_json);
     if (!storedChat.Check(chat)) throw Error('This chat record is damaged.');
     return chat;
   }
@@ -247,7 +263,6 @@ export class ChatStore {
         throw Error('Choose assets available in this chat.');
     }
   }
-  /** Checks a candidate request against this chat's attachments and LoRA catalog. */
   checkRequest(chat: StoredChat, request: GenerationRequest, unattached: string) {
     validateChatReferences(request);
     if (request.workflow !== 'image-to-image')
@@ -330,7 +345,6 @@ export class ChatStore {
       after_message_id: chat.messages.at(-1)?.id ?? null,
     };
   }
-  /** Appends the next revision of a card, keeping its source job. */
   amend(chat: StoredChat, card: ChatCard, request: GenerationRequest) {
     const { number, source_job_id } = latest(card);
     card.revisions.push(this.revision(chat, request, number + 1, source_job_id));

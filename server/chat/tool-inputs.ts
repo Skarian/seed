@@ -7,12 +7,10 @@ import type { InputReference } from '../library/media.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
 import type { GenerationRequest } from '../requests/workflows.js';
 import type { ReferenceMode } from './prompts.js';
-export interface ToolAsset {
+export type ToolAsset = Pick<InputReference, 'asset_id' | 'kind'> & {
   handle: string;
-  asset_id: string;
-  kind: 'image' | 'video' | 'audio';
   duration_seconds?: number;
-}
+};
 export interface RequestToolContext {
   workflow: WorkflowId;
   mode: Mode;
@@ -42,7 +40,11 @@ export type Candidate = LabelInput & {
   framing?: string;
   range?: { start_seconds?: number; duration_seconds?: number };
 };
-export type AddIssue = (field: string, message: string, fix?: string) => null;
+/** `add` reports an issue under a field of the input being prepared. */
+export type InputContext = RequestToolContext & {
+  add: (key: string, message: string, fix?: string) => null;
+};
+const name = /^[-\w]{1,100}$/;
 
 /** Replaces stable [[input]] tokens with the provider's labels for these inputs. */
 export function compileStablePrompt(
@@ -108,21 +110,14 @@ export function compileStablePrompt(
   if (issues.length) throw new ToolRequestError(issues);
   return compiled;
 }
-/** The supplied asset an input uses: its new or replacement source, or the source of the
- * existing input it names. */
-function sourceOf(
-  context: RequestToolContext,
-  input: ToolInput,
-  named: InputReference | undefined,
-  field: string,
-  add: AddIssue,
-) {
+/** The asset an input uses: its new or replacement source, or that of the input it names. */
+function sourceOf(context: InputContext, input: ToolInput, named?: InputReference) {
   if (
     input.replace_asset !== undefined &&
     (!named || input.asset !== undefined || input.instance !== undefined)
   )
-    return add(
-      field + '.replace_asset',
+    return context.add(
+      'replace_asset',
       'Replacement needs an existing id and cannot be combined with asset or instance.',
       'Use {id: existing_id, replace_asset: new_asset_handle}.',
     );
@@ -139,29 +134,28 @@ function sourceOf(
         ? sources[0]
         : undefined;
   if (!asset)
-    return add(
-      field + '.asset',
+    return context.add(
+      'asset',
       source === undefined && !named
         ? 'Missing asset handle.'
         : 'Unknown or ambiguous asset handle.',
       `Copy a supplied asset handle: ${context.assets.map((a) => a.handle).join(', ')}.`,
     );
   if (named && input.asset !== undefined && asset.asset_id !== named.asset_id)
-    return add(
-      field + '.asset',
+    return context.add(
+      'asset',
       'This asset differs from the existing input source.',
       'To reorder, list existing ids in the new order, e.g. [{id: "input2"}, {id: "input1"}]. To replace a source deliberately, use id with replace_asset.',
     );
   return asset;
 }
-/** Finds an input's asset and the existing input it continues, if any. */
-function identify(context: RequestToolContext, raw: ToolInput, field: string, add: AddIssue) {
+function identify(context: InputContext, raw: ToolInput) {
   const previous = context.previous?.references ?? [];
-  if (raw.instance !== undefined && !/^[-\w]{1,100}$/.test(raw.instance))
-    add(field + '.instance', 'Use a name of 1–100 letters, digits, underscores, or hyphens.');
+  if (raw.instance !== undefined && !name.test(raw.instance))
+    context.add('instance', 'Use a name of 1–100 letters, digits, underscores, or hyphens.');
   if (raw.instance !== undefined && raw.id !== undefined)
-    add(
-      field + '.instance',
+    context.add(
+      'instance',
       'Do not combine instance with id.',
       'Use id alone for an existing input; instance names a new input.',
     );
@@ -176,64 +170,44 @@ function identify(context: RequestToolContext, raw: ToolInput, field: string, ad
       : raw;
   const named = input.id === undefined ? undefined : previous.find((r) => r.id === input.id);
   if (input.id !== undefined && !named)
-    add(field + '.id', 'Unknown input id.', 'Copy an existing input id; omit id for a new input.');
-  const asset = sourceOf(context, input, named, field, add);
+    context.add('id', 'Unknown input id.', 'Copy an existing input id; omit id for a new input.');
+  const asset = sourceOf(context, input, named);
   if (!asset) return null;
   if (named || input.id !== undefined || input.instance !== undefined || !context.previous)
     return { input, prior: named, asset };
   // An unnamed new input continues the only existing input that uses its source.
   const [match, other] = previous.filter((r) => r.asset_id === asset.asset_id);
   if (other)
-    return add(
-      field + '.asset',
+    return context.add(
+      'asset',
       'This source belongs to multiple existing inputs.',
       'Copy the id of the clip or role to keep; use a distinct instance name only to add another input.',
     );
   return { input, prior: match, asset };
 }
 /** A new input, or the existing one it continues, moved to a replacement source if given. */
-function startInput(
-  prior: InputReference | undefined,
-  asset: ToolAsset,
-  id: string,
-  first: boolean,
-  editing: boolean,
-): Candidate {
-  if (!prior)
-    return {
-      id: /^[-\w]{1,100}$/.test(id) ? id : randomUUID(),
-      asset_id: asset.asset_id,
-      kind: asset.kind,
-      role: editing && first ? 'source' : 'reference',
-    };
-  if (asset.asset_id === prior.asset_id) return structuredClone(prior);
+function startInput(asset: ToolAsset, id: string, role: string, prior?: InputReference): Candidate {
+  if (prior && asset.asset_id === prior.asset_id) return structuredClone(prior);
   return {
-    id: prior.id,
+    id: prior?.id ?? (name.test(id) ? id : randomUUID()),
     asset_id: asset.asset_id,
     kind: asset.kind,
-    role: 'reference',
-    ...(asset.kind === 'image' && prior.framing ? { framing: prior.framing } : {}),
+    role: prior ? 'reference' : role,
+    ...(asset.kind === 'image' && prior?.framing ? { framing: prior.framing } : {}),
   };
 }
-/** Checks a video or audio input's role and clip range. */
-function clipInput(
-  ref: Candidate,
-  input: ToolInput,
-  asset: ToolAsset,
-  field: string,
-  add: AddIssue,
-) {
+function clipInput(context: InputContext, ref: Candidate, input: ToolInput, asset: ToolAsset) {
   if (ref.role !== 'reference')
-    add(
-      field + '.role',
+    context.add(
+      'role',
       `${asset.kind === 'video' ? 'Video' : 'Audio'} inputs must use role reference.`,
       'Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit.',
     );
-  if (input.framing !== undefined) add(field + '.framing', 'Framing applies only to images.');
+  if (input.framing !== undefined) context.add('framing', 'Framing applies only to images.');
   if (asset.kind === 'audio' && input.include_audio !== undefined) {
     if (!input.include_audio)
-      add(
-        field + '.include_audio',
+      context.add(
+        'include_audio',
         'A standalone audio input cannot have include_audio false.',
         'Remove that input from the list to exclude it; omit include_audio to keep it.',
       );
@@ -244,55 +218,52 @@ function clipInput(
     duration_seconds: input.duration_seconds ?? ref.range?.duration_seconds,
   });
   if (range.start_seconds === undefined)
-    add(field + '.start_seconds', 'Provide the input clip start time as a number.');
+    context.add('start_seconds', 'Provide the input clip start time as a number.');
   if (range.duration_seconds === undefined)
-    add(field + '.duration_seconds', 'Provide the input clip duration, from 2 to 15 seconds.');
+    context.add('duration_seconds', 'Provide the input clip duration, from 2 to 15 seconds.');
   // A missing time or source duration makes this comparison false.
   if (
     (range.start_seconds ?? NaN) + (range.duration_seconds ?? NaN) >
     (asset.duration_seconds ?? Infinity) + 0.001
   )
-    add(
-      field + '.duration_seconds',
+    context.add(
+      'duration_seconds',
       `The selected clip exceeds this source's ${asset.duration_seconds} second duration.`,
       'Shorten the clip or choose an earlier start.',
     );
   return ref;
 }
-/** Resolves one input against the supplied assets and the edited request's inputs. */
 export function prepareInput(
-  context: RequestToolContext,
+  context: InputContext,
   raw: ToolInput,
-  field: string,
   first: boolean,
   used: Set<string>,
-  add: AddIssue,
-): Candidate | null {
-  const found = identify(context, raw, field, add);
+) {
+  const found = identify(context, raw);
   if (!found) return null;
   const { input, prior, asset } = found;
   const id = prior?.id ?? input.instance ?? asset.handle;
   if (!prior && context.previous?.references?.some((r) => r.id === id))
-    add(
-      field + '.' + (input.instance === undefined ? 'asset' : 'instance'),
+    context.add(
+      input.instance === undefined ? 'asset' : 'instance',
       'This name belongs to an existing input.',
       'Use its id to keep or edit that input, or give the new input a distinct instance name.',
     );
   if (used.has(id))
-    add(
-      field + '.asset',
+    context.add(
+      'asset',
       'This input handle is already used.',
       'Give each new input a distinct instance name, such as clipA and clipB.',
     );
   used.add(id);
-  const ref = startInput(prior, asset, id, first, context.workflow === 'image-to-image');
+  const editing = first && context.workflow === 'image-to-image';
+  const ref = startInput(asset, id, editing ? 'source' : 'reference', prior);
   if (input.role !== undefined) ref.role = input.role;
   if (input.framing !== undefined) ref.framing = input.framing;
   if (input.include_audio !== undefined) ref.include_audio = input.include_audio;
-  if (asset.kind !== 'image') return clipInput(ref, input, asset, field, add);
+  if (asset.kind !== 'image') return clipInput(context, ref, input, asset);
   for (const key of ['start_seconds', 'duration_seconds', 'include_audio'] as const)
-    if (input[key] !== undefined)
-      add(field + '.' + key, 'This setting does not apply to an image.');
+    if (input[key] !== undefined) context.add(key, 'This setting does not apply to an image.');
   return ref;
 }
 /** A persisted source ID is also an unambiguous identity when this request uses that source once. */

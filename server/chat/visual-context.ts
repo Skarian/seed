@@ -27,14 +27,12 @@ type Unavailable = (
   sample: Pick<Sample, 'asset' | 'input_id'>,
   reason: UnavailableInput['reason'],
 ) => void;
-/** Whether a clip is a finite, positive range that ends within its known source duration. */
 const clipFits = (start: number, duration: number, source?: number) =>
   Number.isFinite(start) &&
   Number.isFinite(duration) &&
   start >= 0 &&
   duration > 0 &&
   (source === undefined || start + duration <= source + 0.001);
-/** The images, and the clips of each video, to sample. */
 function samplesOf(
   data: string,
   assets: Asset[],
@@ -75,7 +73,6 @@ function samplesOf(
   }
   return samples;
 }
-/** One JPEG frame: the image itself, or the video frame at `time`. */
 async function frame(file: string, time?: number) {
   if (time === undefined)
     return sharp(file)
@@ -163,7 +160,6 @@ const ReadInput = Type.Object(
   },
   { additionalProperties: false },
 );
-/** The source clip an inspection asks for. */
 function inspectedRange(
   asset: Asset,
   start = 0,

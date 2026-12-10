@@ -1,5 +1,8 @@
 import type { MentionBinding, TurnStep } from '../../shared/contracts/chat.js';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
 import { chatMentions } from '../../shared/chat-mentions.js';
+import { optional } from '../../shared/contracts/common.js';
 import {
   inputLabels,
   promptBindings,
@@ -14,18 +17,10 @@ import type { ToolAsset } from './tool-inputs.js';
 import { latest, openGroup, runOf, type ChatStore, type StoredChat } from './store.js';
 import type { visualContext } from './visual-context.js';
 
-export interface ConversationLine {
-  role: string;
-  text: string;
-}
-export interface ConversationSummary {
-  through: number;
-  text: string;
-}
 /** Summarizes all but the latest messages once the recent conversation outgrows its budget. */
 export async function compactConversation(
-  history: ConversationLine[],
-  previous: ConversationSummary | undefined,
+  history: Array<{ role: string; text: string }>,
+  previous: StoredChat['summary'],
   summarize: (input: string) => Promise<string>,
 ) {
   const start = previous?.through ?? 0;
@@ -67,33 +62,32 @@ export function settingsOnlyMessage(text: string): boolean {
 type Mention = ReturnType<typeof chatMentions>[number];
 /** A request revision whose inputs a message can mention. */
 export type Scope = { card_id: string; revision: number; references: InputReference[] };
-/** The request input a mention's numbered label names, when exactly one input has it. */
-function labelledInput(mention: Mention, assetId: string, scope: Scope) {
-  const matching = [...inputLabels(scope.references)].filter(
-    ([id, label]) =>
-      label === `<${mention.label}>` &&
-      scope.references.some(
-        (r) => r.id === (id.endsWith(':audio') ? id.slice(0, -6) : id) && r.asset_id === assetId,
-      ),
-  );
-  return matching.length === 1 ? matching[0]?.[0].replace(/:audio$/, '') : undefined;
-}
-function scopedMention(inputId: string, assetId: string, scope: Scope | undefined) {
+/** The request input a mention names: its explicit id, or the one input with its numbered label. */
+function scopedInput(mention: Mention, assetId: string, scope?: Scope, explicit?: MentionBinding) {
+  const labelled = [...inputLabels(scope?.references ?? [])]
+    .map(([id, label]) => [id.replace(/:audio$/, ''), label])
+    .filter(
+      ([id, label]) =>
+        label === `<${mention.label}>` &&
+        scope?.references.some((r) => r.id === id && r.asset_id === assetId),
+    );
+  const inputId = explicit
+    ? explicit.input_id
+    : labelled.length === 1
+      ? labelled[0]?.[0]
+      : undefined;
+  if (inputId === undefined) return {};
   const ref = scope?.references.find((r) => r.id === inputId && r.asset_id === assetId);
   if (!ref || !scope)
     throw Error(
       'Mentioned input instance changed. Reinsert the reference from the current request.',
     );
+  const { role, range, include_audio, framing } = ref;
   return {
     input_id: inputId,
     card_id: scope.card_id,
     revision: scope.revision,
-    input_settings: {
-      role: ref.role,
-      ...ref.range,
-      ...(ref.include_audio !== undefined ? { include_audio: ref.include_audio } : {}),
-      ...(ref.framing ? { framing: ref.framing } : {}),
-    },
+    input_settings: { role, ...range, include_audio, framing },
   };
 }
 function bindMention(
@@ -118,11 +112,10 @@ function bindMention(
     throw Error(
       'Soundtrack mentions require a video input. Audio files use their own input token.',
     );
-  const inputId = explicit ? explicit.input_id : scope && labelledInput(mention, asset.id, scope);
   return {
     token: mention.token,
     asset_id: asset.id,
-    ...(inputId !== undefined ? scopedMention(inputId, asset.id, scope) : {}),
+    ...scopedInput(mention, asset.id, scope, explicit),
     ...(audio ? { channel: 'audio' as const } : {}),
   };
 }
@@ -245,23 +238,15 @@ function priorAttempt(chat: StoredChat, runId: string): TurnStep | undefined {
   }
   return undefined;
 }
-/** The text parts of a recorded tool result. */
-function resultText(result: unknown) {
-  const content: unknown =
-    result && typeof result === 'object' && 'content' in result && result.content;
-  return (Array.isArray(content) ? content : [])
-    .flatMap((part: unknown) =>
-      part && typeof part === 'object' && 'text' in part && typeof part.text === 'string'
-        ? [part.text]
-        : [],
-    )
-    .join('\n');
-}
+/** A recorded tool result; its text parts carry the tool's JSON report. */
+const ToolResult = Type.Object({ content: Type.Array(Type.Object({ text: optional.string })) });
 /** The unsaved request tool call of an earlier attempt at this run's target, if it failed. */
 function lastAttempt(chat: StoredChat, runId: string) {
   const attempt = priorAttempt(chat, runId);
   if (!attempt || attempt.state === 'succeeded') return undefined;
-  const text = resultText(attempt.result);
+  const text = Value.Check(ToolResult, attempt.result)
+    ? attempt.result.content.flatMap((part) => part.text ?? []).join('\n')
+    : '';
   let result = attempt.result;
   if (text)
     try {
@@ -277,7 +262,6 @@ const loraUses: Record<string, string> = {
   fl: 'Text to video and first/last-frame guides',
 };
 type Manifest = ReturnType<ChatStore['contextAssets']>;
-/** The chat's attachments under the handles the request tools use. */
 export const toolAssetsOf = (manifest: Manifest) =>
   manifest.flatMap((a, index): ToolAsset[] =>
     a.kind

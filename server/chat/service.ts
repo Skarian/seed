@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type {
+  CardRepeatBody,
   ChatCard,
   ChatRevision,
   ChatMessageBody,
@@ -8,7 +9,6 @@ import type {
   ChatView,
 } from '../../shared/contracts/chat.js';
 import type { Mode } from '../../shared/contracts/common.js';
-import type { WorkflowId } from '../../shared/studio.js';
 import type { StudioPaths } from '../core/storage.js';
 import { errorMessage } from '../core/http.js';
 import { seeds } from '../requests/workflows.js';
@@ -86,25 +86,31 @@ export class Chats extends ChatStore {
     return this.db
       .prepare<[string], { id: string }>('SELECT id FROM chats WHERE mode=?')
       .all(mode)
-      .map((row) => {
-        const c = this.view(row.id);
-        return {
-          id: c.id,
-          title: c.title,
-          last_reply_id: c.messages.filter((m) => m.role === 'assistant').at(-1)?.id ?? '',
-          activity: c.activity,
-          error:
-            c.error ??
-            c.groups.find((g) => g.state === 'reviewing' && g.submission_error)?.submission_error ??
-            c.jobs.find((j) => j.state === 'failed')?.error,
-          status: c.jobs.some((j) => j.state === 'failed')
-            ? 'Failed'
-            : c.jobs.length && c.jobs.every((j) => terminal.includes(j.state))
-              ? 'Completed'
-              : '',
-          updated_at: c.updated_at,
-        };
+      .flatMap(({ id }) => {
+        try {
+          return [this.view(id)];
+        } catch (error) {
+          // One damaged chat must not hide the others. Log its id, never its content.
+          console.warn(`Chat ${id} is left out of the list: ${errorMessage(error)}`);
+          return [];
+        }
       })
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        last_reply_id: c.messages.filter((m) => m.role === 'assistant').at(-1)?.id ?? '',
+        activity: c.activity,
+        error:
+          c.error ??
+          c.groups.find((g) => g.state === 'reviewing' && g.submission_error)?.submission_error ??
+          c.jobs.find((j) => j.state === 'failed')?.error,
+        status: c.jobs.some((j) => j.state === 'failed')
+          ? 'Failed'
+          : c.jobs.length && c.jobs.every((j) => terminal.includes(j.state))
+            ? 'Completed'
+            : '',
+        updated_at: c.updated_at,
+      }))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
   create(mode: Mode) {
@@ -235,10 +241,7 @@ export class Chats extends ChatStore {
         const chat = this.get(id),
           group = chat.groups.find((g) => g.id === groupId);
         if (chat.epoch !== epoch || group?.state !== 'reviewing') return;
-        const staged: Array<{
-          revision: ChatRevision;
-          submission: Awaited<ReturnType<Jobs['prepareSubmission']>>;
-        }> = [];
+        const staged: Array<[ChatRevision, Awaited<ReturnType<Jobs['prepareSubmission']>>]> = [];
         for (const card of group.cards.filter((c) => latest(c).decision === 'approved')) {
           const revision = latest(card);
           this.assertAssets(chat, assetIds(revision.request));
@@ -252,14 +255,14 @@ export class Chats extends ChatStore {
               ...(revision.source_job_id ? { job_id: revision.source_job_id } : {}),
             },
           );
-          staged.push({ revision, submission });
+          staged.push([revision, submission]);
         }
         // Recheck approval after asynchronous media preparation.
         const final = this.get(id);
         if (final.epoch !== chat.epoch || final.version !== chat.version)
           throw Error('Review was stopped or changed.');
         this.db.transaction(() => {
-          for (const { revision, submission } of staged)
+          for (const [revision, submission] of staged)
             revision.job_ids = submission.commit().jobs.map((j) => j.id);
           moveGroup(group, 'released');
           chat.activity = 'idle';
@@ -280,12 +283,11 @@ export class Chats extends ChatStore {
       this.preparing.delete(id);
     }
   }
-  /** Opens a review group holding one new card. */
-  private propose(chat: StoredChat, workflow: WorkflowId, card: Omit<ChatCard, 'id'>) {
+  private propose(chat: StoredChat, card: Omit<ChatCard, 'id'>) {
     chat.groups.push({
       id: randomUUID(),
       after_message_id: chat.messages.at(-1)?.id ?? null,
-      workflow,
+      workflow: card.workflow,
       state: 'reviewing',
       cards: [{ id: randomUUID(), ...card }],
     });
@@ -315,10 +317,9 @@ export class Chats extends ChatStore {
         resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
       };
       chat.assets = [...new Set([...chat.assets, ...assetIds(request)])];
-      const workflow = request.workflow;
-      chat.workflow = workflow;
-      return this.propose(chat, workflow, {
-        workflow,
+      chat.workflow = request.workflow;
+      return this.propose(chat, {
+        workflow: request.workflow,
         ...(draft ? { timeline_start: 2 } : {}),
         revisions: [{ ...this.revision(chat, request, 1), source_job_id: original.id }],
       });
@@ -333,15 +334,9 @@ export class Chats extends ChatStore {
     if (!card || !revision) throw Error('Revision not found.');
     return { chat, card, revision };
   }
-  repeat(
-    id: string,
-    cardId: string,
-    number: number,
-    fresh: boolean,
-    failedOnly = false,
-    jobId?: string,
-  ) {
-    const { chat, card, revision } = this.pastRevision(id, cardId, number);
+  repeat(id: string, cardId: string, body: CardRepeatBody) {
+    const { fresh, failed_only: failedOnly, job_id: jobId } = body;
+    const { chat, card, revision } = this.pastRevision(id, cardId, body.revision);
     const originals = revision.job_ids
       .flatMap((job) => this.jobs.get(job) ?? [])
       .filter((j) => (!failedOnly || j.state === 'failed') && (!jobId || j.id === jobId));
@@ -354,7 +349,7 @@ export class Chats extends ChatStore {
       seed: fresh ? 'random' : jobId && first ? first.seed : revision.request.seed,
       resolved_seeds: !fresh && originals.length ? originals.map((j) => j.seed) : undefined,
     };
-    return this.propose(chat, card.workflow, {
+    return this.propose(chat, {
       workflow: card.workflow,
       revisions: [this.revision(chat, request, 1)],
     });
@@ -363,7 +358,7 @@ export class Chats extends ChatStore {
     const { chat, card, revision } = this.pastRevision(id, cardId, number);
     const request = this.request(chat, card.workflow, raw, revision.request);
     const next = latest(card).number + 1;
-    return this.propose(chat, card.workflow, {
+    return this.propose(chat, {
       timeline_start: next,
       workflow: card.workflow,
       revisions: [...card.revisions, this.revision(chat, request, next)],
