@@ -7,10 +7,10 @@ import type { GenerationRequest } from '../requests/workflows.js';
 import { Capabilities } from '../worker/contracts.js';
 import { executionProfile, loraRoute } from '../../shared/workflows.js';
 import { Loras } from '../loras/loras.js';
-import type { LoraSourceManifest } from '../../shared/loras.js';
 import * as local from './record.js';
 
 export { localTransitions, type LocalWorkerRecord } from './record.js';
+type Db = Database.Database;
 type Reservation = local.LocalWorkerRecord;
 /** Everything LocalWorker uses of the engine; tests substitute their own. */
 type Runtime = Omit<LocalRuntime, 'root'>;
@@ -18,7 +18,7 @@ type Runtime = Omit<LocalRuntime, 'root'>;
 type Assignment = { held: () => boolean; update: (change: (value: Reservation) => void) => void };
 const failure = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback;
-export const cancelIntent = (db: Database.Database, id: string) =>
+export const cancelIntent = (db: Db, id: string) =>
   Boolean(db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(id));
 const STOP_PENDING =
   'The local engine has not finished stopping. Retry in a moment, or restart Seed if it stays stuck.';
@@ -33,12 +33,8 @@ export class LocalWorker {
   private preparingSince?: number;
   private unreachableSince?: number;
   private loras: Loras;
-  private db: Database.Database;
-  constructor(
-    db: Database.Database,
-    paths: StudioPaths,
-    options: { runtime?: Runtime; now?: () => number } = {},
-  ) {
+  private db: Db;
+  constructor(db: Db, paths: StudioPaths, options: { runtime?: Runtime; now?: () => number } = {}) {
     this.db = db;
     this.now = options.now ?? Date.now;
     this.loras = new Loras(paths);
@@ -175,10 +171,9 @@ export class LocalWorker {
   }
   /** Prepares adapters and the engine for the assigned job, then mirrors the engine's status. */
   private async serve(record: Reservation, job: string, assignment: Assignment) {
-    const sources = record.adapter_sources ?? [];
-    if (!record.adapters_ready && sources.length) {
+    if (!record.adapters_ready && record.adapter_sources?.length) {
       if (cancelIntent(this.db, job)) return;
-      if (!record.interrupted && !(await this.prepareAdapters(job, sources, assignment))) return;
+      if (!record.interrupted && !(await this.prepareAdapters(record, job, assignment))) return;
     }
     if (!this.runtime.alive || this.runtime.recovering !== Boolean(record.interrupted)) {
       // The engine served this assignment and then disappeared: its output
@@ -230,11 +225,8 @@ export class LocalWorker {
     assignment.update((value) => local.mirror(value, status, this.now()));
   }
   /** Downloads the selected LoRAs; false when the download failed or the assignment ended. */
-  private async prepareAdapters(
-    job: string,
-    sources: LoraSourceManifest[],
-    assignment: Assignment,
-  ) {
+  private async prepareAdapters(record: Reservation, job: string, assignment: Assignment) {
+    const sources = record.adapter_sources ?? [];
     const abandoned = () =>
       cancelIntent(this.db, job) || this.closing || this.get()?.quit_mode === 'now';
     assignment.update((value) => {

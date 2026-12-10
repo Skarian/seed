@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import { Type, type Static } from 'typebox';
+import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { isRecord, type StudioPaths } from '../core/storage.js';
 import { credentialFields } from '../core/credential-store.js';
@@ -10,9 +10,8 @@ import { credentialFields } from '../core/credential-store.js';
 const integer = Type.Integer(),
   text = Type.String();
 const Running = Type.Object({ port: integer, token: text, url: text, pid: integer });
-type Running = Static<typeof Running>;
 const stateFile = (paths: StudioPaths) => path.join(paths.config, 'running.json');
-export function readRunning(paths: StudioPaths): Running | null {
+export function readRunning(paths: StudioPaths) {
   try {
     const state: unknown = JSON.parse(readFileSync(stateFile(paths), 'utf8'));
     return Value.Check(Running, state) ? state : null;
@@ -61,7 +60,7 @@ export async function startControl(paths: StudioPaths, url: string, stop: () => 
   const address = server.address();
   if (typeof address !== 'object' || !address) throw Error('The control server has no port.');
   const port = address.port;
-  const state: Running = { token, port, url, pid: process.pid };
+  const state = { token, port, url, pid: process.pid };
   const file = stateFile(paths);
   writeFileSync(`${file}.${process.pid}`, JSON.stringify(state), { mode: 0o600 });
   renameSync(`${file}.${process.pid}`, file);

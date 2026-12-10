@@ -140,7 +140,7 @@ function setup() {
     count: 1,
   };
   /** Inserts a queued synthetic job row and returns its id. */
-  const insert = () => {
+  const job = () => {
     const id = randomUUID(),
       date = new Date(now).toISOString();
     db.prepare(
@@ -149,8 +149,13 @@ function setup() {
     return id;
   };
   const advance = (ms: number) => (now += ms);
-  const job = insert;
-  return { root, db, paths, local, runtime, engine, status, json, request, job, crash, advance };
+  /** Replaces the saved local worker record with `record`. */
+  const rewrite = (record: Record<string, unknown>) =>
+    db
+      .prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?')
+      .run(JSON.stringify(record), record.id);
+  const context = { root, db, paths, local, runtime, engine, status, json, request, job, crash };
+  return { ...context, advance, rewrite };
 }
 export type Context = ReturnType<typeof setup>;
 /** Runs `run` against a fresh local worker with a fake engine, then removes its studio. */

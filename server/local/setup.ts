@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { LocalSetupStatus } from '../../shared/contracts/pool.js';
 import { promisify } from 'node:util';
 import * as fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
@@ -15,7 +15,7 @@ import {
 } from '../../scripts/setup-local-worker.js';
 import { engineSpec } from '../core/hardware.js';
 import { childEnvironment } from './adapters.js';
-import { localRoot, outside } from './runtime.js';
+import { localRoot } from './runtime.js';
 
 const Progress = Type.Pick(LocalSetupStatus, ['state', 'phase', 'error']);
 const Model = Type.Object({ path: Type.String(), size: Type.Number(), sha256: Type.String() });
@@ -31,6 +31,7 @@ function readJson<T extends TSchema>(file: string, schema: T) {
     return undefined;
   }
 }
+const absent = { throwIfNoEntry: false };
 /** Explicit installation only; observing setup never starts a download or GPU. */
 export class LocalSetup {
   readonly root: string;
@@ -62,16 +63,10 @@ export class LocalSetup {
     let bytes = 0,
       complete = 0;
     for (const model of models) {
-      for (const suffix of ['', '.part']) {
-        try {
-          const { size } = await fs.stat(path.join(this.root, 'models', model.path + suffix));
-          bytes += Math.min(size, model.size);
-          if (!suffix && size === model.size) complete++;
-          break;
-        } catch (error) {
-          if (errorCode(error) !== 'ENOENT') throw error;
-        }
-      }
+      const file = path.join(this.root, 'models', model.path);
+      const size = statSync(file, absent)?.size;
+      if (size === model.size) complete++;
+      bytes += Math.min(size ?? statSync(file + '.part', absent)?.size ?? 0, model.size);
     }
     const runtime = ready?.revision === engineSpec().revision;
     const saved = readJson(path.join(this.root, 'models-verified.json'), Verified);
@@ -192,7 +187,6 @@ export class LocalSetup {
       // diagnostic logs. Refuse redirected targets.
       for (const name of names) {
         const target = path.resolve(root, name);
-        if (outside(root, target)) throw Error('Cleanup target leaves the managed installation.');
         try {
           if (
             (await fs.lstat(target)).isSymbolicLink() ||

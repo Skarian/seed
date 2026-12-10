@@ -51,15 +51,21 @@ export const childEnvironment = () =>
   );
 /** Exactly one pinned Civitai file, with nothing that could redirect or leak credentials. */
 const civitaiFile = /^https:\/\/civitai\.com\/api\/download\/models\/\d+\?fileId=\d+$/;
-/** The files to transfer: each pinned Civitai source once, with every route it serves. */
-function transferEntries(sources: LoraSourceManifest[]) {
+/** CPU-only transfer process. It uses the cloud worker's pinned, resumable downloader. */
+export async function prepareLocalAdapters(
+  options: Options,
+  spawnProcess: Spawn = spawn,
+): Promise<AdapterInventory> {
+  const { sources, signal } = options;
+  if (!sources.length) return [];
+  signal?.throwIfAborted();
+  // Each pinned Civitai source transfers once, with every route it serves.
   const entries = new Map<string, Entry>();
   for (const { sha256, revision, route, path: file, size_bytes: size, url } of sources) {
     const sized = Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 ** 3;
     if (
       !/^[a-f0-9]{64}$/.test(sha256) ||
       revision !== sha256 ||
-      !['image', 'fl', 'ref'].includes(route) ||
       file !== `loras/seed-${sha256}.safetensors` ||
       !sized
     )
@@ -72,17 +78,6 @@ function transferEntries(sources: LoraSourceManifest[]) {
     const routes = [...new Set([...(prior?.routes ?? []), route])];
     entries.set(file, { path: file, url, sha256, size, routes });
   }
-  return entries;
-}
-/** CPU-only transfer process. It uses the cloud worker's pinned, resumable downloader. */
-export async function prepareLocalAdapters(
-  options: Options,
-  spawnProcess: Spawn = spawn,
-): Promise<AdapterInventory> {
-  const { sources, signal } = options;
-  if (!sources.length) return [];
-  signal?.throwIfAborted();
-  const entries = transferEntries(sources);
   await mkdir(options.workspace, { recursive: true });
   const token = credential(options.paths, 'civitaiKey');
   signal?.throwIfAborted();

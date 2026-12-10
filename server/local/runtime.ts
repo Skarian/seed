@@ -41,7 +41,7 @@ const execute = promisify(execFile);
 export const localRoot = (paths: StudioPaths, root?: string) =>
   path.resolve(root ?? process.env.SEED_LOCAL_ROOT ?? path.join(paths.data, 'local-worker'));
 /** Whether `file` resolves outside `root`, or to `root` itself. */
-export function outside(root: string, file: string) {
+function outside(root: string, file: string) {
   const relative = path.relative(root, path.resolve(file));
   return !relative || relative.split(path.sep)[0] === '..' || path.isAbsolute(relative);
 }
@@ -191,12 +191,11 @@ export class LocalRuntime {
         signal: controller.signal,
       });
     })();
-    const transfer = { controller, task };
-    this.adapterTransfer = transfer;
+    this.adapterTransfer = { controller, task };
     try {
       return await task;
     } finally {
-      if (this.adapterTransfer === transfer) this.adapterTransfer = undefined;
+      this.adapterTransfer = undefined;
     }
   }
   async cancelPreparation() {

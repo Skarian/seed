@@ -193,8 +193,7 @@ export async function createApp(options: {
     });
     app.setErrorHandler((error, request, reply) => {
       diagnostics.error('http.exception', error, { request_id: request.id });
-      const statusCode =
-        error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
+      const statusCode = isRecord(error) ? error.statusCode : undefined;
       return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500
         ? fail(reply, statusCode, 'invalid_request', 'Check the request and try again.')
         : fail(reply, 500, 'internal_error', 'seed could not complete this request.');

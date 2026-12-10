@@ -15,12 +15,11 @@ const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
 
 const read = (file: string, description: string) =>
   readJson(file, `Cannot read ${description}. Repair ${path.basename(file)} before continuing.`);
-function list(file: string, description: string) {
+const list = (file: string, description: string) => {
   const value = read(file, description);
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw Error(`Cannot read ${description}.`);
-  return value.filter(isRecord);
-}
+  if (value === undefined || Array.isArray(value)) return value?.filter(isRecord);
+  throw Error(`Cannot read ${description}.`);
+};
 
 /** Older catalog entries may lack a source that their import history pinned. */
 function recoveredSource(entry: Saved, imports: Saved[]) {

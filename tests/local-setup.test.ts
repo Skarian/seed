@@ -1,4 +1,4 @@
-import { it, expect, vi } from 'vitest';
+import { afterEach, it, expect, vi } from 'vitest';
 import {
   spawn,
   type ChildProcessWithoutNullStreams,
@@ -9,6 +9,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promis
 import path from 'node:path';
 import { prepareLocalAdapters, type AdapterProgress } from '../server/local/adapters.js';
 import { LocalSetup } from '../server/local/setup.js';
+import { LocalRuntime } from '../server/local/runtime.js';
 import type { LoraSourceManifest } from '../shared/loras.js';
 import { tempStudio } from './fake-pool.js';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
@@ -20,15 +21,25 @@ vi.mock('../scripts/setup-local-worker.js', async (original) => {
   return { ...actual, modelFiles: vi.fn(actual.modelFiles) };
 });
 
-it('reports installed only when the current runtime and every verified model are present', async () => {
+afterEach(() => vi.mocked(modelFiles).mockRestore());
+/** Runs `run` in a fresh directory under .local/tests, then removes it. */
+async function inRoot(prefix: string, run: (root: string) => Promise<void>) {
   await mkdir('.local/tests', { recursive: true });
-  const root = await mkdtemp(path.resolve('.local/tests/setup-models-'));
-  const setup = new LocalSetup(resolvePaths(root), root);
-  const url = 'https://example.com/model',
-    image = { path: 'diffusion_models/image.bin', size: 3, sha256: 'image-hash', url },
-    video = { path: 'diffusion_models/video.bin', size: 4, sha256: 'video-hash', url };
-  vi.mocked(modelFiles).mockReturnValue([image, video]);
+  const root = await mkdtemp(path.resolve('.local/tests/' + prefix));
   try {
+    await run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+it('reports installed only when the current runtime and every verified model are present', () =>
+  inRoot('setup-models-', async (root) => {
+    const setup = new LocalSetup(resolvePaths(root), root);
+    const url = 'https://example.com/model',
+      image = { path: 'diffusion_models/image.bin', size: 3, sha256: 'image-hash', url },
+      video = { path: 'diffusion_models/video.bin', size: 4, sha256: 'video-hash', url };
+    vi.mocked(modelFiles).mockReturnValue([image, video]);
     await mkdir(path.join(root, 'models/diffusion_models'), { recursive: true });
     await writeFile(path.join(root, 'models', image.path), 'img');
     await writeFile(
@@ -44,18 +55,27 @@ it('reports installed only when the current runtime and every verified model are
     expect((await setup.status()).installed).toBe(true);
     await writeFile(path.join(root, 'runtime-ready.json'), JSON.stringify({ revision: 'old' }));
     expect((await setup.status()).installed).toBe(false);
-  } finally {
-    vi.mocked(modelFiles).mockRestore();
-    await setup.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  }));
 
-it('picks models for the detected GPU and removes duplicates', async () => {
-  await mkdir('.local/tests', { recursive: true });
-  const root = await mkdtemp(path.resolve('.local/tests/setup-profile-'));
-  const setup = new LocalSetup(resolvePaths(root), root);
-  try {
+it('reads runtime metadata from the first local release as an engine to set up again', () =>
+  inRoot('setup-oldest-', async (root) => {
+    // The first release nested each role's probe under `roles`, with no top-level GPU.
+    const probe = {
+      source: 'engine',
+      python: 'python',
+      gpu: 'NVIDIA GeForce RTX 5090',
+      cuda: '12',
+    };
+    const ready = { revision: 'first', roles: { image: probe } };
+    await writeFile(path.join(root, 'runtime-ready.json'), JSON.stringify(ready));
+    expect((await new LocalSetup(resolvePaths(root), root).status()).installed).toBe(false);
+    const runtime = new LocalRuntime(resolvePaths(root), root);
+    await expect(runtime.installation()).rejects.toThrow('The local engine changed.');
+  }));
+
+it('picks models for the detected GPU and removes duplicates', () =>
+  inRoot('setup-profile-', async (root) => {
+    const setup = new LocalSetup(resolvePaths(root), root);
     const video = 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
       image = 'diffusion_models/krea2_turbo_int8_convrot.safetensors';
     await writeFile(
@@ -74,28 +94,22 @@ it('picks models for the detected GPU and removes duplicates', async () => {
     expect(imageOnly).toContain(image);
     expect(imageOnly).not.toContain(video);
     expect((await setup.status()).files_total).toBe(imageOnly.length);
-  } finally {
-    await setup.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  }));
 
-it('serializes setup and cleanup while preserving saved media and durable recovery data', async () => {
-  await mkdir('.local/tests', { recursive: true });
-  const root = await mkdtemp(path.resolve('.local/tests/local-setup-'));
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
-  const managed = path.join(paths.data, 'local-worker');
-  await mkdir(path.join(managed, 'models'), { recursive: true });
-  await writeFile(path.join(managed, 'models', 'fixture'), 'download');
-  const output = path.join(paths.data, 'media/outputs/keep.png'),
-    receipt = path.join(paths.data, 'local-workspace/.seed/spool/keep.json');
-  await mkdir(path.dirname(output), { recursive: true });
-  await mkdir(path.dirname(receipt), { recursive: true });
-  await writeFile(output, 'Library');
-  await writeFile(receipt, 'receipt');
-  const setup = new LocalSetup(paths, managed);
-  try {
+it('serializes setup and cleanup while preserving saved media and durable recovery data', () =>
+  inRoot('local-setup-', async (root) => {
+    const paths = resolvePaths(root);
+    prepareStorage(paths);
+    const managed = path.join(paths.data, 'local-worker');
+    await mkdir(path.join(managed, 'models'), { recursive: true });
+    await writeFile(path.join(managed, 'models', 'fixture'), 'download');
+    const output = path.join(paths.data, 'media/outputs/keep.png'),
+      receipt = path.join(paths.data, 'local-workspace/.seed/spool/keep.json');
+    await mkdir(path.dirname(output), { recursive: true });
+    await mkdir(path.dirname(receipt), { recursive: true });
+    await writeFile(output, 'Library');
+    await writeFile(receipt, 'receipt');
+    const setup = new LocalSetup(paths, managed);
     const release = await localLease(managed);
     try {
       await expect(setup.cleanup('all')).rejects.toThrow('in use');
@@ -110,57 +124,41 @@ it('serializes setup and cleanup while preserving saved media and durable recove
       code: 'ENOENT',
     });
     expect((await setup.status()).installed).toBe(false);
-  } finally {
-    await setup.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  }));
 
-it('reports interrupted setup after restart without downloading or starting an engine', async () => {
-  await mkdir('.local/tests', { recursive: true });
-  const root = await mkdtemp(path.resolve('.local/tests/setup-restart-'));
-  await writeFile(
-    path.join(root, 'setup-status.json'),
-    JSON.stringify({ state: 'running', phase: 'Downloading' }),
-  );
-  const setup = new LocalSetup(resolvePaths(root), root);
-  try {
+it('reports interrupted setup after restart without downloading or starting an engine', () =>
+  inRoot('setup-restart-', async (root) => {
+    await writeFile(
+      path.join(root, 'setup-status.json'),
+      JSON.stringify({ state: 'running', phase: 'Downloading' }),
+    );
+    const setup = new LocalSetup(resolvePaths(root), root);
     expect(await setup.status()).toMatchObject({
       state: 'failed',
       installed: false,
       phase: 'Setup interrupted',
     });
-  } finally {
-    await setup.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  }));
 
-it('refuses redirected cleanup targets before deleting any installation files', async () => {
-  await mkdir('.local/tests', { recursive: true });
-  const root = await mkdtemp(path.resolve('.local/tests/setup-redirect-'));
-  const managed = path.join(root, 'managed'),
-    outside = path.join(root, 'saved');
-  await mkdir(managed);
-  await mkdir(outside);
-  await mkdir(path.join(managed, 'models'));
-  await writeFile(path.join(managed, 'models', 'keep'), 'model');
-  await writeFile(path.join(outside, 'keep'), 'Library');
-  await symlink(
-    outside,
-    path.join(managed, 'image'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
-  const setup = new LocalSetup(resolvePaths(root), managed);
-  try {
+it('refuses redirected cleanup targets before deleting any installation files', () =>
+  inRoot('setup-redirect-', async (root) => {
+    const managed = path.join(root, 'managed'),
+      outside = path.join(root, 'saved');
+    await mkdir(managed);
+    await mkdir(outside);
+    await mkdir(path.join(managed, 'models'));
+    await writeFile(path.join(managed, 'models', 'keep'), 'model');
+    await writeFile(path.join(outside, 'keep'), 'Library');
+    await symlink(
+      outside,
+      path.join(managed, 'image'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    const setup = new LocalSetup(resolvePaths(root), managed);
     await expect(setup.cleanup('all')).rejects.toThrow('redirected');
     expect(await readFile(path.join(managed, 'models', 'keep'), 'utf8')).toBe('model');
     expect(await readFile(path.join(outside, 'keep'), 'utf8')).toBe('Library');
-  } finally {
-    await setup.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  }));
 
 type Options = Parameters<typeof prepareLocalAdapters>[0];
 type Spawn = NonNullable<Parameters<typeof prepareLocalAdapters>[1]>;

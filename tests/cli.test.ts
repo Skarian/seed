@@ -63,6 +63,8 @@ it('CLI setup, concurrent start, authenticated stop, restart and data preservati
     expect(readFileSync(original, 'utf8')).toBe('unique media');
     await run('stop');
     expect(readFileSync(original, 'utf8')).toBe('unique media');
+    writeFileSync(path.join(root, 'config/running.json'), JSON.stringify({ port: 'damaged' }));
+    expect((await run('status')).stdout).toContain('seed is stopped.');
   } finally {
     await run('stop');
   }

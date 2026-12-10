@@ -20,7 +20,7 @@ it('does not install, start, or reserve a device before explicit enablement', ()
     expect(runtime.installation).not.toHaveBeenCalled();
   }));
 it('treats a job from a previous coordinator as interrupted without starting generation', () =>
-  fixture(async ({ engine, local, db, paths, runtime, request, job }) => {
+  fixture(async ({ engine, local, db, paths, runtime, request, job, rewrite }) => {
     await local.enable(true);
     const id = job();
     local.claim(id, request);
@@ -30,10 +30,7 @@ it('treats a job from a previous coordinator as interrupted without starting gen
       stop: { stop_id: 'old' },
       issue: { code: 'local_ownership_unknown', message: 'old', retryable: true },
     };
-    db.prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?').run(
-      JSON.stringify(legacy),
-      legacy.id,
-    );
+    rewrite(legacy);
     const restored = new LocalWorker(db, paths, { runtime: engine });
     expect(restored.get()).toMatchObject({
       current_job_id: id,
@@ -43,6 +40,9 @@ it('treats a job from a previous coordinator as interrupted without starting gen
     expect(restored.get()?.issue).toBeUndefined();
     await restored.tick();
     expect(runtime.start).toHaveBeenLastCalledWith(true);
+    // A damaged record must not stop startup or the pool; it reads as no device.
+    rewrite({ id: legacy.id, state: 'lost' });
+    expect(new LocalWorker(db, paths, { runtime: engine }).get()).toBeNull();
   }));
 it('keeps a stopping engine reserved until its exit is confirmed', () =>
   fixture(async ({ local, runtime, request, job }) => {
@@ -141,7 +141,7 @@ it('runs video LoRAs for their own route and never for image editing', () =>
     expect(claimed?.adapter_sources?.map((item) => item.route)).toEqual(['fl']);
   }));
 it('offers images only on a GPU without a hardware profile and refreshes saved capabilities', () =>
-  fixture(async ({ engine, db, paths, runtime, request, job }) => {
+  fixture(async ({ engine, db, paths, runtime, request, job, rewrite }) => {
     runtime.installation.mockResolvedValue({
       ...installation,
       gpu: 'NVIDIA Fixture GPU',
@@ -170,11 +170,7 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
         }),
       ).toBe(false);
     expect(local.claim(job(), request)?.profile).toBe('krea-turbo-int8-v1');
-    const record = { ...local.get(), workflows: [] };
-    db.prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?').run(
-      JSON.stringify(record),
-      record.id,
-    );
+    rewrite({ ...local.get(), workflows: [] });
     const restored = new LocalWorker(db, paths, { runtime: engine });
     expect(restored.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
   }));
