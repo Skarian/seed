@@ -2,53 +2,83 @@ import { it, expect, vi } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Value } from 'typebox/value';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
 import { WorkerHttpError } from '../server/worker/transfer.js';
-import { resolvePaths } from '../server/core/storage.js';
-import type { RentalRecord, WorkerOutput } from '../server/worker/contracts.js';
-import { tempStudio } from './fake-pool.js';
-const worker = {
-  id: 'worker',
+import { resolvePaths, type StudioPaths } from '../server/core/storage.js';
+import { WorkerConnection, type WorkerStatus } from '../server/worker/connection.js';
+import { Status, type RentalRecord, type WorkerOutput } from '../server/worker/contracts.js';
+import { rentalRecord, tempStudio } from './fake-pool.js';
+
+const worker = rentalRecord({ id: 'worker', worker_class: 'video', session_id: 'session' });
+const ready: WorkerStatus = {
+  protocol_version: 2,
+  runtime_revision: 'seed-pool-v1',
   worker_class: 'video',
-  manifest: [],
-  session_id: 'session',
-} as unknown as RentalRecord;
-function fakeConnection() {
-  return {
+  state: 'ready',
+  workspace_id: 'workspace',
+  worker_instance_id: 'instance',
+  engine_session_id: 'session',
+  installed_loras: [],
+  terminal_error: null,
+};
+const starting: WorkerStatus = { ...ready, state: 'preparing', engine_session_id: null };
+const engine = { ready: true, hardware: { ready: true }, workspace_id: 'workspace' };
+const capable = { ...engine, engine_session_id: 'session' };
+const preparedReply = { state: 'ready', revision: 0, files: [] };
+type Options = { method?: string };
+/** A worker connection whose replies the test sets, with the real reply validation. */
+function fakeConnection(paths: StudioPaths) {
+  const mocks = {
     identity: { workspace_id: 'workspace', worker_instance_id: 'instance' },
-    status: vi.fn((): Promise<Record<string, unknown> | null> =>
-      Promise.resolve({
-        protocol_version: 2,
-        runtime_revision: 'seed-pool-v1',
-        worker_class: 'video',
-        state: 'ready',
-        workspace_id: 'workspace',
-        worker_instance_id: 'instance',
-        engine_session_id: 'session',
-        installed_loras: [],
-      }),
-    ),
-    json: vi.fn((route: string): Promise<unknown> =>
+    status: vi.fn((_options?: { fresh?: boolean }) => Promise.resolve<WorkerStatus | null>(ready)),
+    json: vi.fn((route: string, _options?: Options): Promise<unknown> =>
       Promise.resolve(
         route === '/worker/v1/preparation'
-          ? { state: 'ready', revision: 0, files: [] }
+          ? preparedReply
           : route === '/comfy/capabilities'
-            ? {
-                ready: true,
-                hardware: { ready: true },
-                workspace_id: 'workspace',
-                engine_session_id: 'session',
-              }
+            ? capable
             : {},
       ),
     ),
-    request: vi.fn(),
+    request: vi.fn((_route: string, _options?: object) => Promise.resolve(new Response())),
   };
+  class Fake extends WorkerConnection {
+    override get identity() {
+      return mocks.identity;
+    }
+    override status(options?: { fresh?: boolean }) {
+      return mocks.status(options);
+    }
+    override json(route: string, options?: Options) {
+      return mocks.json(route, options);
+    }
+    override request(route: string, options?: object) {
+      return mocks.request(route, options);
+    }
+  }
+  return Object.assign(mocks, { connection: new Fake({ ...paths, config: paths.data }) });
+}
+/** Hands out the fake connection, or opens a real tunnel when it has none. */
+class FixtureDriver extends PoolWorkerDriver {
+  fake?: WorkerConnection;
+  readonly opened = vi.fn();
+  protected override connection(w: RentalRecord) {
+    this.opened(w.id);
+    return this.fake ? Promise.resolve(this.fake) : super.connection(w);
+  }
+  get open() {
+    return this.sessions;
+  }
+  get stopped() {
+    return this.retired;
+  }
 }
 async function fixture(
   fn: (
-    driver: PoolWorkerDriver,
+    driver: FixtureDriver,
     connection: ReturnType<typeof fakeConnection>,
     root: string,
   ) => Promise<void>,
@@ -64,9 +94,9 @@ async function fixture(
       worker_instance_id: 'instance',
     }),
   );
-  const connection = fakeConnection();
-  const driver = new PoolWorkerDriver(paths);
-  vi.spyOn(driver as any, 'connection').mockResolvedValue(connection);
+  const connection = fakeConnection(paths);
+  const driver = new FixtureDriver(paths);
+  driver.fake = connection.connection;
   try {
     await fn(driver, connection, root);
   } finally {
@@ -75,7 +105,7 @@ async function fixture(
   }
 }
 it('preserves authentication failure from an exited SSH process until reconnect', () =>
-  fixture(async (driver, _c, root) => {
+  fixture(async (driver, c, root) => {
     const paths = resolvePaths(root),
       dir = path.join(paths.config, 'workers', worker.id);
     mkdirSync(dir, { recursive: true });
@@ -83,19 +113,19 @@ it('preserves authentication failure from an exited SSH process until reconnect'
       path.join(dir, 'bootstrap.json'),
       JSON.stringify({ port: 12345, pairing_secret: 'fixture' }),
     );
-    const record = {
-      ...worker,
-      resource: {
-        id: 'rental',
-        status: 'running',
-        ssh: { host: '127.0.0.1', port: 22, user: 'root' },
-      },
-    };
-    (driver as any).sessions.set(worker.id, {
-      child: { exitCode: 255, signalCode: null, kill: vi.fn() },
+    const ssh = { host: '127.0.0.1', port: 22, user: 'root' };
+    const record = { ...worker, resource: { id: 'rental', status: 'running', ssh } };
+    const child = spawn(process.execPath, ['-e', 'process.exit(255)']);
+    await once(child, 'exit');
+    driver.open.set(worker.id, {
+      child,
+      connection: c.connection,
+      origin: 'http://127.0.0.1:12345',
+      startedAt: Date.now(),
       error: 'SSH authentication failed for this worker.',
     });
-    await expect((driver as any).connect(record)).rejects.toMatchObject({
+    driver.fake = undefined;
+    await expect(driver.prepare(record)).rejects.toMatchObject({
       issue: { code: 'ssh_failed', action: 'Reconnect' },
     });
   }));
@@ -110,11 +140,7 @@ it('probes the original engine freshly without preparing models or mutating the 
     });
     expect(c.status).toHaveBeenCalledWith({ fresh: true });
     expect(c.json).not.toHaveBeenCalled();
-    c.status.mockResolvedValue({
-      ...(await c.status()),
-      state: 'busy',
-      active_prompt_id: 'assigned-job',
-    });
+    c.status.mockResolvedValue({ ...ready, state: 'busy', active_prompt_id: 'assigned-job' });
     expect(await driver.probe(worker)).toMatchObject({
       state: 'busy',
       active_job_id: 'assigned-job',
@@ -127,17 +153,19 @@ it('probes the original engine freshly without preparing models or mutating the 
   }));
 it('rejects recovery probes for mismatched worker identity, runtime or role', () =>
   fixture(async (driver, c) => {
-    const status = await c.status();
-    for (const change of [
+    const changes: Partial<WorkerStatus>[] = [
       { workspace_id: 'other' },
       { worker_instance_id: 'other' },
       { worker_class: 'image' },
-      { protocol_version: 1 },
       { runtime_revision: 'other' },
-    ]) {
-      c.status.mockResolvedValue({ ...status, ...change });
+    ];
+    for (const change of changes) {
+      c.status.mockResolvedValue({ ...ready, ...change });
       await expect(driver.probe(worker)).rejects.toThrow('does not match');
     }
+    // Another protocol never becomes a status: the connection rejects its reply.
+    expect(Value.Check(Status, { ...ready, protocol_version: 1 })).toBe(false);
+    expect(Value.Check(Status, ready)).toBe(true);
     expect(c.json).not.toHaveBeenCalled();
   }));
 it('does not connect or pair when the original saved worker identity is missing or invalid', () =>
@@ -148,17 +176,17 @@ it('does not connect or pair when the original saved worker identity is missing 
       worker.id,
       'worker-connection.json',
     );
+    rmSync(file);
+    await expect(driver.probe(worker)).rejects.toThrow('original worker identity is unavailable');
     for (const saved of [
-      undefined,
       '{}',
       '{invalid',
       JSON.stringify({ protocol_version: 2, workspace_id: 'workspace' }),
     ]) {
-      if (saved === undefined) rmSync(file);
-      else writeFileSync(file, saved);
+      writeFileSync(file, saved);
       await expect(driver.probe(worker)).rejects.toThrow('original worker identity is unavailable');
     }
-    expect((driver as any).connection).not.toHaveBeenCalled();
+    expect(driver.opened).not.toHaveBeenCalled();
     expect(c.status).not.toHaveBeenCalled();
     expect(c.json).not.toHaveBeenCalled();
   }));
@@ -171,38 +199,29 @@ it('does not probe a cached connection that differs from the recorded original i
   }));
 it('reports a rejected preparation request separately from connection failures', () =>
   fixture(async (driver, c) => {
-    c.json.mockImplementation(async (_route: string, options?: { method?: string }) => {
-      if (options?.method === 'PUT') throw new WorkerHttpError(400);
-      return { state: 'waiting', revision: 0 };
-    });
+    c.json.mockImplementation((_route: string, options?: Options) =>
+      options?.method === 'PUT'
+        ? Promise.reject(new WorkerHttpError(400))
+        : Promise.resolve({ state: 'waiting', revision: 0 }),
+    );
     await expect(driver.prepare(worker)).rejects.toMatchObject({
       issue: { code: 'preparation_failed', retryable: false },
     });
   }));
 it('waits for engine startup before judging GPU capability', () =>
   fixture(async (driver, c) => {
-    c.status.mockResolvedValue({
-      protocol_version: 2,
-      runtime_revision: 'seed-pool-v1',
-      worker_class: 'video',
-      state: 'preparing',
-    });
+    c.status.mockResolvedValue(starting);
     const health = await driver.prepare(worker);
     expect(health.ready).toBe(false);
     expect(health.preparation.error).toBeUndefined();
     expect(health.preparation.phase).toBe('Starting generation engine');
     expect(health.preparation.stage).toBe('starting_engine');
     expect(health.preparation.eta_seconds).toBeNull();
-    expect(c.json).not.toHaveBeenCalledWith('/comfy/capabilities');
+    expect(c.json.mock.calls.map(([route]) => route)).not.toContain('/comfy/capabilities');
   }));
 it('forwards live transfer measurements without treating downloaded bytes as readiness', () =>
   fixture(async (driver, c) => {
-    c.status.mockResolvedValue({
-      protocol_version: 2,
-      runtime_revision: 'seed-pool-v1',
-      worker_class: 'video',
-      state: 'preparing',
-    });
+    c.status.mockResolvedValue(starting);
     c.json.mockResolvedValue({
       state: 'preparing',
       stage: 'downloading',
@@ -229,19 +248,9 @@ it('forwards live transfer measurements without treating downloaded bytes as rea
 it('forwards only known active-file transfer report times, including stale reports', () =>
   fixture(async (driver, c) => {
     const at = 1750000000;
-    const record = {
-      ...worker,
-      manifest: [
-        { path: 'model', size: 1000 },
-        { path: 'encoder', size: 500 },
-      ],
-    } as RentalRecord;
-    c.status.mockResolvedValue({
-      protocol_version: 2,
-      runtime_revision: 'seed-pool-v1',
-      worker_class: 'video',
-      state: 'preparing',
-    });
+    const file = (name: string, size: number) => ({ path: name, size, url: '', sha256: '' });
+    const record = { ...worker, manifest: [file('model', 1000), file('encoder', 500)] };
+    c.status.mockResolvedValue(starting);
     c.json.mockResolvedValue({
       state: 'preparing',
       stage: 'downloading',
@@ -276,61 +285,37 @@ it('reports missing status as a connection failure and retains rental identity w
     await expect(driver.prepare(worker)).rejects.toMatchObject({
       issue: { code: 'connection_failed', retryable: true },
     });
-    const child = Object.assign(new EventEmitter(), {
-      exitCode: null,
-      signalCode: null,
-      kill: vi.fn(),
-    });
-    child.kill.mockImplementation(() => {
-      child.emit('exit', 0);
-      return true;
-    });
-    (driver as any).sessions.set(worker.id, {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
+    const kill = vi.spyOn(child, 'kill');
+    driver.open.set(worker.id, {
       child,
-      connection: c,
+      connection: c.connection,
       origin: 'http://127.0.0.1:12345',
+      startedAt: Date.now(),
       ready: true,
     });
     await driver.reconnect(worker);
-    expect(child.kill).toHaveBeenCalledOnce();
-    expect((driver as any).sessions.has(worker.id)).toBe(false);
-    expect((driver as any).retired.has(worker.id)).toBe(false);
+    expect(kill).toHaveBeenCalledOnce();
+    expect(driver.open.has(worker.id)).toBe(false);
+    expect(driver.stopped.has(worker.id)).toBe(false);
   }));
 it('requires matching engine capability readiness, including the attention kernels', () =>
   fixture(async (driver, c) => {
-    c.json.mockImplementation(async (route: string) =>
-      route.includes('capabilities')
-        ? {
-            ready: false,
-            hardware: { ready: true },
-            workspace_id: 'workspace',
-            engine_session_id: 'session',
-          }
-        : { state: 'ready', revision: 0, files: [] },
-    );
+    const reply = (capabilities: object) => (route: string) =>
+      Promise.resolve(route.includes('capabilities') ? capabilities : preparedReply);
+    c.json.mockImplementation(reply({ ...capable, ready: false }));
     const health = await driver.prepare(worker);
     expect(health.ready).toBe(false);
     expect(health.preparation.error).toContain('attention kernels');
-    c.json.mockImplementation(async (route: string) =>
-      route.includes('capabilities')
-        ? { ready: true, workspace_id: 'workspace', engine_session_id: 'other' }
-        : { state: 'ready', revision: 0, files: [] },
-    );
+    c.json.mockImplementation(reply({ ...engine, engine_session_id: 'other' }));
     await expect(driver.prepare(worker)).rejects.toThrow('engine changed');
   }));
 it('does not schedule a worker with incompatible or unverified physical GPU hardware', () =>
   fixture(async (driver, c) => {
     expect((await driver.prepare(worker)).ready).toBe(true);
     for (const hardware of [{ ready: false }, undefined]) {
-      c.json.mockImplementation(async (route: string) =>
-        route.includes('capabilities')
-          ? {
-              ready: true,
-              hardware,
-              workspace_id: 'workspace',
-              engine_session_id: 'session',
-            }
-          : { state: 'ready', revision: 0, files: [] },
+      c.json.mockImplementation((route: string) =>
+        Promise.resolve(route.includes('capabilities') ? { ...capable, hardware } : preparedReply),
       );
       const health = await driver.prepare(worker);
       expect(health.ready).toBe(false);
@@ -345,13 +330,7 @@ it('surfaces failed preparation even when a subprocess failed before reporting a
       files: [],
       error: { message: 'private provider diagnostics' },
     });
-    c.status.mockResolvedValue({
-      protocol_version: 2,
-      runtime_revision: 'seed-pool-v1',
-      worker_class: 'video',
-      state: 'preparing',
-      installed_loras: [],
-    });
+    c.status.mockResolvedValue(starting);
     const health = await driver.prepare(worker);
     expect(health.preparation.error).toContain('Model preparation failed');
     expect(JSON.stringify(health)).not.toContain('private provider diagnostics');
@@ -367,11 +346,7 @@ it('checks receipt identity and the original manifest bytes before accepting rem
       },
       bytes = JSON.stringify(manifest);
     c.json.mockResolvedValue({
-      submission: {
-        job_id: 'job',
-        workspace_id: 'workspace',
-        engine_session_id: 'session',
-      },
+      submission: { job_id: 'job', workspace_id: 'workspace', engine_session_id: 'session' },
       manifest,
       manifest_bytes: bytes,
       manifest_digest: createHash('sha256').update(bytes).digest('hex'),
@@ -401,9 +376,7 @@ it('resumes exact byte ranges, verifies the checksum, and publishes only a compl
     c.request.mockResolvedValue(
       new Response(bytes.subarray(4), {
         status: 206,
-        headers: {
-          'Content-Range': `bytes 4-${bytes.length - 1}/${bytes.length}`,
-        },
+        headers: { 'Content-Range': `bytes 4-${bytes.length - 1}/${bytes.length}` },
       }),
     );
     await driver.download(worker, 'job', output, target);

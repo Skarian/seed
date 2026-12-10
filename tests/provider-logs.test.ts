@@ -100,7 +100,7 @@ it('redacts secrets and strips terminal controls before returning text', () =>
     mkdirSync(path.join(paths.config, 'workers', 'worker'), { recursive: true });
     writeFileSync(
       path.join(paths.config, 'workers', 'worker', 'bootstrap.json'),
-      JSON.stringify({ pairing_secret: 'private-pairing-test' }),
+      JSON.stringify({ port: 41000, pairing_secret: 'private-pairing-test' }),
     );
     const text = sse('1', '\x1b[31mfailed private-pairing-test Bearer abcdefghi\x1b[0m');
     const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(new Response(text)));

@@ -1,11 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { StudioPaths } from '../core/storage.js';
-import type { RentalRecord } from '../worker/contracts.js';
-import type { ProviderStartupLog } from '../worker/contracts.js';
+import { stripVTControlCharacters } from 'node:util';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
+import type { ProviderStartupLog, RentalRecord } from '../worker/contracts.js';
 import { credential } from '../core/credential-store.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { retryAfter } from '../worker/errors.js';
-import { bootstrap } from './worker-driver.js';
+import { bootstrap } from './ssh-session.js';
 
 export class LogCollectionError extends Error {
   readonly auth: boolean;
@@ -22,6 +24,22 @@ export function lastLines(text: string) {
   const tail = text.split('\n').slice(-100).join('\n').slice(-8192);
   return { text: tail, truncated: tail.length < text.length };
 }
+
+const Message = Type.Object({ message: Type.String() });
+/** The message of a sanitized `{ message }`, without terminal escapes or control characters. */
+export function plainText(cleaned: unknown) {
+  const text = Value.Check(Message, cleaned) ? cleaned.message : '';
+  return stripVTControlCharacters(text).replace(/[^\P{Cc}\t\n]/gu, '');
+}
+const SystemLine = Type.Object({
+  source: Type.Literal('system'),
+  line: Type.String(),
+  ts: Type.Optional(Type.Unknown()),
+});
+const LogExport = Type.Object({
+  result_url: Type.String(),
+  success: Type.Optional(Type.Unknown()),
+});
 
 /** Provider boot sources only. Scheduling and persistence belong to StartupLogs. */
 export class ProviderLogs {
@@ -44,17 +62,17 @@ export class ProviderLogs {
     this.diagnostics.registerSecret(key);
     try {
       this.diagnostics.registerSecret(bootstrap(this.paths, w.id).pairing_secret);
-    } catch {}
+    } catch {
+      // Workers that have not bootstrapped yet have no pairing secret to hide.
+    }
+    const id = w.resource?.id;
+    if (!id) throw new LogCollectionError('The provider has not created this rental yet.');
     const result =
       w.provider === 'runpod'
-        ? await this.runpod(w.resource!.id, key, signal, cursor)
-        : await this.vast(w.resource!.id, key, signal);
+        ? await this.runpod(id, key, signal, cursor)
+        : await this.vast(id, key, signal);
     signal.throwIfAborted();
-    const text = String(this.diagnostics.clean({ message: result.text }).message ?? '')
-      .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
-      .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-      .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
-    return { ...result, text };
+    return { ...result, text: plainText(this.diagnostics.clean({ message: result.text })) };
   }
   private check(response: Response) {
     if (response.ok) return;
@@ -85,8 +103,9 @@ export class ProviderLogs {
         size += chunk.length;
       }
     } catch (error) {
-      if (!partialOnTimeout || !['AbortError', 'TimeoutError'].includes((error as Error).name))
-        throw error;
+      const timedOut =
+        error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name);
+      if (!partialOnTimeout || !timedOut) throw error;
     } finally {
       await reader.cancel().catch(() => {});
     }
@@ -119,8 +138,8 @@ export class ProviderLogs {
           .filter((l) => l.startsWith(name + ':'))
           .map((l) => l.slice(name.length + 1).trim());
       try {
-        const data = JSON.parse(field('data').join('\n'));
-        if (data.source !== 'system' || typeof data.line !== 'string') continue;
+        const data: unknown = JSON.parse(field('data').join('\n'));
+        if (!Value.Check(SystemLine, data)) continue;
         const eventId = field('id')[0];
         if (eventId && eventId === cursor) continue;
         lines.push(`${typeof data.ts === 'string' ? data.ts + ' ' : ''}${data.line}`);
@@ -153,8 +172,8 @@ export class ProviderLogs {
     const raw = await this.body(response, 65536);
     let url: URL;
     try {
-      const result = JSON.parse(raw.text);
-      if (raw.truncated || result.success === false || typeof result.result_url !== 'string')
+      const result: unknown = JSON.parse(raw.text);
+      if (raw.truncated || !Value.Check(LogExport, result) || result.success === false)
         throw Error();
       url = new URL(result.result_url);
       if (

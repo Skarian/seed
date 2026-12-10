@@ -1,0 +1,230 @@
+import { randomUUID } from 'node:crypto';
+import { Type, type Static, type TSchema } from 'typebox';
+import { Value } from 'typebox/value';
+import { hardwareProfile } from '../core/hardware.js';
+import { type Diagnostics, boundedText, diagnosticId } from '../core/diagnostics.js';
+import type { RentalRecord, RentalResource } from '../worker/contracts.js';
+import type { Provider, WorkerClass } from '../../shared/contracts/pool.js';
+import { PoolError, poolError, providerFailure, retryAfter } from '../worker/errors.js';
+
+export type Release = { image: string; disk_gb: number };
+type Call = { method?: string; body?: unknown; key?: string; invalid?: string };
+/**
+ * One provider request. The reply must match `schema`, or the call throws `invalid`.
+ * A GET that finds nothing (HTTP 404) replies null.
+ */
+export type ProviderApi = <T extends TSchema>(
+  route: string,
+  schema: T,
+  call?: Call,
+) => Promise<Static<T>>;
+
+export const Rejected = Type.Object({ success: Type.Literal(false) });
+const StartupMessage = Type.Object({ instances: Type.Object({ status_msg: Type.String() }) });
+
+/** Entries that match the schema. A malformed entry is skipped like an unavailable one. */
+export const matching = <T extends TSchema>(schema: T, items: unknown[]) =>
+  items.filter((item): item is Static<T> => Value.Check(schema, item));
+
+function decode(text: string): { payload: unknown; malformed: boolean } {
+  try {
+    return { payload: text ? JSON.parse(text) : {}, malformed: false };
+  } catch {
+    return { payload: { unparsed_text: text }, malformed: true };
+  }
+}
+function failure(provider: Provider, status: number, payload: unknown, retry: string | null) {
+  const error = providerFailure(status, provider, payload);
+  const delay = retryAfter(retry);
+  if (status === 429)
+    error.retryAfterMs = Number.isFinite(delay) ? Math.max(1000, Math.min(delay, 300000)) : 5000;
+  return error;
+}
+/** Provider transports contain no scheduler state and never retry mutations. */
+export function providerApi(
+  provider: Provider,
+  stored: () => string,
+  fetcher: typeof fetch,
+  diagnostics?: Diagnostics,
+): ProviderApi {
+  const base = provider === 'runpod' ? 'https://api.runpod.io/v2/' : 'https://console.vast.ai';
+  const exchange = async (route: string, method: string, body: unknown, key: string) => {
+    if (!key)
+      throw poolError('missing_credentials', 'Add the provider key in Admin.', false, { provider });
+    diagnostics?.registerSecret(key);
+    const exchange_id = diagnosticId(),
+      started = Date.now(),
+      [routePath, query] = route.split('?'),
+      operation = method + ' ' + routePath;
+    let status: number | undefined;
+    try {
+      const response = await fetcher(base + route, {
+        method,
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(30000),
+      });
+      status = response.status;
+      const text = await boundedText(response, response.ok ? 4 * 1024 * 1024 : 64 * 1024),
+        retry = response.headers.get('retry-after');
+      const { payload, malformed } = decode(text);
+      if (
+        Value.Check(StartupMessage, payload) &&
+        /retrying|error|failed|denied|timeout|timed out/i.test(payload.instances.status_msg)
+      )
+        diagnostics?.event({
+          category: 'provider',
+          provider,
+          operation: 'container.startup_warning',
+          level: 'warn',
+          data: { message: payload.instances.status_msg, exchange_id },
+        });
+      diagnostics?.event({
+        category: 'provider',
+        provider,
+        operation,
+        level: response.ok && !Value.Check(Rejected, payload) ? 'info' : 'warn',
+        data: {
+          exchange_id,
+          status,
+          duration_ms: Date.now() - started,
+          query,
+          request: body,
+          response: payload,
+          response_bytes: Buffer.byteLength(text),
+          provider_request_id:
+            response.headers.get('x-request-id') ?? response.headers.get('request-id'),
+          retry_after: retry,
+        },
+      });
+      if (status === 404 && method === 'GET') return null;
+      if (!response.ok) throw failure(provider, status, payload, retry);
+      if (status === 204) return {};
+      if (malformed) throw Error('Provider returned malformed JSON.');
+      return payload;
+    } catch (error) {
+      diagnostics?.event({
+        category: 'provider',
+        provider,
+        operation,
+        level: 'error',
+        data: { exchange_id, status, duration_ms: Date.now() - started, error },
+      });
+      throw error;
+    }
+  };
+  return async (route, schema, call = {}) => {
+    const reply = await exchange(route, call.method ?? 'GET', call.body, call.key ?? stored());
+    if (!Value.Check(schema, reply))
+      throw Error(call.invalid ?? 'The provider returned an unexpected response.');
+    return reply;
+  };
+}
+
+type Quote = { provider: Provider; gpu: string; vram: number; region: string; max?: number };
+export function quote(
+  role: WorkerClass,
+  release: Release,
+  q: Quote,
+  compute: number,
+  storage: number,
+) {
+  const now = Date.now();
+  return {
+    id: randomUUID(),
+    provider: q.provider,
+    worker_class: role,
+    gpu: q.gpu,
+    ...(role === 'video' ? { hardware_profile: hardwareProfile(q.gpu)?.label } : {}),
+    vram_gb: q.vram,
+    region: q.region,
+    hourly: compute + storage,
+    compute_hourly: compute,
+    storage_hourly: storage,
+    disk_gb: release.disk_gb,
+    max_quantity: q.max ?? 1,
+    quoted_at: new Date(now).toISOString(),
+    expires_at: new Date(now + 120000).toISOString(),
+    image: release.image,
+    available: true,
+  };
+}
+export function environment(w: RentalRecord, auth: { public_key: string; pairing_secret: string }) {
+  return {
+    PUBLIC_KEY: auth.public_key,
+    SEED_SSH_PUBLIC_KEY: auth.public_key,
+    SEED_PAIRING_SECRET: auth.pairing_secret,
+    SEED_START_SSH: '1',
+    SEED_TRANSPORT: 'ssh',
+    SEED_WORKER_CLASS: w.worker_class,
+  };
+}
+/**
+ * Refreshes a quote immediately before purchase and refuses one that is gone or
+ * costs more; Seed never silently exceeds the reviewed quote.
+ */
+export async function requote(
+  provider: Provider,
+  refresh: () => Promise<{ available: boolean; raised: boolean }>,
+) {
+  let current;
+  try {
+    current = await refresh();
+  } catch (error) {
+    // Only pre-purchase checks belong here. Even a timeout is definite evidence
+    // of no rental when the create request has not yet been attempted.
+    if (error instanceof PoolError) throw new PoolError(error.issue, true);
+    throw poolError(
+      'provider_unavailable',
+      'The provider could not verify this offer. No rental was created. Refresh available GPUs and try again.',
+      true,
+      { provider, action: 'Refresh offers' },
+    );
+  }
+  const [capacity, noun] =
+    provider === 'vast' ? ['Vast offer', 'Vast offer'] : ['GPU capacity', 'GPU'];
+  if (!current.available)
+    throw poolError(
+      'capacity_unavailable',
+      `This ${capacity} is no longer available. Refresh available GPUs and choose another offer.`,
+      true,
+      { provider },
+    );
+  if (current.raised)
+    throw poolError(
+      'quote_changed',
+      `This ${noun} price increased. Refresh available GPUs and review a new quote.`,
+      false,
+      { provider },
+    );
+}
+export const requiredRam = (role: WorkerClass, gpu: string) =>
+  role === 'image' ? 48 : (hardwareProfile(gpu)?.ram_gb ?? Infinity);
+/**
+ * A supported GPU with the memory its role needs, in GB. Video needs a hardware
+ * profile. Pre-Turing devices are not supported by the pinned PyTorch CUDA 13
+ * build, even when host drivers and advertised VRAM satisfy the rest.
+ */
+export const fits = (role: WorkerClass, gpu: string, vram: number, ram = Infinity) =>
+  !/\b(?:V100|P100|P40|P6000|M40|M60|K80|TITAN[ _]V)\b/i.test(gpu) &&
+  vram >= (role === 'image' ? 32 : (hardwareProfile(gpu)?.vram_gb ?? Infinity)) &&
+  ram >= requiredRam(role, gpu);
+export function verifiedResource(w: RentalRecord, resource: RentalResource) {
+  if (w.resource && resource.id !== w.resource.id)
+    throw Error('The provider returned a different resource than the recorded rental.');
+  return resource;
+}
+/** Finds the one rental a launch created, by the label Seed gave it. */
+export function launched<T>(found: T[], noun: string, resource: (p: T) => RentalResource) {
+  const [only, ...others] = found;
+  if (others.length) throw Error(`More than one ${noun} matches this launch.`);
+  return only === undefined ? null : resource(only);
+}
+/** A replacement key must still see every active or uncertain rental. */
+export function ownsAll(workers: RentalRecord[], listed: (id: string) => boolean) {
+  if (workers.some((w) => !w.resource || !listed(w.resource.id)))
+    throw Error(
+      'The replacement key cannot verify every active or uncertain rental. Keep the current key until those workers are resolved.',
+    );
+}
