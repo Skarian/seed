@@ -1,14 +1,14 @@
 import { it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import sharp from 'sharp';
-import { Media, transcode, verifyMediaTools } from '../server/media.js';
-import { openDatabase } from '../server/db.js';
-import { prepareStorage } from '../server/storage.js';
+import { Media, transcode, verifyMediaTools } from '../server/library/media.js';
+import { openDatabase } from '../server/core/db.js';
+import { prepareStorage } from '../server/core/storage.js';
 import path from 'node:path';
-import { createApp } from '../server/http.js';
-import { resolvePaths } from '../server/storage.js';
-import { imageRequest } from '../server/workflows.js';
-import { videoRoute } from '../server/video.js';
+import { createApp } from '../server/app/http.js';
+import { resolvePaths } from '../server/core/storage.js';
+import { imageRequest } from '../server/requests/workflows.js';
+import { loraRoute } from '../shared/workflows.js';
 it('resumes a real tus upload and makes a verified original available', async () => {
   mkdirSync('.local/tests', { recursive: true });
   const root = mkdtempSync(path.resolve('.local/tests/media-'));
@@ -134,9 +134,9 @@ it('routes anchors through FL and mixed conditioning through Ref', () => {
     output: { aspect: '16:9', size: '768p', duration_seconds: 5 },
     references: [{ id: 'first', asset_id: 'asset', kind: 'image', role: 'last_frame' }],
   });
-  expect(videoRoute(request)).toBe('fl');
+  expect(loraRoute(request)).toBe('fl');
   request.references!.push({ id: 'ref', asset_id: 'second', kind: 'image', role: 'reference' });
-  expect(videoRoute(request)).toBe('ref');
+  expect(loraRoute(request)).toBe('ref');
   expect(() => imageRequest({ ...request, prompt: 'Use <Picture 2>' })).toThrow(
     'reference mention',
   );

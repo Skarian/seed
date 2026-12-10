@@ -2,9 +2,9 @@ import { expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Jobs } from '../server/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Jobs } from '../server/jobs/jobs.js';
 import { Chats } from '../server/chat/service.js';
 import { fakePool } from './fake-pool.js';
 

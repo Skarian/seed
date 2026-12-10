@@ -1,13 +1,13 @@
 import { it, expect, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Loras } from '../server/loras.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Loras } from '../server/loras/loras.js';
 import { fakePool } from './fake-pool.js';
-import { PoolError, WorkerStarting } from '../server/pool-errors.js';
-import { WorkerPool } from '../server/pool.js';
-import { Diagnostics } from '../server/diagnostics.js';
+import { PoolError, WorkerStarting } from '../server/worker/errors.js';
+import { WorkerPool } from '../server/pool/pool.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
 async function fixture(
   run: (
     f: ReturnType<typeof fakePool> & {

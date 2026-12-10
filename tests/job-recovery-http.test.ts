@@ -1,10 +1,10 @@
 import { it, expect } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { createApp } from '../server/http.js';
-import { Jobs } from '../server/jobs.js';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
+import { createApp } from '../server/app/http.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { fakePool } from './fake-pool.js';
 import { jobNeedsAttention } from '../shared/jobs.js';
 

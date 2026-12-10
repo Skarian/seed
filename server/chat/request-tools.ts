@@ -1,9 +1,10 @@
 import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import { randomUUID } from 'node:crypto';
 import { Type } from '@earendil-works/pi-ai';
-import { imageRequest, type GenerationRequest } from '../workflows.js';
-import { VideoRequestError, type RequestIssue } from '../video.js';
-import type { InputReference } from '../media.js';
+import { imageRequest, type GenerationRequest } from '../requests/workflows.js';
+import { VideoRequestError, type RequestIssue } from '../requests/video.js';
+import { errorMessage } from '../core/http.js';
+import type { InputReference } from '../library/media.js';
 import type { ChatMode, ChatWorkflow } from '../../shared/chat.js';
 import {
   inputLabels,
@@ -31,49 +32,38 @@ export interface RequestToolContext {
   assets: ToolAsset[];
   previous?: GenerationRequest;
   referenceMode?: ReferenceMode;
-  compilePrompt?: (
-    prompt: string,
-    references: InputReference[],
-    previous?: GenerationRequest,
-  ) => string;
 }
-export class ToolRequestError extends Error {
-  issues: RequestIssue[];
-  constructor(issues: RequestIssue[]) {
-    super(issues.map((i) => `${i.field}: ${i.message}${i.fix ? ' ' + i.fix : ''}`).join('\n'));
-    this.issues = issues;
-    this.name = 'ToolRequestError';
-  }
+export class ToolRequestError extends VideoRequestError {
+  name = 'ToolRequestError';
 }
+/** The field issues an error carries, or one request-level issue. */
+const issuesOf = (error: unknown): RequestIssue[] =>
+  error instanceof VideoRequestError
+    ? error.issues
+    : [{ field: 'request', message: errorMessage(error) }];
 const enumOf = (values: string[], description = '') =>
   Type.String({
     enum: values,
     description: `${description}${description ? ' ' : ''}Allowed values: ${values.join(', ')}.`,
   });
+const closed = { additionalProperties: false };
+const optionalText = (description: string) => Type.Optional(Type.String({ description }));
 /** Flat schemas intentionally avoid requiring unchanged settings during edits. */
 export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLoras = true) {
   const video = isVideoWorkflow(workflow),
     editingImage = workflow === 'image-to-image';
   hasLoras = hasLoras && !editingImage;
+  const inputLimits = { minItems: 1, maxItems: editingImage ? 10 : 12 };
   const input = Type.Object(
     {
-      asset: Type.Optional(
-        Type.String({
-          description:
-            'New input: copy its supplied asset handle here. Example if the handle is input1: {asset: \"input1\", role: \"first_frame\"}.',
-        }),
+      asset: optionalText(
+        'New input: copy its supplied asset handle here. Example if the handle is input1: {asset: \"input1\", role: \"first_frame\"}.',
       ),
-      replace_asset: Type.Optional(
-        Type.String({
-          description:
-            'Replace the source of an existing id deliberately. Copy the new asset handle. For reordering, use only existing ids in the new order.',
-        }),
+      replace_asset: optionalText(
+        'Replace the source of an existing id deliberately. Copy the new asset handle. For reordering, use only existing ids in the new order.',
       ),
-      id: Type.Optional(
-        Type.String({
-          description:
-            'Existing input only: copy an id from the current request. Never use id to add an asset. Omit for a new input.',
-        }),
+      id: optionalText(
+        'Existing input only: copy an id from the current request. Never use id to add an asset. Omit for a new input.',
       ),
       instance: Type.Optional(
         Type.String({
@@ -93,10 +83,6 @@ export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLo
             framing: Type.Optional(
               enumOf(['fit', 'fill'], 'Images only: fit keeps the whole image.'),
             ),
-          }
-        : {}),
-      ...(!editingImage
-        ? {
             start_seconds: Type.Optional(Type.Number({ minimum: 0 })),
             duration_seconds: Type.Optional(Type.Number({ minimum: 2, maximum: 15 })),
             include_audio: Type.Optional(
@@ -132,7 +118,7 @@ export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLo
                 revision: Type.String(),
                 scale: Type.Number({ minimum: 0, maximum: 4 }),
               },
-              { additionalProperties: false },
+              closed,
             ),
             {
               maxItems: 3,
@@ -178,12 +164,10 @@ export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLo
           ),
         }
       : {}),
-    ...(usesInputs(workflow)
-      ? { inputs: Type.Array(input, { minItems: 1, maxItems: editingImage ? 10 : 12 }) }
-      : {}),
+    ...(usesInputs(workflow) ? { inputs: Type.Array(input, inputLimits) } : {}),
     ...(mode === 'nsfw' ? { mode: enumOf(['sfw', 'nsfw']) } : {}),
   };
-  const optional = Type.Partial(Type.Object(fields, { additionalProperties: false }));
+  const optional = Type.Partial(Type.Object(fields, closed));
   return {
     create: Type.Object(
       {
@@ -199,45 +183,35 @@ export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLo
                       description: 'Required: copy a supplied asset handle, e.g. input1.',
                     }),
                   },
-                  { additionalProperties: false },
+                  closed,
                 ),
-                { minItems: 1, maxItems: editingImage ? 10 : 12 },
+                inputLimits,
               ),
             }
           : {}),
       },
-      { additionalProperties: false },
+      closed,
     ),
     edit: Type.Object(
       { ...optional.properties, request_id: Type.String({ minLength: 1 }) },
-      { additionalProperties: false },
+      closed,
     ),
   };
 }
 export function requestToolRules(mode: ReferenceMode = 'direct', workflow?: string) {
   return (
     `Resolution is controlled in the request editor. Never send size in a tool call. New Chat requests use fixed image size ${defaultPreferences.image} or video size ${defaultPreferences.video}, independently of remembered Generate selections. Editing a request preserves its manual resolution. If asked to change resolution, direct the user to the request editor. ` +
-    referenceToolRules(mode, workflow)
+    (workflow === 'image-to-image'
+      ? `Create an editing review card with create_request; modify one with edit_request and its request_id. Tools do not generate images. Use a complete editing instruction. Exactly one supplied image must have role source, the rest role reference (up to 10 images total). New inputs use asset handles; existing inputs use id. Replace a source using its id and replace_asset. A supplied inputs array replaces the list: include all inputs to keep. Use stable [[input_handle]] tokens in the instruction. Omitted fields remain unchanged during edits. Defaults: batch_size 1, seed random, aspect_ratio source, size ${defaultPreferences.image}. No LoRA, video, audio, framing or strength settings. A failed save creates no card or revision; fix the reported fields and retry.`
+      : `Use create_request for a new review card. Use edit_request with the supplied request_id to change a card. Neither tool generates media. Send only changed settings when editing; omitted settings and inputs stay unchanged. Use a complete prompt, not a text replacement operation. For a new input, use asset, not id. Example when the supplied asset handle is input1: {"asset":"input1","role":"first_frame"}. For an existing input, copy its current id: {"id":"input1"}. Reorder by listing ids in the new order. To replace an input source deliberately, use {"id":"input1","replace_asset":"input2"}; do not use asset with a different existing id. To use one source twice, give each new input a distinct instance name, e.g. clipA and clipB; its prompt token uses that instance name. A supplied inputs array replaces the list: include each input to keep, using its existing id. A failed save creates no card or revision. Defaults for a new request: batch_size 1, seed random, aspect_ratio 16:9; video size 768p, duration_seconds 5, generated audio, video output. For a silent result, set audio_output to silent explicitly. audio_output accepts only generated or silent; it is not the output file format. Do not omit a setting to bypass a rejection if the user asked for it. Video/audio inputs use role reference and need start_seconds plus duration_seconds (2–15). Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit. Keep image framing fit unless the user asks to crop. If asked to use a video soundtrack, set include_audio true even when final audio_output is silent. A standalone audio input is already audio: omit include_audio. Its token is [[input1]], not [[input1:audio]]; :audio is for a video soundtrack. To exclude standalone audio, remove that input from the list. ${mode === 'stable' ? 'Use input tokens in the prompt, for example [[input1]] or [[clipA]]. Use [[clipA]] and [[clipB]] for their specific clips. If both clips come from input2, [[input2]] means the source video shared by both selected clips; it never selects one clip or adds the whole video. Shared source tokens are general context only; timed actions must name the specific clip tokens. For a soundtrack, use a specific clip token, never a shared source token. A video soundtrack uses [[clipA:audio]]. Frame guides use the same token form; the app translates it to the correct label or guide description. Do not write numbered Picture/Video/Audio labels.' : 'In the prompt, copy labels from the current input mapping. Do not use a prompt label as an input id.'}`)
   );
 }
-function referenceToolRules(mode: ReferenceMode, workflow?: string) {
-  if (workflow === 'image-to-image')
-    return `Create an editing review card with create_request; modify one with edit_request and its request_id. Tools do not generate images. Use a complete editing instruction. Exactly one supplied image must have role source, the rest role reference (up to 10 images total). New inputs use asset handles; existing inputs use id. Replace a source using its id and replace_asset. A supplied inputs array replaces the list: include all inputs to keep. Use stable [[input_handle]] tokens in the instruction. Omitted fields remain unchanged during edits. Defaults: batch_size 1, seed random, aspect_ratio source, size ${defaultPreferences.image}. No LoRA, video, audio, framing or strength settings. A failed save creates no card or revision; fix the reported fields and retry.`;
-  return `Use create_request for a new review card. Use edit_request with the supplied request_id to change a card. Neither tool generates media. Send only changed settings when editing; omitted settings and inputs stay unchanged. Use a complete prompt, not a text replacement operation. For a new input, use asset, not id. Example when the supplied asset handle is input1: {"asset":"input1","role":"first_frame"}. For an existing input, copy its current id: {"id":"input1"}. Reorder by listing ids in the new order. To replace an input source deliberately, use {"id":"input1","replace_asset":"input2"}; do not use asset with a different existing id. To use one source twice, give each new input a distinct instance name, e.g. clipA and clipB; its prompt token uses that instance name. A supplied inputs array replaces the list: include each input to keep, using its existing id. A failed save creates no card or revision. Defaults for a new request: batch_size 1, seed random, aspect_ratio 16:9; video size 768p, duration_seconds 5, generated audio, video output. For a silent result, set audio_output to silent explicitly. audio_output accepts only generated or silent; it is not the output file format. Do not omit a setting to bypass a rejection if the user asked for it. Video/audio inputs use role reference and need start_seconds plus duration_seconds (2–15). Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit. Keep image framing fit unless the user asks to crop. If asked to use a video soundtrack, set include_audio true even when final audio_output is silent. A standalone audio input is already audio: omit include_audio. Its token is [[input1]], not [[input1:audio]]; :audio is for a video soundtrack. To exclude standalone audio, remove that input from the list. ${mode === 'stable' ? 'Use input tokens in the prompt, for example [[input1]] or [[clipA]]. Use [[clipA]] and [[clipB]] for their specific clips. If both clips come from input2, [[input2]] means the source video shared by both selected clips; it never selects one clip or adds the whole video. Shared source tokens are general context only; timed actions must name the specific clip tokens. For a soundtrack, use a specific clip token, never a shared source token. A video soundtrack uses [[clipA:audio]]. Frame guides use the same token form; the app translates it to the correct label or guide description. Do not write numbered Picture/Video/Audio labels.' : 'In the prompt, copy labels from the current input mapping. Do not use a prompt label as an input id.'}`;
-}
-/** Resolver keyed by input instance, including distinct soundtrack channels. */
-export function toolInputLabels(refs: InputReference[]): Map<string, string> {
-  return inputLabels(refs);
-}
-/** Every app-compiled reference, including frame guides without numbered labels. */
-export const toolPromptBindings = promptBindings;
-export const toolPromptReferencePattern = promptReferencePattern;
 export function compileStablePrompt(
   prompt: string,
   refs: InputReference[],
   assets: ToolAsset[] = [],
 ): string {
-  const labels = toolPromptBindings(refs),
+  const labels = promptBindings(refs),
     issues: RequestIssue[] = [];
   if (/<(?:Picture|Video|Audio)\s+\d+>/.test(prompt))
     issues.push({
@@ -287,32 +261,180 @@ export function compileStablePrompt(
     }
     return label ?? _all;
   });
-  if (compiled.includes('[[') || compiled.includes(']]'))
-    if (!issues.length)
-      issues.push({
-        field: 'prompt',
-        message: 'An input token is incomplete. Use [[input_handle]].',
-      });
+  if (!issues.length && (compiled.includes('[[') || compiled.includes(']]')))
+    issues.push({
+      field: 'prompt',
+      message: 'An input token is incomplete. Use [[input_handle]].',
+    });
   if (issues.length) throw new ToolRequestError(issues);
   return compiled;
 }
+type AddIssue = (field: string, message: string, fix?: string) => null;
+type ToolInput = Record<string, any>;
+/** Resolves one input against the supplied assets and the edited request's inputs.
+ * The tool schema has already checked input keys and value types. */
+function prepareInput(
+  context: RequestToolContext,
+  input: ToolInput,
+  field: string,
+  first: boolean,
+  used: Set<string>,
+  add: AddIssue,
+) {
+  const previous = context.previous?.references ?? [];
+  if (input.instance !== undefined && !/^[-\w]{1,100}$/.test(input.instance))
+    add(field + '.instance', 'Use a name of 1–100 letters, digits, underscores, or hyphens.');
+  if (input.instance !== undefined && input.id !== undefined)
+    add(
+      field + '.instance',
+      'Do not combine instance with id.',
+      'Use id alone for an existing input; instance names a new input.',
+    );
+  // On creation an exact known source identity is unambiguous even if
+  // the model placed it in id. Existing-request edits keep id semantics.
+  if (
+    !context.previous &&
+    input.asset === undefined &&
+    typeof input.id === 'string' &&
+    context.assets.filter((a) => a.handle === input.id || a.asset_id === input.id).length === 1
+  ) {
+    input = { ...input, asset: input.id };
+    delete input.id;
+  }
+  let prior = input.id === undefined ? undefined : previous.find((r) => r.id === input.id);
+  if (input.id !== undefined && !prior)
+    add(field + '.id', 'Unknown input id.', 'Copy an existing input id; omit id for a new input.');
+  if (
+    input.replace_asset !== undefined &&
+    (!prior || input.asset !== undefined || input.instance !== undefined)
+  )
+    return add(
+      field + '.replace_asset',
+      'Replacement needs an existing id and cannot be combined with asset or instance.',
+      'Use {id: existing_id, replace_asset: new_asset_handle}.',
+    );
+  const source = input.replace_asset ?? input.asset;
+  const candidates = context.assets.filter((a) =>
+    source !== undefined
+      ? a.handle === source || a.asset_id === source
+      : a.asset_id === prior?.asset_id,
+  );
+  const asset =
+    source === undefined && prior
+      ? (candidates.find((a) => a.handle === prior?.id) ?? candidates[0])
+      : candidates.length === 1
+        ? candidates[0]
+        : undefined;
+  if (!asset)
+    return add(
+      field + '.asset',
+      source === undefined && !prior
+        ? 'Missing asset handle.'
+        : 'Unknown or ambiguous asset handle.',
+      `Copy a supplied asset handle: ${context.assets.map((a) => a.handle).join(', ')}.`,
+    );
+  if (prior && input.asset !== undefined && asset.asset_id !== prior.asset_id)
+    return add(
+      field + '.asset',
+      'This asset differs from the existing input source.',
+      'To reorder, list existing ids in the new order, e.g. [{id: "input2"}, {id: "input1"}]. To replace a source deliberately, use id with replace_asset.',
+    );
+  if (!prior && input.id === undefined && input.instance === undefined && context.previous) {
+    const matches = previous.filter((r) => r.asset_id === asset.asset_id);
+    if (matches.length > 1)
+      return add(
+        field + '.asset',
+        'This source belongs to multiple existing inputs.',
+        'Copy the id of the clip or role to keep; use a distinct instance name only to add another input.',
+      );
+    if (matches.length === 1) prior = matches[0];
+  }
+  const id = prior?.id ?? input.instance ?? asset.handle;
+  if (!prior && previous.some((r) => r.id === id))
+    add(
+      field + '.' + (input.instance === undefined ? 'asset' : 'instance'),
+      'This name belongs to an existing input.',
+      'Use its id to keep or edit that input, or give the new input a distinct instance name.',
+    );
+  if (used.has(id))
+    add(
+      field + '.asset',
+      'This input handle is already used.',
+      'Give each new input a distinct instance name, such as clipA and clipB.',
+    );
+  used.add(id);
+  const ref: ToolInput = prior
+    ? structuredClone(prior)
+    : {
+        id: /^[-\w]{1,100}$/.test(id) ? id : randomUUID(),
+        asset_id: asset.asset_id,
+        kind: asset.kind,
+        role: context.workflow === 'image-to-image' && first ? 'source' : 'reference',
+      };
+  if (prior && asset.asset_id !== prior.asset_id) {
+    ref.asset_id = asset.asset_id;
+    ref.kind = asset.kind;
+    delete ref.range;
+    delete ref.include_audio;
+    if (asset.kind !== 'image') delete ref.framing;
+    ref.role = 'reference';
+  }
+  for (const key of ['role', 'framing', 'include_audio'])
+    if (Object.hasOwn(input, key)) ref[key] = input[key];
+  if (asset.kind === 'image') {
+    for (const key of ['start_seconds', 'duration_seconds', 'include_audio'])
+      if (Object.hasOwn(input, key))
+        add(field + '.' + key, 'This setting does not apply to an image.');
+    return ref;
+  }
+  if (ref.role !== 'reference')
+    add(
+      field + '.role',
+      `${asset.kind === 'video' ? 'Video' : 'Audio'} inputs must use role reference.`,
+      'Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit.',
+    );
+  if (Object.hasOwn(input, 'framing')) add(field + '.framing', 'Framing applies only to images.');
+  if (asset.kind === 'audio' && Object.hasOwn(input, 'include_audio')) {
+    if (input.include_audio !== true)
+      add(
+        field + '.include_audio',
+        'A standalone audio input cannot have include_audio false.',
+        'Remove that input from the list to exclude it; omit include_audio to keep it.',
+      );
+    delete ref.include_audio;
+  }
+  const range = (ref.range = { ...(ref.range ?? {}) });
+  for (const key of ['start_seconds', 'duration_seconds'])
+    if (Object.hasOwn(input, key)) range[key] = input[key];
+  if (range.start_seconds === undefined)
+    add(field + '.start_seconds', 'Provide the input clip start time as a number.');
+  if (range.duration_seconds === undefined)
+    add(field + '.duration_seconds', 'Provide the input clip duration, from 2 to 15 seconds.');
+  if (
+    Number.isFinite(asset.duration_seconds) &&
+    Number.isFinite(range.start_seconds) &&
+    Number.isFinite(range.duration_seconds) &&
+    range.start_seconds + range.duration_seconds > asset.duration_seconds! + 0.001
+  )
+    add(
+      field + '.duration_seconds',
+      `The selected clip exceeds this source's ${asset.duration_seconds} second duration.`,
+      'Shorten the clip or choose an earlier start.',
+    );
+  return ref;
+}
 /** Build and validate the entire candidate before callers save anything. Does not mutate context. */
-export function prepareToolRequest(context: RequestToolContext, raw: unknown): GenerationRequest {
+export function prepareToolRequest(context: RequestToolContext, raw: object): GenerationRequest {
   const issues: RequestIssue[] = [];
-  const add = (field: string, message: string, fix?: string) =>
+  const add: AddIssue = (field, message, fix) => {
     issues.push({ field, message, ...(fix ? { fix } : {}) });
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    throw new ToolRequestError([{ field: 'request', message: 'Provide request settings.' }]);
+    return null;
+  };
   const value = raw as Record<string, any>,
     video = isVideoWorkflow(context.workflow);
   const allowed = [
-    'request_id',
+    ...'request_id prompt batch_size seed aspect_ratio note'.split(' '),
     ...(context.workflow === 'image-to-image' ? [] : ['loras']),
-    'prompt',
-    'batch_size',
-    'seed',
-    'aspect_ratio',
-    'note',
     ...(video ? ['duration_seconds', 'audio_output', 'steps', 'detail'] : []),
     ...(usesInputs(context.workflow) ? ['inputs'] : []),
     ...(context.mode === 'nsfw' ? ['mode'] : []),
@@ -357,239 +479,30 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): G
           : {}),
       };
   request.workflow = context.workflow;
-  if (Object.hasOwn(value, 'steps')) request.steps = value.steps;
-  if (Object.hasOwn(value, 'detail')) request.detail = value.detail;
-  for (const [from, to] of [
-    ['loras', 'loras'],
-    ['prompt', 'prompt'],
-    ['seed', 'seed'],
-    ['batch_size', 'count'],
-    ['note', 'note'],
-    ['mode', 'mode'],
-  ])
-    if (Object.hasOwn(value, from!)) request[to!] = value[from!];
-  for (const [from, to] of [
-    ['aspect_ratio', 'aspect'],
-    ['duration_seconds', 'duration_seconds'],
-  ])
-    if (Object.hasOwn(value, from!)) request.output[to!] = value[from!];
+  for (const key of ['steps', 'detail', 'loras', 'prompt', 'seed', 'note', 'mode'])
+    if (Object.hasOwn(value, key)) request[key] = value[key];
+  if (Object.hasOwn(value, 'batch_size')) request.count = value.batch_size;
+  if (Object.hasOwn(value, 'aspect_ratio')) request.output.aspect = value.aspect_ratio;
+  if (Object.hasOwn(value, 'duration_seconds'))
+    request.output.duration_seconds = value.duration_seconds;
   if (Object.hasOwn(value, 'audio_output'))
     request.audio = { ...(request.audio ?? {}), output: value.audio_output };
   // Resolved output seeds belong to the source job, not a changed batch or starting seed.
   if (Object.hasOwn(value, 'seed') || Object.hasOwn(value, 'batch_size'))
     delete request.resolved_seeds;
-  if (Object.hasOwn(value, 'inputs')) {
-    if (!Array.isArray(value.inputs)) add('inputs', 'Provide an array of inputs.');
-    else {
-      const used = new Set<string>();
-      request.references = value.inputs
-        .map((input: any, index: number) => {
-          const field = `inputs[${index}]`;
-          if (!input || typeof input !== 'object' || Array.isArray(input)) {
-            add(field, 'Provide an input object.');
-            return null;
-          }
-          for (const k of Object.keys(input))
-            if (
-              ![
-                'asset',
-                'replace_asset',
-                'id',
-                'instance',
-                'role',
-                'framing',
-                'start_seconds',
-                'duration_seconds',
-                'include_audio',
-              ].includes(k)
-            )
-              add(
-                field + '.' + k,
-                'Unknown input setting.',
-                'The app determines media kind and internal asset id.',
-              );
-          if (
-            input.instance !== undefined &&
-            (typeof input.instance !== 'string' || !/^[-\w]{1,100}$/.test(input.instance))
-          )
-            add(
-              field + '.instance',
-              'Use a name of 1–100 letters, digits, underscores, or hyphens.',
-            );
-          if (input.instance !== undefined && input.id !== undefined)
-            add(
-              field + '.instance',
-              'Do not combine instance with id.',
-              'Use id alone for an existing input; instance names a new input.',
-            );
-          // On creation an exact known source identity is unambiguous even if
-          // the model placed it in id. Existing-request edits keep id semantics.
-          if (
-            !context.previous &&
-            input.asset === undefined &&
-            typeof input.id === 'string' &&
-            context.assets.filter((a) => a.handle === input.id || a.asset_id === input.id)
-              .length === 1
-          ) {
-            input = { ...input, asset: input.id };
-            delete input.id;
-          }
-          let prior =
-            input.id === undefined
-              ? undefined
-              : context.previous?.references?.find((r) => r.id === input.id);
-          if (input.id !== undefined && !prior)
-            add(
-              field + '.id',
-              'Unknown input id.',
-              'Copy an existing input id; omit id for a new input.',
-            );
-          if (
-            input.replace_asset !== undefined &&
-            (!prior || input.asset !== undefined || input.instance !== undefined)
-          ) {
-            add(
-              field + '.replace_asset',
-              'Replacement needs an existing id and cannot be combined with asset or instance.',
-              'Use {id: existing_id, replace_asset: new_asset_handle}.',
-            );
-            return null;
-          }
-          const source = input.replace_asset ?? input.asset;
-          const candidates = context.assets.filter((a) =>
-            source !== undefined
-              ? a.handle === source || a.asset_id === source
-              : a.asset_id === prior?.asset_id,
-          );
-          const asset =
-            source === undefined && prior
-              ? (candidates.find((a) => a.handle === prior?.id) ?? candidates[0])
-              : candidates.length === 1
-                ? candidates[0]
-                : undefined;
-          if (!asset) {
-            add(
-              field + '.asset',
-              source === undefined && !prior
-                ? 'Missing asset handle.'
-                : 'Unknown or ambiguous asset handle.',
-              `Copy a supplied asset handle: ${context.assets.map((a) => a.handle).join(', ')}.`,
-            );
-            return null;
-          }
-          if (prior && input.asset !== undefined && asset.asset_id !== prior.asset_id) {
-            add(
-              field + '.asset',
-              'This asset differs from the existing input source.',
-              'To reorder, list existing ids in the new order, e.g. [{id: "input2"}, {id: "input1"}]. To replace a source deliberately, use id with replace_asset.',
-            );
-            return null;
-          }
-          if (
-            !prior &&
-            input.id === undefined &&
-            input.instance === undefined &&
-            context.previous
-          ) {
-            const matches =
-              context.previous.references?.filter((r) => r.asset_id === asset.asset_id) ?? [];
-            if (matches.length > 1) {
-              add(
-                field + '.asset',
-                'This source belongs to multiple existing inputs.',
-                'Copy the id of the clip or role to keep; use a distinct instance name only to add another input.',
-              );
-              return null;
-            }
-            if (matches.length === 1) prior = matches[0];
-          }
-          const id = prior?.id ?? input.instance ?? asset.handle;
-          if (!prior && context.previous?.references?.some((r) => r.id === id))
-            add(
-              field + '.' + (input.instance === undefined ? 'asset' : 'instance'),
-              'This name belongs to an existing input.',
-              'Use its id to keep or edit that input, or give the new input a distinct instance name.',
-            );
-          if (used.has(id))
-            add(
-              field + '.asset',
-              'This input handle is already used.',
-              'Give each new input a distinct instance name, such as clipA and clipB.',
-            );
-          used.add(id);
-          const ref: any = prior
-            ? structuredClone(prior)
-            : {
-                id: /^[-\w]{1,100}$/.test(id) ? id : randomUUID(),
-                asset_id: asset.asset_id,
-                kind: asset.kind,
-                role: context.workflow === 'image-to-image' && index === 0 ? 'source' : 'reference',
-              };
-          if (prior && asset.asset_id !== prior.asset_id) {
-            ref.asset_id = asset.asset_id;
-            ref.kind = asset.kind;
-            delete ref.range;
-            delete ref.include_audio;
-            if (asset.kind !== 'image') delete ref.framing;
-            ref.role = 'reference';
-          }
-          for (const key of ['role', 'framing', 'include_audio'])
-            if (Object.hasOwn(input, key)) ref[key] = input[key];
-          if (asset.kind === 'image') {
-            for (const key of ['start_seconds', 'duration_seconds', 'include_audio'])
-              if (Object.hasOwn(input, key))
-                add(field + '.' + key, 'This setting does not apply to an image.');
-          } else {
-            if (ref.role !== 'reference')
-              add(
-                field + '.role',
-                `${asset.kind === 'video' ? 'Video' : 'Audio'} inputs must use role reference.`,
-                'Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit.',
-              );
-            if (Object.hasOwn(input, 'framing'))
-              add(field + '.framing', 'Framing applies only to images.');
-            if (asset.kind === 'audio' && Object.hasOwn(input, 'include_audio')) {
-              if (input.include_audio !== true)
-                add(
-                  field + '.include_audio',
-                  'A standalone audio input cannot have include_audio false.',
-                  'Remove that input from the list to exclude it; omit include_audio to keep it.',
-                );
-              delete ref.include_audio;
-            }
-            ref.range = { ...(ref.range ?? {}) };
-            for (const key of ['start_seconds', 'duration_seconds'])
-              if (Object.hasOwn(input, key)) ref.range[key] = input[key];
-            if (ref.range.start_seconds === undefined)
-              add(field + '.start_seconds', 'Provide the input clip start time as a number.');
-            if (ref.range.duration_seconds === undefined)
-              add(
-                field + '.duration_seconds',
-                'Provide the input clip duration, from 2 to 15 seconds.',
-              );
-            if (
-              Number.isFinite(asset.duration_seconds) &&
-              Number.isFinite(ref.range.start_seconds) &&
-              Number.isFinite(ref.range.duration_seconds) &&
-              ref.range.start_seconds + ref.range.duration_seconds > asset.duration_seconds! + 0.001
-            )
-              add(
-                field + '.duration_seconds',
-                `The selected clip exceeds this source's ${asset.duration_seconds} second duration.`,
-                'Shorten the clip or choose an earlier start.',
-              );
-          }
-          return ref;
-        })
-        .filter(Boolean);
-    }
+  const inputs: unknown = value.inputs;
+  if (Array.isArray(inputs)) {
+    const used = new Set<string>();
+    request.references = inputs
+      .map((input: ToolInput, index) =>
+        prepareInput(context, input, `inputs[${index}]`, index === 0, used, add),
+      )
+      .filter(Boolean);
   }
   const refs = request.references ?? [];
   if (!issues.length && typeof request.prompt === 'string') {
     try {
-      if (context.compilePrompt)
-        request.prompt = context.compilePrompt(request.prompt, refs, context.previous);
-      else if (
+      if (
         context.referenceMode === 'stable' &&
         usesInputs(context.workflow) &&
         Object.hasOwn(value, 'prompt')
@@ -610,10 +523,10 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): G
         );
         request.prompt = compileStablePrompt(request.prompt, refs, context.assets);
       } else if (context.previous && value.prompt === undefined && value.inputs !== undefined) {
-        const before = toolPromptBindings(context.previous.references ?? []),
-          after = toolPromptBindings(refs),
+        const before = promptBindings(context.previous.references ?? []),
+          after = promptBindings(refs),
           byLabel = new Map([...before].map(([id, label]) => [label, after.get(id)]));
-        request.prompt = request.prompt.replace(toolPromptReferencePattern, (label: string) => {
+        request.prompt = request.prompt.replace(promptReferencePattern, (label: string) => {
           if (!byLabel.has(label) || !byLabel.get(label))
             throw new ToolRequestError([
               {
@@ -634,11 +547,7 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): G
   try {
     validated = imageRequest(request);
   } catch (error) {
-    const validation =
-      error instanceof VideoRequestError
-        ? error.issues
-        : [{ field: 'request', message: error instanceof Error ? error.message : String(error) }];
-    for (const issue of validation) {
+    for (const issue of issuesOf(error)) {
       const field = issue.field
         .replace(/^references/, 'inputs')
         .replace('.range.', '.')
@@ -658,7 +567,7 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): G
       ) {
         const mapping =
           field === 'prompt'
-            ? [...toolInputLabels(refs)].map(([id, label]) => `${label} = ${id}`).join('; ')
+            ? [...inputLabels(refs)].map(([id, label]) => `${label} = ${id}`).join('; ')
             : '';
         issues.push({
           ...issue,
@@ -678,14 +587,10 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): G
   return validated!;
 }
 export function requestToolResultError(error: unknown, operation: 'create' | 'edit') {
-  const issues =
-    error instanceof ToolRequestError || error instanceof VideoRequestError
-      ? error.issues
-      : [{ field: 'request', message: error instanceof Error ? error.message : String(error) }];
   return {
     ok: false,
     saved: false,
-    errors: issues,
+    errors: issuesOf(error),
     next_action:
       operation === 'create'
         ? 'Correct these fields and retry create_request. No request was created.'

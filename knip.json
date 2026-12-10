@@ -15,7 +15,7 @@
     "tests/**/*.ts"
   ],
   "ignoreBinaries": ["uvx"],
-  "ignoreDependencies": ["oxlint", "oxlint-tsgolint", "ffmpeg-static"],
+  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
   "playwright": {
     "config": ["playwright.config.ts"]
   }

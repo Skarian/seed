@@ -10,9 +10,9 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { registerGeneratePreferences } from '../server/generate-preferences.js';
-import { createApp } from '../server/http.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
+import { registerGeneratePreferences } from '../server/jobs/preferences.js';
+import { createApp } from '../server/app/http.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 
 const faults = vi.hoisted(() => ({ file: '', operation: '' }));
 vi.mock('node:fs', async (original) => {

@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { ImageContent } from '@earendil-works/pi-ai';
 const exec = promisify(execFile);
-const ffmpeg = createRequire(import.meta.url)('ffmpeg-static') as string | null;
+import { ffmpegPath as ffmpeg } from '../core/runtime.js';
 const maxImages = 12;
 type Asset = { id: string; kind: string; relative_path: string; metadata?: { duration?: number } };
 export type VisualRange = { start_seconds: number; duration_seconds: number; input_id?: string };
@@ -21,6 +20,13 @@ type UnavailableInput = {
   reason: 'visual_budget' | 'invalid_range' | 'unreadable';
 };
 type Sample = { asset: Asset; file: string; input_id?: string; times?: number[]; failed?: boolean };
+/** Whether a clip is a finite, positive range that ends within its known source duration. */
+export const clipFits = (start: number, duration: number, source?: number) =>
+  Number.isFinite(start) &&
+  Number.isFinite(duration) &&
+  start >= 0 &&
+  duration > 0 &&
+  (source === undefined || start + duration <= source + 0.001);
 
 /** Sample one frame per input before spending the remaining budget on extra frames. */
 export async function visualContext(
@@ -32,20 +38,13 @@ export async function visualContext(
     evidence: Evidence[] = [],
     unavailableInputs: UnavailableInput[] = [],
     samples: Sample[] = [];
+  // Each input is reported once, with the first reason it became unavailable.
   const unavailable = (
-    sample: { asset: Asset; input_id?: string },
+    { asset, input_id }: Pick<Sample, 'asset' | 'input_id'>,
     reason: UnavailableInput['reason'],
   ) => {
-    if (
-      !unavailableInputs.some(
-        (value) => value.asset_id === sample.asset.id && value.input_id === sample.input_id,
-      )
-    )
-      unavailableInputs.push({
-        asset_id: sample.asset.id,
-        ...(sample.input_id ? { input_id: sample.input_id } : {}),
-        reason,
-      });
+    if (!unavailableInputs.some((v) => v.asset_id === asset.id && v.input_id === input_id))
+      unavailableInputs.push({ asset_id: asset.id, ...(input_id ? { input_id } : {}), reason });
   };
   for (const asset of assets) {
     if (!['image', 'video'].includes(asset.kind)) continue;
@@ -61,26 +60,16 @@ export async function visualContext(
     const selected = ranges.get(asset.id);
     // A new source has no chosen clip yet: sample across its full known duration.
     // These remain sparse frames, not evidence that the whole video was watched.
-    const clips = selected
-      ? Array.isArray(selected)
-        ? selected
-        : [selected]
-      : [{ start_seconds: 0, duration_seconds: asset.metadata?.duration ?? 3 }];
+    const clips: VisualRange[] = [
+      selected ?? { start_seconds: 0, duration_seconds: asset.metadata?.duration ?? 3 },
+    ].flat();
     const seen = new Set<string>();
     for (const range of clips) {
       const key = JSON.stringify([range.input_id, range.start_seconds, range.duration_seconds]);
       if (seen.has(key)) continue;
       seen.add(key);
-      const start = range.start_seconds,
-        duration = range.duration_seconds;
-      if (
-        !Number.isFinite(start) ||
-        start < 0 ||
-        !Number.isFinite(duration) ||
-        duration <= 0 ||
-        (asset.metadata?.duration !== undefined &&
-          start + duration > asset.metadata.duration + 0.001)
-      ) {
+      const { start_seconds: start, duration_seconds: duration } = range;
+      if (!clipFits(start, duration, asset.metadata?.duration)) {
         unavailable({ asset, input_id: range.input_id }, 'invalid_range');
         continue;
       }
@@ -112,23 +101,10 @@ export async function visualContext(
           const result = await exec(
             ffmpeg,
             [
-              '-hide_banner',
-              '-loglevel',
-              'error',
-              '-nostdin',
-              '-ss',
-              String(sample.times[pass]),
-              '-i',
+              ...`-hide_banner -loglevel error -nostdin -ss ${sample.times[pass]} -i`.split(' '),
               sample.file,
-              '-frames:v',
-              '1',
-              '-vf',
-              'scale=768:768:force_original_aspect_ratio=decrease',
-              '-f',
-              'image2pipe',
-              '-vcodec',
-              'mjpeg',
-              'pipe:1',
+              ...'-frames:v 1 -vf scale=768:768:force_original_aspect_ratio=decrease'.split(' '),
+              ...'-f image2pipe -vcodec mjpeg pipe:1'.split(' '),
             ],
             { encoding: 'buffer', maxBuffer: 3 * 1024 * 1024, timeout: 20000, windowsHide: true },
           );

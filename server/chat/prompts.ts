@@ -2,42 +2,35 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { StudioPaths } from '../storage.js';
+import type { StudioPaths } from '../core/storage.js';
 import { defaultPreferences } from '../../shared/resolution.js';
+import type { ChatWorkflow } from '../../shared/chat.js';
 
-export const chatWorkflows = {
-  'text-to-image': {
-    label: 'Create image',
-    command: '/create-image',
-    guide: '06-text-to-image.md',
-  },
-  'image-to-image': {
-    label: 'Image to image',
-    command: '/image-to-image',
-    guide: 'image-to-image.md',
-  },
-  'text-to-video': { label: 'Create video', command: '/create-video', guide: 'create-a-video.md' },
-  'reference-to-video': {
-    label: 'Animate image',
-    command: '/animate-image',
-    guide: 'animate-an-image.md',
-  },
-} as const;
-export type ChatWorkflow = keyof typeof chatWorkflows;
+/** The editable guide file for each Chat workflow. */
+const chatWorkflows: Record<ChatWorkflow, string> = {
+  'text-to-image': '06-text-to-image.md',
+  'image-to-image': 'image-to-image.md',
+  'text-to-video': 'create-a-video.md',
+  'reference-to-video': 'animate-an-image.md',
+};
 const names = [
   'chat/base.md',
   'chat/standard.md',
   'chat/spicy.md',
   'chat/summarize.md',
   'chat/title.md',
-  ...Object.values(chatWorkflows).map((w) => w.guide),
+  ...Object.values(chatWorkflows),
 ];
 const bundled = fileURLToPath(new URL('../../../prompting/', import.meta.url));
 // Source and compiled modules have different depths from the package root.
-function bundleRoot() {
-  return existsSync(path.join(bundled, 'chat/standard.md'))
+const bundleRoot = () =>
+  existsSync(path.join(bundled, 'chat/standard.md'))
     ? bundled
     : fileURLToPath(new URL('../../prompting/', import.meta.url));
+/** The owner's edited copy of a prompt file, else the bundled default. */
+function readPrompt(paths: StudioPaths, name: string) {
+  const custom = path.join(paths.config, 'prompting', name);
+  return readFileSync(existsSync(custom) ? custom : path.join(bundleRoot(), name), 'utf8');
 }
 export const CHAT_PROMPT_VERSION = 'request-tools-v4';
 const digest = (value: string) =>
@@ -85,18 +78,18 @@ export function chatPromptSnapshot(
   paths: StudioPaths,
   mode: 'sfw' | 'nsfw',
   workflow: ChatWorkflow | null,
+  toolRules?: string,
 ) {
   initializeChatPrompts(paths);
   // The shared base guide comes first; each mode file adds only its own rules.
   const files = [
     'chat/base.md',
     mode === 'sfw' ? 'chat/standard.md' : 'chat/spicy.md',
-    ...(workflow ? [chatWorkflows[workflow].guide] : []),
+    ...(workflow ? [chatWorkflows[workflow]] : []),
     'chat/summarize.md',
   ];
   const contents = files.map((name) => {
-    const custom = path.join(paths.config, 'prompting', name);
-    const value = readFileSync(existsSync(custom) ? custom : path.join(bundleRoot(), name), 'utf8');
+    const value = readPrompt(paths, name);
     if (!value.trim() || value.includes('\0') || value.length > 64000)
       throw Error(`Repair prompting/${name} before sending another message.`);
     return { name, content: value };
@@ -111,41 +104,24 @@ export function chatPromptSnapshot(
 - On edits, keep sentences the change does not affect. Rewrite the sentences it does affect so the prompt still reads as one description. Changing an input role or order must not remove an opening hold, change a motion path, or rewrite unrelated scene details. Change only the required reference wording and format.
 - If the user's edit conflicts with an exact starting or ending image, explain the conflict and ask which should take priority. Do not claim the reference contains objects it does not contain.
 - For unsupported values, give the supported range or choices from the tool schema. Do not guess or silently substitute a value.`;
-  const system =
-    contents[0]!.content +
-    '\n\n' +
-    contents[1]!.content +
-    '\n\nCurrent application rules (these take precedence over conflicting editable guidance):\n' +
-    rules +
-    '\n\n' +
-    checklist +
-    (workflow
-      ? '\n\nActive workflow: ' +
+  const system = [
+    contents[0]!.content,
+    contents[1]!.content,
+    'Current application rules (these take precedence over conflicting editable guidance):\n' +
+      rules,
+    checklist,
+    workflow
+      ? 'Active workflow: ' +
         workflow +
         '. The following guide governs the generation prompt FIELD only. “Return only the prompt” does not limit chat clarification or workflow tool calls. Use the format for the actual supplied input roles, even if an older editable guide assumes a single starting image.\n\n' +
         contents[2]!.content
-      : '\n\nNo workflow is active. Chat normally; ask the user to select a workflow before preparing requests.');
-  return {
-    system,
-    summarySystem: contents.at(-1)!.content,
-    files: contents,
-    version: CHAT_PROMPT_VERSION,
-    hash: createHash('sha256')
-      .update(
-        JSON.stringify({
-          version: CHAT_PROMPT_VERSION,
-          system,
-          summarySystem: contents.at(-1)!.content,
-        }),
-      )
-      .digest('hex'),
-  };
+      : 'No workflow is active. Chat normally; ask the user to select a workflow before preparing requests.',
+    ...(toolRules ? [toolRules] : []),
+  ].join('\n\n');
+  const summarySystem = contents.at(-1)!.content,
+    version = CHAT_PROMPT_VERSION;
+  const hash = digest(JSON.stringify({ version, system, summarySystem }));
+  return { system, summarySystem, files: contents, version, hash };
 }
 
-export function chatTitlePrompt(paths: StudioPaths) {
-  const custom = path.join(paths.config, 'prompting/chat/title.md');
-  return readFileSync(
-    existsSync(custom) ? custom : path.join(bundleRoot(), 'chat/title.md'),
-    'utf8',
-  );
-}
+export const chatTitlePrompt = (paths: StudioPaths) => readPrompt(paths, 'chat/title.md');

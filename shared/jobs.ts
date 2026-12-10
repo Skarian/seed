@@ -1,5 +1,8 @@
 import type { GenerationProgress } from './generation-progress.js';
 import type { GenerationRequest } from './generation.js';
+type Waiting = 'queued' | 'blocked' | 'needs_attention' | 'cancel_requested';
+type Working = 'uploading' | 'submitting' | 'running' | 'copying';
+export type JobState = Waiting | Working | 'completed' | 'failed' | 'cancelled';
 export type JobRecord = {
   output_dimensions?: { width: number; height: number };
   worker?: {
@@ -53,7 +56,7 @@ export type JobRecord = {
     elapsed_to_saved_seconds?: number;
   };
   id: string;
-  state: string;
+  state: JobState;
   submission_id: string;
   submission_index: number;
   request: GenerationRequest;
@@ -65,20 +68,16 @@ export type JobRecord = {
   submission_pending?: boolean;
   recovery_blocked?: boolean;
 };
+const shownStates: Partial<Record<JobState, string>> = {
+  needs_attention: 'unknown',
+  uploading: 'starting',
+  submitting: 'starting',
+  copying: 'saving',
+  cancel_requested: 'cancelling',
+};
 export function jobState(job: JobRecord) {
   if (job.state === 'completed') return 'completed';
-  if (job.recovery_blocked) return 'failed';
-  return (
-    (
-      {
-        needs_attention: 'unknown',
-        uploading: 'starting',
-        submitting: 'starting',
-        copying: 'saving',
-        cancel_requested: 'cancelling',
-      } as Record<string, string>
-    )[job.state] ?? job.state
-  );
+  return job.recovery_blocked ? 'failed' : (shownStates[job.state] ?? job.state);
 }
 export const jobStateLabels: Record<string, string> = {
   queued: 'Queued',

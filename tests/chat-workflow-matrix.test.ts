@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { imageRequest, seeds, type GenerationRequest } from '../server/workflows.js';
-import {
-  chatReferenceLabels,
-  preserveChatLabels,
-  validateChatReferences,
-} from '../server/chat/references.js';
+import { imageRequest, seeds, type GenerationRequest } from '../server/requests/workflows.js';
+import { preserveChatLabels, validateChatReferences } from '../server/chat/service.js';
+import { inputLabels } from '../shared/reference-labels.js';
 import { settingsOnlyMessage } from '../server/chat/context.js';
-import type { InputReference } from '../server/media.js';
+import type { InputReference } from '../server/library/media.js';
 
 const image: GenerationRequest = {
   workflow: 'text-to-image',
@@ -109,19 +106,19 @@ describe('reference labels and modifications', () => {
       [picture('first', 'first_frame'), picture('last', 'last_frame')],
       '<Picture 1> walks toward the closing frame',
     );
-    expect([...chatReferenceLabels(request)]).toEqual([['first', '<Picture 1>']]);
+    expect([...inputLabels(request.references ?? [])]).toEqual([['first', '<Picture 1>']]);
     expect(() => validateChatReferences(imageRequest(request))).not.toThrow();
   });
   it('does not assign a Picture label to a closing-frame-only guide', () => {
     const request = reference([picture('last', 'last_frame')]);
-    expect([...chatReferenceLabels(request)]).toEqual([]);
+    expect([...inputLabels(request.references ?? [])]).toEqual([]);
     expect(() => validateChatReferences(imageRequest(request))).not.toThrow();
     expect(() => validateChatReferences({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow();
     expect(() => imageRequest({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow();
   });
   it('does not number a first-frame guide as a general image when video is present', () => {
     const request = reference([picture('first', 'first_frame'), clip('motion', 'video')]);
-    expect([...chatReferenceLabels(request)]).toEqual([['motion', '<Video 1>']]);
+    expect([...inputLabels(request.references ?? [])]).toEqual([['motion', '<Video 1>']]);
     expect(() =>
       validateChatReferences({ ...request, prompt: 'Animate <Picture 1> using <Video 1>' }),
     ).toThrow();
@@ -132,7 +129,7 @@ describe('reference labels and modifications', () => {
       clip('motion', 'video', true),
       picture('subject'),
     ]);
-    const labels = chatReferenceLabels(request);
+    const labels = inputLabels(request.references ?? []);
     expect(labels.get('motion:audio')).toBe('<Audio 1>');
     expect(labels.get('sound')).toBe('<Audio 2>');
     expect(labels.get('motion')).toBe('<Video 1>');

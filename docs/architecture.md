@@ -39,7 +39,7 @@ both roles, and ComfyUI swaps models itself.
 One software spec, [`worker/engine.json`](../worker/engine.json), defines the
 engine for cloud and local, image and video, with one lockfile per OS generated
 from it. One entry point, `worker/run.py`, starts the gateway and engine on every
-host, and one builder, `server/worker-graphs.ts`, makes every graph. Host
+host, and one builder, `server/jobs/graphs.ts`, makes every graph. Host
 differences stay in configuration.
 
 Hardware profiles in [`worker/hardware.json`](../worker/hardware.json) are
@@ -73,11 +73,38 @@ each migration runs on an existing profile, Seed saves a copy of the database as
 files are normalised once at startup and marked with `config-version.json`.
 Read paths do not carry compatibility code for older records.
 
+## Server modules
+
+The server is grouped by domain under [`server/`](../server/). `main.ts` and
+`cli.ts` are the entry points. Each module may import only the modules in its
+row, all listed above it, and `oxlint` enforces this with `no-restricted-imports` overrides in
+[`.oxlintrc.json`](../.oxlintrc.json):
+
+| Module      | Owns                                                                                         | May import                                          |
+| ----------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `core/`     | storage paths, settings, credentials, database, diagnostics journal, route and state helpers | nothing (types only)                                |
+| `requests/` | validation of generation requests                                                            | core                                                |
+| `loras/`    | the LoRA catalogue and Civitai imports                                                       | core                                                |
+| `library/`  | media uploads, previews, notes, collections, frames                                          | core, requests                                      |
+| `worker/`   | the worker HTTP protocol, transfers and contracts                                            | core                                                |
+| `local/`    | the local engine, its setup and adapters                                                     | core, requests, loras, worker                       |
+| `pool/`     | rented workers, providers and executors                                                      | core, requests, loras, worker, local                |
+| `jobs/`     | the job queue, graphs, activity and preferences                                              | core, requests, loras, library, worker, local, pool |
+| `chat/`     | chat turns and request cards                                                                 | core, requests, library, jobs                       |
+| `admin/`    | credentials, remote access and diagnostics routes                                            | core                                                |
+| `app/`      | the Fastify app, lifecycle, startup checks and upgrades                                      | everything; nothing imports `app/`                  |
+
+Every module also may import [`shared/`](../shared/). Each module with HTTP
+routes registers them from its `routes.ts`; `app/http.ts` only assembles the app.
+
+Records with a lifecycle change state only through a transition table checked by
+`transition()` in `core/states.ts`: jobs (`jobTransitions`), rented workers
+(`rentalTransitions`), the local worker (`localTransitions`) and chat request
+groups (`groupTransitions`). An illegal move throws.
+
 ## Interfaces
 
 The HTTP API is internal to the bundled web application. Its authoritative
-routes live in [`server/http.ts`](../server/http.ts),
-[`server/admin.ts`](../server/admin.ts), and
-[`server/chat/http.ts`](../server/chat/http.ts). Shared request and response
-types live under [`shared/`](../shared/). This document intentionally describes
-system boundaries instead of duplicating every internal route.
+routes live in the `routes.ts` file of each server module. Shared request and
+response types live under [`shared/`](../shared/). This document intentionally
+describes system boundaries instead of duplicating every internal route.

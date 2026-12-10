@@ -7,9 +7,9 @@ import {
   progressLabel,
   workerPhaseLabel,
 } from '../shared/generation-progress.js';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Jobs } from '../server/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Jobs } from '../server/jobs/jobs.js';
 import { fakePool } from './fake-pool.js';
 
 it('keeps only known engine phases and a bounded percent', () => {

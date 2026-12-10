@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { transcode } from '../server/media.js';
+import { transcode } from '../server/library/media.js';
 import { visualContext } from '../server/chat/visual-context.js';
 
 const roots: string[] = [];

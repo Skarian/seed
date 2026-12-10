@@ -3,20 +3,20 @@ import { validateToolCall } from '@earendil-works/pi-ai';
 import {
   prepareToolRequest,
   compileStablePrompt,
-  toolInputLabels,
   requestToolResultError,
   requestToolSchemas,
   requestToolRules,
   ToolRequestError,
   type RequestToolContext,
 } from '../server/chat/request-tools.js';
-import { imageRequest } from '../server/workflows.js';
-import { VideoRequestError } from '../server/video.js';
+import { imageRequest } from '../server/requests/workflows.js';
+import { inputLabels } from '../shared/reference-labels.js';
+import { VideoRequestError } from '../server/requests/video.js';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { openDatabase } from '../server/db.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import { Jobs } from '../server/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import { Jobs } from '../server/jobs/jobs.js';
 import { Chats } from '../server/chat/service.js';
 import { fakePool } from './fake-pool.js';
 const context: RequestToolContext = {
@@ -373,7 +373,7 @@ describe('stable prompt experiment', () => {
     expect(
       compileStablePrompt('[[image1]] in [[video1]], using [[video1:audio]] and [[audio1]].', refs),
     ).toBe('<Picture 1> in <Video 1>, using <Audio 1> and <Audio 2>.');
-    expect(toolInputLabels(refs).get('audio1')).toBe('<Audio 2>');
+    expect(inputLabels(refs).get('audio1')).toBe('<Audio 2>');
   });
   it('does not invent a Picture label for mixed-route opening guides', () => {
     const refs = previous().references!.map((r) =>

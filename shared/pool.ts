@@ -1,17 +1,9 @@
 import type { EnginePhase } from './generation-progress.js';
 export type WorkerClass = 'image' | 'video';
 export type Provider = 'vast' | 'runpod';
+type Working = 'generating' | 'saving' | 'reconnecting' | 'finishing' | 'releasing';
 export type WorkerState =
-  | 'starting'
-  | 'preparing'
-  | 'ready'
-  | 'generating'
-  | 'saving'
-  | 'reconnecting'
-  | 'finishing'
-  | 'releasing'
-  | 'released'
-  | 'needs_attention';
+  'starting' | 'preparing' | 'ready' | Working | 'released' | 'needs_attention';
 export type PoolAction =
   | 'dismiss_launch_failure'
   | 'reconnect'

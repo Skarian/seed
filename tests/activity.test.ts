@@ -1,9 +1,9 @@
 import { afterEach, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { Activity } from '../server/activity.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import type { Job } from '../server/jobs.js';
+import { Activity } from '../server/jobs/activity.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import type { Job } from '../server/jobs/jobs.js';
 import type { LoraImportActivity } from '../shared/loras.js';
 import type { PoolSnapshot, PoolWorker } from '../shared/pool.js';
 import {
@@ -22,17 +22,19 @@ function fixture() {
   roots.push(root);
   const paths = resolvePaths(root);
   prepareStorage(paths);
-  const jobs: Job[] = [
-    'completed',
-    'failed',
-    'cancelled',
-    'queued',
-    'running',
-    'copying',
-    'cancel_requested',
-    'blocked',
-    'needs_attention',
-  ].map((state, i) => ({
+  const jobs: Job[] = (
+    [
+      'completed',
+      'failed',
+      'cancelled',
+      'queued',
+      'running',
+      'copying',
+      'cancel_requested',
+      'blocked',
+      'needs_attention',
+    ] as const
+  ).map((state, i) => ({
     id: 'job-' + i,
     submission_id: 'submission-' + i,
     submission_index: 0,

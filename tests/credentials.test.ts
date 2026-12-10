@@ -1,15 +1,15 @@
 import { it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { ensureCredentials, webServerEnvironment } from '../server/credentials.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { ensureCredentials, webServerEnvironment } from '../server/app/credentials.js';
 import {
   credential,
   credentialFields,
   saveCredential,
   credentialStatus,
   storedCredentials,
-} from '../server/credential-store.js';
+} from '../server/core/credential-store.js';
 const roots: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();

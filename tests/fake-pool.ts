@@ -3,9 +3,9 @@ import { writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import type Database from 'better-sqlite3';
-import { WorkerPool } from '../server/pool.js';
-import { Loras } from '../server/loras.js';
-import type { StudioPaths } from '../server/storage.js';
+import { WorkerPool } from '../server/pool/pool.js';
+import { Loras } from '../server/loras/loras.js';
+import type { StudioPaths } from '../server/core/storage.js';
 import type {
   PoolDependencies,
   ProviderDriver,
@@ -13,7 +13,7 @@ import type {
   RentalResource,
   WorkerReceipt,
   WorkerOutput,
-} from '../server/pool-contracts.js';
+} from '../server/worker/contracts.js';
 import type { Provider, WorkerClass } from '../shared/pool.js';
 export function fakePool(db: Database.Database, paths: StudioPaths) {
   let clock = Date.now();

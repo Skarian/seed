@@ -2,16 +2,16 @@ import { it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { imageRequest } from '../server/workflows.js';
-import { editDimensions } from '../server/image-edit.js';
+import { imageRequest } from '../server/requests/workflows.js';
+import { editDimensions } from '../shared/resolution.js';
 import { prepareToolRequest, requestToolSchemas } from '../server/chat/request-tools.js';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Jobs } from '../server/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Jobs } from '../server/jobs/jobs.js';
 import { fakePool } from './fake-pool.js';
 import { inputLabels, remapReferences } from '../shared/reference-labels.js';
-import { WorkerPool } from '../server/pool.js';
-import { Loras } from '../server/loras.js';
+import { WorkerPool } from '../server/pool/pool.js';
+import { Loras } from '../server/loras/loras.js';
 const request = {
   workflow: 'image-to-image',
   mode: 'sfw',

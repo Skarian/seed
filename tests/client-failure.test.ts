@@ -4,10 +4,10 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import { clientFailure } from '../web/client-failure.js';
 import { validClientFailure } from '../shared/client-failure.js';
-import { registerClientFailures, clientFailurePath } from '../server/client-failure.js';
-import { Diagnostics } from '../server/diagnostics.js';
-import { openDatabase } from '../server/db.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
+import { registerDiagnostics, clientFailurePath } from '../server/admin/diagnostics.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
+import { openDatabase } from '../server/core/db.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 
 it('allows only first-party frame coordinates, whitelisted classes and route enums', () => {
   const error = new TypeError('private prompt https://seed.test/assets/private-message.js:1:2');
@@ -73,7 +73,7 @@ it('persists only bounded evidence, deduplicates and limits events', async () =>
   const db = openDatabase(paths.data),
     app = Fastify(),
     diagnostics = new Diagnostics(db, paths);
-  registerClientFailures(app, diagnostics);
+  registerDiagnostics(app, diagnostics);
   const send = (payload: unknown) =>
     app.inject({ method: 'POST', url: clientFailurePath, payload: payload as any });
   const good = { kind: 'render', error_class: 'TypeError', route: 'chat' };

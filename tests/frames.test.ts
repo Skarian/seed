@@ -2,10 +2,10 @@ import { it, expect } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { createApp } from '../server/http.js';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths } from '../server/storage.js';
-import { probe, transcode } from '../server/media.js';
+import { createApp } from '../server/app/http.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths } from '../server/core/storage.js';
+import { probe, transcode } from '../server/library/media.js';
 
 it('picks original-resolution frames, preserves Spicy mode and notes, and safely deduplicates saves', async () => {
   mkdirSync('.local/tests', { recursive: true });

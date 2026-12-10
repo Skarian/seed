@@ -2,12 +2,12 @@ import { expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { WorkerConnection } from '../server/worker.js';
-import { PoolWorkerDriver } from '../server/pool-worker.js';
-import { Diagnostics } from '../server/diagnostics.js';
-import { openDatabase } from '../server/db.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import type { RentalRecord } from '../server/pool-contracts.js';
+import { WorkerConnection } from '../server/worker/connection.js';
+import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
+import { openDatabase } from '../server/core/db.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import type { RentalRecord } from '../server/worker/contracts.js';
 
 const worker = {
   id: 'worker-fixture',

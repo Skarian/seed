@@ -62,16 +62,18 @@ describe('Seed Pi/OpenRouter integration', () => {
     const agent = createChatAgent({
       apiKey: 'fake',
       systemPrompt: 'Workflow guide',
-      tool: {
-        name: 'prepare_video',
-        label: 'Video',
-        description: 'Prepare a review card',
-        parameters: Type.Object({ prompt: Type.String() }),
-        execute: async () => {
-          executions++;
-          return { content: [{ type: 'text', text: 'revision-1' }], details: {} };
+      tools: [
+        {
+          name: 'prepare_video',
+          label: 'Video',
+          description: 'Prepare a review card',
+          parameters: Type.Object({ prompt: Type.String() }),
+          execute: async () => {
+            executions++;
+            return { content: [{ type: 'text', text: 'revision-1' }], details: {} };
+          },
         },
-      },
+      ],
       fetch: async (_url, init) => {
         requests.push(JSON.parse(String(init?.body)));
         return requests.length === 1

@@ -35,18 +35,15 @@ export function recordTurnEvent(
       if (event.type === 'message_end') step.ended_at = at;
     });
   }
-  if (event.type === 'tool_execution_start') {
-    let step = turn.steps.find((s) => s.id === event.toolCallId);
-    if (!step)
-      turn.steps.push({
-        id: event.toolCallId,
-        kind: 'tool',
-        name: event.toolName,
-        input: displayResult(event.args),
-        state: 'running',
-        started_at: at,
-      });
-  }
+  if (event.type === 'tool_execution_start' && !turn.steps.some((s) => s.id === event.toolCallId))
+    turn.steps.push({
+      id: event.toolCallId,
+      kind: 'tool',
+      name: event.toolName,
+      input: displayResult(event.args),
+      state: 'running',
+      started_at: at,
+    });
   if (event.type === 'tool_execution_update' || event.type === 'tool_execution_end') {
     const step = turn.steps.find((s) => s.id === event.toolCallId);
     if (step) {

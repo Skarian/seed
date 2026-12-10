@@ -2,14 +2,14 @@ import { it, expect, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { LocalWorker } from '../server/local-worker.js';
-import type { GenerationRequest } from '../server/workflows.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { LocalWorker } from '../server/local/worker.js';
+import type { GenerationRequest } from '../server/requests/workflows.js';
 import { fakePool } from './fake-pool.js';
-import { Jobs } from '../server/jobs.js';
-import { bindExecutor } from '../server/executors.js';
-import { Loras } from '../server/loras.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import { bindExecutor } from '../server/pool/executors.js';
+import { Loras } from '../server/loras/loras.js';
 
 function catalog(paths: any, letters: string[]) {
   writeFileSync(
@@ -361,9 +361,15 @@ async function jobsFixture(run: (context: any) => Promise<void>) {
         await jobs.reconcile();
       }
     };
+    const accept = () =>
+      cloud.worker.submit.mockImplementation(async (_worker, body) => {
+        cloud.receipts.set(String(body.prompt_id), { submission: { engine_session_id: 'engine' } });
+      });
+    const one = async (key: string, extra: object = {}) =>
+      (await jobs.submit({ ...context.request, ...extra }, key)).jobs[0];
     try {
       await local.enable(true);
-      await run({ ...context, ...cloud, jobs, settle });
+      await run({ ...context, ...cloud, jobs, settle, accept, one });
     } finally {
       await jobs.close();
       await jobs.media.close();
@@ -374,18 +380,14 @@ async function jobsFixture(run: (context: any) => Promise<void>) {
 it('downloads selected LoRAs added after enablement, including additions while the image engine is warm', () =>
   jobsFixture(async (f) => {
     const loras = catalog(f.paths, ['a']);
-    const {
-      jobs: [first],
-    } = await f.jobs.submit({ ...f.request, target: 'local', loras }, 'new-local-lora-first');
+    const first = await f.one('new-local-lora-first', { target: 'local', loras });
     await f.settle();
     expect(f.jobs.get(first.id).state).toBe('completed');
     expect(f.worker.submit.mock.calls[0][1].loras).toMatchObject([
       { filename: `seed-${'a'.repeat(64)}.safetensors`, strength_model: 0.8 },
     ]);
     const all = catalog(f.paths, ['a', 'b', 'c']);
-    const {
-      jobs: [second],
-    } = await f.jobs.submit({ ...f.request, target: 'local', loras: all }, 'three-local-loras');
+    const second = await f.one('three-local-loras', { target: 'local', loras: all });
     await f.settle();
     expect(f.jobs.get(second.id).state).toBe('completed');
     expect(f.runtime.prepareAdapters).toHaveBeenCalledTimes(2);
@@ -397,9 +399,7 @@ it('keeps failed LoRA downloads retryable without submitting or replacing the im
   jobsFixture(async (f) => {
     const loras = catalog(f.paths, ['a']);
     f.runtime.prepareAdapters.mockRejectedValueOnce(Error('HTTP 401: check the Civitai key'));
-    const {
-      jobs: [job],
-    } = await f.jobs.submit({ ...f.request, target: 'local', loras }, 'retry-local-lora');
+    const job = await f.one('retry-local-lora', { target: 'local', loras });
     await f.settle();
     const attempt = f.jobs.get(job.id).worker.execution_id;
     expect(f.jobs.get(job.id)).toMatchObject({
@@ -419,14 +419,10 @@ it('keeps failed LoRA downloads retryable without submitting or replacing the im
 it.each(['auto', 'local'])('explains local LoRA preparation for queued %s requests', (target) =>
   jobsFixture(async (f) => {
     const loras = catalog(f.paths, ['a']);
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
+    f.accept();
     await f.jobs.submit({ ...f.request, target: 'local', loras }, 'local-lora-occupies-worker');
     await f.settle();
-    const {
-      jobs: [queued],
-    } = await f.jobs.submit({ ...f.request, target, loras }, 'local-lora-waits');
+    const queued = await f.one('local-lora-waits', { target, loras });
     await f.jobs.reconcile();
     expect(f.jobs.get(queued.id)).toMatchObject({
       state: 'queued',
@@ -453,9 +449,7 @@ it('cancels an active LoRA download before releasing its reservation and never s
     f.runtime.cancelPreparation.mockImplementation(async () => {
       rejectDownload?.(Error('cancelled'));
     });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit({ ...f.request, target: 'local', loras }, 'cancel-local-lora');
+    const job = await f.one('cancel-local-lora', { target: 'local', loras });
     await f.jobs.reconcile();
     const downloading = f.local.tick();
     await vi.waitFor(() => expect(rejectDownload).toBeTypeOf('function'));
@@ -494,9 +488,7 @@ it('recovers completed local output after engine death before considering replay
       await submit(...args);
       throw Error('lost response');
     });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-completed-recovery');
+    const job = await f.one('local-completed-recovery', { target: 'local' });
     await f.jobs.reconcile();
     await f.local.tick();
     await f.jobs.reconcile();
@@ -510,12 +502,8 @@ it('recovers completed local output after engine death before considering replay
   }));
 it('requires an explicit retry after every interrupted local attempt and preserves its seed', () =>
   jobsFixture(async (f) => {
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-interrupted-replay');
+    f.accept();
+    const job = await f.one('local-interrupted-replay', { target: 'local' });
     await f.settle();
     const first = f.jobs.get(job.id).worker.execution_id;
     f.crash();
@@ -546,12 +534,8 @@ it.each([
   ['local_stop_pending', 'local_stop_pending'],
 ])('describes %s without claiming the engine was interrupted', (code, reason) =>
   jobsFixture(async (f) => {
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-issue-' + code);
+    f.accept();
+    const job = await f.one('local-issue-' + code, { target: 'local' });
     await f.settle();
     const record = f.local.get();
     record.issue = { code, message: 'Synthetic fixture', retryable: true };
@@ -565,12 +549,8 @@ it.each([
 );
 it('does not replay a cancelled or deterministically failed local attempt', () =>
   jobsFixture(async (f) => {
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
-    const {
-      jobs: [cancelled],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-cancelled-replay');
+    f.accept();
+    const cancelled = await f.one('local-cancelled-replay', { target: 'local' });
     await f.settle();
     f.jobs.stopJobs([cancelled.id]);
     f.crash();
@@ -585,9 +565,7 @@ it('does not replay a cancelled or deterministically failed local attempt', () =
       });
       throw Error('lost response');
     });
-    const {
-      jobs: [failed],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-oom-no-replay');
+    const failed = await f.one('local-oom-no-replay', { target: 'local' });
     await f.jobs.reconcile();
     await f.local.tick();
     await f.jobs.reconcile();
@@ -600,12 +578,8 @@ it.each([false, true])(
   'preserves a non-user cancelled attempt and handles orphan output: %s',
   (orphan) =>
     jobsFixture(async (f) => {
-      f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-        f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-      });
-      const {
-        jobs: [job],
-      } = await f.jobs.submit({ ...f.request, target: 'local' }, 'unrequested-cancel-' + orphan);
+      f.accept();
+      const job = await f.one('unrequested-cancel-' + orphan, { target: 'local' });
       await f.settle();
       const attempt = f.jobs.get(job.id).worker.execution_id;
       f.receipts.set(attempt, {
@@ -641,12 +615,8 @@ it.each([false, true])(
 );
 it('preserves an orphan output and refuses replay when its terminal receipt is missing', () =>
   jobsFixture(async (f) => {
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-orphan-output');
+    f.accept();
+    const job = await f.one('local-orphan-output', { target: 'local' });
     await f.settle();
     const attempt = f.jobs.get(job.id).worker.execution_id,
       directory = path.join(f.runtime.workspace, '.seed/spool/outputs/seed', attempt);
@@ -668,12 +638,8 @@ it.each(['cancel', 'not_recovery_only', 'receipt_error'])(
   'does not replay when explicit retry preconditions change: %s',
   (mode) =>
     jobsFixture(async (f) => {
-      f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-        f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-      });
-      const {
-        jobs: [job],
-      } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-retry-race-' + mode);
+      f.accept();
+      const job = await f.one('local-retry-race-' + mode, { target: 'local' });
       await f.settle();
       const attempt = f.jobs.get(job.id).worker.execution_id;
       f.crash();
@@ -700,12 +666,8 @@ it.each(['cancel', 'not_recovery_only', 'receipt_error'])(
 );
 it('recovers a terminal receipt found during explicit local retry without generating again', () =>
   jobsFixture(async (f) => {
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-late-terminal');
+    f.accept();
+    const job = await f.one('local-late-terminal', { target: 'local' });
     await f.settle();
     const attempt = f.jobs.get(job.id).worker.execution_id;
     f.crash();
@@ -723,12 +685,8 @@ it('recovers a terminal receipt found during explicit local retry without genera
   }));
 it('schedules an older video before a newer image', () =>
   jobsFixture(async (f) => {
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
-    const {
-      jobs: [first],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-fifo-first-image');
+    f.accept();
+    const first = await f.one('local-fifo-first-image', { target: 'local' });
     await f.settle();
     const {
       jobs: [video],
@@ -749,16 +707,10 @@ it('schedules an older video before a newer image', () =>
   }));
 it('cloud-wide quit preserves the running local reservation and local-only queue', () =>
   jobsFixture(async (f) => {
-    f.worker.submit.mockImplementation(async (_worker: any, body: any) => {
-      f.receipts.set(body.prompt_id, { submission: { engine_session_id: 'engine' } });
-    });
-    const {
-      jobs: [running],
-    } = await f.jobs.submit(f.request, 'local-survives-cloud-quit');
+    f.accept();
+    const running = await f.one('local-survives-cloud-quit');
     await f.settle();
-    const {
-      jobs: [queued],
-    } = await f.jobs.submit({ ...f.request, target: 'local' }, 'local-queue-survives-quit');
+    const queued = await f.one('local-queue-survives-quit', { target: 'local' });
     const {
       jobs: [cloud],
     } = await f.jobs.submit({ ...f.request, target: 'cloud' }, 'cloud-queue-quit');

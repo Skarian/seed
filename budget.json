@@ -4,20 +4,20 @@
     "lines": 23479
   },
   "server": {
-    "files": 62,
-    "lines": 15503
+    "files": 66,
+    "lines": 13509
   },
   "shared": {
     "files": 20,
-    "lines": 1144
+    "lines": 1138
   },
   "worker": {
     "files": 48,
     "lines": 6458
   },
   "tests": {
-    "files": 68,
-    "lines": 15132
+    "files": 69,
+    "lines": 15040
   },
   "scripts": {
     "files": 12,

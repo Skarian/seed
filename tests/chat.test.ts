@@ -1,14 +1,14 @@
 import { it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { openDatabase, listAssets } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Jobs } from '../server/jobs.js';
-import { Chats } from '../server/chat/service.js';
+import { openDatabase } from '../server/core/db.js';
+import { listAssets } from '../server/library/routes.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import { Chats, preserveChatLabels, validateChatReferences } from '../server/chat/service.js';
 import { initializeChatPrompts, chatPromptSnapshot } from '../server/chat/prompts.js';
 
 import { fakePool } from './fake-pool.js';
-import { preserveChatLabels, validateChatReferences } from '../server/chat/references.js';
 import { compactConversation, settingsOnlyMessage } from '../server/chat/context.js';
 
 const request = {
@@ -126,6 +126,18 @@ async function idle(chats: Chats, id: string) {
   }
   throw Error('Agent did not settle.');
 }
+function drafted(
+  chats: Chats,
+  queue: unknown[],
+  text = 'Image',
+  calls: unknown = [{ operation: 'create', request }],
+) {
+  const c = chats.create('sfw'),
+    { version } = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
+  queue.push(calls);
+  chats.send(c.id, { version, text, assets: [] });
+  return idle(chats, c.id);
+}
 
 it('holds a whole group until all decisions and submits approved requests once', async () =>
   fixture(async ({ chats, jobs, queue, requests }) => {
@@ -191,11 +203,7 @@ it('freezes batch seeds at approval and edits a running request without cancelli
 
 it('rejects cross-workflow feedback and stale versions, and preserves workflow after Stop', async () =>
   fixture(async ({ chats, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'Image', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue);
     const card = c.groups[0]!.cards[0]!;
     const oldVersion = c.version;
     c = chats.settings(c.id, c.version, { workflow: 'text-to-video' });
@@ -218,14 +226,10 @@ it('rejects cross-workflow feedback and stale versions, and preserves workflow a
 
 it('creates new revisions, retains sibling approvals and rejects stale edits', async () =>
   fixture(async ({ chats, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([
+    let c = await drafted(chats, queue, 'Two', [
       { operation: 'create', request },
       { operation: 'create', request },
     ]);
-    chats.send(c.id, { version: c.version, text: 'Two', assets: [] });
-    c = await idle(chats, c.id);
     const [a, b] = c.groups[0]!.cards;
     await chats.decide(c.id, a!.id, 1, 'approved');
     chats.revise(c.id, b!.id, 1, { ...request, prompt: 'Changed' });
@@ -238,14 +242,10 @@ it('creates new revisions, retains sibling approvals and rejects stale edits', a
 
 it('failed later preparation admits zero jobs', async () =>
   fixture(async ({ chats, jobs, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([
+    let c = await drafted(chats, queue, 'Two', [
       { operation: 'create', request },
       { operation: 'create', request },
     ]);
-    chats.send(c.id, { version: c.version, text: 'Two', assets: [] });
-    c = await idle(chats, c.id);
     const [a, b] = c.groups[0]!.cards;
     await chats.decide(c.id, a!.id, 1, 'approved');
     const prepare = jobs.prepareSubmission.bind(jobs);
@@ -276,11 +276,7 @@ it.each(['resolve', 'reject'])(
   'Stop fences %s of delayed preparation without a late error',
   async (outcome) =>
     fixture(async ({ chats, jobs, queue, db }) => {
-      let c = chats.create('sfw');
-      c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-      queue.push([{ operation: 'create', request }]);
-      chats.send(c.id, { version: c.version, text: 'Image', assets: [] });
-      c = await idle(chats, c.id);
+      let c = await drafted(chats, queue);
       let entered!: () => void, finish!: () => void;
       const started = new Promise<void>((resolve) => {
           entered = resolve;
@@ -319,11 +315,9 @@ it.each(['resolve', 'reject'])(
 
 it('persists the preparing handoff and recovers it without automatically admitting jobs', async () =>
   fixture(async ({ chats, jobs, queue, db, paths }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request: { ...request, count: 2 } }]);
-    chats.send(c.id, { version: c.version, text: 'Two images', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue, 'Two images', [
+      { operation: 'create', request: { ...request, count: 2 } },
+    ]);
     let entered!: () => void, finish!: () => void;
     const started = new Promise<void>((resolve) => {
         entered = resolve;
@@ -384,11 +378,7 @@ it.each(['unstarted', 'failed', 'all-denied', 'undecided'])(
   'recovers %s review records conservatively',
   async (state) =>
     fixture(async ({ chats, jobs, queue, db, paths }) => {
-      let c = chats.create('sfw');
-      c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-      queue.push([{ operation: 'create', request }]);
-      chats.send(c.id, { version: c.version, text: 'Image', assets: [] });
-      c = await idle(chats, c.id);
+      let c = await drafted(chats, queue);
       const stored = JSON.parse(
           (db.prepare('SELECT body_json FROM chats WHERE id=?').get(c.id) as any).body_json,
         ),
@@ -420,11 +410,7 @@ it.each(['unstarted', 'failed', 'all-denied', 'undecided'])(
 
 it('clears preparation errors on new revisions and closes all-denied reviews without preparation', async () =>
   fixture(async ({ chats, jobs, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'Image', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue);
     let attempts = 0;
     jobs.prepareSubmission = async () => {
       attempts++;
@@ -481,11 +467,7 @@ it('filters exact modes before pagination and preserves media when deleting chat
 
 it('restoring an old revision keeps prior copies and requires new approval', async () =>
   fixture(async ({ chats, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'Image', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue);
     const card = c.groups[0]!.cards[0]!;
     chats.revise(c.id, card.id, 1, { ...request, prompt: 'Second revision' });
     chats.stop(c.id);
@@ -532,11 +514,7 @@ it('reference reordering preserves meaning and removal needs prompt correction',
 
 it('Stop allows discussion while remote cancellation remains pending', async () =>
   fixture(async ({ chats, jobs, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'Image', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue);
     await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
     const job = jobs.all()[0]!;
     job.state = 'running';
@@ -572,11 +550,9 @@ it('compacts older dialogue while retaining recent turns and the original histor
 
 it('surfaces rejected tool calls even when the model falsely claims success', async () =>
   fixture(async ({ chats, jobs, queue, requests }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request: { ...request, seed: 'puppy_snapshot_01' } }]);
-    chats.send(c.id, { version: c.version, text: 'A candid puppy photo', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue, 'A candid puppy photo', [
+      { operation: 'create', request: { ...request, seed: 'puppy_snapshot_01' } },
+    ]);
     expect(c.groups).toHaveLength(0);
     expect(jobs.all()).toHaveLength(0);
     expect(c.error).toBeNull();
@@ -692,11 +668,9 @@ it('a delayed title never overwrites a manual rename', async () =>
 
 it('retries only the selected output as an unsubmitted chat review', async () =>
   fixture(async ({ chats, jobs, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request: { ...request, count: 2 } }]);
-    chats.send(c.id, { version: c.version, text: 'Two images', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue, 'Two images', [
+      { operation: 'create', request: { ...request, count: 2 } },
+    ]);
     const card = c.groups[0]!.cards[0]!;
     await chats.decide(c.id, card.id, 1, 'approved');
     const original = jobs.all()[1]!;
@@ -734,11 +708,7 @@ it('branches Generate into a new chat and Chat back into its original conversati
     });
     expect(created.workflow).toBe('text-to-image');
     expect(jobs.all()).toHaveLength(1);
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'An image', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue, 'An image');
     await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
     const fromChat = jobs.all().find((j) => j.source?.chat_id === c.id)!;
     const branched = chats.branch([fromChat.id], true);
@@ -750,14 +720,10 @@ it('branches Generate into a new chat and Chat back into its original conversati
 
 it('anchors replacements below replies and keeps only the latest revision approvable', async () =>
   fixture(async ({ chats, queue, jobs }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([
+    let c = await drafted(chats, queue, 'Two scenes', [
       { operation: 'create', request },
       { operation: 'create', request: { ...request, prompt: 'Sibling' } },
     ]);
-    chats.send(c.id, { version: c.version, text: 'Two scenes', assets: [] });
-    c = await idle(chats, c.id);
     const [a, b] = c.groups[0]!.cards;
     const originalAnchor = a!.revisions[0]!.after_message_id;
     expect(originalAnchor).toBe(c.messages.at(-1)!.id);
@@ -918,11 +884,7 @@ it('explains reference labels and ids instead of leaving the model to guess', as
 
 it('edits prompts with a full replacement while preserving other settings', async () =>
   fixture(async ({ chats, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'A scene', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue, 'A scene');
     const card = c.groups[0]!.cards[0]!;
     queue.push([
       { operation: 'revise', request_id: card.id, changes: { prompt: 'A softly lit landscape' } },
@@ -944,11 +906,7 @@ it('edits prompts with a full replacement while preserving other settings', asyn
 
 it('persists the sent request snapshot independently of later revisions', async () =>
   fixture(async ({ chats, queue }) => {
-    let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
-    queue.push([{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'Create a scene', assets: [] });
-    c = await idle(chats, c.id);
+    let c = await drafted(chats, queue, 'Create a scene');
     const card = c.groups[0]!.cards[0]!;
     queue.push([
       {

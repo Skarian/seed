@@ -1,17 +1,16 @@
 import { chatMentions, type MentionBinding } from '../../shared/chat-mentions.js';
 import { inputLabels } from '../../shared/reference-labels.js';
-import type { InputReference } from '../media.js';
+import type { InputReference } from '../library/media.js';
 type Asset = { id: string; kind?: string };
 type Scope = { card_id: string; revision: number; references: InputReference[] };
-/** Resolve at send time, then persist. Display numbering is never a source identifier. */
+/** Resolve at send time, then persist. Display numbering is never a source identifier.
+ * The route schema bounds the bindings and their channel. */
 export function bindChatMentions(
   text: string,
   provided: MentionBinding[] | undefined,
   assets: Asset[],
   scope?: Scope,
 ): MentionBinding[] {
-  if (provided !== undefined && (!Array.isArray(provided) || provided.length > 100))
-    throw Error('Provide at most 100 input mention bindings.');
   const mentions = chatMentions(text),
     bindings: MentionBinding[] = [];
   for (const value of provided ?? [])
@@ -25,8 +24,6 @@ export function bindChatMentions(
     const matches = (provided ?? []).filter((b) => b.token === mention.token);
     if (matches.length > 1) throw Error('This input mention has conflicting bindings.');
     const explicit = matches[0];
-    if (explicit?.channel !== undefined && explicit.channel !== 'audio')
-      throw Error('Unknown input mention channel.');
     if (
       explicit?.card_id !== undefined ||
       explicit?.revision !== undefined ||

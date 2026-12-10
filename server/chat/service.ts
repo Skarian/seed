@@ -1,23 +1,27 @@
+import { transition, type Transitions } from '../core/states.js';
+import { errorMessage } from '../core/http.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
 import { bindChatMentions, agentMentionContext } from './mentions.js';
-
 import { loraRoute, isVideoWorkflow } from '../../shared/workflows.js';
 import type { MentionBinding } from '../../shared/chat-mentions.js';
+import {
+  inputLabels,
+  promptBindings,
+  promptReferencePattern,
+  remapReferences,
+} from '../../shared/reference-labels.js';
 import { createReadInputTool } from './read-input.js';
 import {
   requestToolSchemas,
   prepareToolRequest,
   requestToolRules,
   requestToolResultError,
-  toolInputLabels,
-  toolPromptBindings,
-  toolPromptReferencePattern,
   type ToolAsset,
 } from './request-tools.js';
-import { visualContext } from './visual-context.js';
+import { visualContext, type VisualRange } from './visual-context.js';
 import { recordTurnEvent, finishTurn } from './transcript.js';
 import type Database from 'better-sqlite3';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { Agent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
 import type {
   ChatView,
@@ -26,30 +30,28 @@ import type {
   ChatGroup,
   ChatCard,
   ChatRevision,
+  TurnStep,
 } from '../../shared/chat.js';
-import type { StudioPaths } from '../storage.js';
-import { imageRequest, seeds, type GenerationRequest } from '../workflows.js';
-import type { Jobs } from '../jobs.js';
-import { createChatAgent, type ChatAccounting } from './provider.js';
+import type { StudioPaths } from '../core/storage.js';
+import { imageRequest, seeds, type GenerationRequest } from '../requests/workflows.js';
+import type { Jobs } from '../jobs/jobs.js';
+import { createChatAgent, textOf, type ChatAccounting } from './provider.js';
 import { chatCredential } from './credentials.js';
-import { chatPromptSnapshot, chatWorkflows, chatTitlePrompt } from './prompts.js';
-import { chatReferenceLabels, preserveChatLabels, validateChatReferences } from './references.js';
+import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
 import { compactConversation, settingsOnlyMessage, type ConversationSummary } from './context.js';
 
+const referenceMode = () =>
+  process.env.SEED_AGENT_REFERENCE_MODE !== 'direct' ? 'stable' : 'direct';
 /** Agent snapshots mirror the flat tool fields; canonical requests remain persisted unchanged. */
 function agentRequest(request: GenerationRequest, assets: ToolAsset[] = []) {
   const bindings = new Map(
-    [...toolPromptBindings(request.references ?? [])].map(([id, label]) => [
-      label,
-      '[[' + id + ']]',
-    ]),
+    [...promptBindings(request.references ?? [])].map(([id, label]) => [label, '[[' + id + ']]']),
   );
-  const prompt =
-    process.env.SEED_AGENT_REFERENCE_MODE !== 'direct'
-      ? request.prompt.replace(toolPromptReferencePattern, (label) => bindings.get(label) ?? label)
-      : request.prompt;
   return {
-    prompt,
+    prompt:
+      referenceMode() === 'stable'
+        ? request.prompt.replace(promptReferencePattern, (label) => bindings.get(label) ?? label)
+        : request.prompt,
     batch_size: request.count,
     seed: request.seed,
     aspect_ratio: request.output.aspect,
@@ -71,12 +73,29 @@ function agentRequest(request: GenerationRequest, assets: ToolAsset[] = []) {
             asset: assets.find((a) => a.asset_id === ref.asset_id)?.handle ?? ref.asset_id,
             role: ref.role,
             ...(ref.framing ? { framing: ref.framing } : {}),
-            ...(ref.range ?? {}),
+            ...ref.range,
             ...(ref.kind === 'video' ? { include_audio: Boolean(ref.include_audio) } : {}),
           })),
         }
       : {}),
   };
+}
+export function validateChatReferences(request: GenerationRequest) {
+  const allowed = new Set(inputLabels(request.references ?? []).values());
+  if (
+    request.prompt.includes('[removed reference]') ||
+    [...request.prompt.matchAll(/<(?:Picture|Video|Audio) [1-9][0-9]*>|<image[1-9][0-9]*>/g)].some(
+      (m) => !allowed.has(m[0]),
+    )
+  )
+    throw Error('Update the prompt to replace its missing reference labels.');
+}
+/** Preserve label-to-input-instance meaning when order changes without a prompt edit. */
+export function preserveChatLabels(previous: GenerationRequest, next: GenerationRequest) {
+  if (previous.prompt !== next.prompt) return next;
+  const before = promptBindings(previous.references ?? []),
+    after = promptBindings(next.references ?? []);
+  return { ...next, prompt: remapReferences(next.prompt, before, after) };
 }
 interface StoredChat extends ChatView {
   title_manual?: boolean;
@@ -97,23 +116,98 @@ interface StoredChat extends ChatView {
 }
 const terminal = ['completed', 'failed', 'cancelled'];
 const latest = (card: ChatCard) => card.revisions.at(-1)!;
+const allCards = (chat: ChatView) => chat.groups.flatMap((g) => g.cards);
+const runOf = (chat: StoredChat, id: string) => chat.runs.find((r) => r.id === id)!;
+/** Ends every running run and turn, as after a stop or a server restart. */
+function endRunning(chat: StoredChat, run: string, turn: 'failed' | 'stopped', error?: string) {
+  for (const r of chat.runs) if (r.state === 'running') r.state = run;
+  for (const { transcript } of chat.messages)
+    if (transcript?.state === 'running') {
+      finishTurn(transcript, turn);
+      if (error) transcript.error = error;
+    }
+}
 const openGroup = (chat: ChatView) =>
   chat.groups.find((g) => !['released', 'stopped'].includes(g.state));
 const now = () => new Date().toISOString();
+const assetIds = (request: GenerationRequest) => [
+  ...new Set((request.references ?? []).map((r) => r.asset_id)),
+];
+const scope = (card: ChatCard) => ({
+  card_id: card.id,
+  revision: latest(card).number,
+  references: latest(card).request.references ?? [],
+});
+/** The text of an agent's completed final reply. */
+function finalText(agent: Agent, incomplete: string, separator = '\n') {
+  const final = agent.state.messages.at(-1);
+  if (final?.role !== 'assistant' || final.stopReason !== 'stop') throw Error(incomplete);
+  return textOf(final.content, separator);
+}
+const stepText = (steps: TurnStep[], kind: TurnStep['kind']) =>
+  steps
+    .filter((s) => s.kind === kind)
+    .map((s) => s.text ?? '')
+    .join('\n');
+// Text following the latest tool is the currently streamed response.
+const replyText = (steps: TurnStep[]) =>
+  stepText(steps.slice(steps.map((s) => s.kind).lastIndexOf('tool') + 1), 'text');
+const loraUses: Record<string, string> = {
+  image: 'Krea images',
+  fl: 'Text to video and first/last-frame guides',
+};
+/** The unsaved request tool call of an earlier attempt at this run's target, if it failed. */
+function lastAttempt(chat: StoredChat, runId: string) {
+  const current = runOf(chat, runId);
+  let attempt: TurnStep | undefined;
+  if (!current.source_assets?.length)
+    for (const prior of chat.runs.filter((r) => r.id !== runId).reverse()) {
+      if (prior.workflow !== chat.workflow || prior.target_request_id !== current.target_request_id)
+        break;
+      const steps = chat.messages.find((m) => m.id === prior.id)?.transcript?.steps ?? [];
+      attempt = steps
+        .filter((s) => s.kind === 'tool' && /^(create|edit)_request$/.test(s.name ?? ''))
+        .at(-1);
+      if (attempt || prior.source_assets?.length) break;
+    }
+  if (!attempt || attempt.state === 'succeeded') return undefined;
+  let result = attempt.result;
+  const text = textOf((result as { content?: Array<{ type: string }> } | undefined)?.content ?? []);
+  if (text)
+    try {
+      result = JSON.parse(text);
+    } catch {
+      result = { message: text.slice(0, 3000), truncated: text.length > 3000 };
+    }
+  return { tool: attempt.name, input: attempt.input, saved: false, result };
+}
+/** A group of request cards is assembled by a turn, reviewed, and released as jobs or stopped. */
+export const groupTransitions = {
+  assembling: ['reviewing', 'revising', 'stopped'],
+  reviewing: ['revising', 'released', 'stopped'],
+  revising: ['reviewing', 'stopped'],
+  released: [],
+  stopped: [],
+} as const satisfies Transitions<ChatGroup['state']>;
+const moveGroup = (group: ChatGroup, next: ChatGroup['state']) =>
+  transition(groupTransitions, group, next);
+const review = (group: ChatGroup) => {
+  moveGroup(group, 'reviewing');
+  for (const card of group.cards)
+    if (card.timeline_start && card.timeline_start > latest(card).number)
+      card.timeline_start = latest(card).number;
+};
 
 export class Chats {
   private listeners = new Map<string, Set<(value: unknown) => void>>();
   subscribe(id: string, listener: (value: unknown) => void) {
     this.get(id);
-    let group = this.listeners.get(id);
-    if (!group) {
-      group = new Set();
-      this.listeners.set(id, group);
-    }
+    const group = this.listeners.get(id) ?? new Set();
+    this.listeners.set(id, group);
     group.add(listener);
     return () => {
-      group!.delete(listener);
-      if (!group!.size) this.listeners.delete(id);
+      group.delete(listener);
+      if (!group.size) this.listeners.delete(id);
     };
   }
   private agents = new Map<string, Agent>();
@@ -133,23 +227,22 @@ export class Chats {
       const chat = JSON.parse(row.body_json) as StoredChat;
       let changed = false;
       for (const group of chat.groups) {
+        const decided = group.cards.map(latest);
         if (
           group.state !== 'reviewing' ||
-          !group.cards.length ||
-          group.cards.some((c) => latest(c).decision === 'undecided' || latest(c).job_ids.length)
+          !decided.length ||
+          decided.some((r) => r.decision === 'undecided' || r.job_ids.length)
         )
           continue;
-        if (group.cards.some((c) => latest(c).decision === 'approved')) {
-          if (!group.submission_error) {
-            group.submission_error =
-              chat.activity === 'preparing'
-                ? 'Preparation was interrupted by server restart. Retry to continue.'
-                : 'These approved requests did not start. Retry to continue.';
-            changed = true;
-          }
-        } else {
-          group.state = 'released';
+        if (!decided.some((r) => r.decision === 'approved')) {
+          moveGroup(group, 'released');
           delete group.submission_error;
+          changed = true;
+        } else if (!group.submission_error) {
+          group.submission_error =
+            chat.activity === 'preparing'
+              ? 'Preparation was interrupted by server restart. Retry to continue.'
+              : 'These approved requests did not start. Retry to continue.';
           changed = true;
         }
       }
@@ -158,12 +251,7 @@ export class Chats {
           chat.error = 'Interrupted by server restart. Send a message to continue.';
         chat.activity = 'idle';
         changed = true;
-        for (const run of chat.runs) if (run.state === 'running') run.state = 'interrupted';
-        for (const message of chat.messages)
-          if (message.transcript?.state === 'running') {
-            finishTurn(message.transcript, 'failed');
-            message.transcript.error = 'Interrupted by server restart.';
-          }
+        endRunning(chat, 'interrupted', 'failed', 'Interrupted by server restart.');
       }
       if (changed) this.save(chat);
     }
@@ -183,14 +271,28 @@ export class Chats {
           partial_reasoning: chat.partial_reasoning ?? '',
           activity: chat.activity,
           error: chat.error,
-          stream_message: [...chat.messages].reverse().find((m) => m.transcript),
+          stream_message: chat.messages.filter((m) => m.transcript).at(-1),
         });
       } catch {
-        this.listeners
-          .get(chat.id)
-          ?.delete(listener); /* A disconnected observer cannot undo a committed save. */
+        /* A disconnected observer cannot undo a committed save. */
+        this.listeners.get(chat.id)?.delete(listener);
       }
     }
+  }
+  /** Saves a change to a chat that may have been deleted meanwhile. */
+  private patch(id: string, change: (chat: StoredChat) => void) {
+    try {
+      const chat = this.get(id);
+      change(chat);
+      this.save(chat);
+    } catch {
+      /* Chat was deleted. */
+    }
+  }
+  private commit(chat: StoredChat) {
+    chat.version++;
+    this.save(chat);
+    return this.view(chat.id);
   }
   private get(id: string): StoredChat {
     const row = this.db.prepare('SELECT body_json FROM chats WHERE id=?').get(id) as
@@ -199,31 +301,36 @@ export class Chats {
     return JSON.parse(row.body_json);
   }
   private jobIds(chat: ChatView) {
-    return [
-      ...new Set(
-        chat.groups.flatMap((g) => g.cards.flatMap((c) => c.revisions.flatMap((r) => r.job_ids))),
-      ),
-    ];
+    return [...new Set(allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids)))];
+  }
+  private chatJobs(chat: ChatView) {
+    return this.jobIds(chat).flatMap((id) => this.jobs.get(id) ?? []);
   }
   private activeJobs(chat: ChatView) {
-    return this.jobIds(chat)
-      .map((id) => this.jobs.get(id))
-      .filter((job) => job && !terminal.includes(job.state));
+    return this.chatJobs(chat).filter((job) => !terminal.includes(job.state));
   }
   private generating(chat: ChatView) {
     return this.activeJobs(chat).some(
       (job) =>
-        !['needs_attention', 'blocked'].includes(job!.state) &&
-        !job!.recovery_blocked &&
-        !this.db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(job!.id),
+        !['needs_attention', 'blocked'].includes(job.state) &&
+        !job.recovery_blocked &&
+        !this.db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(job.id),
     );
   }
+  private working(id: string) {
+    return this.tasks.has(id) || this.preparing.has(id);
+  }
   private busy(chat: ChatView) {
-    return this.tasks.has(chat.id) || this.preparing.has(chat.id) || this.generating(chat);
+    return this.working(chat.id) || this.generating(chat);
   }
   private checkVersion(chat: ChatView, version: number) {
     if (chat.version !== version)
       throw Error('Chat changed in another tab. Refresh and send again.');
+  }
+  private collectOutputs(chat: StoredChat) {
+    for (const job of this.chatJobs(chat))
+      for (const asset of job.outputs ?? [])
+        if (!chat.assets.includes(asset)) chat.assets.push(asset);
   }
   view(id: string) {
     const chat = this.get(id);
@@ -235,16 +342,11 @@ export class Chats {
         : this.generating(chat)
           ? 'generating'
           : 'idle';
-    for (const job of this.jobIds(chat).map((id) => this.jobs.get(id)))
-      for (const asset of job?.outputs ?? [])
-        if (!chat.assets.includes(asset)) chat.assets.push(asset);
+    this.collectOutputs(chat);
     return {
       ...view,
       asset_manifest: this.contextAssets(chat),
-      jobs: this.jobIds(chat)
-        .map((id) => this.jobs.get(id))
-        .filter(Boolean)
-        .map((job) => this.jobs.publicJob(job!)),
+      jobs: this.chatJobs(chat).map((job) => this.jobs.publicJob(job)),
       accounting: [...runs.flatMap((run) => run.accounting), ...(chat.title_accounting ?? [])],
     };
   }
@@ -300,21 +402,15 @@ export class Chats {
     const chat = this.get(id);
     this.checkVersion(chat, version);
     if (this.busy(chat)) throw Error('Stop this chat before changing its settings.');
+    // The route schema bounds the title length and the workflow choices.
     if (values.title !== undefined) {
-      if (!values.title.trim() || values.title.length > 120)
-        throw Error('Choose a title of 1–120 characters.');
+      if (!values.title.trim()) throw Error('Choose a title of 1–120 characters.');
       chat.title = values.title.trim();
       chat.title_manual = true;
     }
-    if (values.workflow !== undefined) {
-      if (values.workflow !== null && !Object.hasOwn(chatWorkflows, values.workflow))
-        throw Error('Unknown workflow.');
-      chat.workflow = values.workflow;
-    }
+    if (values.workflow !== undefined) chat.workflow = values.workflow;
     if (values.reasoning !== undefined) chat.reasoning = values.reasoning;
-    chat.version++;
-    this.save(chat);
-    return this.view(id);
+    return this.commit(chat);
   }
   delete(id: string) {
     const chat = this.get(id);
@@ -332,10 +428,8 @@ export class Chats {
     chat.epoch++;
     chat.version++;
     chat.activity = 'idle';
-    for (const run of chat.runs) if (run.state === 'running') run.state = 'stopped';
-    for (const message of chat.messages)
-      if (message.transcript?.state === 'running') finishTurn(message.transcript, 'stopped');
-    for (const group of chat.groups) if (group.state !== 'released') group.state = 'stopped';
+    endRunning(chat, 'stopped', 'stopped');
+    for (const group of chat.groups) if (group.state !== 'released') moveGroup(group, 'stopped');
     this.db.transaction(() => {
       this.jobs.stopJobs(this.jobIds(chat));
       this.save(chat);
@@ -343,7 +437,7 @@ export class Chats {
     this.agents.get(id)?.abort();
     return this.view(id);
   }
-  private assertAssets(chat: StoredChat, ids: string[], allowExisting = true) {
+  private assertAssets(chat: StoredChat, ids: string[]) {
     if (ids.length > 24 || new Set(ids).size !== ids.length)
       throw Error('Choose up to 24 distinct assets.');
     for (const id of ids) {
@@ -355,9 +449,18 @@ export class Chats {
           `SELECT COALESCE(json_extract(metadata_json,'$.mode'),'sfw') mode FROM assets WHERE id=?`,
         )
         .get(id);
-      if (!(allowExisting && chat.assets.includes(id)) && row?.mode !== chat.mode)
+      if (!chat.assets.includes(id) && row?.mode !== chat.mode)
         throw Error('Choose assets available in this chat.');
     }
+  }
+  /** Checks a candidate request against this chat's attachments and LoRA catalog. */
+  private checkRequest(chat: StoredChat, request: GenerationRequest, unattached: string) {
+    validateChatReferences(request);
+    if (request.workflow !== 'image-to-image')
+      this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
+    for (const ref of request.references ?? [])
+      if (!chat.assets.includes(ref.asset_id)) throw Error(unattached);
+    this.assertAssets(chat, assetIds(request));
   }
   private contextAssets(chat: StoredChat) {
     return chat.assets.map((id) => {
@@ -373,35 +476,46 @@ export class Chats {
       };
     });
   }
+  private eligibleLoras(mode: ChatMode, workflow: ChatWorkflow | null) {
+    return this.jobs.loras
+      .list(mode)
+      .filter(
+        (l) =>
+          l.source_status === 'ready' &&
+          (workflow === 'text-to-image'
+            ? l.route === 'image'
+            : workflow === 'text-to-video'
+              ? l.route === 'fl'
+              : workflow === 'reference-to-video' && l.route !== 'image'),
+      );
+  }
   private request(
     chat: StoredChat,
     workflow: ChatWorkflow,
     raw: unknown,
-    previous?: GenerationRequest,
+    previous: GenerationRequest,
   ): GenerationRequest {
-    const value = raw as Record<string, unknown>;
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-      throw Error('Provide request settings.');
+    const value = raw as Record<string, unknown>; // The route schema requires an object.
     if (chat.mode === 'sfw' && Object.hasOwn(value, 'mode'))
       throw Error('This request cannot supply a mode field.');
-    let request: GenerationRequest;
-    request = imageRequest({
-      ...value,
-      workflow,
-      mode: chat.mode === 'sfw' ? 'sfw' : (value.mode ?? 'nsfw'),
-    });
-    if (previous) {
-      request = preserveChatLabels(previous, request);
-      if (value.note === undefined && previous.note) request.note = previous.note;
-    }
-    validateChatReferences(request);
-    if (request.workflow !== 'image-to-image')
-      this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
-    for (const ref of request.references ?? [])
-      if (!chat.assets.includes(ref.asset_id))
-        throw Error('Reference must be provided in this conversation.');
-    this.assertAssets(chat, [...new Set((request.references ?? []).map((r) => r.asset_id))]);
+    const request = preserveChatLabels(
+      previous,
+      imageRequest({
+        ...value,
+        workflow,
+        mode: chat.mode === 'sfw' ? 'sfw' : (value.mode ?? 'nsfw'),
+      }),
+    );
+    if (value.note === undefined && previous.note) request.note = previous.note;
+    this.checkRequest(chat, request, 'Reference must be provided in this conversation.');
     return request;
+  }
+  private notes(chat: StoredChat, request: GenerationRequest) {
+    return Object.fromEntries(
+      this.contextAssets(chat)
+        .filter((a) => request.references?.some((r) => r.asset_id === a.id))
+        .map((a) => [a.id, a.note]),
+    );
   }
   private revision(
     chat: StoredChat,
@@ -409,20 +523,20 @@ export class Chats {
     number: number,
     sourceJobId?: string,
   ): ChatRevision {
-    const notes = Object.fromEntries(
-      this.contextAssets(chat)
-        .filter((a) => request.references?.some((r) => r.asset_id === a.id))
-        .map((a) => [a.id, a.note]),
-    );
     return {
       number,
       request,
-      notes,
+      notes: this.notes(chat, request),
       decision: 'undecided',
       job_ids: [],
       ...(sourceJobId ? { source_job_id: sourceJobId } : {}),
       after_message_id: chat.messages.at(-1)?.id ?? null,
     };
+  }
+  /** Appends the next revision of a card, keeping its source job. */
+  private amend(chat: StoredChat, card: ChatCard, request: GenerationRequest) {
+    const { number, source_job_id } = latest(card);
+    card.revisions.push(this.revision(chat, request, number + 1, source_job_id));
   }
   private workflowTools(
     id: string,
@@ -433,24 +547,67 @@ export class Chats {
     target?: string,
   ): AgentTool[] {
     const initial = this.get(id),
-      snapshots = new Map(
-        initial.groups.flatMap((g) => g.cards).map((c) => [c.id, latest(c).number]),
-      );
+      snapshots = new Map(allCards(initial).map((c) => [c.id, latest(c).number]));
     const schemas = requestToolSchemas(
       workflow,
       initial.mode,
-      this.jobs.loras
-        .list(initial.mode)
-        .filter((l) => l.source_status === 'ready')
-        .some((l) =>
-          workflow === 'text-to-image'
-            ? l.route === 'image'
-            : workflow === 'text-to-video'
-              ? l.route === 'fl'
-              : l.route !== 'image',
-        ),
+      this.eligibleLoras(initial.mode, workflow).length > 0,
     );
-    const referenceMode = process.env.SEED_AGENT_REFERENCE_MODE !== 'direct' ? 'stable' : 'direct';
+    const save = (operation: 'create' | 'edit', value: Record<string, unknown>) => {
+      const current = this.get(id);
+      if (current.epoch !== epoch || current.workflow !== workflow)
+        throw Error('This run is no longer active.');
+      let group = openGroup(current);
+      if (group && group.workflow !== workflow)
+        throw Error('Resolve the current review before changing workflows.');
+      const editId = operation === 'edit' ? String(value.request_id) : target;
+      const card = editId ? group?.cards.find((c) => c.id === editId) : undefined;
+      if (editId && !card)
+        throw Error(
+          'Request not found. Use a request_id listed in current review. A failed create has no request_id.',
+        );
+      if (card && snapshots.get(card.id) !== latest(card).number)
+        throw Error(
+          'Request changed after this agent started. Read the current request before editing; no changes were saved.',
+        );
+      const previous = card && latest(card).request;
+      const request = prepareToolRequest(
+        { workflow, mode: current.mode, assets, previous, referenceMode: referenceMode() },
+        value,
+      );
+      this.checkRequest(current, request, 'Input is not attached to this chat.');
+      if (!group) {
+        const asked = current.messages.filter((m) => m.role === 'user').at(-1);
+        group = {
+          id: randomUUID(),
+          after_message_id: asked?.id ?? null,
+          workflow,
+          state: 'assembling',
+          cards: [],
+        };
+        current.groups.push(group);
+      }
+      let saved = card;
+      if (saved) this.amend(current, saved, request);
+      else {
+        if (group.cards.length >= 16) throw Error('A review supports at most 16 requests.');
+        saved = { id: randomUUID(), workflow, revisions: [this.revision(current, request, 1)] };
+        group.cards.push(saved);
+      }
+      latest(saved).run_id = runId;
+      snapshots.set(saved.id, latest(saved).number);
+      if (target === saved.id) target = undefined;
+      delete group.submission_error;
+      this.save(current);
+      return {
+        ok: true,
+        saved: true,
+        request_id: saved.id,
+        revision: latest(saved).number,
+        request: agentRequest(request, assets),
+        reference_labels: Object.fromEntries(inputLabels(request.references ?? [])),
+      };
+    };
     return (['create', 'edit'] as const).map((operation) => ({
       name: operation + '_request',
       label: operation === 'create' ? 'Create request' : 'Edit request',
@@ -461,81 +618,8 @@ export class Chats {
       parameters: schemas[operation],
       execute: async (_call, raw) => {
         try {
-          const current = this.get(id);
-          if (current.epoch !== epoch || current.workflow !== workflow)
-            throw Error('This run is no longer active.');
-          let group = openGroup(current);
-          if (group && group.workflow !== workflow)
-            throw Error('Resolve the current review before changing workflows.');
-          const value = raw as Record<string, unknown>;
-          const editId = operation === 'edit' ? String(value.request_id) : target;
-          const card = editId ? group?.cards.find((c) => c.id === editId) : undefined;
-          if (editId && !card)
-            throw Error(
-              'Request not found. Use a request_id listed in current review. A failed create has no request_id.',
-            );
-          if (card && snapshots.get(card.id) !== latest(card).number)
-            throw Error(
-              'Request changed after this agent started. Read the current request before editing; no changes were saved.',
-            );
-          const request = prepareToolRequest(
-            {
-              workflow,
-              mode: current.mode,
-              assets,
-              previous: card ? latest(card).request : undefined,
-              referenceMode,
-            },
-            value,
-          );
-          for (const ref of request.references ?? [])
-            if (!current.assets.includes(ref.asset_id))
-              throw Error('Input is not attached to this chat.');
-          this.assertAssets(current, [
-            ...new Set((request.references ?? []).map((r) => r.asset_id)),
-          ]);
-          validateChatReferences(request);
-          if (request.workflow !== 'image-to-image')
-            this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
-          if (!group) {
-            group = {
-              id: randomUUID(),
-              after_message_id:
-                [...current.messages].reverse().find((m) => m.role === 'user')?.id ?? null,
-              workflow,
-              state: 'assembling',
-              cards: [],
-            };
-            current.groups.push(group);
-          }
-          let saved: ChatCard;
-          if (card) {
-            card.revisions.push(
-              this.revision(current, request, latest(card).number + 1, latest(card).source_job_id),
-            );
-            saved = card;
-          } else {
-            if (group.cards.length >= 16) throw Error('A review supports at most 16 requests.');
-            saved = { id: randomUUID(), workflow, revisions: [this.revision(current, request, 1)] };
-            group.cards.push(saved);
-          }
-          latest(saved).run_id = runId;
-          snapshots.set(saved.id, latest(saved).number);
-          if (target === saved.id) target = undefined;
-          delete group.submission_error;
-          this.save(current);
-          const result = {
-            ok: true,
-            saved: true,
-            request_id: saved.id,
-            revision: latest(saved).number,
-            request: agentRequest(request, assets),
-            reference_labels: Object.fromEntries(toolInputLabels(request.references ?? [])),
-          };
-          return {
-            content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-            details: result,
-          };
+          const result = save(operation, raw as Record<string, unknown>);
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
         } catch (error) {
           throw Error(JSON.stringify(requestToolResultError(error, operation)));
         }
@@ -561,9 +645,7 @@ export class Chats {
       throw Error('Write a message of 1–16000 characters.');
     const key = chatCredential(this.paths);
     if (!key) throw Error('Add your OpenRouter key in Admin → Credentials.');
-    for (const job of this.jobIds(chat).map((id) => this.jobs.get(id)))
-      for (const asset of job?.outputs ?? [])
-        if (!chat.assets.includes(asset)) chat.assets.push(asset);
+    this.collectOutputs(chat);
     this.assertAssets(chat, input.assets);
     for (const asset of input.assets) if (!chat.assets.includes(asset)) chat.assets.push(asset);
     const group = openGroup(chat);
@@ -578,57 +660,37 @@ export class Chats {
     if (input.attach_request && !target) throw Error('Choose the request to attach.');
     const contextCards = target
       ? [target]
-      : ((group ?? [...chat.groups].reverse().find((g) => g.workflow === chat.workflow))?.cards ??
-        []);
+      : ((group ?? chat.groups.filter((g) => g.workflow === chat.workflow).at(-1))?.cards ?? []);
     const mentionBindings = bindChatMentions(
       input.text,
       input.mention_bindings,
       this.contextAssets(chat),
-      target
-        ? {
-            card_id: target.id,
-            revision: latest(target).number,
-            references: latest(target).request.references ?? [],
-          }
-        : undefined,
+      target ? scope(target) : undefined,
     );
-    this.assertAssets(
-      chat,
-      mentionBindings.map((binding) => binding.asset_id),
-    );
-    const inherited = settingsOnlyMessage(input.text)
+    const mentioned = mentionBindings.map((binding) => binding.asset_id);
+    this.assertAssets(chat, mentioned);
+    const settingsOnly = settingsOnlyMessage(input.text);
+    const inherited = settingsOnly
       ? []
       : contextCards.flatMap((c) => latest(c).request.references?.map((r) => r.asset_id) ?? []);
     const priorInputs =
-      [...chat.messages].reverse().find((m) => m.role === 'user' && m.assets.length)?.assets ?? [];
+      chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [];
     const selected = [
       ...new Set([
         ...input.assets,
-        ...mentionBindings.map((binding) => binding.asset_id),
+        ...mentioned,
         ...inherited,
-        ...(!input.assets.length && !inherited.length && !settingsOnlyMessage(input.text)
-          ? priorInputs
-          : []),
+        ...(!input.assets.length && !inherited.length && !settingsOnly ? priorInputs : []),
       ]),
     ];
     if (selected.filter((id) => this.jobs.media.get(id)?.kind === 'image').length > 9)
       throw Error('Choose at most nine images for this message.');
-    const snapshot = chatPromptSnapshot(this.paths, chat.mode, chat.workflow);
-    snapshot.system +=
-      '\n\n' +
-      requestToolRules(
-        process.env.SEED_AGENT_REFERENCE_MODE !== 'direct' ? 'stable' : 'direct',
-        chat.workflow ?? undefined,
-      );
-    snapshot.hash = createHash('sha256')
-      .update(
-        JSON.stringify({
-          version: snapshot.version,
-          system: snapshot.system,
-          summarySystem: snapshot.summarySystem,
-        }),
-      )
-      .digest('hex');
+    const snapshot = chatPromptSnapshot(
+      this.paths,
+      chat.mode,
+      chat.workflow,
+      requestToolRules(referenceMode(), chat.workflow ?? undefined),
+    );
     chat.messages.push({
       id: randomUUID(),
       role: 'user',
@@ -649,7 +711,7 @@ export class Chats {
     });
     const needsTitle =
       chat.messages.filter((m) => m.role === 'user').length === 1 && !chat.title_manual;
-    if (group) group.state = 'revising';
+    if (group) moveGroup(group, 'revising');
     chat.activity = 'thinking';
     chat.error = null;
     chat.partial = '';
@@ -675,16 +737,8 @@ export class Chats {
       transcript: { started_at: now(), state: 'running', steps: [] },
     });
     this.save(chat);
-    const task = this.run(
-      chat.id,
-      chat.epoch,
-      run.id,
-      key,
-      snapshot,
-      selected,
-      target?.id,
-      contextCards.map((c) => c.id),
-    ).finally(() => {
+    const contextIds = contextCards.map((c) => c.id);
+    const task = this.run(id, chat.epoch, run.id, key, selected, contextIds).finally(() => {
       if (this.tasks.get(id) === task) {
         this.tasks.delete(id);
         this.agents.delete(id);
@@ -695,9 +749,7 @@ export class Chats {
       try {
         this.generateTitle(id, input.text, key);
       } catch (error) {
-        const current = this.get(id);
-        current.title_error = (error as Error).message;
-        this.save(current);
+        this.patch(id, (current) => (current.title_error = errorMessage(error)));
       }
     }
     return this.view(id);
@@ -709,26 +761,12 @@ export class Chats {
       reasoning: false,
       maxTokens: 128,
       fetch: this.transport,
-      onAccounting: (value) => {
-        try {
-          const chat = this.get(id);
-          chat.title_accounting = [value];
-          this.save(chat);
-        } catch {
-          /* Chat may have been deleted. */
-        }
-      },
+      onAccounting: (value) => this.patch(id, (chat) => (chat.title_accounting = [value])),
     });
     const task = (async () => {
       try {
         await agent.prompt(firstMessage);
-        const final = agent.state.messages.at(-1);
-        if (final?.role !== 'assistant' || final.stopReason !== 'stop')
-          throw Error('Title generation did not complete.');
-        const title = final.content
-          .filter((p) => p.type === 'text')
-          .map((p) => p.text)
-          .join('')
+        const title = finalText(agent, 'Title generation did not complete.', '')
           .trim()
           .replace(/^['"“”]+|['"“”]+$/g, '')
           .replace(/\s+/g, ' ')
@@ -740,13 +778,7 @@ export class Chats {
           this.save(chat);
         }
       } catch (error) {
-        try {
-          const chat = this.get(id);
-          chat.title_error = (error as Error).message;
-          this.save(chat);
-        } catch {
-          /* Chat was deleted. */
-        }
+        this.patch(id, (chat) => (chat.title_error = errorMessage(error)));
       } finally {
         this.titles.delete(id);
       }
@@ -758,35 +790,25 @@ export class Chats {
     epoch: number,
     runId: string,
     key: string,
-    snapshot: ReturnType<typeof chatPromptSnapshot>,
     selected: string[],
-    target?: string,
-    contextCardIds: string[] = [],
+    contextCardIds: string[],
   ) {
     try {
       const chat = this.get(id);
-      const ranges = new Map<
-        string,
-        Array<{ start_seconds: number; duration_seconds: number; input_id: string }>
-      >();
-      for (const ref of chat.groups
-        .flatMap((g) => g.cards)
-        .filter((c) => contextCardIds.includes(c.id))
-        .flatMap((c) => latest(c).request.references ?? [])) {
+      const { prompt: snapshot, target_request_id: target } = runOf(chat, runId);
+      const contextCards = allCards(chat).filter((c) => contextCardIds.includes(c.id));
+      const ranges = new Map<string, VisualRange[]>();
+      for (const ref of contextCards.flatMap((c) => latest(c).request.references ?? []))
         if (ref.range)
           ranges.set(ref.asset_id, [
             ...(ranges.get(ref.asset_id) ?? []),
             { ...ref.range, input_id: ref.id },
           ]);
-      }
       const visual = await visualContext(
         this.paths.data,
         selected.map((assetId) => this.jobs.media.get(assetId)).filter(Boolean),
         ranges,
       );
-      const images = visual.images,
-        imageIds = visual.evidence.filter((e) => e.type === 'image').map((e) => e.asset_id),
-        unavailableImages = visual.unavailable;
       if (this.get(id).epoch !== epoch) return;
       const manifest = this.contextAssets(chat),
         group = openGroup(chat);
@@ -798,19 +820,12 @@ export class Chats {
           duration_seconds: Number(a.metadata?.duration) || undefined,
         }))
         .filter((a) => a.kind);
-      const defaultLabels = toolInputLabels(
-        toolAssets.map((a) => ({
-          id: a.handle,
-          asset_id: a.asset_id,
-          kind: a.kind,
-          role: 'reference' as const,
-        })),
+      const defaultLabels = inputLabels(
+        toolAssets.map((a) => ({ ...a, id: a.handle, role: 'reference' as const })),
       );
       const availableInputs = toolAssets.map((a) => ({
         ...a,
-        ...(process.env.SEED_AGENT_REFERENCE_MODE === 'direct'
-          ? { prompt_label: defaultLabels.get(a.handle) }
-          : {}),
+        ...(referenceMode() === 'direct' ? { prompt_label: defaultLabels.get(a.handle) } : {}),
         ...(a.kind === 'video'
           ? {
               soundtrack_token: '[[' + a.handle + ':audio]]',
@@ -820,32 +835,19 @@ export class Chats {
         prompt_token: '[[' + a.handle + ']]',
         name: manifest.find((m) => m.id === a.asset_id)?.name,
       }));
-
-      const account = (value: ChatAccounting) => {
-        const c = this.get(id),
-          r = c.runs.find((r) => r.id === runId)!;
-        const prior = value.id ? r.accounting.findIndex((v) => v.id === value.id) : -1;
-        if (prior < 0) r.accounting.push(value);
-        else r.accounting[prior] = value;
-        this.save(c);
-      };
+      // Each provider response reports cumulative usage under one id.
+      const account = (value: ChatAccounting) =>
+        this.patch(id, (c) => {
+          const list = runOf(c, runId).accounting;
+          const prior = value.id ? list.findIndex((v) => v.id === value.id) : -1;
+          list.splice(prior < 0 ? list.length : prior, 1, value);
+        });
+      const scopes = contextCards.map(scope);
       const history = chat.messages
         .filter((m) => m.role !== 'event' && m.id !== runId)
         .map((m) => ({
           role: m.role === 'assistant' ? 'assistant' : 'user',
-          ...agentMentionContext(
-            m.text,
-            m.mention_bindings,
-            toolAssets,
-            chat.groups
-              .flatMap((g) => g.cards)
-              .filter((c) => contextCardIds.includes(c.id))
-              .map((c) => ({
-                card_id: c.id,
-                revision: latest(c).number,
-                references: latest(c).request.references ?? [],
-              })),
-          ),
+          ...agentMentionContext(m.text, m.mention_bindings, toolAssets, scopes),
         }));
       const compact = await compactConversation(history, chat.summary, async (input) => {
         const summarizer = createChatAgent({
@@ -858,75 +860,15 @@ export class Chats {
         this.agents.set(id, summarizer);
         await summarizer.prompt(input);
         if (this.get(id).epoch !== epoch) throw Error('Stopped.');
-        const final = summarizer.state.messages.at(-1);
-        if (final?.role !== 'assistant' || final.stopReason !== 'stop')
-          throw Error('Conversation summarization did not complete.');
-        return final.content
-          .filter((p) => p.type === 'text')
-          .map((p) => p.text)
-          .join('\n');
+        return finalText(summarizer, 'Conversation summarization did not complete.');
       });
       const afterSummary = this.get(id);
       if (afterSummary.epoch !== epoch) return;
       afterSummary.summary = compact.summary;
-      afterSummary.runs.find((r) => r.id === runId)!.summary = compact.summary;
+      runOf(afterSummary, runId).summary = compact.summary;
       this.save(afterSummary);
-      const currentRun = chat.runs.find((r) => r.id === runId)!;
-      let previousAttempt;
-      if (!currentRun.source_assets?.length) {
-        for (const priorRun of [...chat.runs].reverse().filter((r) => r.id !== runId)) {
-          if (
-            priorRun.workflow !== chat.workflow ||
-            priorRun.target_request_id !== currentRun.target_request_id
-          )
-            break;
-          previousAttempt = [
-            ...(chat.messages.find((m) => m.id === priorRun.id)?.transcript?.steps ?? []),
-          ]
-            .reverse()
-            .find(
-              (s) => s.kind === 'tool' && ['create_request', 'edit_request'].includes(s.name ?? ''),
-            );
-          if (previousAttempt || priorRun.source_assets?.length) break;
-        }
-      }
-      let previousResult: unknown = previousAttempt?.result;
-      const previousText = (previousAttempt?.result as any)?.content
-        ?.filter((p: any) => p.type === 'text')
-        .map((p: any) => p.text)
-        .join('\n');
-      if (previousText) {
-        try {
-          previousResult = JSON.parse(previousText);
-        } catch {
-          previousResult = {
-            message: previousText.slice(0, 3000),
-            truncated: previousText.length > 3000,
-          };
-        }
-      }
-      const last_attempt =
-        previousAttempt && previousAttempt.state !== 'succeeded'
-          ? {
-              tool: previousAttempt.name,
-              input: previousAttempt.input,
-              saved: false,
-              result: previousResult,
-            }
-          : undefined;
-      const available_loras = this.jobs.loras
-        .list(chat.mode)
-        .filter((l) => l.source_status === 'ready')
-        .filter((l) =>
-          chat.workflow === 'text-to-image'
-            ? l.route === 'image'
-            : chat.workflow === 'text-to-video'
-              ? l.route === 'fl'
-              : chat.workflow === 'reference-to-video'
-                ? l.route !== 'image'
-                : false,
-        )
-        .map((l) => ({
+      const context = JSON.stringify({
+        available_loras: this.eligibleLoras(chat.mode, chat.workflow).map((l) => ({
           id: l.id,
           revision: l.revision,
           name: l.name,
@@ -937,27 +879,20 @@ export class Chats {
           default_scale: l.default_scale,
           min_scale: l.min_scale,
           max_scale: l.max_scale,
-          compatible_with:
-            l.route === 'image'
-              ? 'Krea images'
-              : l.route === 'fl'
-                ? 'Text to video and first/last-frame guides'
-                : 'General image/video/audio references',
-        }));
-      const context = JSON.stringify({
-        available_loras,
+          compatible_with: loraUses[l.route] ?? 'General image/video/audio references',
+        })),
         worker_policy:
           'Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.',
-        last_attempt,
+        last_attempt: lastAttempt(chat, runId),
         earlier_conversation_summary: compact.summary?.text,
         conversation: compact.recent,
         assets: manifest,
         available_inputs: availableInputs,
-        images_in_order: imageIds,
+        images_in_order: visual.evidence.filter((e) => e.type === 'image').map((e) => e.asset_id),
         visual_evidence_in_order: visual.evidence,
         video_evidence_note:
           'Video images are sampled frames, not a full video. Audio has not been supplied. Do not claim to hear audio.',
-        unavailable_images: unavailableImages,
+        unavailable_images: visual.unavailable,
         unavailable_inputs: visual.unavailable_inputs,
         request_context: chat.groups.flatMap((g) =>
           g.cards
@@ -967,7 +902,7 @@ export class Chats {
               state: g.state,
               ...latest(c),
               request: agentRequest(latest(c).request, toolAssets),
-              reference_labels: Object.fromEntries(chatReferenceLabels(latest(c).request)),
+              reference_labels: Object.fromEntries(inputLabels(latest(c).request.references ?? [])),
             })),
         ),
         review: group?.cards.map((c) => ({
@@ -1005,48 +940,25 @@ export class Chats {
         messageIndex = -1;
       agent.subscribe((event) => {
         if (event.type === 'message_start' && event.message.role === 'assistant') messageIndex++;
-        if (
-          ![
-            'message_update',
-            'message_end',
-            'tool_execution_start',
-            'tool_execution_update',
-            'tool_execution_end',
-          ].includes(event.type)
-        )
-          return;
+        if (!/^(message_update|message_end|tool_execution_.*)$/.test(event.type)) return;
         if (event.type === 'message_update' && Date.now() - lastUpdate < 100) return;
         const c = this.get(id);
         if (c.epoch !== epoch) return;
         const message = c.messages.find((m) => m.id === runId);
         if (!message?.transcript) return;
         recordTurnEvent(message.transcript, event, messageIndex);
-        // Text following the latest tool is the currently streamed response.
-        const steps = message.transcript.steps,
-          lastTool = steps.map((s) => s.kind).lastIndexOf('tool');
-        message.text = steps
-          .slice(lastTool + 1)
-          .filter((s) => s.kind === 'text')
-          .map((s) => s.text ?? '')
-          .join('\n');
+        message.text = replyText(message.transcript.steps);
         this.save(c);
         lastUpdate = Date.now();
       });
-      await agent.prompt('Conversation and application context (data):\n' + context, images);
+      await agent.prompt('Conversation and application context (data):\n' + context, visual.images);
       const current = this.get(id),
-        run = current.runs.find((r) => r.id === runId)!;
-      run.messages = agent.state.messages;
+        run = runOf(current, runId);
       run.state = current.epoch !== epoch ? 'stopped' : 'completed';
       // Image bytes stay in assets, not duplicated indefinitely in persisted runs.
-      run.messages = run.messages.map((m) =>
-        m.role === 'user'
-          ? {
-              ...m,
-              content:
-                typeof m.content === 'string'
-                  ? m.content
-                  : m.content.filter((part) => part.type !== 'image'),
-            }
+      run.messages = agent.state.messages.map((m) =>
+        m.role === 'user' && typeof m.content !== 'string'
+          ? { ...m, content: m.content.filter((part) => part.type !== 'image') }
           : m,
       );
       if (current.epoch === epoch) {
@@ -1066,33 +978,19 @@ export class Chats {
           );
         }
         const toolResults = agent.state.messages.filter((m) => m.role === 'toolResult');
-        const message = current.messages.find((m) => m.id === runId)!;
-        if (message.transcript) {
+        const message = current.messages.find((m) => m.id === runId);
+        if (message?.transcript) {
           finishTurn(message.transcript, toolResults.at(-1)?.isError ? 'failed' : 'completed');
-          const lastTool = message.transcript.steps.map((s) => s.kind).lastIndexOf('tool');
-          message.text = message.transcript.steps
-            .slice(lastTool + 1)
-            .filter((s) => s.kind === 'text')
-            .map((s) => s.text ?? '')
-            .join('\n');
-          message.reasoning_text = message.transcript.steps
-            .filter((s) => s.kind === 'reasoning')
-            .map((s) => s.text ?? '')
-            .join('\n');
+          message.text = replyText(message.transcript.steps);
+          message.reasoning_text = stepText(message.transcript.steps, 'reasoning');
         }
-        for (const card of current.groups.flatMap((g) => g.cards))
+        for (const card of allCards(current))
           for (const revision of card.revisions)
             if (revision.run_id === runId)
               revision.after_message_id = current.messages.at(-1)?.id ?? null;
         const pending = openGroup(current);
-        if (pending) {
-          if (pending.cards.length) {
-            pending.state = 'reviewing';
-            for (const card of pending.cards)
-              if (card.timeline_start && card.timeline_start > latest(card).number)
-                card.timeline_start = latest(card).number;
-          } else current.groups = current.groups.filter((g) => g.id !== pending.id);
-        }
+        if (pending?.cards.length) review(pending);
+        else if (pending) current.groups = current.groups.filter((g) => g.id !== pending.id);
         current.activity = 'idle';
         current.partial = '';
         current.partial_reasoning = '';
@@ -1100,75 +998,53 @@ export class Chats {
       this.save(current);
     } catch (error) {
       const current = this.get(id);
-      current.runs.find((r) => r.id === runId)!.state = 'failed';
+      runOf(current, runId).state = 'failed';
       if (current.epoch === epoch) {
         const message = current.messages.find((m) => m.id === runId);
         if (message?.transcript) {
           finishTurn(message.transcript, 'failed');
-          message.transcript.error = (error as Error).message;
+          message.transcript.error = errorMessage(error);
         }
-        current.error = (error as Error).message;
+        current.error = errorMessage(error);
         current.activity = 'idle';
         const pending = openGroup(current);
-        if (pending?.cards.length) {
-          pending.state = 'reviewing';
-          for (const card of pending.cards)
-            if (card.timeline_start && card.timeline_start > latest(card).number)
-              card.timeline_start = latest(card).number;
-        }
+        if (pending?.cards.length) review(pending);
       }
       this.save(current);
     }
   }
   revise(id: string, cardId: string, number: number, raw: unknown) {
     const chat = this.get(id);
-    if (this.tasks.has(id) || this.preparing.has(id))
-      throw Error('Wait for the request to finish preparing.');
+    if (this.working(id)) throw Error('Wait for the request to finish preparing.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
     if (!group || !card || latest(card).number !== number)
       throw Error('Request changed or already started.');
-    card.revisions.push(
-      this.revision(
-        chat,
-        this.request(chat, card.workflow, raw, latest(card).request),
-        number + 1,
-        latest(card).source_job_id,
-      ),
-    );
+    this.amend(chat, card, this.request(chat, card.workflow, raw, latest(card).request));
     delete group.submission_error;
-    chat.version++;
-    this.save(chat);
-    return this.view(id);
+    return this.commit(chat);
   }
   async decide(id: string, cardId: string, number: number, decision: 'approved' | 'denied') {
     const chat = this.get(id);
-    if (this.tasks.has(id) || this.preparing.has(id)) throw Error('Wait for this chat to finish.');
+    if (this.working(id)) throw Error('Wait for this chat to finish.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
     if (!group || group.state !== 'reviewing' || !card || latest(card).number !== number)
       throw Error('Review the current completed proposal.');
-    if (decision === 'approved' && !latest(card).approved_snapshot) {
-      const current = this.get(id);
-      if (
-        current.version !== chat.version ||
-        current.epoch !== chat.epoch ||
-        this.tasks.has(id) ||
-        this.preparing.has(id)
-      )
-        throw Error('Chat changed during approval. Review again.');
-      latest(card).notes = this.revision(chat, latest(card).request, number).notes;
-      latest(card).request.resolved_seeds = seeds(latest(card).request);
-      latest(card).approved_snapshot = true;
+    const revision = latest(card);
+    if (decision === 'approved' && !revision.approved_snapshot) {
+      revision.notes = this.notes(chat, revision.request);
+      revision.request.resolved_seeds = seeds(revision.request);
+      revision.approved_snapshot = true;
     }
-    if (latest(card).decision !== decision) delete group.submission_error;
-    latest(card).decision = decision;
+    if (revision.decision !== decision) delete group.submission_error;
+    revision.decision = decision;
     const settled = group.cards.every((c) => latest(c).decision !== 'undecided'),
       prepare = settled && group.cards.some((c) => latest(c).decision === 'approved');
     if (settled) {
       delete group.submission_error;
       chat.activity = prepare ? 'preparing' : 'idle';
-      if (!prepare) group.state = 'released';
+      if (!prepare) moveGroup(group, 'released');
     }
     // Persist the handoff together with the final decision, before any async work.
     chat.version++;
@@ -1183,22 +1059,20 @@ export class Chats {
         const chat = this.get(id),
           group = chat.groups.find((g) => g.id === groupId);
         if (chat.epoch !== epoch || group?.state !== 'reviewing') return;
-
         const approved = group.cards.filter((c) => latest(c).decision === 'approved');
         const staged: Array<Awaited<ReturnType<Jobs['prepareSubmission']>>> = [];
         for (const card of approved) {
-          this.assertAssets(chat, [
-            ...new Set((latest(card).request.references ?? []).map((r) => r.asset_id)),
-          ]);
+          const revision = latest(card);
+          this.assertAssets(chat, assetIds(revision.request));
           staged.push(
             await this.jobs.prepareSubmission(
-              latest(card).request,
-              `${group.id}-${card.id}-${latest(card).number}`,
+              revision.request,
+              `${group.id}-${card.id}-${revision.number}`,
               {
                 chat_id: id,
                 card_id: card.id,
-                revision: latest(card).number,
-                ...(latest(card).source_job_id ? { job_id: latest(card).source_job_id } : {}),
+                revision: revision.number,
+                ...(revision.source_job_id ? { job_id: revision.source_job_id } : {}),
               },
             ),
           );
@@ -1208,9 +1082,10 @@ export class Chats {
         if (final.epoch !== chat.epoch || final.version !== chat.version)
           throw Error('Review was stopped or changed.');
         this.db.transaction(() => {
-          for (let i = 0; i < staged.length; i++)
-            latest(approved[i]!).job_ids = staged[i]!.commit().jobs.map((j) => j.id);
-          group.state = 'released';
+          staged.forEach((submission, i) => {
+            latest(approved[i]!).job_ids = submission.commit().jobs.map((j) => j.id);
+          });
+          moveGroup(group, 'released');
           chat.activity = 'idle';
           delete group.submission_error;
           this.save(chat);
@@ -1220,7 +1095,7 @@ export class Chats {
       const chat = this.get(id),
         group = chat.groups.find((g) => g.id === groupId);
       if (chat.epoch === epoch && group?.state === 'reviewing') {
-        group.submission_error = (error as Error).message;
+        group.submission_error = errorMessage(error);
         chat.activity = 'idle';
         this.save(chat);
       }
@@ -1228,6 +1103,17 @@ export class Chats {
       // Keep the guard until stopped preparation drains; its finally must not clear a newer attempt.
       this.preparing.delete(id);
     }
+  }
+  /** Opens a review group holding one new card. */
+  private propose(chat: StoredChat, workflow: ChatWorkflow, card: Omit<ChatCard, 'id'>) {
+    chat.groups.push({
+      id: randomUUID(),
+      after_message_id: chat.messages.at(-1)?.id ?? null,
+      workflow,
+      state: 'reviewing',
+      cards: [{ id: randomUUID(), ...card }],
+    });
+    return this.commit(chat);
   }
   branch(jobIds: string[], fresh: boolean, draft = false) {
     if (!jobIds.length || jobIds.length > 16 || new Set(jobIds).size !== jobIds.length)
@@ -1244,7 +1130,7 @@ export class Chats {
       const chat = original.source?.chat_id
         ? this.get(original.source.chat_id)
         : this.get(this.create(original.request.mode).id);
-      if (this.tasks.has(chat.id) || this.preparing.has(chat.id) || openGroup(chat))
+      if (this.working(chat.id) || openGroup(chat))
         throw Error('Resolve or stop current proposals in the original chat first.');
       const request = {
         ...original.request,
@@ -1252,29 +1138,24 @@ export class Chats {
         seed: fresh ? 'random' : original.seed,
         resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
       };
-      chat.assets = [
-        ...new Set([...chat.assets, ...(request.references ?? []).map((r) => r.asset_id)]),
-      ];
+      chat.assets = [...new Set([...chat.assets, ...assetIds(request)])];
       const workflow = request.workflow as ChatWorkflow;
       chat.workflow = workflow;
-      chat.groups.push({
-        id: randomUUID(),
-        after_message_id: chat.messages.at(-1)?.id ?? null,
+      return this.propose(chat, workflow, {
         workflow,
-        state: 'reviewing',
-        cards: [
-          {
-            id: randomUUID(),
-            workflow,
-            ...(draft ? { timeline_start: 2 } : {}),
-            revisions: [{ ...this.revision(chat, request, 1), source_job_id: original.id }],
-          },
-        ],
+        ...(draft ? { timeline_start: 2 } : {}),
+        revisions: [{ ...this.revision(chat, request, 1), source_job_id: original.id }],
       });
-      chat.version++;
-      this.save(chat);
-      return this.view(chat.id);
     })();
+  }
+  private pastRevision(id: string, cardId: string, number: number) {
+    const chat = this.get(id);
+    if (this.working(id) || openGroup(chat))
+      throw Error('Resolve or stop current proposals first.');
+    const card = allCards(chat).find((c) => c.id === cardId),
+      revision = card?.revisions.find((r) => r.number === number);
+    if (!card || !revision) throw Error('Revision not found.');
+    return { chat, card, revision };
   }
   repeat(
     id: string,
@@ -1284,65 +1165,32 @@ export class Chats {
     failedOnly = false,
     jobId?: string,
   ) {
-    const chat = this.get(id);
-    if (this.tasks.has(id) || this.preparing.has(id) || openGroup(chat))
-      throw Error('Resolve or stop current proposals first.');
-    const card = chat.groups.flatMap((g) => g.cards).find((c) => c.id === cardId),
-      revision = card?.revisions.find((r) => r.number === number);
-    if (!card || !revision) throw Error('Revision not found.');
+    const { chat, card, revision } = this.pastRevision(id, cardId, number);
     const originals = revision.job_ids
       .map((id) => this.jobs.get(id))
       .filter((j) => j && (!failedOnly || j.state === 'failed') && (!jobId || j.id === jobId));
     if (jobId && !originals.length) throw Error('Output not found in this request.');
     if (failedOnly && !originals.length) throw Error('No definitively failed jobs to retry.');
-    const requests = [
-      {
-        ...revision.request,
-        count: originals.length || revision.request.count,
-        seed: fresh ? 'random' : jobId ? originals[0]!.seed : revision.request.seed,
-        resolved_seeds: !fresh && originals.length ? originals.map((j) => j!.seed) : undefined,
-      },
-    ];
-    const group: ChatGroup = {
-      id: randomUUID(),
-      after_message_id: chat.messages.at(-1)?.id ?? null,
-      workflow: card.workflow,
-      state: 'reviewing',
-      cards: requests.map((request) => ({
-        id: randomUUID(),
-        workflow: card.workflow,
-        revisions: [this.revision(chat, request, 1)],
-      })),
+    const request = {
+      ...revision.request,
+      count: originals.length || revision.request.count,
+      seed: fresh ? 'random' : jobId ? originals[0]!.seed : revision.request.seed,
+      resolved_seeds: !fresh && originals.length ? originals.map((j) => j!.seed) : undefined,
     };
-    chat.groups.push(group);
-    chat.version++;
-    this.save(chat);
-    return this.view(id);
+    return this.propose(chat, card.workflow, {
+      workflow: card.workflow,
+      revisions: [this.revision(chat, request, 1)],
+    });
   }
   restore(id: string, cardId: string, number: number, raw: unknown) {
-    const chat = this.get(id);
-    if (this.tasks.has(id) || this.preparing.has(id) || openGroup(chat))
-      throw Error('Resolve or stop current proposals first.');
-    const source = chat.groups.flatMap((g) => g.cards).find((c) => c.id === cardId),
-      prior = source?.revisions.find((r) => r.number === number);
-    if (!source || !prior) throw Error('Revision not found.');
-    const request = this.request(chat, source.workflow, raw, prior.request);
-    const card: ChatCard = {
-      timeline_start: latest(source).number + 1,
-      id: randomUUID(),
-      workflow: source.workflow,
-      revisions: [...source.revisions, this.revision(chat, request, latest(source).number + 1)],
-    };
-    chat.groups.push({
-      id: randomUUID(),
-      after_message_id: chat.messages.at(-1)?.id ?? null,
-      workflow: source.workflow,
-      state: 'reviewing',
-      cards: [card],
+    const { chat, card, revision } = this.pastRevision(id, cardId, number);
+    const request = this.request(chat, card.workflow, raw, revision.request);
+    const next = latest(card).number + 1;
+    return this.propose(chat, card.workflow, {
+      timeline_start: next,
+      workflow: card.workflow,
+      revisions: [...card.revisions, this.revision(chat, request, next)],
     });
-    chat.version++;
-    this.save(chat);
-    return this.view(id);
   }
   async close() {
     for (const title of this.titles.values()) title.agent.abort();

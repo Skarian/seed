@@ -2,8 +2,8 @@ import { it, expect, vi } from 'vitest';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { prepareLocalAdapters } from '../server/local-adapters.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
+import { prepareLocalAdapters } from '../server/local/adapters.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import type { LoraSourceManifest } from '../shared/loras.js';
 
 async function fixture(run: (options: any) => Promise<void>) {

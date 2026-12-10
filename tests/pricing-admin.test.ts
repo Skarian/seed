@@ -2,11 +2,12 @@ import { it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Loras } from '../server/loras.js';
-import { LoraImports } from '../server/lora-imports.js';
-import { registerAdmin, type AdminOptions } from '../server/admin.js';
-import { credential, credentialFields } from '../server/credential-store.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Loras } from '../server/loras/loras.js';
+import { LoraImports } from '../server/loras/imports.js';
+import { registerAdmin, type AdminOptions } from '../server/admin/routes.js';
+import { registerLoras } from '../server/loras/routes.js';
+import { credential, credentialFields } from '../server/core/credential-store.js';
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -25,7 +26,8 @@ async function fixture(options: AdminOptions = {}) {
     loras = new Loras(paths),
     imports = new LoraImports(paths, loras, fetcher),
     app = Fastify();
-  registerAdmin(app, paths, loras, imports, { fetcher, ...options });
+  registerAdmin(app, paths, { fetcher, ...options });
+  registerLoras(app, loras, imports);
   await app.ready();
   return { paths, fetcher, app, imports };
 }
@@ -76,14 +78,19 @@ it('Admin configures every supported credential without exposing secrets', async
   }
 });
 it('validates replacements before committing and serializes live-rental credential changes', async () => {
-  const before = vi.fn<NonNullable<AdminOptions['beforeCredentialChange']>>(
-      async (_field, next) => {
-        if (next === 'wrong-account' || next === null)
-          throw Error('Release outstanding workers before removing this key.');
-      },
-    ),
+  const before = vi.fn((_field: string, next: string | null, _previous: string) => {
+      if (next === 'wrong-account' || next === null)
+        throw Error('Release outstanding workers before removing this key.');
+    }),
     changed = vi.fn();
-  const f = await fixture({ beforeCredentialChange: before, credentialsChanged: changed });
+  const f = await fixture({
+    changeCredential: (field, next, previous, commit) => {
+      before(field, next, previous);
+      commit();
+      changed(field);
+      return Promise.resolve();
+    },
+  });
   try {
     const write = (value: string | null) =>
       f.app.inject({

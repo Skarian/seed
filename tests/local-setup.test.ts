@@ -1,10 +1,10 @@
 import { it, expect, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { LocalSetup } from '../server/local-setup.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
+import { LocalSetup } from '../server/local/setup.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { localLease } from '../scripts/local-lock.mjs';
-import { engineSpec } from '../server/hardware.js';
+import { engineSpec } from '../server/core/hardware.js';
 
 it('reports installed only when the current runtime and every verified model are present', async () => {
   await mkdir('.local/tests', { recursive: true });

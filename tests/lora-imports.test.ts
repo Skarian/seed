@@ -1,10 +1,10 @@
 import { it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Loras } from '../server/loras.js';
-import { LoraImports, civitaiLocation } from '../server/lora-imports.js';
-import { credentialFields } from '../server/credential-store.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Loras } from '../server/loras/loras.js';
+import { LoraImports, civitaiLocation } from '../server/loras/imports.js';
+import { credentialFields } from '../server/core/credential-store.js';
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
