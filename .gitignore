@@ -11,6 +11,7 @@ backups/
 
 # Private working notes and publication evidence remain local
 /research/
+/references/
 /studio/TODO.md
 
 # Dependencies and build/test output
