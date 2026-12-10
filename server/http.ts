@@ -886,6 +886,8 @@ export async function createApp(options: {
       app.get('/library', async (_request, reply) => reply.sendFile('index.html'));
       app.get('/chat', async (_request, reply) => reply.sendFile('index.html'));
       app.get('/admin', async (_request, reply) => reply.sendFile('index.html'));
+      // The rebuilt web app: every address under /next/ opens its page.
+      app.get('/next/*', (_request, reply) => reply.sendFile('next/index.html'));
     }
     app.setNotFoundHandler((request, reply) =>
       fail(reply, 404, 'not_found', 'This page or operation is not available.', request.id),

@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
-import { usePool, useStudio } from './api.js';
-import { money, spend, workflowNames } from './format.js';
-import { Dialog } from './overlays.js';
+import { useStudio } from './api.js';
+import { workflowNames } from './format.js';
 import { navigate, type AdminSection, type Route } from './router.js';
 import { useStore } from './store.js';
 import { Button, Empty, Field, Select, TabPanel, Tabs, TextArea, cx, icons } from './ui.js';
@@ -205,68 +204,4 @@ export function PageContent({ route }: { route: Route }) {
   if (route.page === 'library') return <Library />;
   if (route.page === 'admin') return <Admin section={route.section} />;
   return <Generate />;
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md bg-sunken px-3.5 py-3">
-      <div className="text-sm text-muted">{label}</div>
-      <div className="mt-0.5 text-xl font-semibold tabular-nums tracking-[-0.01em]">{value}</div>
-    </div>
-  );
-}
-export function WorkersDialog() {
-  const workers = useStore((state) => state.workers);
-  const setWorkers = useStore((state) => state.setWorkers);
-  const summary = usePool().data?.summary;
-  return (
-    <Dialog
-      title="GPU workers"
-      description="Dedicated workers for your images and videos."
-      size="lg"
-      onClose={() => setWorkers({ open: false })}
-    >
-      <div className="mb-6 grid grid-cols-3 gap-2">
-        <Stat label="Rented" value={summary ? String(summary.active) : '—'} />
-        <Stat label="Hourly" value={summary ? `${money(summary.hourly)}/hr` : '—'} />
-        <Stat label="Spent" value={summary ? spend(summary.estimated_spend) : '—'} />
-      </div>
-      <Tabs
-        label="GPU worker views"
-        value={workers.tab}
-        onValueChange={(tab) => setWorkers({ tab: tab === 'add' ? 'add' : 'workers' })}
-        tabs={[
-          { value: 'workers', label: 'Workers' },
-          { value: 'add', label: 'Add workers' },
-        ]}
-      >
-        <TabPanel value="workers">
-          <Empty icon={icons.gpu} title="No workers running">
-            Rent a GPU, or turn on This PC, to start generating.
-          </Empty>
-        </TabPanel>
-        <TabPanel value="add">
-          <Empty icon={icons.plus} title="Add workers">
-            Offers from Vast and RunPod appear here.
-          </Empty>
-        </TabPanel>
-      </Tabs>
-    </Dialog>
-  );
-}
-
-export function ActivityDialog() {
-  const close = useStore((state) => state.setActivityOpen);
-  return (
-    <Dialog
-      title="Activity"
-      description="Generations, workers and LoRA imports."
-      size="md"
-      onClose={() => close(false)}
-    >
-      <Empty icon={icons.activity} title="Nothing running">
-        Requests and workers show up here while they work.
-      </Empty>
-    </Dialog>
-  );
 }

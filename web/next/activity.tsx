@@ -1,0 +1,311 @@
+import React, { useState } from 'react';
+import {
+  emptyClearedActivity,
+  finishedActivityJob,
+  visibleActivityImport,
+  visibleActivityJob,
+  visibleActivityWorker,
+} from '../../shared/activity.js';
+import { groupJobs, jobActive, jobNeedsAttention, type JobRecord } from '../../shared/jobs.js';
+import { loraWorkflowLabels, type LoraImportActivity } from '../../shared/loras.js';
+import { workerClassLabels, type PoolWorker } from '../../shared/pool.js';
+import { isRejectedLaunch, workerStatusLabel } from '../../shared/worker-outcome.js';
+import type { ChatMode } from '../../shared/chat.js';
+import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
+import { dateTime, money, providerName, spend, workflowNames } from './format.js';
+import { JobDetails } from './job-details.js';
+import { OutputTile, ProgressText } from './jobs.js';
+import { Dialog } from './overlays.js';
+import { useMode, useStore } from './store.js';
+import { Button, Empty, Notice, cx, icons } from './ui.js';
+
+const submission = (job: JobRecord) => job.submission_id || job.id;
+type Entry =
+  | { type: 'generation'; group: JobRecord[]; created: string; key: string }
+  | { type: 'import'; job: LoraImportActivity; created: string; key: string }
+  | { type: 'worker'; worker: PoolWorker; created: string; key: string };
+
+/** Generations, LoRA imports and workers, newest first. Workers are global; the rest follow
+ *  the current mode. Finished entries stay hidden after Clear until they change again. */
+/** The visible entries: everything except finished ones cleared at their current revision. */
+function useEntries(mode: ChatMode) {
+  const activity = useActivity(mode);
+  const pool = usePool();
+  const cleared = activity.cleared.data ?? emptyClearedActivity();
+  const jobs = (activity.jobs.data?.items ?? []).filter((job) => visibleActivityJob(job, cleared));
+  const imports = (activity.imports.data?.items ?? []).filter((job) =>
+    visibleActivityImport(job, cleared),
+  );
+  const workers = (pool.data?.workers ?? []).filter((worker) =>
+    visibleActivityWorker(worker, cleared),
+  );
+  const groups = groupJobs(jobs);
+  const entries: Entry[] = [
+    ...groups.map((group) => ({
+      type: 'generation' as const,
+      group,
+      created: group[0]?.created_at ?? '',
+      key: `job-${group[0] ? submission(group[0]) : ''}`,
+    })),
+    ...imports.map((job) => ({
+      type: 'import' as const,
+      job,
+      created: job.created_at,
+      key: `import-${job.id}`,
+    })),
+    ...workers.map((worker) => ({
+      type: 'worker' as const,
+      worker,
+      created: worker.created_at,
+      key: `worker-${worker.id}`,
+    })),
+  ].sort((a, b) => b.created.localeCompare(a.created));
+  const loaded = !!activity.jobs.data && !!activity.imports.data && !!activity.cleared.data;
+  return {
+    groups,
+    entries,
+    loaded,
+    failed: activity.jobs.isError || activity.imports.isError || activity.cleared.isError,
+    finished:
+      loaded &&
+      (jobs.some(finishedActivityJob) ||
+        imports.length > 0 ||
+        workers.some((worker) => worker.state === 'released')),
+  };
+}
+
+export function ActivityDialog() {
+  const mode = useMode();
+  const close = useStore((state) => state.setActivityOpen);
+  const { groups, entries, loaded, failed, finished } = useEntries(mode);
+  const clear = useClearActivity();
+  const cancel = useJobAction();
+  const [detail, setDetail] = useState<{ group: string; job: string } | null>(null);
+  const open = groups.find((group) => group.some((job) => submission(job) === detail?.group));
+  return (
+    <Dialog
+      title="Activity"
+      description="Generations, workers and LoRA imports."
+      size="md"
+      onClose={() => close(false)}
+    >
+      <div className="mb-3 flex items-center gap-3">
+        <p role="status" className="flex-1 text-sm text-muted">
+          {clear.isSuccess && 'Finished activity cleared.'}
+        </p>
+        <Button
+          size="sm"
+          title="Clear finished entries. Active work and saved media stay."
+          disabled={!finished || clear.isPending || cancel.isPending}
+          onClick={() => clear.mutate(mode)}
+        >
+          {clear.isPending ? 'Clearing…' : 'Clear activity'}
+        </Button>
+      </div>
+      <div className="grid gap-2">
+        {clear.error && (
+          <Notice tone="danger">
+            {clear.error.message || 'Could not clear activity. Try again.'}
+          </Notice>
+        )}
+        {cancel.error && <Notice tone="danger">{cancel.error.message}</Notice>}
+        {failed && <Notice>Could not load Activity. Retrying…</Notice>}
+      </div>
+      {entries.length ? (
+        <ul className="divide-y divide-line">
+          {entries.map((entry) => (
+            <li key={entry.key} className="py-4">
+              {entry.type === 'worker' ? (
+                <WorkerRow worker={entry.worker} />
+              ) : entry.type === 'import' ? (
+                <ImportRow job={entry.job} />
+              ) : (
+                <GenerationRow
+                  group={entry.group}
+                  cancelling={cancel.isPending}
+                  onDetails={(job) => setDetail({ group: submission(job), job: job.id })}
+                  onCancel={() =>
+                    entry.group
+                      .filter((job) => jobActive(job) || job.state === 'blocked')
+                      .forEach((job) => cancel.mutate({ id: job.id, action: 'cancel' }))
+                  }
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty icon={icons.activity} title={loaded ? 'No activity yet.' : 'Loading activity…'} />
+      )}
+      {open && detail && (
+        <JobDetails jobs={open} initial={detail.job} onClose={() => setDetail(null)} />
+      )}
+    </Dialog>
+  );
+}
+
+function Row(props: {
+  title: React.ReactNode;
+  status: React.ReactNode;
+  attention?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <article className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="min-w-0 truncate font-semibold">{props.title}</h3>
+        <span
+          className={cx(
+            'shrink-0 text-sm',
+            props.attention ? 'font-medium text-warn' : 'text-muted',
+          )}
+        >
+          {props.status}
+        </span>
+      </div>
+      {props.children}
+    </article>
+  );
+}
+
+function GenerationRow(props: {
+  group: JobRecord[];
+  cancelling: boolean;
+  onDetails: (job: JobRecord) => void;
+  onCancel: () => void;
+}) {
+  const { group } = props;
+  const [first] = group;
+  if (!first) return null;
+  const active = group.filter(jobActive);
+  const saved = group.filter((job) => job.state === 'completed');
+  const issues = group.filter(jobNeedsAttention);
+  const lead = active.find((job) => job.progress);
+  const status =
+    [
+      active.length && `${active.length} in progress`,
+      saved.length && `${saved.length} saved`,
+      issues.length && `${issues.length} need attention`,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Finished';
+  const chat = first.source?.chat_id;
+  return (
+    <Row
+      title={workflowNames[first.request.workflow]}
+      attention={issues.length > 0}
+      status={
+        <>
+          {status}
+          {lead && (
+            <>
+              {' '}
+              · <ProgressText job={lead} />
+            </>
+          )}
+        </>
+      }
+    >
+      <p className="line-clamp-2 text-sm">{first.request.prompt}</p>
+      <p className="text-xs text-subtle">
+        {dateTime(first.created_at)}
+        {chat && (
+          <>
+            {' · '}
+            <a
+              href={`/chat?chat=${encodeURIComponent(chat)}`}
+              className="font-medium text-accent-ink hover:underline"
+            >
+              View chat ↗
+            </a>
+          </>
+        )}
+      </p>
+      {saved.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-2">
+          {saved.map((job) => (
+            <OutputTile key={job.id} job={job} onSelect={() => props.onDetails(job)} />
+          ))}
+        </div>
+      )}
+      <div className="mt-1 flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => props.onDetails(issues[0] ?? active[0] ?? first)}>
+          {issues.length ? 'Resolve issue' : 'View details'}
+        </Button>
+        {group.some((job) => jobActive(job) || job.state === 'blocked') && (
+          <Button size="sm" disabled={props.cancelling} onClick={props.onCancel}>
+            Cancel request
+          </Button>
+        )}
+      </div>
+    </Row>
+  );
+}
+
+const importLabels = { ready: 'Ready', failed: 'Needs attention' };
+function ImportRow({ job }: { job: LoraImportActivity }) {
+  return (
+    <Row
+      title={
+        <>
+          {job.name} {job.version && <span className="font-normal text-muted">{job.version}</span>}
+        </>
+      }
+      status={importLabels[job.state]}
+      attention={job.state === 'failed'}
+    >
+      <p className="text-xs text-subtle">LoRA import · {dateTime(job.created_at)}</p>
+      <ul className="grid gap-1 text-sm">
+        {job.files.map((file) => (
+          <li key={`${file.route}:${file.name}`} className="flex justify-between gap-3">
+            <span className="min-w-0 truncate">
+              {file.name} <span className="text-muted">· {loraWorkflowLabels[file.route]}</span>
+            </span>
+            <span className="text-muted">{importLabels[file.state]}</span>
+          </li>
+        ))}
+      </ul>
+      {job.error && (
+        <p role="alert" className="text-sm text-danger">
+          {job.error}
+        </p>
+      )}
+    </Row>
+  );
+}
+
+function WorkerRow({ worker }: { worker: PoolWorker }) {
+  const openWorkers = useStore((state) => state.openWorkers);
+  const findAnother = useStore((state) => state.findAnother);
+  const rejected = isRejectedLaunch(worker);
+  return (
+    <Row
+      title={`${workerClassLabels[worker.worker_class]} worker · ${providerName(worker.provider)}`}
+      status={workerStatusLabel(worker)}
+      attention={!!worker.issue}
+    >
+      <p className="text-sm">{worker.gpu}</p>
+      <p className="text-xs tabular-nums text-subtle">
+        {dateTime(worker.created_at)} ·{' '}
+        {rejected
+          ? 'No rental was created'
+          : `${money(worker.hourly)}/hr · ${spend(worker.estimated_spend)} estimated spend`}
+      </p>
+      {worker.issue && (
+        <p role="alert" className="text-sm text-warn">
+          {worker.issue.message}
+        </p>
+      )}
+      <div className="mt-1">
+        <Button
+          size="sm"
+          onClick={() =>
+            rejected ? findAnother(worker.worker_class) : openWorkers(undefined, worker.id)
+          }
+        >
+          {rejected ? 'Find another GPU' : worker.issue ? 'Resolve worker issue' : 'View worker'}
+        </Button>
+      </div>
+    </Row>
+  );
+}

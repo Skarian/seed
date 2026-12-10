@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useId, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import * as RadixTabs from '@radix-ui/react-tabs';
 import * as RadixCheckbox from '@radix-ui/react-checkbox';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -66,6 +66,8 @@ const variants = {
   secondary: 'border border-line-strong bg-surface text-fg hover:bg-hover',
   ghost: 'text-muted hover:bg-hover hover:text-fg',
   danger: 'bg-danger-fill text-white hover:bg-danger-hover',
+  /** A destructive action that opens a confirmation, which then uses `danger`. */
+  'danger-outline': 'border border-line-strong bg-surface text-danger hover:bg-danger-soft',
 };
 const sizes = { sm: 'h-7 px-2.5 text-sm', md: 'h-8 px-3', lg: 'h-10 px-4' };
 type ButtonProps = React.ComponentProps<'button'> & {
@@ -350,4 +352,65 @@ export function Toasts() {
       ))}
     </div>
   );
+}
+
+/** A native disclosure: the content stays in the page while closed, for find-in-page. */
+export function Disclosure(props: {
+  summary: React.ReactNode;
+  children: React.ReactNode;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
+  className?: string;
+  ref?: React.Ref<HTMLDetailsElement>;
+}) {
+  return (
+    <details
+      ref={props.ref}
+      open={props.open}
+      onToggle={(event) => props.onToggle?.(event.currentTarget.open)}
+      className={cx('group/disclosure', props.className)}
+    >
+      <summary className="flex w-fit max-w-full cursor-pointer list-none items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
+        <ChevronIcon className="-ml-0.5 -rotate-90 transition-transform group-open/disclosure:rotate-0" />
+        {props.summary}
+      </summary>
+      <div className="mt-2.5">{props.children}</div>
+    </details>
+  );
+}
+
+const notices = {
+  warn: 'border-warn/25 bg-warn-soft',
+  danger: 'border-danger/25 bg-danger-soft text-danger',
+  neutral: 'border-line bg-sunken',
+};
+/** An inline message with an optional action, for issues that need the user's attention. */
+export function Notice(props: {
+  tone?: keyof typeof notices;
+  role?: 'alert' | 'status';
+  children: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div
+      role={props.role ?? 'alert'}
+      className={cx(
+        'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-3 py-2.5 text-sm',
+        notices[props.tone ?? 'warn'],
+      )}
+    >
+      <div className="min-w-0 flex-1">{props.children}</div>
+      {props.action}
+    </div>
+  );
+}
+
+/** The time, refreshed every `interval` ms while `running`: for countdowns and expiry. */
+export function useNow(interval: number, running = true) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = running ? setInterval(() => setNow(Date.now()), interval) : undefined;
+    return () => clearInterval(timer);
+  }, [interval, running]);
+  return now;
 }

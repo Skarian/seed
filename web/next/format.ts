@@ -38,7 +38,11 @@ export function elapsed(seconds: number) {
 
 export const dateTime = (iso: string) => new Date(iso).toLocaleString();
 
+export const providers: ReadonlyArray<Provider> = ['vast', 'runpod'];
 export const providerName = (provider: Provider) => (provider === 'runpod' ? 'RunPod' : 'Vast');
+
+/** "1 worker", "3 workers". */
+export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export const workflowNames: Record<WorkflowId, string> = {
   'text-to-image': 'Text to image',

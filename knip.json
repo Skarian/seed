@@ -4,7 +4,9 @@
     "server/main.ts",
     "server/cli.ts",
     "web/main.tsx",
-    "web/next/{api,format,overlays,store,ui}.{ts,tsx}",
+    "web/next/main.tsx",
+    "web/next/api.ts",
+    "web/next/overlays.tsx",
     "scripts/*.{mjs,cjs}",
     "scripts/local-lock.d.mts"
   ],

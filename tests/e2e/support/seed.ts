@@ -3,6 +3,9 @@
 import { test as base, expect } from '@playwright/test';
 import { launch, type Backend, type Keys } from './backend.js';
 
+/** `SEED_E2E_APP=next` runs the journeys against the rebuilt app at /next/. */
+const app = process.env.SEED_E2E_APP === 'next' ? '/next/' : '/';
+
 export const test = base.extend<{ keys: Keys; seed: Backend }>({
   keys: [{}, { option: true }],
   seed: async ({ keys }, use) => {
@@ -22,7 +25,7 @@ export const test = base.extend<{ keys: Keys; seed: Backend }>({
       outside.push(url.origin);
       return route.abort('blockedbyclient');
     });
-    await page.goto(seed.url);
+    await page.goto(seed.url + app);
     await use(page);
     expect(outside, 'The app must not call outside services').toEqual([]);
   },

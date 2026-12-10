@@ -1,13 +1,12 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import * as Drawer from '@radix-ui/react-dialog';
-import type { PoolSnapshot, PoolWorker } from '../../shared/pool.js';
-import { hasUndismissedLaunchFailure } from '../../shared/worker-outcome.js';
-import { usePool, useStudio } from './api.js';
-import { money, spend } from './format.js';
+import { useStudio } from './api.js';
 import { useStore } from './store.js';
 import { Menu, useLongPress } from './overlays.js';
 import { Badge, ChevronIcon, IconButton, Toasts, cx, icons } from './ui.js';
-import { ActivityDialog, PageContent, WorkersDialog } from './pages.js';
+import { ActivityDialog } from './activity.js';
+import { PageContent } from './pages.js';
+import { WorkerToasts, WorkersDialog, WorkersStatus } from './workers.js';
 import { navigate, useRoute, type Route } from './router.js';
 
 const wideQuery = '(min-width: 1100px)';
@@ -112,89 +111,16 @@ function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
   );
 }
 
-/** Finishing workers count as busy, as on the server. */
-function workerGroup(worker: PoolWorker) {
-  if (worker.quit_mode || worker.state === 'releasing') return 'finishing';
-  if (worker.issue || ['needs_attention', 'reconnecting'].includes(worker.state))
-    return 'need attention';
-  if (worker.state === 'ready') return 'ready';
-  return ['generating', 'saving', 'finishing'].includes(worker.state) ? 'busy' : 'preparing';
-}
-function localStatus(local: PoolSnapshot['local']) {
-  if (!local?.enabled) return '';
-  if (local.issue) return 'This PC needs attention';
-  if (local.paused) return 'This PC paused';
-  return local.current_job_id ? 'This PC working' : 'This PC on demand';
-}
-function workerSummary(snapshot: PoolSnapshot) {
-  const counts = new Map<string, number>(
-    ['preparing', 'ready', 'busy', 'need attention', 'finishing'].map((group) => [group, 0]),
-  );
-  for (const worker of snapshot.workers)
-    if (worker.state !== 'released') {
-      const group = workerGroup(worker);
-      counts.set(group, (counts.get(group) ?? 0) + 1);
-    }
-  const local = snapshot.local;
-  const failed = snapshot.workers.filter(hasUndismissedLaunchFailure).length;
-  const parts = [
-    ...[...counts].map(([group, count]) => (count ? `${count} ${group}` : '')),
-    localStatus(local),
-    failed && `${failed} launch${failed === 1 ? '' : 'es'} failed`,
-  ];
-  const attention = !!(snapshot.summary.needs_attention || failed || local?.issue);
-  const active = !!(snapshot.summary.active || (local?.enabled && !local.paused));
-  return { text: parts.filter(Boolean).join(' · ') || 'No workers running', attention, active };
-}
-
 const row =
   'flex w-full items-center gap-2.5 rounded-md px-2.5 text-left transition-colors hover:bg-hover';
 function StatusButtons({ onOpen }: { onOpen: () => void }) {
-  const pool = usePool();
   const studio = useStudio();
-  const openWorkers = useStore((state) => state.openWorkers);
   const setActivityOpen = useStore((state) => state.setActivityOpen);
-  const status = pool.data && workerSummary(pool.data);
-  const summary = pool.data?.summary;
   const activity = studio.data?.activity;
   const count = activity ? activity.active + activity.waiting + activity.needs_attention : null;
   return (
     <div className="grid gap-0.5 border-t border-line p-2">
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        className={cx(row, 'items-start py-2')}
-        onClick={() => {
-          openWorkers();
-          onOpen();
-        }}
-      >
-        <span className="mt-px text-muted">{icons.gpu}</span>
-        <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="flex items-center gap-2 font-medium">
-            GPU workers
-            <span
-              aria-hidden="true"
-              className={cx(
-                'size-1.5 rounded-full',
-                pool.isError || status?.attention
-                  ? 'bg-warn'
-                  : status?.active
-                    ? 'bg-success'
-                    : 'bg-line-strong',
-              )}
-            />
-          </span>
-          <span className="truncate text-sm text-muted">
-            {pool.isError ? 'Reconnect needed' : (status?.text ?? 'Checking workers…')}
-          </span>
-          {!!summary?.active && (
-            <span className="text-sm tabular-nums text-subtle">
-              {money(summary.hourly)}/hr · {spend(summary.estimated_spend)} spent
-            </span>
-          )}
-        </span>
-      </button>
+      <WorkersStatus className={row} onOpen={onOpen} />
       <button
         type="button"
         aria-haspopup="dialog"
@@ -362,6 +288,7 @@ export function Shell() {
       </div>
       {workersOpen && <WorkersDialog />}
       {activityOpen && <ActivityDialog />}
+      <WorkerToasts />
       <Toasts />
     </div>
   );

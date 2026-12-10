@@ -1,10 +1,16 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+
+/** A view switcher: a tab in the rebuilt app, a button in the current one. */
+export const tab = (scope: Locator, name: string) =>
+  scope
+    .getByRole('tab', { name, exact: true })
+    .or(scope.getByRole('button', { name, exact: true }));
 
 /** Opens the GPU workers dialog and returns it. */
-export async function openWorkers(page: Page, tab?: 'Add workers') {
+export async function openWorkers(page: Page, view?: 'Add workers') {
   await page.getByRole('button', { name: /^GPU workers/ }).click();
   const dialog = page.getByRole('dialog');
-  if (tab) await dialog.getByRole('button', { name: tab }).click();
+  if (view) await tab(dialog, view).click();
   return dialog;
 }
 

@@ -1,5 +1,5 @@
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, openWorkers } from './support/ui.js';
+import { expectWorkerStatus, openWorkers, tab } from './support/ui.js';
 
 test('rent an image worker, use it, then finish and quit', async ({ page }) => {
   const dialog = await openWorkers(page, 'Add workers');
@@ -56,7 +56,7 @@ test('a rejected launch can be dismissed or retried on another GPU', async ({ pa
   await failures.getByRole('button', { name: 'Find another GPU' }).click();
   await expect(dialog.getByRole('checkbox', { name: /RTX PRO 6000/ })).not.toBeChecked();
 
-  await dialog.getByRole('button', { name: 'Workers', exact: true }).click();
+  await tab(dialog, 'Workers').click();
   await failures.getByRole('button', { name: 'Dismiss' }).click();
   await expect(failures).toBeHidden();
   await expectWorkerStatus(page, 'No workers running');
