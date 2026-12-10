@@ -53,7 +53,7 @@ export async function prepareReference(
   media: Media,
   ref: InputReference,
   aspect: string,
-  seconds: number,
+  seconds: number | undefined,
   size: ResolutionSize | typeof editAuxiliarySize = aspect === 'source'
     ? editAuxiliarySize
     : '768p',
@@ -72,6 +72,7 @@ export async function prepareReference(
   mkdirSync(folder, { recursive: true });
   if (aspect === 'source') return prepareEditImage(ref, source, folder, size);
   if (size === editAuxiliarySize) throw Error('Choose a supported resolution.');
+  if (seconds === undefined) throw Error('Choose a video length.');
   return prepareVideoInput(ref, source, folder, { aspect, seconds, size });
 }
 
