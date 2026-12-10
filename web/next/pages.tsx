@@ -5,6 +5,7 @@ import { useStudio } from './api.js';
 import { workflowNames } from './format.js';
 import { navigate, type AdminSection, type Route } from './router.js';
 import { useStore } from './store.js';
+import { Library } from './library.js';
 import { Button, Empty, Field, Select, TabPanel, Tabs, TextArea, cx, icons } from './ui.js';
 
 // Placeholders that establish layout and type. Each area replaces its own in a later phase.
@@ -26,12 +27,6 @@ function Header(props: { title: string; description: string; children?: React.Re
     </header>
   );
 }
-const chip = (on: boolean) =>
-  cx(
-    'h-8 rounded-full border px-3 text-sm font-medium transition-colors',
-    on ? 'border-fg bg-fg text-canvas' : 'border-line-strong text-muted hover:text-fg',
-  );
-
 const hints: Record<WorkflowId, string> = {
   'text-to-image': 'From a prompt',
   'image-to-image': 'Edit a picture',
@@ -111,37 +106,6 @@ function Generate() {
           </Empty>
         </section>
       </div>
-    </div>
-  );
-}
-
-function Library() {
-  const [kind, setKind] = useState('All media');
-  return (
-    <div className={page}>
-      <Header title="Library" description="Everything you have made, newest first.">
-        <div className="flex flex-wrap gap-2">
-          {['All media', 'Images', 'Videos', 'Audio'].map((label) => (
-            <button
-              key={label}
-              type="button"
-              aria-pressed={kind === label}
-              className={chip(kind === label)}
-              onClick={() => setKind(label)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </Header>
-      <Empty
-        icon={icons.library}
-        title="Your library is empty"
-        action={<Button onClick={() => navigate('/')}>Start generating</Button>}
-      >
-        Finished images and videos collect here, ready to favorite, sort into collections or use as
-        references.
-      </Empty>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { isVideoWorkflow } from '../../shared/workflows.js';
 import { useJobAction, useRecoverJob } from './api.js';
 import { dateTime, workflowNames } from './format.js';
 import { Dialog, Menu } from './overlays.js';
+import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, IconButton, Notice, icons } from './ui.js';
 import { OutputTile, ProgressText, RequestSummary, branchJobs, content } from './jobs.js';
@@ -108,7 +109,7 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
               ))}
             </div>
           )}
-          <SelectedOutput key={job.id} job={job} onClose={props.onClose} />
+          <SelectedOutput key={job.id} job={job} jobs={props.jobs} onClose={props.onClose} />
         </section>
       </div>
     </Dialog>
@@ -198,7 +199,8 @@ function outputButtons(job: JobRecord, state: string, checking: boolean, on: Han
   return buttons;
 }
 
-function OutputMedia({ job }: { job: JobRecord }) {
+function OutputMedia({ job, jobs }: { job: JobRecord; jobs: JobRecord[] }) {
+  const [viewing, setViewing] = useState(false);
   const asset = job.outputs[0];
   if (!asset) return <p className="text-muted">No longer available</p>;
   return (
@@ -211,18 +213,22 @@ function OutputMedia({ job }: { job: JobRecord }) {
           className="max-h-[50dvh] w-full"
         />
       ) : (
-        <img
-          src={content(asset)}
-          alt="Generated output"
-          className="max-h-[50dvh] w-full object-contain"
-        />
+        <button type="button" aria-label="Open preview" onClick={() => setViewing(true)}>
+          <img
+            src={content(asset)}
+            alt="Generated output"
+            className="max-h-[50dvh] w-full cursor-zoom-in object-contain"
+          />
+        </button>
       )}
+      {viewing && <OutputPreview jobs={jobs} initial={asset} onClose={() => setViewing(false)} />}
     </div>
   );
 }
 
-function OutputState({ job, state }: { job: JobRecord; state: string }) {
-  if (state === 'completed') return <OutputMedia job={job} />;
+function OutputState(props: { job: JobRecord; jobs: JobRecord[]; state: string }) {
+  const { job, state } = props;
+  if (state === 'completed') return <OutputMedia job={job} jobs={props.jobs} />;
   return (
     <>
       <p className="text-sm">
@@ -248,7 +254,8 @@ function useRecovery(job: JobRecord) {
   return { recover, checking };
 }
 
-function SelectedOutput({ job, onClose }: { job: JobRecord; onClose: () => void }) {
+function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () => void }) {
+  const { job, jobs, onClose } = props;
   const state = jobState(job);
   const action = useJobAction();
   const { recover, checking } = useRecovery(job);
@@ -271,7 +278,7 @@ function SelectedOutput({ job, onClose }: { job: JobRecord; onClose: () => void 
           ? 'Worker connection lost'
           : (jobStateLabels[state] ?? state)}
       </h4>
-      <OutputState job={job} state={state} />
+      <OutputState job={job} jobs={jobs} state={state} />
       {checking && (
         <p role="status" className="text-sm text-muted">
           Checking the original worker for this request…

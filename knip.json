@@ -7,6 +7,7 @@
     "web/next/main.tsx",
     "web/next/api.ts",
     "web/next/overlays.tsx",
+    "web/next/input-panel.tsx",
     "scripts/*.{mjs,cjs}",
     "scripts/local-lock.d.mts"
   ],

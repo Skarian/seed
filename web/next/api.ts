@@ -41,6 +41,7 @@ type Request = {
 };
 
 function parse(text: string): unknown {
+  if (!text) return {}; // 204 No Content
   try {
     return JSON.parse(text);
   } catch {
@@ -150,7 +151,7 @@ export const useJobs = () =>
     refetchInterval: 3000,
   });
 
-const jobsChanged = (client: QueryClient) => {
+export const jobsChanged = (client: QueryClient) => {
   void client.invalidateQueries({ queryKey: keys.studio });
   void client.invalidateQueries({ queryKey: keys.jobs });
   void client.invalidateQueries({ queryKey: keys.activity });

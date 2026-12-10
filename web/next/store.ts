@@ -10,6 +10,8 @@ import {
   type GenerationDraft,
   type GenerationDrafts,
 } from '../generation-draft.js';
+import type { LibraryKind } from './library-api.js';
+import { navigate } from './router.js';
 
 // Same keys and shapes as the current app, so a tab's mode and saved drafts carry over.
 const modeKey = 'seed.spicy';
@@ -40,6 +42,14 @@ type WorkersDialog = {
   workerId?: string;
 };
 
+/** Library filters: the collection is kept per mode, the rest is shared. Not persisted. */
+type LibraryView = {
+  kind: LibraryKind;
+  favorites: boolean;
+  collection: Partial<Record<ChatMode, string>>;
+};
+type Asset = { id: string; name: string };
+
 type State = {
   /** Per tab: sessionStorage, so a new tab always starts in the standard mode. */
   spicy: boolean;
@@ -60,6 +70,11 @@ type State = {
   changeDraft: (workflow: WorkflowId, patch: Partial<GenerationRequest>) => void;
   replaceDraft: (workflow: WorkflowId, draft: GenerationDraft) => void;
   resetDraft: (workflow: WorkflowId) => void;
+  library: LibraryView;
+  setLibrary: (patch: Partial<LibraryView>) => void;
+  /** An image to edit: Generate opens Image to image with it and then clears it. */
+  editing: Asset | null;
+  editImage: (asset: Asset | null) => void;
 };
 
 export const useStore = create<State>()((set) => {
@@ -112,6 +127,13 @@ export const useStore = create<State>()((set) => {
     changeDraft: (workflow, patch) => draft({ type: 'change', workflow, patch }),
     replaceDraft: (workflow, value) => draft({ type: 'replace', workflow, draft: value }),
     resetDraft: (workflow) => draft({ type: 'reset', workflow }),
+    library: { kind: 'all', favorites: false, collection: {} },
+    setLibrary: (patch) => set((state) => ({ library: { ...state.library, ...patch } })),
+    editing: null,
+    editImage: (editing) => {
+      set({ editing, activityOpen: false });
+      if (editing) navigate('/');
+    },
   };
 });
 

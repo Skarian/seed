@@ -16,6 +16,7 @@ import { dateTime, money, providerName, spend, workflowNames } from './format.js
 import { JobDetails } from './job-details.js';
 import { OutputTile, ProgressText } from './jobs.js';
 import { Dialog } from './overlays.js';
+import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
 import { Button, Empty, Notice, cx, icons } from './ui.js';
 
@@ -81,7 +82,9 @@ export function ActivityDialog() {
   const clear = useClearActivity();
   const cancel = useJobAction();
   const [detail, setDetail] = useState<{ group: string; job: string } | null>(null);
+  const [viewing, setViewing] = useState<{ group: string; output?: string }>();
   const open = groups.find((group) => group.some((job) => submission(job) === detail?.group));
+  const shown = groups.find((group) => group.some((job) => submission(job) === viewing?.group));
   return (
     <Dialog
       title="Activity"
@@ -124,6 +127,7 @@ export function ActivityDialog() {
                   group={entry.group}
                   cancelling={cancel.isPending}
                   onDetails={(job) => setDetail({ group: submission(job), job: job.id })}
+                  onView={(job) => setViewing({ group: submission(job), output: job.outputs[0] })}
                   onCancel={() =>
                     entry.group
                       .filter((job) => jobActive(job) || job.state === 'blocked')
@@ -139,6 +143,13 @@ export function ActivityDialog() {
       )}
       {open && detail && (
         <JobDetails jobs={open} initial={detail.job} onClose={() => setDetail(null)} />
+      )}
+      {shown && (
+        <OutputPreview
+          jobs={shown}
+          initial={viewing?.output}
+          onClose={() => setViewing(undefined)}
+        />
       )}
     </Dialog>
   );
@@ -172,6 +183,7 @@ function GenerationRow(props: {
   group: JobRecord[];
   cancelling: boolean;
   onDetails: (job: JobRecord) => void;
+  onView: (job: JobRecord) => void;
   onCancel: () => void;
 }) {
   const { group } = props;
@@ -224,7 +236,7 @@ function GenerationRow(props: {
       {saved.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-2">
           {saved.map((job) => (
-            <OutputTile key={job.id} job={job} onSelect={() => props.onDetails(job)} />
+            <OutputTile key={job.id} job={job} onSelect={() => props.onView(job)} />
           ))}
         </div>
       )}

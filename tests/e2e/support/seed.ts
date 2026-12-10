@@ -26,6 +26,9 @@ export const test = base.extend<{ keys: Keys; seed: Backend }>({
       return route.abort('blockedbyclient');
     });
     await page.goto(seed.url + app);
+    // Journeys name app paths such as /library; the rebuilt app serves them under /next.
+    const goto = page.goto.bind(page);
+    page.goto = (url, options) => goto(url.startsWith('/') ? app.slice(0, -1) + url : url, options);
     await use(page);
     expect(outside, 'The app must not call outside services').toEqual([]);
   },
