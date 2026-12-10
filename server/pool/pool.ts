@@ -201,6 +201,12 @@ export class WorkerPool {
   get(id: string): RentalRecord | null {
     return this.rentals('WHERE id=?', id)[0] ?? null;
   }
+  /** A rental that must exist; records are never deleted. */
+  private worker(id: string) {
+    const w = this.get(id);
+    if (!w) throw Error('Worker not found.');
+    return w;
+  }
   private save(w: RentalRecord) {
     const previous = this.get(w.id);
     this.db
@@ -519,7 +525,7 @@ export class WorkerPool {
   }
   async tick() {
     if (this.closing) return;
-    for (const w of this.all().filter((w) => !stopped(w))) {
+    for (const w of this.all().filter((rental) => !stopped(rental))) {
       void this.startupLogs.collect(w, this.dependencies.providers[w.provider]).catch(() =>
         this.diagnostics?.event({
           category: 'startup',
@@ -558,13 +564,13 @@ export class WorkerPool {
     await Promise.allSettled(this.inFlight.values());
   }
   private async advance(id: string) {
-    let w = this.get(id)!;
+    let w = this.worker(id);
     if (stopped(w)) return;
     const provider = this.dependencies.providers[w.provider];
     if (!w.create_sent) {
       if (this.changingCredentials.has(w.provider)) return;
       const auth = await this.dependencies.worker.auth(w);
-      w = this.get(id)!;
+      w = this.worker(id);
       if (w.quit_mode === 'now' || this.changingCredentials.has(w.provider)) return;
       w.create_sent = true;
       w.allocated_at = this.date();
@@ -587,7 +593,7 @@ export class WorkerPool {
           });
         throw error;
       }
-      w = this.get(id)!;
+      w = this.worker(id);
       if (w.quit_mode === 'now') return this.releaseNow(id);
     }
     // Provider control-plane reads are independent of the two-second worker
@@ -614,7 +620,7 @@ export class WorkerPool {
           if (current.issue?.code === 'rate_limited') current.issue = undefined;
         });
     } else if (!resource) return;
-    w = this.get(id)!;
+    w = this.worker(id);
     if (!resource) {
       if (w.resource)
         return this.markReleased(id, 'The provider reports that this rental no longer exists.');
@@ -649,7 +655,7 @@ export class WorkerPool {
       if (!live(w)) return;
     }
     const health = await this.dependencies.worker.prepare(w);
-    w = this.get(id)!;
+    w = this.worker(id);
     if (!live(w)) return;
     this.update(id, (current) => {
       observeHealth(current, health);
@@ -744,8 +750,8 @@ export class WorkerPool {
       });
       void this.tick();
     } else if (action === 'local_fallback') {
-      const fallback = this.dependencies.worker.fallbackBaseModels;
-      if (!fallback || frozen(w) || w.current_job_id || !failedBaseModel(w))
+      const driver = this.dependencies.worker;
+      if (!driver.fallbackBaseModels || frozen(w) || w.current_job_id || !failedBaseModel(w))
         throw Error(
           'Local fallback is available only for failed base models before a worker becomes ready.',
         );
@@ -757,7 +763,7 @@ export class WorkerPool {
         });
         let issue: PoolIssue | undefined;
         try {
-          await fallback.call(this.dependencies.worker, this.get(id)!);
+          await driver.fallbackBaseModels?.(this.worker(id));
         } catch (error) {
           this.diagnostics?.error('worker.local_fallback', error, rental(w));
           issue =
@@ -826,7 +832,7 @@ export class WorkerPool {
   private releaseNow(id: string) {
     if (this.quitting.has(id) || this.now() < (this.releaseChecks.get(id) ?? 0)) return;
     const task = (async () => {
-      let w = this.get(id)!;
+      let w = this.worker(id);
       if (stopped(w)) return;
       this.update(id, (current) => move(current, 'releasing'));
       // Stop local transfers immediately; provider termination does not depend
@@ -835,7 +841,7 @@ export class WorkerPool {
       if (!w.create_sent && !w.resource) return this.markReleased(id);
       const driver = this.dependencies.providers[w.provider];
       const found = await driver.find(w);
-      w = this.get(id)!;
+      w = this.worker(id);
       if (!found) {
         if (w.resource) return this.markReleased(id);
         throw poolError(
@@ -913,10 +919,10 @@ export class WorkerPool {
   ) {
     return this.db.transaction(() => {
       const w = this.all().find(
-        (w) =>
-          !w.current_job_id &&
-          this.compatible(w, role, loras, created_at) &&
-          (workflow !== 'image-to-image' || w.workflows?.includes(workflow)),
+        (rental) =>
+          !rental.current_job_id &&
+          this.compatible(rental, role, loras, created_at) &&
+          (workflow !== 'image-to-image' || rental.workflows?.includes(workflow)),
       );
       if (!w) return null;
       const id = randomUUID(),
@@ -956,23 +962,11 @@ export class WorkerPool {
       });
     })();
   }
-  async beforeCredentialChange(field: CredentialField, next: string | null, _previous: string) {
-    const provider = credentialProvider(field);
-    if (!provider) return;
-    const workers = this.all().filter((w) => w.provider === provider && !stopped(w));
-    if (!workers.length) return;
-    if (!next) throw Error('Quit all workers from this provider before removing its key.');
-    const driver = this.dependencies.providers[provider];
-    if (!driver.validateCredential)
-      throw Error(
-        'This provider cannot verify replacement keys while workers are active. Quit those workers first.',
-      );
-    await driver.validateCredential(next, workers);
-  }
+  /** Changes a provider key only when the replacement still owns every active rental. */
   async withCredentialChange(
     field: CredentialField,
     next: string | null,
-    previous: string,
+    _previous: string,
     commit: () => void,
   ) {
     const provider = credentialProvider(field);
@@ -988,7 +982,16 @@ export class WorkerPool {
           .filter(([id]) => this.get(id)?.provider === provider)
           .map(([, task]) => task),
       );
-      await this.beforeCredentialChange(field, next, previous);
+      const workers = this.all().filter((w) => w.provider === provider && !stopped(w));
+      if (workers.length) {
+        if (!next) throw Error('Quit all workers from this provider before removing its key.');
+        const driver = this.dependencies.providers[provider];
+        if (!driver.validateCredential)
+          throw Error(
+            'This provider cannot verify replacement keys while workers are active. Quit those workers first.',
+          );
+        await driver.validateCredential(next, workers);
+      }
       commit();
       this.startupLogs.credentialsChanged();
     } finally {

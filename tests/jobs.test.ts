@@ -1,16 +1,17 @@
 import { it, expect, type Mock } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { rmSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
-import { fakePool } from './fake-pool.js';
+import { resolvePaths } from '../server/core/storage.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { WorkerHttpError } from '../server/worker/transfer.js';
+import type { GenerationRequest } from '../server/requests/workflows.js';
 type JobsFixture = ReturnType<typeof fakePool> & {
   jobs: Jobs;
   db: ReturnType<typeof openDatabase>;
   paths: ReturnType<typeof resolvePaths>;
-  request: any;
+  request: GenerationRequest;
   settle: () => Promise<void>;
   one: (key: string, request?: unknown) => Promise<Submitted | undefined>;
   video: Record<string, unknown>;
@@ -19,14 +20,11 @@ type JobsFixture = ReturnType<typeof fakePool> & {
 };
 type Submitted = Awaited<ReturnType<Jobs['submit']>>['jobs'][number];
 async function fixture(run: (f: JobsFixture) => Promise<void>) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/pool-jobs-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('pool-jobs-');
   const db = openDatabase(paths.data),
     fake = fakePool(db, paths),
     jobs = new Jobs(db, paths, fake.pool);
-  const request = {
+  const request: GenerationRequest = {
     workflow: 'text-to-image',
     prompt: 'A forest',
     mode: 'sfw',
@@ -122,7 +120,7 @@ function addLora(f: JobsFixture, availability: 'all' | 'spicy') {
   );
   return f.jobs.loras.all()[0]!;
 }
-it('accepts requests without workers or generation-price approval and waits without acquiring resources', async () =>
+it('accepts requests without workers or generation-price approval and waits without acquiring resources', () =>
   fixture(async (f) => {
     const job = await f.one('waiting-request-fixture');
     await f.settle();
@@ -131,7 +129,7 @@ it('accepts requests without workers or generation-price approval and waits with
     expect(f.providers.vast.create).not.toHaveBeenCalled();
     expect(f.providers.runpod.create).not.toHaveBeenCalled();
   }));
-it('saves validated output locally and idempotently deduplicates user submissions', async () =>
+it('saves validated output locally and idempotently deduplicates user submissions', () =>
   fixture(async (f) => {
     await f.ready();
     const first = await f.jobs.submit(f.request, 'dedup-request-fixture');
@@ -150,7 +148,7 @@ it('saves validated output locally and idempotently deduplicates user submission
       f.jobs.submit({ ...f.request, prompt: 'Other' }, 'dedup-request-fixture'),
     ).rejects.toThrow('different settings');
   }));
-it('fans quantity four across available compatible workers with stable distinct seeds', async () =>
+it('fans quantity four across available compatible workers with stable distinct seeds', () =>
   fixture(async (f) => {
     await f.ready('image', 4);
     const batch = await f.jobs.submit({ ...f.request, count: 4 }, 'fanout-request-fixture');
@@ -161,7 +159,7 @@ it('fans quantity four across available compatible workers with stable distinct 
     expect(new Set(f.worker.submit.mock.calls.map(([worker]) => worker.id)).size).toBe(4);
     expect(f.jobs.all().every((job) => job.state === 'completed')).toBe(true);
   }));
-it('never assigns image work to a video worker and runs quantities sequentially on one image worker', async () =>
+it('never assigns image work to a video worker and runs quantities sequentially on one image worker', () =>
   fixture(async (f) => {
     await f.ready('video');
     await f.jobs.submit({ ...f.request, count: 3 }, 'class-request-fixture');
@@ -175,7 +173,7 @@ it('never assigns image work to a video worker and runs quantities sequentially 
     );
     expect(new Set(f.worker.submit.mock.calls.map(([worker]) => worker.id)).size).toBe(1);
   }));
-it('keeps an ambiguous submission on its worker without blind replay or blocking other workers', async () =>
+it('keeps an ambiguous submission on its worker without blind replay or blocking other workers', () =>
   fixture(async (f) => {
     await f.ready('image', 2);
     const original = f.worker.submit.getMockImplementation()!;
@@ -193,7 +191,7 @@ it('keeps an ambiguous submission on its worker without blind replay or blocking
     expect(f.jobs.get(batch.jobs[1]!.id)!.state).toBe('completed');
     expect(f.jobs.get(batch.jobs[0]!.id)!.state).not.toBe('completed');
   }));
-it('retries local saving without generating a second output', async () =>
+it('retries local saving without generating a second output', () =>
   fixture(async (f) => {
     await f.ready();
     f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
@@ -207,7 +205,7 @@ it('retries local saving without generating a second output', async () =>
     expect(f.worker.submit).toHaveBeenCalledTimes(1);
     expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
   }));
-it('cancels unsent work without contacting the worker or changing other requests', async () =>
+it('cancels unsent work without contacting the worker or changing other requests', () =>
   fixture(async (f) => {
     const first = await f.jobs.submit(f.request, 'cancel-first-fixture'),
       second = await f.jobs.submit(f.request, 'cancel-second-fixture');
@@ -216,7 +214,7 @@ it('cancels unsent work without contacting the worker or changing other requests
     expect(f.jobs.get(second.jobs[0]!.id)!.state).toBe('queued');
     expect(f.worker.cancel).not.toHaveBeenCalled();
   }));
-it('rejects hidden adapters at admission and waits for the exact installed LoRA revision', async () =>
+it('rejects hidden adapters at admission and waits for the exact installed LoRA revision', () =>
   fixture(async (f) => {
     const entry = addLora(f, 'spicy'),
       request = { ...f.request, loras: [{ id: entry.id, revision: entry.revision, scale: 1 }] };
@@ -228,7 +226,7 @@ it('rejects hidden adapters at admission and waits for the exact installed LoRA 
     expect(f.jobs.get(job!.id)!.state).toBe('completed');
     expect(f.worker.upload).not.toHaveBeenCalled();
   }));
-it('recovers an accepted submission after restart using its durable receipt without another POST', async () =>
+it('recovers an accepted submission after restart using its durable receipt without another POST', () =>
   fixture(async (f) => {
     await f.ready();
     const submit = f.worker.submit.getMockImplementation()!;
@@ -246,7 +244,7 @@ it('recovers an accepted submission after restart using its durable receipt with
       expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
     });
   }));
-it('cancels only its running request and acknowledges the terminal receipt before reusing the worker', async () =>
+it('cancels only its running request and acknowledges the terminal receipt before reusing the worker', () =>
   fixture(async (f) => {
     await f.ready();
     f.worker.submit.mockImplementation(async (_worker, body) => {
@@ -262,7 +260,7 @@ it('cancels only its running request and acknowledges the terminal receipt befor
     expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
     expect(f.pool.all()[0]!.current_job_id).toBeUndefined();
   }));
-it('executes image and video work concurrently in separate worker classes', async () =>
+it('executes image and video work concurrently in separate worker classes', () =>
   fixture(async (f) => {
     await f.ready('image');
     await f.ready('video');
@@ -287,7 +285,7 @@ it('executes image and video work concurrently in separate worker classes', asyn
     );
   }));
 
-it('recovers a durable claim when the process stopped before the job snapshot recorded its worker', async () =>
+it('recovers a durable claim when the process stopped before the job snapshot recorded its worker', () =>
   fixture(async (f) => {
     await f.ready('image', 2);
     const job = await f.one('claim-crash-fixture');
@@ -299,7 +297,7 @@ it('recovers a durable claim when the process stopped before the job snapshot re
     expect(f.worker.submit.mock.calls[0]![0].id).toBe(claimed.id);
     expect(f.attempts(job!.id)).toBe(1);
   }));
-it('Finish jobs retains its rental until local saving and worker acknowledgement both finish', async () =>
+it('Finish jobs retains its rental until local saving and worker acknowledgement both finish', () =>
   fixture(async (f) => {
     await f.ready();
     const download = gate(),
@@ -338,7 +336,7 @@ it('Finish jobs retains its rental until local saving and worker acknowledgement
       ack.release();
     }
   }));
-it('Quit now during submission releases immediately and a late response cannot revive the request', async () =>
+it('Quit now during submission releases immediately and a late response cannot revive the request', () =>
   fixture(async (f) => {
     await f.ready();
     const held = hold(f.worker.submit);
@@ -364,7 +362,7 @@ it('Quit now during submission releases immediately and a late response cannot r
       held.release();
     }
   }));
-it('Quit now during saving preserves cancellation when a late download arrives', async () =>
+it('Quit now during saving preserves cancellation when a late download arrives', () =>
   fixture(async (f) => {
     await f.ready();
     const held = hold(f.worker.download);
@@ -389,7 +387,7 @@ it('Quit now during saving preserves cancellation when a late download arrives',
     }
   }));
 
-it('accepted cancellation during saving never publishes the late output', async () =>
+it('accepted cancellation during saving never publishes the late output', () =>
   fixture(async (f) => {
     await f.ready();
     const held = hold(f.worker.download);
@@ -410,7 +408,7 @@ it('accepted cancellation during saving never publishes the late output', async 
     }
   }));
 
-it('cancellation wins when the worker already completed but its receipt arrives late', async () =>
+it('cancellation wins when the worker already completed but its receipt arrives late', () =>
   fixture(async (f) => {
     await f.ready();
     const held = gate(),
@@ -435,7 +433,7 @@ it('cancellation wins when the worker already completed but its receipt arrives 
     }
   }));
 
-it('cancellation releases a save-blocked request without requiring Retry saving', async () =>
+it('cancellation releases a save-blocked request without requiring Retry saving', () =>
   fixture(async (f) => {
     await f.ready();
     f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
@@ -454,7 +452,7 @@ it('cancellation releases a save-blocked request without requiring Retry saving'
     expect(f.pool.all()[0]!.current_job_id).toBeUndefined();
   }));
 
-it('retains accepted cancellation across restart when terminal acknowledgement was lost', async () =>
+it('retains accepted cancellation across restart when terminal acknowledgement was lost', () =>
   fixture(async (f) => {
     await f.ready();
     const held = hold(f.worker.download);
@@ -484,7 +482,7 @@ it('retains accepted cancellation across restart when terminal acknowledgement w
     }
   }));
 
-async function unknownSubmission(f: JobsFixture, request = f.request) {
+async function unknownSubmission(f: JobsFixture, request: unknown = f.request) {
   if (!f.pool.all().length) await f.ready();
   f.worker.submit.mockRejectedValueOnce(
     new DOMException('Synthetic response timeout', 'TimeoutError'),
@@ -504,7 +502,7 @@ async function unknownSubmission(f: JobsFixture, request = f.request) {
 
 it.each(['image', 'video'] as const)(
   'retries the original %s envelope and seed on the same worker only after a fresh read-only probe',
-  async (role) =>
+  (role) =>
     fixture(async (f) => {
       await f.ready(role);
       const { job, worker, body } = await unknownSubmission(
@@ -544,7 +542,7 @@ it.each(['image', 'video'] as const)(
     }),
 );
 
-it('recovers a newly visible receipt without submitting the request again', async () =>
+it('recovers a newly visible receipt without submitting the request again', () =>
   fixture(async (f) => {
     const accepted = f.worker.submit.getMockImplementation()!,
       { job, worker, body } = await unknownSubmission(f);
@@ -560,7 +558,7 @@ it('recovers a newly visible receipt without submitting the request again', asyn
     expect(f.pool.get(worker.id)!.current_job_id).toBeUndefined();
   }));
 
-it('coalesces duplicate recovery clicks with background reconciliation while the probe is pending', async () =>
+it('coalesces duplicate recovery clicks with background reconciliation while the probe is pending', () =>
   fixture(async (f) => {
     const { job } = await unknownSubmission(f),
       held = hold(f.worker.probe);
@@ -582,7 +580,7 @@ it('coalesces duplicate recovery clicks with background reconciliation while the
 
 it.each(['cancel', 'quit'] as const)(
   'does not replay when %s is accepted during a pending recovery probe',
-  async (action) =>
+  (action) =>
     fixture(async (f) => {
       const { job, worker } = await unknownSubmission(f),
         held = hold(f.worker.probe);
@@ -606,7 +604,7 @@ it.each(['cancel', 'quit'] as const)(
 
 it.each(['cancel', 'quit'] as const)(
   'fences the actual recovery POST when %s arrives during transport preflight',
-  async (action) =>
+  (action) =>
     fixture(async (f) => {
       const { job, worker } = await unknownSubmission(f),
         held = gate();
@@ -637,7 +635,7 @@ it.each(['cancel', 'quit'] as const)(
 
 it.each(['unreachable', 'busy', 'preparing', 'no session'] as const)(
   'keeps an unknown request reserved when a fresh probe is %s',
-  async (outcome) =>
+  (outcome) =>
     fixture(async (f) => {
       const { job, worker } = await unknownSubmission(f),
         probe = await f.worker.probe.getMockImplementation()!(worker);
@@ -665,7 +663,7 @@ it.each(['unreachable', 'busy', 'preparing', 'no session'] as const)(
 
 it.each(['recovery', 'reconciliation'] as const)(
   'does not mistake an old engine acceptance for running work during %s',
-  async (entry) =>
+  (entry) =>
     fixture(async (f) => {
       const { job, worker } = await unknownSubmission(f),
         probe = await f.worker.probe.getMockImplementation()!(worker);
@@ -692,7 +690,7 @@ it.each(['recovery', 'reconciliation'] as const)(
     }),
 );
 
-it('keeps a recorded acceptance unknown while its current engine identity is unavailable', async () =>
+it('keeps a recorded acceptance unknown while its current engine identity is unavailable', () =>
   fixture(async (f) => {
     const { job, worker } = await unknownSubmission(f),
       probe = await f.worker.probe.getMockImplementation()!(worker);
@@ -715,7 +713,7 @@ it('keeps a recorded acceptance unknown while its current engine identity is una
 
 it.each(['saved envelope', 'missing envelope'] as const)(
   'preserves the exact selected LoRA and original graph for a %s',
-  async (format) =>
+  (format) =>
     fixture(async (f) => {
       const lora = addLora(f, 'all');
       await f.ready();
@@ -746,7 +744,7 @@ it.each(['saved envelope', 'missing envelope'] as const)(
 
 it.each(['cancelled', 'released', 'unassigned', 'missing graph', 'closed app'] as const)(
   'does not start recovery for a %s request',
-  async (condition) =>
+  (condition) =>
     fixture(async (f) => {
       const { job, worker } = await unknownSubmission(f);
       if (condition === 'cancelled') f.jobs.stopJobs([job.id]);
@@ -765,7 +763,7 @@ it.each(['cancelled', 'released', 'unassigned', 'missing graph', 'closed app'] a
     }),
 );
 
-it('keeps unknown work available for explicit recovery across restart without automatic replay', async () =>
+it('keeps unknown work available for explicit recovery across restart without automatic replay', () =>
   fixture(async (f) => {
     const { job, worker } = await unknownSubmission(f);
     await f.restart(async (restarted) => {
@@ -780,7 +778,7 @@ it('keeps unknown work available for explicit recovery across restart without au
     });
   }));
 
-it('preserves durable cancellation when a pending recovery probe fails afterward', async () =>
+it('preserves durable cancellation when a pending recovery probe fails afterward', () =>
   fixture(async (f) => {
     const { job } = await unknownSubmission(f),
       held = gate();
@@ -805,7 +803,7 @@ it('preserves durable cancellation when a pending recovery probe fails afterward
     }
   }));
 
-it('keeps a recovery POST conflict unknown and reserved rather than treating it as initial rejection', async () =>
+it('keeps a recovery POST conflict unknown and reserved rather than treating it as initial rejection', () =>
   fixture(async (f) => {
     const { job, worker } = await unknownSubmission(f);
     f.worker.submit.mockRejectedValueOnce(new WorkerHttpError(409));
@@ -816,7 +814,7 @@ it('keeps a recovery POST conflict unknown and reserved rather than treating it 
     expect(f.worker.submit).toHaveBeenCalledTimes(2);
   }));
 
-it('offers Retry saving after recovering a completed receipt with a local write failure', async () =>
+it('offers Retry saving after recovering a completed receipt with a local write failure', () =>
   fixture(async (f) => {
     const accepted = f.worker.submit.getMockImplementation()!,
       { job, worker, body } = await unknownSubmission(f);

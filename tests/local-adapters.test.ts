@@ -1,16 +1,13 @@
 import { it, expect, vi } from 'vitest';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { prepareLocalAdapters } from '../server/local/adapters.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import type { LoraSourceManifest } from '../shared/loras.js';
+import { tempStudio } from './fake-pool.js';
 
 async function fixture(run: (options: any) => Promise<void>) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/adapter-process-'));
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('adapter-process-');
   writeFileSync(
     path.join(paths.config, 'credentials.json'),
     JSON.stringify({ civitaiKey: 'fixture-private-token' }),

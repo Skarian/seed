@@ -1,10 +1,9 @@
 import { it, expect, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
-import path from 'node:path';
+import { rmSync } from 'node:fs';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { resolvePaths } from '../server/core/storage.js';
 import { Loras } from '../server/loras/loras.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { PoolError, WorkerStarting } from '../server/worker/errors.js';
 import { WorkerPool } from '../server/pool/pool.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
@@ -17,10 +16,7 @@ async function fixture(
     },
   ) => Promise<void>,
 ) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/pool-lifecycle-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('pool-lifecycle-');
   const db = openDatabase(paths.data),
     fake = fakePool(db, paths);
   try {
@@ -59,7 +55,7 @@ it('keeps a bounded initial SSH wait in startup, then records a real connection 
     await f.pool.tick();
     expect(f.pool.get(worker.id)!.state).toBe('ready');
   }));
-it('reconnect replaces the owned transport without retiring or renting a worker', async () =>
+it('reconnect replaces the owned transport without retiring or renting a worker', () =>
   fixture(async (f) => {
     await f.ready();
     const first = f.pool.all()[0]!;
@@ -70,7 +66,7 @@ it('reconnect replaces the owned transport without retiring or renting a worker'
     expect(f.providers.vast.destroy).not.toHaveBeenCalled();
     expect(f.pool.get(first.id)!.resource!.id).toBe(first.resource!.id);
   }));
-it('persists instance access preparation and does not prepare it again after restart', async () =>
+it('persists instance access preparation and does not prepare it again after restart', () =>
   fixture(async (f) => {
     const prepareAccess = vi.fn(async () => {});
     Object.assign(f.providers.vast, { prepareAccess });
@@ -105,7 +101,7 @@ it('defers instance SSH registration until container startup exposes SSH', () =>
     expect(access).toHaveBeenCalledOnce();
     expect(f.pool.get(w.id)!.state).toBe('ready');
   }));
-it('keeps Quit now available when instance access preparation fails', async () =>
+it('keeps Quit now available when instance access preparation fails', () =>
   fixture(async (f) => {
     Object.assign(f.providers.vast, {
       prepareAccess: vi.fn(async () => {
@@ -118,7 +114,7 @@ it('keeps Quit now available when instance access preparation fails', async () =
     await eventually(() => f.pool.get(worker.id)!.state === 'released');
     expect(f.providers.vast.destroy).toHaveBeenCalledOnce();
   }));
-it('retains idle workers and accrues startup and idle spend until provider deletion is confirmed', async () =>
+it('retains idle workers and accrues startup and idle spend until provider deletion is confirmed', () =>
   fixture(async (f) => {
     await f.ready('image', 2);
     f.advance(3600000);
@@ -142,7 +138,7 @@ it('retains idle workers and accrues startup and idle spend until provider delet
       estimated_spend: 2,
     });
   }));
-it('keeps release charges visible while termination is uncertain and retries only that owned rental', async () =>
+it('keeps release charges visible while termination is uncertain and retries only that owned rental', () =>
   fixture(async (f) => {
     await f.ready();
     const w = f.pool.all()[0]!;
@@ -163,7 +159,7 @@ it('keeps release charges visible while termination is uncertain and retries onl
     await eventually(() => f.pool.get(w.id)!.state === 'released');
     expect(f.providers.vast.create).toHaveBeenCalledTimes(1);
   }));
-it('freezes sources per launch and includes the new catalog only on later workers', async () =>
+it('freezes sources per launch and includes the new catalog only on later workers', () =>
   fixture(async (f) => {
     const first = (await f.ready())[0]!;
     f.loras.applySources(
@@ -198,7 +194,7 @@ it('freezes sources per launch and includes the new catalog only on later worker
     expect(f.pool.all()[1]!.installed_loras).toHaveLength(1);
     expect(f.pool.get(first.id)!.installed_loras).toEqual([]);
   }));
-it('keeps successful capacity when the other provider definitively rejects a launch', async () =>
+it('keeps successful capacity when the other provider definitively rejects a launch', () =>
   fixture(async (f) => {
     f.providers.runpod.create.mockRejectedValue(
       new PoolError(
@@ -228,7 +224,7 @@ it('keeps successful capacity when the other provider definitively rejects a lau
     expect(f.pool.snapshot().workers.find((w) => w.provider === 'runpod')!.estimated_spend).toBe(0);
     expect(f.pool.snapshot().summary.estimated_spend).toBe(1);
   }));
-it('holds ambiguous creation for reconciliation instead of renting a duplicate', async () =>
+it('holds ambiguous creation for reconciliation instead of renting a duplicate', () =>
   fixture(async (f) => {
     f.providers.vast.create.mockRejectedValue(Error('response lost'));
     await f.ready();
@@ -308,21 +304,21 @@ it('refuses failure dismissal for uncertain creation and allocated or normally r
     );
     expect(f.pool.snapshot().summary.hourly).toBe(1);
   }));
-it('validates provider replacements against owned workers and prevents credential removal', async () =>
+it('validates provider replacements against owned workers and prevents credential removal', () =>
   fixture(async (f) => {
     await f.ready();
-    await expect(f.pool.beforeCredentialChange('vastApiKey', null, 'working')).rejects.toThrow(
-      'Quit all workers',
-    );
-    await f.pool.beforeCredentialChange('vastApiKey', 'replacement', 'working');
+    const change = (field: 'vastApiKey' | 'civitaiKey', next: string | null) =>
+      f.pool.withCredentialChange(field, next, 'old', () => {});
+    await expect(change('vastApiKey', null)).rejects.toThrow('Quit all workers');
+    await change('vastApiKey', 'replacement');
     expect(f.providers.vast.validateCredential).toHaveBeenCalledWith(
       'replacement',
       expect.arrayContaining([expect.objectContaining({ provider: 'vast' })]),
     );
-    await expect(f.pool.beforeCredentialChange('civitaiKey', null, 'old')).resolves.toBeUndefined();
+    await expect(change('civitaiKey', null)).resolves.toBeUndefined();
     expect(f.providers.runpod.validateCredential).not.toHaveBeenCalled();
   }));
-it('Finish jobs drains already-approved work while excluding requests created after the cutoff', async () =>
+it('Finish jobs drains already-approved work while excluding requests created after the cutoff', () =>
   fixture(async (f) => {
     await f.ready();
     const w = f.pool.all()[0]!;
@@ -349,7 +345,7 @@ it('Finish jobs drains already-approved work while excluding requests created af
     await f.pool.tick();
     await eventually(() => f.pool.get(w.id)!.state === 'released');
   }));
-it('Quit now during an unresolved create terminates the rental as soon as it appears', async () =>
+it('Quit now during an unresolved create terminates the rental as soon as it appears', () =>
   fixture(async (f) => {
     let resolve!: () => void;
     const gate = new Promise<void>((done) => (resolve = done)),
@@ -376,7 +372,7 @@ it('Quit now during an unresolved create terminates the rental as soon as it app
     expect(f.resources.size).toBe(0);
   }));
 
-it('waits for an in-flight purchase before allowing credential replacement', async () =>
+it('waits for an in-flight purchase before allowing credential replacement', () =>
   fixture(async (f) => {
     let resume!: () => void;
     const held = new Promise<void>((resolve) => (resume = resolve)),
@@ -416,7 +412,7 @@ it('waits for an in-flight purchase before allowing credential replacement', asy
       resume();
     }
   }));
-it('pauses new purchases during credential validation while Quit now remains available', async () =>
+it('pauses new purchases during credential validation while Quit now remains available', () =>
   fixture(async (f) => {
     await f.ready();
     const existing = f.pool.all()[0]!;
@@ -453,7 +449,7 @@ it('pauses new purchases during credential validation while Quit now remains ava
       resume();
     }
   }));
-it('stops assigning work after engine readiness is lost while keeping adapter installation frozen', async () =>
+it('stops assigning work after engine readiness is lost while keeping adapter installation frozen', () =>
   fixture(async (f) => {
     await f.ready();
     const id = f.pool.all()[0]!.id,
@@ -469,7 +465,7 @@ it('stops assigning work after engine readiness is lost while keeping adapter in
     expect(f.pool.compatible(worker, 'image', [], worker.created_at)).toBeFalsy();
     await expect(f.pool.action(id, 'retry_preparation')).rejects.toThrow('frozen');
   }));
-it('does not advertise a worker as available while a foreign execution is running', async () =>
+it('does not advertise a worker as available while a foreign execution is running', () =>
   fixture(async (f) => {
     await f.ready();
     const prepare = f.worker.prepare.getMockImplementation()!;
@@ -487,7 +483,7 @@ it('does not advertise a worker as available while a foreign execution is runnin
     });
     expect(f.pool.compatible(worker, 'image', [], worker.created_at)).toBeFalsy();
   }));
-it('offers base-model fallback only before readiness and can quit while that transfer is in flight', async () =>
+it('offers base-model fallback only before readiness and can quit while that transfer is in flight', () =>
   fixture(async (f) => {
     let resume!: () => void;
     const held = new Promise<void>((resolve) => (resume = resolve)),
@@ -533,7 +529,7 @@ it('offers base-model fallback only before readiness and can quit while that tra
       resume();
     }
   }));
-it('preserves allocation spend and unresolved release charges across coordinator restarts', async () =>
+it('preserves allocation spend and unresolved release charges across coordinator restarts', () =>
   fixture(async (f) => {
     await f.ready();
     const id = f.pool.all()[0]!.id;
@@ -556,7 +552,7 @@ it('preserves allocation spend and unresolved release charges across coordinator
       await restarted.close();
     }
   }));
-it('disconnects a worker when the provider confirms it was removed externally', async () =>
+it('disconnects a worker when the provider confirms it was removed externally', () =>
   fixture(async (f) => {
     await f.ready();
     const worker = f.pool.all()[0]!;
@@ -567,7 +563,7 @@ it('disconnects a worker when the provider confirms it was removed externally', 
     expect(f.worker.disconnect).toHaveBeenCalledWith(expect.objectContaining({ id: worker.id }));
     expect(f.providers.vast.destroy).not.toHaveBeenCalled();
   }));
-it('polls worker progress between provider checks and preserves the verification timestamp', async () =>
+it('polls worker progress between provider checks and preserves the verification timestamp', () =>
   fixture(async (f) => {
     const worker = (await f.ready())[0]!;
     const verified = f.pool.get(worker.id)!.last_verified_at;
@@ -584,7 +580,7 @@ it('polls worker progress between provider checks and preserves the verification
     await f.pool.tick();
     expect(f.providers.vast.find).toHaveBeenCalledOnce();
   }));
-it('backs off provider rate limits without blocking health checks or Quit now', async () =>
+it('backs off provider rate limits without blocking health checks or Quit now', () =>
   fixture(async (f) => {
     const worker = (await f.ready())[0]!;
     f.advance(15_000);
@@ -604,7 +600,7 @@ it('backs off provider rate limits without blocking health checks or Quit now', 
     expect(f.providers.vast.destroy).toHaveBeenCalledOnce();
     expect(f.providers.vast.find).toHaveBeenCalledTimes(2);
   }));
-it('waits for a fresh endpoint after a rate-limited initial verification and recovers without another purchase', async () =>
+it('waits for a fresh endpoint after a rate-limited initial verification and recovers without another purchase', () =>
   fixture(async (f) => {
     f.providers.vast.find.mockRejectedValueOnce(
       new PoolError({ code: 'rate_limited', message: 'Slow down', retryable: true }),
@@ -623,7 +619,7 @@ it('waits for a fresh endpoint after a rate-limited initial verification and rec
     expect(f.pool.get(worker.id)!.state).toBe('ready');
     expect(f.pool.get(worker.id)!.issue).toBeUndefined();
   }));
-it('uses one cutoff for a pool-wide finish request', async () =>
+it('uses one cutoff for a pool-wide finish request', () =>
   fixture(async (f) => {
     await f.ready('image', 3);
     f.pool.bindJobs({ pending: () => true, cancel: () => {} });
@@ -632,7 +628,7 @@ it('uses one cutoff for a pool-wide finish request', async () =>
     expect(new Set(workers.map((w) => w.finish_before)).size).toBe(1);
     expect(workers.every((w) => w.quit_mode === 'finish')).toBe(true);
   }));
-it('disconnects local work without waiting for an unresponsive delete request', async () =>
+it('disconnects local work without waiting for an unresponsive delete request', () =>
   fixture(async (f) => {
     await f.ready();
     const worker = f.pool.all()[0]!;
@@ -653,7 +649,7 @@ it('disconnects local work without waiting for an unresponsive delete request', 
       await eventually(() => f.pool.get(worker.id)!.state === 'released');
     }
   }));
-it('does not resurrect a released worker when preparation retry returns late', async () =>
+it('does not resurrect a released worker when preparation retry returns late', () =>
   fixture(async (f) => {
     const prepare = f.worker.prepare.getMockImplementation()!;
     let resume!: () => void;

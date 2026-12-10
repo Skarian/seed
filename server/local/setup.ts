@@ -165,7 +165,8 @@ export class LocalSetup {
             error: error instanceof Error ? error.message : 'Setup failed.',
           };
         })
-        .finally(async () => {
+        // The catch above settles the chain, so this always runs once setup ends.
+        .then(async () => {
           try {
             await this.persist();
           } catch {

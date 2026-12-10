@@ -142,7 +142,9 @@ export async function createApp(options: {
       reply.header('Referrer-Policy', 'no-referrer');
       if (!reply.hasHeader('Content-Security-Policy'))
         reply.header('Content-Security-Policy', contentSecurityPolicy());
-      if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+      // API responses are private and live; only routes that set their own policy (image previews) differ.
+      if (request.url.startsWith('/api/') && !reply.hasHeader('Cache-Control'))
+        reply.header('Cache-Control', 'no-store');
       return payload;
     });
     app.setErrorHandler((error, request, reply) => {

@@ -1,17 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { openDatabase } from '../server/core/db.js';
 import { listAssets } from '../server/library/routes.js';
+import { tempStudio } from './fake-pool.js';
 
 const roots: string[] = [];
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/storage-'));
+  const { root, paths } = tempStudio('storage-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   return paths;
 }
 afterEach(() => {

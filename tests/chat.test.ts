@@ -1,14 +1,13 @@
 import { it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { openDatabase } from '../server/core/db.js';
 import { listAssets } from '../server/library/routes.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { resolvePaths } from '../server/core/storage.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { Chats, preserveChatLabels, validateChatReferences } from '../server/chat/service.js';
 import { initializeChatPrompts, chatPromptSnapshot } from '../server/chat/prompts.js';
-
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { compactConversation, settingsOnlyMessage } from '../server/chat/context.js';
 
 const request = {
@@ -49,10 +48,7 @@ async function fixture(
     titleRequests: any[];
   }) => Promise<void>,
 ) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/chat-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('chat-');
   writeFileSync(
     path.join(paths.config, 'credentials.json'),
     JSON.stringify({
@@ -118,6 +114,13 @@ async function fixture(
     rmSync(root, { recursive: true, force: true });
   }
 }
+const storedChat = (db: ReturnType<typeof openDatabase>, id: string) =>
+  JSON.parse(
+    String(
+      db.prepare<[string], { body_json: string }>('SELECT body_json FROM chats WHERE id=?').get(id)
+        ?.body_json,
+    ),
+  ) as Record<string, any>;
 async function idle(chats: Chats, id: string) {
   for (let i = 0; i < 200; i++) {
     const value = chats.view(id);
@@ -139,7 +142,7 @@ function drafted(
   return idle(chats, c.id);
 }
 
-it('holds a whole group until all decisions and submits approved requests once', async () =>
+it('holds a whole group until all decisions and submits approved requests once', () =>
   fixture(async ({ chats, jobs, queue, requests }) => {
     let chat = chats.create('sfw');
     chat = chats.settings(chat.id, chat.version, { workflow: 'text-to-image' });
@@ -170,7 +173,7 @@ it('holds a whole group until all decisions and submits approved requests once',
     expect(jobs.all()[0]!.state).toBe('cancelled');
   }));
 
-it('freezes batch seeds at approval and edits a running request without cancelling it', async () =>
+it('freezes batch seeds at approval and edits a running request without cancelling it', () =>
   fixture(async ({ chats, jobs, queue }) => {
     let chat = chats.create('sfw');
     chat = chats.settings(chat.id, chat.version, { workflow: 'text-to-image' });
@@ -201,7 +204,7 @@ it('freezes batch seeds at approval and edits a running request without cancelli
     chats.stop(chat.id);
   }));
 
-it('rejects cross-workflow feedback and stale versions, and preserves workflow after Stop', async () =>
+it('rejects cross-workflow feedback and stale versions, and preserves workflow after Stop', () =>
   fixture(async ({ chats, queue }) => {
     let c = await drafted(chats, queue);
     const card = c.groups[0]!.cards[0]!;
@@ -224,7 +227,7 @@ it('rejects cross-workflow feedback and stale versions, and preserves workflow a
     expect(c.groups[0]!.state).toBe('stopped');
   }));
 
-it('creates new revisions, retains sibling approvals and rejects stale edits', async () =>
+it('creates new revisions, retains sibling approvals and rejects stale edits', () =>
   fixture(async ({ chats, queue }) => {
     let c = await drafted(chats, queue, 'Two', [
       { operation: 'create', request },
@@ -240,7 +243,7 @@ it('creates new revisions, retains sibling approvals and rejects stale edits', a
     expect(() => chats.revise(c.id, b!.id, 2, { ...request, mode: 'nsfw' })).toThrow('mode field');
   }));
 
-it('failed later preparation admits zero jobs', async () =>
+it('failed later preparation admits zero jobs', () =>
   fixture(async ({ chats, jobs, queue }) => {
     let c = await drafted(chats, queue, 'Two', [
       { operation: 'create', request },
@@ -274,7 +277,7 @@ it('failed later preparation admits zero jobs', async () =>
 
 it.each(['resolve', 'reject'])(
   'Stop fences %s of delayed preparation without a late error',
-  async (outcome) =>
+  (outcome) =>
     fixture(async ({ chats, jobs, queue, db }) => {
       let c = await drafted(chats, queue);
       let entered!: () => void, finish!: () => void;
@@ -305,15 +308,11 @@ it.each(['resolve', 'reject'])(
       expect(after.groups[0]!.submission_error).toBeUndefined();
       expect(after.error).toBeNull();
       expect(after.activity).toBe('idle');
-      expect(
-        JSON.parse(
-          (db.prepare('SELECT body_json FROM chats WHERE id=?').get(c.id) as any).body_json,
-        ).activity,
-      ).toBe('idle');
+      expect(storedChat(db, c.id).activity).toBe('idle');
     }),
 );
 
-it('persists the preparing handoff and recovers it without automatically admitting jobs', async () =>
+it('persists the preparing handoff and recovers it without automatically admitting jobs', () =>
   fixture(async ({ chats, jobs, queue, db, paths }) => {
     let c = await drafted(chats, queue, 'Two images', [
       { operation: 'create', request: { ...request, count: 2 } },
@@ -376,12 +375,10 @@ it('persists the preparing handoff and recovers it without automatically admitti
 
 it.each(['unstarted', 'failed', 'all-denied', 'undecided'])(
   'recovers %s review records conservatively',
-  async (state) =>
+  (state) =>
     fixture(async ({ chats, jobs, queue, db, paths }) => {
       let c = await drafted(chats, queue);
-      const stored = JSON.parse(
-          (db.prepare('SELECT body_json FROM chats WHERE id=?').get(c.id) as any).body_json,
-        ),
+      const stored = storedChat(db, c.id),
         group = stored.groups[0];
       group.cards[0].revisions[0].decision =
         state === 'all-denied' ? 'denied' : state === 'undecided' ? 'undecided' : 'approved';
@@ -408,7 +405,7 @@ it.each(['unstarted', 'failed', 'all-denied', 'undecided'])(
     }),
 );
 
-it('clears preparation errors on new revisions and closes all-denied reviews without preparation', async () =>
+it('clears preparation errors on new revisions and closes all-denied reviews without preparation', () =>
   fixture(async ({ chats, jobs, queue }) => {
     let c = await drafted(chats, queue);
     let attempts = 0;
@@ -433,7 +430,7 @@ it('clears preparation errors on new revisions and closes all-denied reviews wit
     expect(jobs.all()).toHaveLength(0);
   }));
 
-it('shipped prompt copies are editable, preserved and loaded next run', async () =>
+it('shipped prompt copies are editable, preserved and loaded next run', () =>
   fixture(async ({ paths }) => {
     const directory = initializeChatPrompts(paths),
       file = path.join(directory, 'chat/standard.md');
@@ -447,7 +444,7 @@ it('shipped prompt copies are editable, preserved and loaded next run', async ()
     expect(first.system).not.toContain('My custom instructions');
   }));
 
-it('filters exact modes before pagination and preserves media when deleting chat', async () =>
+it('filters exact modes before pagination and preserves media when deleting chat', () =>
   fixture(async ({ chats, db }) => {
     for (let i = 0; i < 70; i++)
       db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
@@ -465,7 +462,7 @@ it('filters exact modes before pagination and preserves media when deleting chat
     expect(listAssets(db, '', 100)).toHaveLength(70);
   }));
 
-it('restoring an old revision keeps prior copies and requires new approval', async () =>
+it('restoring an old revision keeps prior copies and requires new approval', () =>
   fixture(async ({ chats, queue }) => {
     let c = await drafted(chats, queue);
     const card = c.groups[0]!.cards[0]!;
@@ -483,7 +480,7 @@ it('restoring an old revision keeps prior copies and requires new approval', asy
     expect(c.groups[0]!.cards[0]!.revisions).toHaveLength(2);
   }));
 
-it('late job saves cannot erase a chat cancellation fence', async () =>
+it('late job saves cannot erase a chat cancellation fence', () =>
   fixture(async ({ jobs }) => {
     const result = await jobs.submit(
       { ...request, workflow: 'text-to-image', mode: 'sfw' },
@@ -512,7 +509,7 @@ it('reference reordering preserves meaning and removal needs prompt correction',
   expect(() => validateChatReferences(removed)).toThrow('missing reference');
 });
 
-it('Stop allows discussion while remote cancellation remains pending', async () =>
+it('Stop allows discussion while remote cancellation remains pending', () =>
   fixture(async ({ chats, jobs, queue }) => {
     let c = await drafted(chats, queue);
     await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
@@ -548,7 +545,7 @@ it('compacts older dialogue while retaining recent turns and the original histor
   });
 });
 
-it('surfaces rejected tool calls even when the model falsely claims success', async () =>
+it('surfaces rejected tool calls even when the model falsely claims success', () =>
   fixture(async ({ chats, jobs, queue, requests }) => {
     let c = await drafted(chats, queue, 'A candid puppy photo', [
       { operation: 'create', request: { ...request, seed: 'puppy_snapshot_01' } },
@@ -570,7 +567,7 @@ it('surfaces rejected tool calls even when the model falsely claims success', as
     expect(schema.properties.seed.pattern).toContain('random');
   }));
 
-it('publishes incremental assistant text before the completed chat snapshot', async () =>
+it('publishes incremental assistant text before the completed chat snapshot', () =>
   fixture(async ({ chats }) => {
     const c = chats.create('sfw');
     const updates: any[] = [];
@@ -586,7 +583,7 @@ it('publishes incremental assistant text before the completed chat snapshot', as
     expect(updates.at(-1)).toMatchObject({ activity: 'idle', partial: '' });
   }));
 
-it('filters Library media type before pagination', async () =>
+it('filters Library media type before pagination', () =>
   fixture(async ({ db }) => {
     for (let i = 0; i < 60; i++)
       db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
@@ -601,7 +598,7 @@ it('filters Library media type before pagination', async () =>
     expect(listAssets(db, '', 50, 'sfw', 'image')).toHaveLength(50);
   }));
 
-it('generates a title in a separate tool-free call from only the first message', async () =>
+it('generates a title in a separate tool-free call from only the first message', () =>
   fixture(async ({ chats, titleRequests }) => {
     let chat = chats.create('sfw');
     chats.send(chat.id, {
@@ -623,7 +620,7 @@ it('generates a title in a separate tool-free call from only the first message',
     await idle(chats, chat.id);
     expect(titleRequests).toHaveLength(1);
   }));
-it('preserves a manual title set before the first message', async () =>
+it('preserves a manual title set before the first message', () =>
   fixture(async ({ chats, titleRequests }) => {
     let chat = chats.create('sfw');
     chat = chats.settings(chat.id, chat.version, { title: 'My project' });
@@ -633,7 +630,7 @@ it('preserves a manual title set before the first message', async () =>
     expect(titleRequests).toHaveLength(0);
   }));
 
-it('a delayed title never overwrites a manual rename', async () =>
+it('a delayed title never overwrites a manual rename', () =>
   fixture(async ({ db, paths, jobs }) => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -666,7 +663,7 @@ it('a delayed title never overwrites a manual rename', async () =>
     }
   }));
 
-it('retries only the selected output as an unsubmitted chat review', async () =>
+it('retries only the selected output as an unsubmitted chat review', () =>
   fixture(async ({ chats, jobs, queue }) => {
     let c = await drafted(chats, queue, 'Two images', [
       { operation: 'create', request: { ...request, count: 2 } },
@@ -693,7 +690,7 @@ it('retries only the selected output as an unsubmitted chat review', async () =>
     expect(jobs.all()).toHaveLength(2);
   }));
 
-it('branches Generate into a new chat and Chat back into its original conversation', async () =>
+it('branches Generate into a new chat and Chat back into its original conversation', () =>
   fixture(async ({ chats, jobs, queue }) => {
     const submitted = await jobs.submit(
       { ...request, workflow: 'text-to-image', mode: 'sfw' },
@@ -718,7 +715,7 @@ it('branches Generate into a new chat and Chat back into its original conversati
     expect(jobs.all()).toHaveLength(2);
   }));
 
-it('anchors replacements below replies and keeps only the latest revision approvable', async () =>
+it('anchors replacements below replies and keeps only the latest revision approvable', () =>
   fixture(async ({ chats, queue, jobs }) => {
     let c = await drafted(chats, queue, 'Two scenes', [
       { operation: 'create', request },
@@ -769,7 +766,7 @@ it('only skips images for unambiguous settings changes', () => {
   ])
     expect(settingsOnlyMessage(text)).toBe(false);
 });
-it('reattaches request images on follow-ups, deduplicates them, and retains settings without images', async () =>
+it('reattaches request images on follow-ups, deduplicates them, and retains settings without images', () =>
   fixture(async ({ chats, db, paths, requests }) => {
     const sharp = (await import('sharp')).default;
     const relative = 'media/originals/reference.png';
@@ -787,9 +784,7 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     );
     let c = chats.create('sfw');
     c = chats.settings(c.id, c.version, { workflow: 'reference-to-video' });
-    const stored = JSON.parse(
-      (db.prepare('SELECT body_json FROM chats WHERE id=?').get(c.id) as any).body_json,
-    );
+    const stored = storedChat(db, c.id);
     stored.assets = ['reference'];
     stored.groups = [
       {
@@ -846,7 +841,7 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     expect(payload().text).toContain('A quiet landscape');
   }));
 
-it('keeps a saved proposal reviewable when the model response times out', async () =>
+it('keeps a saved proposal reviewable when the model response times out', () =>
   fixture(async ({ chats, queue }) => {
     let c = chats.create('sfw');
     c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
@@ -858,7 +853,7 @@ it('keeps a saved proposal reviewable when the model response times out', async 
     expect(c.groups[0]!.state).toBe('reviewing');
     expect(c.groups[0]!.cards[0]!.revisions).toHaveLength(1);
   }));
-it('explains reference labels and ids instead of leaving the model to guess', async () =>
+it('explains reference labels and ids instead of leaving the model to guess', () =>
   fixture(async ({ chats, queue }) => {
     let c = chats.create('sfw');
     c = chats.settings(c.id, c.version, { workflow: 'reference-to-video' });
@@ -882,7 +877,7 @@ it('explains reference labels and ids instead of leaving the model to guess', as
     ).toThrow('input mapping');
   }));
 
-it('edits prompts with a full replacement while preserving other settings', async () =>
+it('edits prompts with a full replacement while preserving other settings', () =>
   fixture(async ({ chats, queue }) => {
     let c = await drafted(chats, queue, 'A scene');
     const card = c.groups[0]!.cards[0]!;
@@ -904,7 +899,7 @@ it('edits prompts with a full replacement while preserving other settings', asyn
     });
   }));
 
-it('persists the sent request snapshot independently of later revisions', async () =>
+it('persists the sent request snapshot independently of later revisions', () =>
   fixture(async ({ chats, queue }) => {
     let c = await drafted(chats, queue, 'Create a scene');
     const card = c.groups[0]!.cards[0]!;
@@ -946,7 +941,7 @@ it('persists the sent request snapshot independently of later revisions', async 
     ).toThrow('Choose the request');
   }));
 
-it('records rejected and successful attempts separately with exact arguments and timings', async () =>
+it('records rejected and successful attempts separately with exact arguments and timings', () =>
   fixture(async ({ chats, queue, db }) => {
     let c = chats.create('sfw');
     c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
@@ -966,13 +961,11 @@ it('records rejected and successful attempts separately with exact arguments and
     expect(c.messages.filter((m) => m.role === 'assistant')).toHaveLength(1);
     expect(c.messages.some((m) => m.text.includes('A request tool failed'))).toBe(false);
     expect(c.error).toBeNull();
-    const stored = JSON.parse(
-      (db.prepare('select body_json from chats where id=?').get(c.id) as any).body_json,
-    );
+    const stored = storedChat(db, c.id);
     expect(stored.messages.at(-1).transcript).toEqual(turn);
   }));
 
-it('Chat supplies owner LoRA guidance and approves without a pricing service', async () =>
+it('Chat supplies owner LoRA guidance and approves without a pricing service', () =>
   fixture(async ({ chats, jobs, queue, requests, paths }) => {
     writeFileSync(
       path.join(paths.config, 'loras.json'),

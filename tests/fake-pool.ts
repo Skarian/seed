@@ -1,11 +1,13 @@
 import { vi } from 'vitest';
 import { writeFile } from 'node:fs/promises';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import type Database from 'better-sqlite3';
 import { WorkerPool } from '../server/pool/pool.js';
 import { Loras } from '../server/loras/loras.js';
-import type { StudioPaths } from '../server/core/storage.js';
+import { prepareStorage, resolvePaths, type StudioPaths } from '../server/core/storage.js';
 import type {
   PoolDependencies,
   ProviderDriver,
@@ -15,6 +17,14 @@ import type {
   WorkerOutput,
 } from '../server/worker/contracts.js';
 import type { Provider, WorkerClass } from '../shared/contracts/pool.js';
+/** A fresh synthetic studio under .local/tests with prepared storage. */
+export function tempStudio(prefix: string) {
+  mkdirSync('.local/tests', { recursive: true });
+  const root = mkdtempSync(path.resolve('.local/tests/' + prefix)),
+    paths = resolvePaths(root);
+  prepareStorage(paths);
+  return { root, paths };
+}
 export function fakePool(db: Database.Database, paths: StudioPaths) {
   let clock = Date.now();
   const resources = new Map<string, RentalResource>(),

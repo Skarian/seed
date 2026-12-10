@@ -293,6 +293,17 @@ describe('local studio boundary', () => {
     const preview = await app.inject({ url: '/api/v1/assets/frame0/preview', headers: { host } });
     expect(preview.statusCode).toBe(200);
     expect((await sharp(preview.rawPayload).metadata()).width).toBe(384);
+    expect(preview.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+    expect(preview.headers.etag).toBe('"frame0-384"');
+    const revalidated = await app.inject({
+      url: '/api/v1/assets/frame0/preview',
+      headers: { host, 'if-none-match': '"frame0-384"' },
+    });
+    expect(revalidated.statusCode).toBe(304);
+    expect(revalidated.rawPayload).toHaveLength(0);
+    const missing = await app.inject({ url: '/api/v1/assets/nope/preview', headers: { host } });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.headers['cache-control']).toBe('no-store');
     expect(
       (await app.inject({ url: '/api/v1/assets/frame0/content', headers: { host } })).rawPayload,
     ).toEqual(bytes);

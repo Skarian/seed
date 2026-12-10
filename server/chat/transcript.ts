@@ -6,7 +6,7 @@ function displayResult(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const v = value as Record<string, unknown>;
     if (v.type === 'image' || v.type === 'audio') return { type: v.type, mimeType: v.mimeType };
-    return Object.fromEntries(Object.entries(v).map(([k, v]) => [k, displayResult(v)]));
+    return Object.fromEntries(Object.entries(v).map(([k, item]) => [k, displayResult(item)]));
   }
   return value;
 }

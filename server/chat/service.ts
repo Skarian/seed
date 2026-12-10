@@ -670,7 +670,7 @@ export class Chats {
         ...(!input.assets.length && !inherited.length && !settingsOnly ? priorInputs : []),
       ]),
     ];
-    if (selected.filter((id) => this.jobs.media.get(id)?.kind === 'image').length > 9)
+    if (selected.filter((asset) => this.jobs.media.get(asset)?.kind === 'image').length > 9)
       throw Error('Choose at most nine images for this message.');
     const snapshot = chatPromptSnapshot(
       this.paths,
@@ -793,7 +793,7 @@ export class Chats {
           ]);
       const visual = await visualContext(
         this.paths.data,
-        selected.map((assetId) => this.jobs.media.get(assetId)).filter(Boolean),
+        selected.map((assetId) => this.jobs.media.get(assetId)).filter((asset) => asset !== null),
         ranges,
       );
       if (this.get(id).epoch !== epoch) return;
@@ -911,7 +911,7 @@ export class Chats {
           createReadInputTool({
             data: this.paths.data,
             assets: toolAssets,
-            getAsset: (assetId) => this.jobs.media.get(assetId),
+            getAsset: (assetId) => this.jobs.media.get(assetId) ?? undefined,
           }),
         );
       const agent = createChatAgent({
@@ -1126,7 +1126,7 @@ export class Chats {
         resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
       };
       chat.assets = [...new Set([...chat.assets, ...assetIds(request)])];
-      const workflow = request.workflow as WorkflowId;
+      const workflow = request.workflow;
       chat.workflow = workflow;
       return this.propose(chat, workflow, {
         workflow,
@@ -1154,7 +1154,7 @@ export class Chats {
   ) {
     const { chat, card, revision } = this.pastRevision(id, cardId, number);
     const originals = revision.job_ids
-      .map((id) => this.jobs.get(id))
+      .map((job) => this.jobs.get(job))
       .filter((j) => j && (!failedOnly || j.state === 'failed') && (!jobId || j.id === jobId));
     if (jobId && !originals.length) throw Error('Output not found in this request.');
     if (failedOnly && !originals.length) throw Error('No definitively failed jobs to retry.');
@@ -1183,6 +1183,6 @@ export class Chats {
     for (const title of this.titles.values()) title.agent.abort();
     await Promise.allSettled([...this.titles.values()].map((t) => t.task));
     for (const [id] of this.agents) this.stop(id);
-    await Promise.allSettled([...this.tasks.values()]);
+    await Promise.allSettled(this.tasks.values());
   }
 }

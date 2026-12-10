@@ -1,7 +1,6 @@
 import { it, expect, vi, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { ensureCredentials, webServerEnvironment } from '../server/app/credentials.js';
 import {
   credential,
@@ -10,17 +9,15 @@ import {
   credentialStatus,
   storedCredentials,
 } from '../server/core/credential-store.js';
+import { tempStudio } from './fake-pool.js';
 const roots: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/credentials-'));
+  const { root, paths } = tempStudio('credentials-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   return { root, paths, file: path.join(paths.config, 'credentials.json') };
 }
 it('setup needs no key, prompt, or local dotenv and preserves saved unrelated data', async () => {

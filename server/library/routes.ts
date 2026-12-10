@@ -97,16 +97,21 @@ export async function registerLibrary(
     async (request, reply) => {
       const id = request.params.id;
       const row = db
-        .prepare<[string], Pick<AssetRow, 'relative_path'>>(
-          "SELECT relative_path FROM assets WHERE id=? AND kind='image' AND COALESCE(json_extract(metadata_json,'$.state'),'ready')='ready'",
+        .prepare<[string], { relative_path: string; sha256: unknown }>(
+          "SELECT relative_path, json_extract(metadata_json,'$.sha256') AS sha256 FROM assets WHERE id=? AND kind='image' AND COALESCE(json_extract(metadata_json,'$.state'),'ready')='ready'",
         )
         .get(id);
       if (!row) return fail(reply, 404, 'not_found', 'Image not found.');
+      // A ready original is never rewritten and ids are never reused, so a preview URL is content-stable.
+      const size = request.query.size === '1280' ? 1280 : 384,
+        etag = `"${typeof row.sha256 === 'string' ? row.sha256 : id}-${size}"`;
+      reply.header('Cache-Control', 'private, max-age=31536000, immutable').header('ETag', etag);
+      if (request.headers['if-none-match'] === etag) return reply.code(304).send();
       try {
-        const size = request.query.size === '1280' ? 1280 : 384;
         const file = await previews.get(id, row.relative_path, size);
         return reply.type('image/webp').send(createReadStream(file));
       } catch {
+        reply.header('Cache-Control', 'no-store').removeHeader('ETag');
         return fail(reply, 409, 'preview_failed', 'Could not load preview.');
       }
     },

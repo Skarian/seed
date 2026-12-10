@@ -6,6 +6,7 @@ import type { ModelSource } from './contracts.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { WorkerConnection } from './connection.js';
 import { PoolError } from './errors.js';
+import { idleTimer } from './transfer.js';
 
 const writers = new Map<string, Promise<void>>();
 function fault(message: string, code = 'model_transfer_failed', retryable = true) {
@@ -88,15 +89,9 @@ async function acquire(item: ModelSource, directory: string, token: string, sign
     );
   const controller = new AbortController(),
     combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  let timer: ReturnType<typeof setTimeout>;
-  const touch = () => {
-    clearTimeout(timer);
-    timer = setTimeout(
-      () => controller.abort(fault('The model download stopped making progress.')),
-      30000,
-    );
-    timer.unref?.();
-  };
+  const { touch, clear } = idleTimer(() =>
+    controller.abort(fault('The model download stopped making progress.')),
+  );
   try {
     let url = item.url,
       response: Response | undefined;
@@ -176,7 +171,7 @@ async function acquire(item: ModelSource, directory: string, token: string, sign
     } finally {
       await file.close();
     }
-    clearTimeout(timer!);
+    clear();
     if (offset < item.size) throw fault('The model download ended early. Retry to resume it.');
     if (!(await matches(partial, item, signal))) {
       await reset(partial);
@@ -200,7 +195,7 @@ async function acquire(item: ModelSource, directory: string, token: string, sign
       code === 'ENOSPC' ? 'local_storage_full' : 'model_transfer_failed',
     );
   } finally {
-    clearTimeout(timer!);
+    clear();
     controller.abort();
   }
 }

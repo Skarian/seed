@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { Diagnostics, sanitize, boundedText } from '../server/core/diagnostics.js';
 it('redacts nested JSON strings in the observed Vast SSH response shape', () => {
@@ -17,18 +17,18 @@ it('redacts nested JSON strings in the observed Vast SSH response shape', () => 
   });
 });
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { type StudioPaths } from '../server/core/storage.js';
+import type Database from 'better-sqlite3';
 import { createProviders } from '../server/pool/providers.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { WorkerPool } from '../server/pool/pool.js';
 import { Loras } from '../server/loras/loras.js';
 import { PoolError } from '../server/worker/errors.js';
 
-async function fixture(fn: (f: any) => Promise<void>) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/diagnostics-'));
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
+async function fixture(
+  fn: (f: { root: string; paths: StudioPaths; db: Database.Database }) => Promise<void>,
+) {
+  const { root, paths } = tempStudio('diagnostics-');
   const db = openDatabase(paths.data);
   try {
     await fn({ root, paths, db });
@@ -109,12 +109,11 @@ it('captures real adapter error bodies and request correlation while keeping pub
     ).rejects.toMatchObject({ issue: { code: 'insufficient_funds' } });
     const details = d.details('worker-a');
     expect(
-      details.failures.some((f: any) => f.data.response?.msg === 'Insufficient account balance'),
+      details.failures.some((f) => f.data.response?.msg === 'Insufficient account balance'),
     ).toBe(true);
     expect(
       details.events.some(
-        (e: any) =>
-          e.request_id === 'request-a' && e.data.provider_request_id === 'provider-trace-123',
+        (e) => e.request_id === 'request-a' && e.data.provider_request_id === 'provider-trace-123',
       ),
     ).toBe(true);
     expect(JSON.stringify(details)).not.toContain('secret-test-credential');
@@ -155,7 +154,7 @@ it('retains acquisition outcomes and failure counts after restart and detailed-l
     reopened.event({ category: 'server', operation: 'restart' });
     expect(reopened.details(w.id).events).toHaveLength(0);
     expect(
-      reopened.details(w.id).failures.find((x: any) => x.operation === 'GET instance').occurrences,
+      reopened.details(w.id).failures.find((x) => x.operation === 'GET instance').occurrences,
     ).toBe(3);
     expect(reopened.history().items[0].released_at).toBeTruthy();
     expect(reopened.details(w.id).milestones.length).toBeGreaterThan(1);

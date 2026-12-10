@@ -1,25 +1,59 @@
 import { it, expect, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
 import { WorkerHttpError } from '../server/worker/transfer.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import { resolvePaths } from '../server/core/storage.js';
 import type { RentalRecord, WorkerOutput } from '../server/worker/contracts.js';
+import { tempStudio } from './fake-pool.js';
 const worker = {
   id: 'worker',
   worker_class: 'video',
   manifest: [],
   session_id: 'session',
 } as unknown as RentalRecord;
+function fakeConnection() {
+  return {
+    identity: { workspace_id: 'workspace', worker_instance_id: 'instance' },
+    status: vi.fn((): Promise<Record<string, unknown> | null> =>
+      Promise.resolve({
+        protocol_version: 2,
+        runtime_revision: 'seed-pool-v1',
+        worker_class: 'video',
+        state: 'ready',
+        workspace_id: 'workspace',
+        worker_instance_id: 'instance',
+        engine_session_id: 'session',
+        installed_loras: [],
+      }),
+    ),
+    json: vi.fn((route: string): Promise<unknown> =>
+      Promise.resolve(
+        route === '/worker/v1/preparation'
+          ? { state: 'ready', revision: 0, files: [] }
+          : route === '/comfy/capabilities'
+            ? {
+                ready: true,
+                hardware: { ready: true },
+                workspace_id: 'workspace',
+                engine_session_id: 'session',
+              }
+            : {},
+      ),
+    ),
+    request: vi.fn(),
+  };
+}
 async function fixture(
-  fn: (driver: PoolWorkerDriver, connection: any, root: string) => Promise<void>,
+  fn: (
+    driver: PoolWorkerDriver,
+    connection: ReturnType<typeof fakeConnection>,
+    root: string,
+  ) => Promise<void>,
 ) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/worker-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('worker-');
   const connectionDirectory = path.join(paths.config, 'workers', worker.id);
   mkdirSync(connectionDirectory, { recursive: true });
   writeFileSync(
@@ -30,32 +64,7 @@ async function fixture(
       worker_instance_id: 'instance',
     }),
   );
-  const connection = {
-    identity: { workspace_id: 'workspace', worker_instance_id: 'instance' },
-    status: vi.fn(async () => ({
-      protocol_version: 2,
-      runtime_revision: 'seed-pool-v1',
-      worker_class: 'video',
-      state: 'ready',
-      workspace_id: 'workspace',
-      worker_instance_id: 'instance',
-      engine_session_id: 'session',
-      installed_loras: [],
-    })),
-    json: vi.fn(async (route: string) =>
-      route === '/worker/v1/preparation'
-        ? { state: 'ready', revision: 0, files: [] }
-        : route === '/comfy/capabilities'
-          ? {
-              ready: true,
-              hardware: { ready: true },
-              workspace_id: 'workspace',
-              engine_session_id: 'session',
-            }
-          : {},
-    ),
-    request: vi.fn(),
-  };
+  const connection = fakeConnection();
   const driver = new PoolWorkerDriver(paths);
   vi.spyOn(driver as any, 'connection').mockResolvedValue(connection);
   try {
@@ -399,7 +408,7 @@ it('resumes exact byte ranges, verifies the checksum, and publishes only a compl
     );
     await driver.download(worker, 'job', output, target);
     expect(readFileSync(target)).toEqual(bytes);
-    expect(c.request.mock.calls[0][1]).toEqual({ range: 4 });
+    expect(c.request.mock.calls[0]?.[1]).toEqual({ range: 4 });
   }));
 it('clears a corrupt partial file so a save retry can download clean bytes', () =>
   fixture(async (driver, c, root) => {

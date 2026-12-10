@@ -49,7 +49,7 @@ export function bindChatMentions(
               r.id === (id.endsWith(':audio') ? id.slice(0, -6) : id) && r.asset_id === asset.id,
           ),
       );
-      if (matching.length === 1) inputId = matching[0]![0].replace(/:audio$/, '');
+      if (matching.length === 1) inputId = matching[0]?.[0].replace(/:audio$/, '');
     }
     if (inputId !== undefined) {
       const ref = scope?.references.find((r) => r.id === inputId && r.asset_id === asset.id);
@@ -62,7 +62,7 @@ export function bindChatMentions(
       binding.revision = scope.revision;
       binding.input_settings = {
         role: ref.role,
-        ...(ref.range ?? {}),
+        ...ref.range,
         ...(ref.include_audio !== undefined ? { include_audio: ref.include_audio } : {}),
         ...(ref.framing ? { framing: ref.framing } : {}),
       };

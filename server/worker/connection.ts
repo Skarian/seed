@@ -2,7 +2,7 @@ import { fileDigest } from '../core/runtime.js';
 import { readFileSync, openAsBlob, createReadStream, statSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { transferFetch, WorkerHttpError, TransferIntegrityError } from './transfer.js';
+import { idleTimer, transferFetch, WorkerHttpError, TransferIntegrityError } from './transfer.js';
 import { writeJson, type StudioPaths } from '../core/storage.js';
 import { Upload } from 'tus-js-client';
 import { boundedText } from '../core/diagnostics.js';
@@ -174,21 +174,22 @@ export class WorkerConnection {
       throw new TransferIntegrityError('Worker returned an unexpected model upload address.');
     const input = createReadStream(file);
     let upload: Upload | undefined,
-      timer: ReturnType<typeof setTimeout> | undefined,
-      stopping: Promise<void> | undefined;
+      stopping: Promise<void> | undefined,
+      stop: (error: unknown) => void = () => {};
+    const idle = idleTimer(() => stop(new Error('Model upload stopped making progress.')));
     try {
       await new Promise<void>((resolve, reject) => {
         let settled = false;
         const finish = (error?: unknown) => {
           if (settled) return;
           settled = true;
-          clearTimeout(timer);
+          idle.clear();
           signal?.removeEventListener('abort', cancel);
           error ? reject(error) : resolve();
         };
-        const stop = (error: unknown) => {
+        stop = (error: unknown) => {
           if (settled || stopping) return;
-          clearTimeout(timer);
+          idle.clear();
           stopping = Promise.resolve(upload?.abort(false)).then(
             () => finish(error),
             () => finish(error),
@@ -197,14 +198,7 @@ export class WorkerConnection {
         const cancel = () =>
           stop(signal?.reason ?? new DOMException('Model transfer cancelled', 'AbortError'));
         let verifying = false;
-        const progress = () => {
-          clearTimeout(timer);
-          timer = setTimeout(
-            () => stop(new Error('Model upload stopped making progress.')),
-            verifying ? 300000 : 30000,
-          );
-          timer.unref?.();
-        };
+        const progress = () => idle.touch(verifying ? 300000 : 30000);
         input.on('error', () => stop(new Error('Cannot read the cached model file.')));
         // The node tus implementation recognizes ReadStream.path as a seekable
         // source, so its authoritative HEAD offset does not require buffering.
@@ -261,7 +255,7 @@ export class WorkerConnection {
         }
       });
     } finally {
-      clearTimeout(timer);
+      idle.clear();
       await stopping;
       input.destroy();
     }

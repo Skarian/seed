@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   rmdirSync,
@@ -19,8 +18,7 @@ import { removeAssetCaches, sweepMediaCaches } from '../server/library/cache.js'
 import { Previews } from '../server/library/previews.js';
 import { Jobs, type Job } from '../server/jobs/jobs.js';
 import { createApp } from '../server/app/http.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 
 const faults = vi.hoisted(() => ({
   locked: new Set<string>(),
@@ -67,10 +65,7 @@ function deferred() {
   return { promise, release };
 }
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/cache-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('cache-');
   const db = openDatabase(paths.data),
     media = new Media(db, paths),
     records: Job[] = [],

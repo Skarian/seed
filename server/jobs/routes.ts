@@ -4,7 +4,7 @@ import { visibleActivityImport, visibleActivityJob } from '../../shared/activity
 import { jobNeedsAttention } from '../../shared/jobs.js';
 import { EmptyBody, ModeBody, type IdParams } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/jobs.js';
-import { conflict, errorMessage, fail } from '../core/http.js';
+import { conflict, fail } from '../core/http.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { LoraImports } from '../loras/imports.js';
 import type { WorkerPool } from '../pool/pool.js';
@@ -64,14 +64,12 @@ export function registerJobs(
     },
   );
 
-  app.post('/api/v1/jobs', async (request, reply) => {
-    try {
+  app.post('/api/v1/jobs', (request, reply) =>
+    conflict(reply, 'submission_failed', async () => {
       const result = await jobs.serialize(() => jobs.submit(request.body, key(request.headers)));
       return reply.code(202).send(result);
-    } catch (error) {
-      return fail(reply, 409, 'submission_failed', errorMessage(error));
-    }
-  });
+    }),
+  );
   app.get<{ Querystring: api.JobsQuery }>(
     '/api/v1/jobs',
     { schema: { querystring: api.JobsQuery } },

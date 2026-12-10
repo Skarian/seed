@@ -10,6 +10,8 @@ import type {
   LoraPreview,
   LoraImportActivity,
   LoraSource,
+  LoraImportRequest,
+  LoraEditRequest,
 } from '../../shared/contracts/loras.js';
 import { familyRoutes } from '../../shared/loras.js';
 
@@ -19,6 +21,24 @@ type ImportJob = LoraImportActivity & {
   version_id?: number;
   source_url?: string;
 };
+/** The fields Seed reads from Civitai's model and model-version responses. */
+type CivitaiFile = {
+  id: number;
+  name: unknown;
+  sizeKB: number;
+  downloadUrl: string;
+  hashes?: { SHA256?: unknown };
+};
+type CivitaiVersion = {
+  id: number;
+  modelId: number;
+  name: unknown;
+  baseModel: unknown;
+  model: CivitaiModel;
+  trainedWords?: unknown[];
+  files?: CivitaiFile[];
+};
+type CivitaiModel = { id: number; name: unknown; type: unknown; modelVersions?: CivitaiVersion[] };
 const validId = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
 const familyOf = (base: string): LoraFamily | null =>
   /krea[ -]?2/i.test(base) ? 'krea2' : /minimax.*h3|\bh3\b/i.test(base) ? 'h3' : null;
@@ -42,13 +62,14 @@ export function civitaiLocation(raw: unknown) {
     versionId: versionId ? Number(versionId) : undefined,
   };
 }
-function guidance(input: any): LoraGuidance {
+function guidance(input: Partial<LoraGuidance>): LoraGuidance {
   if (
     typeof input?.name !== 'string' ||
     !input.name.trim() ||
     input.name.length > 150 ||
     typeof input.description !== 'string' ||
     input.description.length > 4000 ||
+    typeof input.default_scale !== 'number' ||
     !Number.isFinite(input.default_scale) ||
     input.default_scale < 0 ||
     input.default_scale > 4 ||
@@ -64,7 +85,10 @@ function guidance(input: any): LoraGuidance {
     trigger_words: input.trigger_words,
   };
 }
-function mappings(input: any, family: LoraFamily) {
+function mappings<F extends { route: LoraRoute }>(
+  input: F[] | undefined,
+  family: LoraFamily,
+): asserts input is F[] {
   if (
     !Array.isArray(input) ||
     !input.length ||
@@ -74,7 +98,7 @@ function mappings(input: any, family: LoraFamily) {
   )
     throw Error('Map one file to each workflow you want to use.');
 }
-function pinnedSource(version: any, file: any): LoraSource {
+function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
   let url: URL;
   try {
     url = new URL(file.downloadUrl);
@@ -86,13 +110,14 @@ function pinnedSource(version: any, file: any): LoraSource {
     throw Error('Civitai returned an unsupported adapter source.');
   for (const key of [...url.searchParams.keys()])
     if (!['type', 'format', 'size', 'fp'].includes(key)) url.searchParams.delete(key);
+  const sha256 = file.hashes?.SHA256;
   const source: LoraSource = {
     provider: 'civitai',
     model_id: version.modelId,
     version_id: version.id,
     file_id: file.id,
     url: url.toString(),
-    sha256: String(file.hashes?.SHA256 ?? '').toLowerCase(),
+    sha256: typeof sha256 === 'string' ? sha256.toLowerCase() : '',
     size_bytes: Math.round(file.sizeKB * 1024),
   };
   if (!sourceReady(source))
@@ -140,7 +165,7 @@ export class LoraImports {
   async close() {
     this.abort.abort();
   }
-  private async metadata(route: string) {
+  private async metadata<T>(route: string): Promise<T> {
     const key = credential(this.paths, 'civitaiKey');
     let response: Response;
     try {
@@ -167,7 +192,8 @@ export class LoraImports {
     const text = await response.text();
     if (text.length > 4 * 1024 * 1024) throw Error('Civitai metadata is too large.');
     try {
-      return JSON.parse(text);
+      const value: T = JSON.parse(text);
+      return value;
     } catch {
       throw Error('Civitai returned invalid metadata. Try again.');
     }
@@ -175,16 +201,16 @@ export class LoraImports {
   async inspect(url: string): Promise<LoraPreview> {
     const location = civitaiLocation(url);
     if (location.versionId) {
-      const v = await this.metadata('model-versions/' + location.versionId);
+      const v = await this.metadata<CivitaiVersion>('model-versions/' + location.versionId);
       if (v.id !== location.versionId || (location.modelId && v.modelId !== location.modelId))
         throw Error('The version does not belong to this model.');
       return this.preview(v.model, v.modelId, [v]);
     }
-    const model = await this.metadata('models/' + location.modelId);
+    const model = await this.metadata<CivitaiModel>('models/' + location.modelId);
     if (model.id !== location.modelId) throw Error('Civitai returned a different model.');
     return this.preview(model, model.id, model.modelVersions ?? []);
   }
-  private preview(model: any, modelId: number, versions: any[]): LoraPreview {
+  private preview(model: CivitaiModel, modelId: number, versions: CivitaiVersion[]): LoraPreview {
     if (!['lora', 'locon'].includes(String(model?.type).toLowerCase()))
       throw Error('Choose a LoRA or LoKR adapter, not a base model.');
     return {
@@ -197,15 +223,16 @@ export class LoraImports {
         family: familyOf(String(v.baseModel)),
         supported: familyOf(String(v.baseModel)) !== null,
         trigger_words: (v.trainedWords ?? [])
-          .filter((w: unknown) => typeof w === 'string')
+          .filter((w): w is string => typeof w === 'string')
           .slice(0, 30),
-        files: (v.files ?? []).map((f: any) => ({
+        files: (v.files ?? []).map((f) => ({
           id: f.id,
           name: String(f.name),
           size_bytes: Math.round(f.sizeKB * 1024),
           supported:
-            /\.safetensors$/i.test(f.name) &&
-            /^[a-f0-9]{64}$/i.test(f.hashes?.SHA256 ?? '') &&
+            /\.safetensors$/i.test(String(f.name)) &&
+            typeof f.hashes?.SHA256 === 'string' &&
+            /^[a-f0-9]{64}$/i.test(f.hashes.SHA256) &&
             Number.isFinite(f.sizeKB) &&
             f.sizeKB > 0 &&
             f.sizeKB * 1024 <= 8 * 1024 ** 3,
@@ -218,11 +245,12 @@ export class LoraImports {
     writeJson(this.file, this.jobs);
     return this.list(job.mode).find((j) => j.id === job.id)!;
   }
-  async add(input: any) {
+  async add(body: unknown) {
+    const input: Partial<LoraImportRequest> = body ?? {}; // Each field is checked below.
     const details = guidance(input);
-    if (!validId(input.version_id) || !['sfw', 'nsfw'].includes(input.mode))
+    if (!validId(input.version_id) || (input.mode !== 'sfw' && input.mode !== 'nsfw'))
       throw Error('Choose a model version.');
-    const version = await this.metadata('model-versions/' + input.version_id);
+    const version = await this.metadata<CivitaiVersion>('model-versions/' + input.version_id);
     if (version.id !== Number(input.version_id))
       throw Error('Civitai returned a different model version.');
     const preview = this.preview(version.model, version.modelId, [version]).versions[0]!;
@@ -231,7 +259,7 @@ export class LoraImports {
     mappings(input.files, preview.family);
     const files = input.files.map((mapping: { file_id: number; route: LoraRoute }) => {
       const file = version.files?.find(
-        (f: any) => f.id === mapping.file_id && /\.safetensors$/i.test(f.name),
+        (f) => f.id === mapping.file_id && /\.safetensors$/i.test(String(f.name)),
       );
       if (!file) throw Error('Choose a supported adapter file.');
       return {
@@ -272,7 +300,8 @@ export class LoraImports {
       })),
     });
   }
-  edit(groupId: string, input: any) {
+  edit(groupId: string, body: unknown) {
+    const input: Partial<LoraEditRequest> = body ?? {}; // Each field is checked below.
     const details = guidance(input),
       group = this.loras.groups('nsfw').find((g) => g.id === groupId);
     if (!group) throw Error('This LoRA is no longer available.');

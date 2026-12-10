@@ -227,8 +227,8 @@ export class StartupLogs {
       }
     });
   }
-  private eligible(w: RentalRecord | null, r: Record | null) {
-    return (
+  private eligible(w: RentalRecord | null, r: Record | null): r is Record {
+    return Boolean(
       !this.closing &&
       w &&
       r &&
@@ -238,7 +238,7 @@ export class StartupLogs {
       !executed(w) &&
       !stopped(w) &&
       w.resource &&
-      (!r.resource_id || r.resource_id === w.resource.id)
+      (!r.resource_id || r.resource_id === w.resource.id),
     );
   }
   credentialsChanged() {
@@ -263,13 +263,13 @@ export class StartupLogs {
       this.now() + (w.provider === 'runpod' ? 10000 : 15000) + Math.random() * 1000,
     );
     this.protect(() => {
-      r!.attempted_at = this.date();
-      this.write(r!);
+      r.attempted_at = this.date();
+      this.write(r);
     });
     const valid = () =>
       !controller.signal.aborted && this.eligible(this.worker(w.id), this.record(w.id));
     try {
-      const result = await driver.collectStartupLogs(w, controller.signal, r!.cursor);
+      const result = await driver.collectStartupLogs(w, controller.signal, r.cursor);
       if (!valid()) return;
       this.protect(() => {
         const current = this.record(w.id)!;

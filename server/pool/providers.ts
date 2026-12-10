@@ -345,7 +345,7 @@ export function createProviders(
         // Refresh price immediately before purchase; never silently exceed the reviewed quote.
         await beforeRental('runpod', async () => {
           const catalog = await rp(runpodCatalog);
-          const g = catalog?.gpus?.find((g: any) => g.id === w.provider_data.gpu_id);
+          const g = catalog?.gpus?.find((gpu: any) => gpu.id === w.provider_data.gpu_id);
           if (!runpodAvailable(g, w.worker_class))
             throw poolError(
               'capacity_unavailable',

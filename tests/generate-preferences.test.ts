@@ -1,18 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerGeneratePreferences } from '../server/jobs/preferences.js';
 import { createApp } from '../server/app/http.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import { tempStudio } from './fake-pool.js';
 
 const faults = vi.hoisted(() => ({ file: '', operation: '' }));
 vi.mock('node:fs', async (original) => {
@@ -42,11 +34,8 @@ const roots: string[] = [],
 const endpoint = '/api/v1/generate-preferences';
 const defaults = { image: 'image-768', video: '768p' };
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/generate-preferences-'));
+  const { root, paths } = tempStudio('generate-preferences-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   const start = () => {
     const app = Fastify();
     registerGeneratePreferences(app, paths);
