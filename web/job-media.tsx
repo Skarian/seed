@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import type { JobRecord } from '../shared/jobs.js';
-import { FrameViewer } from './frame-viewer.js';
 import { MediaPreview, type PreviewMedia } from './media-preview.js';
 import type { PreviewNavigation } from './preview-navigation.js';
 import { usePreviewHistory } from './hooks/use-preview-history.js';
@@ -27,8 +26,7 @@ export function JobMedia({
         .filter(
           (item) =>
             (item.submission_id || item.id) === (job.submission_id || job.id) &&
-            item.state === 'completed' &&
-            item.request.output.format !== 'images',
+            item.state === 'completed',
         )
         .sort((a, b) => a.submission_index - b.submission_index)
         .flatMap((item) => item.outputs),
@@ -74,8 +72,6 @@ export function JobMedia({
       });
     return () => controller.abort();
   }, [id, revision]);
-  if (job.request.output.format === 'images')
-    return <FrameViewer id={job.id} onClose={() => close()} />;
   const current = result?.id === id ? result : null;
   return (
     <MediaPreview

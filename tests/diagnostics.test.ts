@@ -167,16 +167,6 @@ it('retains acquisition outcomes and failure counts after restart and detailed-l
       db2.close();
     }
   }));
-it('labels old rentals as partial history and never invents an unassisted success', () =>
-  fixture(async ({ paths, db }) => {
-    const f = fakePool(db, paths);
-    await f.ready();
-    await f.pool.close();
-    const d = new Diagnostics(db, paths),
-      pool = new WorkerPool(db, paths, new Loras(paths), f.deps, d);
-    expect(d.history().summary).toMatchObject({ ready: 1, legacy: 1, ready_without_recovery: 0 });
-    await pool.close();
-  }));
 it('bounds response streams before decoding and rejects oversized error bodies', async () => {
   await expect(boundedText(new Response('x'.repeat(1025)), 1024)).rejects.toThrow('limit');
   expect(sanitize({ error: { password: 'hidden', message: 'useful' } })).toEqual({

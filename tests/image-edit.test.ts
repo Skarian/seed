@@ -17,7 +17,7 @@ const request = {
   mode: 'sfw',
   prompt: 'Make the sky pink, preserving the person.',
   references: [{ id: 'source', asset_id: 'photo', kind: 'image', role: 'source' }],
-  output: { aspect: 'source', size: '1mp' },
+  output: { aspect: 'source', size: 'image-768' },
   seed: '42',
   count: 1,
 };
@@ -28,7 +28,7 @@ it('requires exactly one image source and rejects unsupported controls', () => {
     { references: [{ ...request.references[0], kind: 'video' }] },
     { references: [{ ...request.references[0], role: 'reference' }] },
     { audio: { output: 'silent' } },
-    { output: { aspect: '16:9', size: '1mp' } },
+    { output: { aspect: '16:9', size: 'image-768' } },
     { loras: [{ id: 'krea', revision: 'v1', scale: 1 }] },
     { references: [{ ...request.references[0], framing: 'fill' }] },
     { count: 0 },
@@ -211,7 +211,7 @@ it('routes Krea, quantity-four edits, and Krea again without leaking graph or se
       workflow: 'text-to-image',
       mode: 'sfw',
       prompt: 'A mountain lake.',
-      output: { aspect: '16:9', size: '1mp' },
+      output: { aspect: '16:9', size: 'image-768' },
       seed: '100',
       count: 1,
     };

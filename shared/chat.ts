@@ -1,11 +1,11 @@
-import type { ImageRequest } from './generation.js';
+import type { GenerationRequest } from './generation.js';
 import type { MentionBinding } from './chat-mentions.js';
 export type ChatWorkflow =
   'text-to-image' | 'image-to-image' | 'text-to-video' | 'reference-to-video';
 export type ChatMode = 'sfw' | 'nsfw';
 export interface ChatRevision {
   number: number;
-  request: ImageRequest;
+  request: GenerationRequest;
   notes: Record<string, string>;
   decision: 'undecided' | 'approved' | 'denied';
   approved_snapshot?: boolean;
@@ -38,7 +38,7 @@ export interface ChatMessage {
   request_attachment?: {
     card_id: string;
     revision: number;
-    request: ImageRequest;
+    request: GenerationRequest;
     notes: Record<string, string>;
   };
   assets: string[];

@@ -116,25 +116,6 @@ describe('asset favorites and collections', () => {
     });
   });
 
-  it('migrates version 9 and safely reopens version 10 with existing media intact', async () => {
-    const file = asset('old');
-    db.exec(
-      'DROP TABLE collection_assets; DROP TABLE collections; DROP TABLE asset_favorites; DELETE FROM schema_migrations WHERE version=10',
-    );
-    db.close();
-    await app.close();
-    app = await createApp({ paths: resolvePaths(root), port: 4311 });
-    db = openDatabase(resolvePaths(root).data);
-    expect(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()).toEqual({
-      version: 10,
-    });
-    expect((await organization('old')).json()).toMatchObject({
-      favorite: false,
-      collection_ids: [],
-    });
-    expect(readFileSync(file, 'utf8')).toBe('saved media');
-  });
-
   it('filters favorites, collection, type and mode before pagination, retaining an unfavorited cursor', async () => {
     const collection = await createCollection();
     for (let i = 0; i < 54; i++) {
@@ -184,7 +165,7 @@ describe('asset favorites and collections', () => {
     ).toBe(true);
   });
 
-  it('enforces collection names and mode boundaries including sequence fallback', async () => {
+  it('enforces collection names and mode boundaries', async () => {
     const standard = await createCollection('Ideas'),
       spicy = await createCollection('ideas', 'nsfw');
     expect(
@@ -239,13 +220,7 @@ describe('asset favorites and collections', () => {
         })
       ).json().name,
     ).toBe('Favorites to print');
-    asset('frame');
-    db.prepare('INSERT INTO sequences(id,mode,created_at) VALUES (?,?,?)').run(
-      'frames',
-      'nsfw',
-      new Date().toISOString(),
-    );
-    db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('frames', 'frame', 0);
+    asset('frame', 'image', { mode: 'nsfw' });
     expect((await include('frame', standard.id)).statusCode).toBe(409);
     expect((await include('frame', spicy.id)).json()).toMatchObject({
       mode: 'nsfw',
@@ -265,7 +240,7 @@ describe('asset favorites and collections', () => {
     ).toEqual([{ ...spicy, count: 1 }]);
   });
 
-  it('deletes collection associations only, and cascades ordinary asset and frame deletion', async () => {
+  it('deletes collection associations only, and cascades asset deletion', async () => {
     const file = asset('one'),
       collection = await createCollection();
     await favorite('one');
@@ -292,12 +267,6 @@ describe('asset favorites and collections', () => {
     ).toBe(204);
     expect(existsSync(file)).toBe(false);
     const frameFile = asset('frame');
-    db.prepare('INSERT INTO sequences(id,mode,created_at) VALUES (?,?,?)').run(
-      'frames',
-      'sfw',
-      new Date().toISOString(),
-    );
-    db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('frames', 'frame', 0);
     await favorite('frame');
     await include('frame', remaining.id);
     expect(
@@ -376,14 +345,7 @@ describe('asset favorites and collections', () => {
       ).statusCode,
     ).toBe(404);
     expect((await listing('?favorites=wrong')).statusCode).toBe(400);
-    asset('pending');
-    db.prepare('INSERT INTO sequences(id,mode,created_at,pending_json) VALUES (?,?,?,?)').run(
-      'pending-sequence',
-      'sfw',
-      new Date().toISOString(),
-      '{}',
-    );
-    db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('pending-sequence', 'pending', 0);
+    asset('pending', 'image', { state: 'verifying' });
     expect((await favorite('pending')).statusCode).toBe(409);
   });
 });

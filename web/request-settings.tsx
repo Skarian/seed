@@ -1,6 +1,6 @@
 import { isVideoWorkflow } from '../shared/workflows.js';
 import React from 'react';
-import type { ImageRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/generation.js';
 import { loraRoute } from '../shared/workflows.js';
 import { LoraPicker } from './lora-picker.js';
 import { AspectPicker, BatchPicker, LengthPicker, SeedControl } from './request-controls.js';
@@ -23,8 +23,8 @@ import {
 } from '../shared/video-settings.js';
 
 type Props = {
-  request: ImageRequest;
-  onChange: (patch: Partial<ImageRequest>) => void;
+  request: GenerationRequest;
+  onChange: (patch: Partial<GenerationRequest>) => void;
   route?: 'image' | 'fl' | 'ref';
   source?: Dimensions;
   sourceError?: string;
@@ -60,7 +60,7 @@ export function RequestSettings({
     resolutionError = (error as Error).message;
   }
   const supported = isResolutionSize(request.workflow, request.output.size, candidates);
-  const output = (patch: Partial<ImageRequest['output']>) => {
+  const output = (patch: Partial<GenerationRequest['output']>) => {
     onChange({
       output: {
         ...request.output,
@@ -72,7 +72,7 @@ export function RequestSettings({
               ? request.output.aspect
               : (patch.aspect ?? request.output.aspect),
       },
-    } as Partial<ImageRequest>);
+    } as Partial<GenerationRequest>);
   };
   return (
     <div className="request-settings">

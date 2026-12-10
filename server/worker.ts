@@ -36,13 +36,12 @@ export type WorkerStatus = {
 };
 type Connection = {
   endpoint: string;
-  reconnect_required?: boolean;
   worker_credential: string;
   worker_instance_id: string;
   workspace_id: string;
   protocol_version: 2;
 };
-function validateWorkerEndpoint(value: unknown, localTestOrigin?: string): string {
+function validateWorkerEndpoint(value: unknown, origin?: string): string {
   if (typeof value !== 'string') throw new Error('Invalid worker address.');
   const url = new URL(value);
   if (
@@ -55,12 +54,7 @@ function validateWorkerEndpoint(value: unknown, localTestOrigin?: string): strin
     throw new Error('Invalid worker address.');
   // The normal app supports only the fixed, loopback-only Seed SSH tunnel.
   if (url.origin === 'http://127.0.0.1:18080') return url.origin;
-  if (
-    localTestOrigin &&
-    url.origin === localTestOrigin &&
-    url.hostname === '127.0.0.1' &&
-    url.protocol === 'http:'
-  )
+  if (origin && url.origin === origin && url.hostname === '127.0.0.1' && url.protocol === 'http:')
     return url.origin;
   throw new Error('Use the private Seed SSH worker address.');
 }
@@ -115,37 +109,14 @@ export class WorkerConnection {
   private verificationError: Error | null = null;
   private cached: { at: number; value: WorkerStatus | null } | null = null;
   private inFlight: Promise<WorkerStatus | null> | null = null;
-  private readonly localTestOrigin?: string;
-  constructor(paths: StudioPaths, localTestOrigin?: string) {
-    this.localTestOrigin = localTestOrigin;
+  private readonly origin?: string;
+  constructor(paths: StudioPaths, origin?: string) {
+    this.origin = origin;
     this.file = path.join(paths.config, 'worker-connection.json');
     try {
       const value = JSON.parse(readFileSync(this.file, 'utf8'));
       if (!validConnection(value)) throw new Error('Invalid saved worker connection.');
-      // Only the retired Seed tailnet format is eligible for this one-time upgrade.
-      const legacy =
-        /^http:\/\/100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d):8080\/?$/.test(
-          value.endpoint,
-        );
-      if (legacy) {
-        value.endpoint = localTestOrigin ?? 'http://127.0.0.1:18080';
-        value.reconnect_required = true;
-      }
-      value.endpoint = validateWorkerEndpoint(value.endpoint, localTestOrigin);
-      const obsolete = value as Connection & {
-        tailscale_endpoint?: string;
-        tailscale_peer?: string;
-        route?: string;
-      };
-      const changed =
-        legacy ||
-        ['tailscale_endpoint', 'tailscale_peer', 'route'].some((field) =>
-          Object.hasOwn(value, field),
-        );
-      delete obsolete.tailscale_endpoint;
-      delete obsolete.tailscale_peer;
-      delete obsolete.route;
-      if (changed) this.save(value);
+      value.endpoint = validateWorkerEndpoint(value.endpoint, origin);
       this.connection = value;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
@@ -177,8 +148,7 @@ export class WorkerConnection {
   private async requireVerified() {
     const connection = this.connection;
     if (!connection) throw new Error('Connect a pod first.');
-    if (this.changing || connection.reconnect_required)
-      throw new Error('Reconnect the recorded worker over SSH first.');
+    if (this.changing) throw new Error('Reconnect the recorded worker over SSH first.');
     if (!this.verified) await this.status();
     if (connection !== this.connection || !this.verified)
       throw this.verificationError ?? new Error('Worker identity has not been verified.');
@@ -446,8 +416,8 @@ export class WorkerConnection {
         !/^[\w-]{32,256}$/.test(payload.exchange_token)
       )
         throw new Error('Connection code is invalid or expired. Create a fresh code.');
-      const endpoint = validateWorkerEndpoint(payload.endpoint, this.localTestOrigin);
-      if (endpoint !== 'http://127.0.0.1:18080' && endpoint !== this.localTestOrigin)
+      const endpoint = validateWorkerEndpoint(payload.endpoint, this.origin);
+      if (endpoint !== 'http://127.0.0.1:18080' && endpoint !== this.origin)
         throw new Error('Initial pairing requires the private SSH bootstrap.');
       let result;
       try {
@@ -511,7 +481,7 @@ export class WorkerConnection {
     this.verified = false;
     try {
       const current = this.connection;
-      const endpoint = this.localTestOrigin ?? 'http://127.0.0.1:18080';
+      const endpoint = this.origin ?? 'http://127.0.0.1:18080';
       const status = await jsonRequest(endpoint + '/worker/v1/status', {
         headers: { Authorization: 'Bearer ' + current.worker_credential },
       });
@@ -521,7 +491,7 @@ export class WorkerConnection {
         status.workspace_id !== current.workspace_id
       )
         throw new Error('The SSH tunnel does not lead to the recorded worker.');
-      const saved = { ...current, endpoint, reconnect_required: false };
+      const saved = { ...current, endpoint };
       this.save(saved);
       this.connection = saved;
       this.verified = true;
@@ -534,7 +504,7 @@ export class WorkerConnection {
     }
   }
   async status(options: { fresh?: boolean } = {}): Promise<WorkerStatus | null> {
-    if (!this.connection || this.connection.reconnect_required || this.changing) return null;
+    if (!this.connection || this.changing) return null;
     if (!options.fresh && this.cached && Date.now() - this.cached.at < 2000)
       return this.cached.value;
     if (this.inFlight) return this.inFlight;

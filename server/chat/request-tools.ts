@@ -1,7 +1,7 @@
 import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import { randomUUID } from 'node:crypto';
 import { Type } from '@earendil-works/pi-ai';
-import { imageRequest, type ImageRequest } from '../workflows.js';
+import { imageRequest, type GenerationRequest } from '../workflows.js';
 import { VideoRequestError, type RequestIssue } from '../video.js';
 import type { InputReference } from '../media.js';
 import type { ChatMode, ChatWorkflow } from '../../shared/chat.js';
@@ -29,9 +29,13 @@ export interface RequestToolContext {
   workflow: ChatWorkflow;
   mode: ChatMode;
   assets: ToolAsset[];
-  previous?: ImageRequest;
+  previous?: GenerationRequest;
   referenceMode?: ReferenceMode;
-  compilePrompt?: (prompt: string, references: InputReference[], previous?: ImageRequest) => string;
+  compilePrompt?: (
+    prompt: string,
+    references: InputReference[],
+    previous?: GenerationRequest,
+  ) => string;
 }
 export class ToolRequestError extends Error {
   issues: RequestIssue[];
@@ -293,7 +297,7 @@ export function compileStablePrompt(
   return compiled;
 }
 /** Build and validate the entire candidate before callers save anything. Does not mutate context. */
-export function prepareToolRequest(context: RequestToolContext, raw: unknown): ImageRequest {
+export function prepareToolRequest(context: RequestToolContext, raw: unknown): GenerationRequest {
   const issues: RequestIssue[] = [];
   const add = (field: string, message: string, fix?: string) =>
     issues.push({ field, message, ...(fix ? { fix } : {}) });
@@ -626,7 +630,7 @@ export function prepareToolRequest(context: RequestToolContext, raw: unknown): I
       else throw error;
     }
   }
-  let validated: ImageRequest | undefined;
+  let validated: GenerationRequest | undefined;
   try {
     validated = imageRequest(request);
   } catch (error) {

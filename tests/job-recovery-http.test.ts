@@ -28,7 +28,7 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
         workflow: 'text-to-image',
         prompt: 'Public test fixture',
         mode: 'sfw',
-        output: { aspect: '16:9', size: '1mp' },
+        output: { aspect: '16:9', size: 'image-768' },
         seed: '42',
         count: 1,
       },
@@ -36,7 +36,6 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
     );
     await jobs.reconcile();
     await jobs.reconcile();
-    jobs.acknowledge(original!.id);
     await jobs.close();
     app = await createApp({
       paths,

@@ -1,12 +1,12 @@
 import React from 'react';
-import type { ImageRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/generation.js';
 import { EditableItem } from './revision-controls.js';
 import { JobButton } from './job-ui.js';
 import { SelectedLoras } from './lora-picker.js';
 import './request-card.css';
 
 type CardProps = {
-  request: ImageRequest;
+  request: GenerationRequest;
   className?: string;
   header: React.ReactNode;
   actions: React.ReactNode;
@@ -48,7 +48,7 @@ export function ApprovalCard({
   onDeny,
   onApprove,
 }: {
-  request: ImageRequest;
+  request: GenerationRequest;
   header: React.ReactNode;
   disabled: boolean;
   onEdit: () => void;

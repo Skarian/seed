@@ -24,8 +24,6 @@ const auxiliary: InputReference = {
   role: 'reference',
 };
 const imageSizes: Array<[ImageSize, number, number]> = [
-  ['0.5mp', 896, 504],
-  ['1mp', 1280, 720],
   ['2mp', 1920, 1080],
   ['image-480', 864, 480],
   ['image-768', 1344, 768],
@@ -52,7 +50,7 @@ const requestFor = (
 
 describe('request and graph resolution contracts', () => {
   it.each(['', '0', 'true', '1'])(
-    'accepts approved and saved resolutions independently of the qualification flag %j',
+    'accepts only approved user resolutions independently of the qualification flag %j',
     (flag) => {
       vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', flag);
       for (const workflow of [
@@ -64,7 +62,14 @@ describe('request and graph resolution contracts', () => {
         const editing = workflow === 'image-to-image',
           video = workflow.includes('video');
         const sizes = video ? videoSizes.map((p) => p[0]) : imageSizes.map((p) => p[0]);
-        for (const size of [...sizes, undefined, 'unknown', video ? '1mp' : '768p']) {
+        for (const size of [
+          ...sizes,
+          undefined,
+          'unknown',
+          '1mp',
+          '0.5mp',
+          video ? '2mp' : '768p',
+        ]) {
           const raw = requestFor(
             workflow,
             size,
@@ -197,8 +202,6 @@ it('prepares only the Qwen source at its selected target, preserving alpha and i
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     await photo(media, db, 4000, 3072);
     const expected: Array<[ImageSize, number, number]> = [
-      ['0.5mp', 832, 640],
-      ['1mp', 1184, 896],
       ['2mp', 1664, 1280],
       ['image-480', 736, 576],
       ['image-768', 1152, 896],
@@ -239,7 +242,7 @@ it('prepares only the Qwen source at its selected target, preserving alpha and i
     }
     expect(new Set(sources.map((r) => r.filename)).size).toBe(expected.length);
     expect(new Set(auxiliaries.map((r) => r.filename)).size).toBe(1);
-    expect((await media.prepare(source, 'source', 5)).filename).toBe(sources[1]!.filename);
+    expect((await media.prepare(source, 'source', 5)).filename).toBe(auxiliaries[0]!.filename);
   }));
 
 it('reuses equivalent small-source preparations and follows EXIF orientation and JS half rounding', async () => {
@@ -258,8 +261,6 @@ it('reuses equivalent small-source preparations and follows EXIF orientation and
   await fixture(async ({ media, db }) => {
     await photo(media, db, 4000, 2000, 6);
     for (const [size, width, height] of [
-      ['0.5mp', 512, 1024],
-      ['1mp', 736, 1440],
       ['2mp', 1024, 2048],
       ['image-480', 448, 896],
       ['image-768', 704, 1440],
@@ -383,9 +384,9 @@ it('persists selected sizes and resolved dimensions in submitted job snapshots w
           { width: 1184, height: 896 },
         ],
       });
-      const { references, ...krea } = requestFor('text-to-image', '0.5mp', '9:16');
+      const { references, ...krea } = requestFor('text-to-image', 'image-480', '9:16');
       expect((await jobs.submit(krea, 'resolution-snapshot-krea')).jobs[0]).toMatchObject({
-        output_dimensions: { width: 504, height: 896 },
+        output_dimensions: { width: 480, height: 864 },
       });
       expect(
         (await jobs.submit(requestFor('text-to-video', '480p'), 'resolution-snapshot-video'))
@@ -420,7 +421,7 @@ it('copies the catalog into an isolated app package and includes its Python cons
     );
     expect(
       JSON.parse(readFileSync(path.join(isolated, 'worker/resolutions.json'), 'utf8'))
-        .image.filter((p: any) => !p.legacy)
+        .image.filter((p: any) => !p.internal)
         .map((p: any) => [p.id, p.released]),
     ).toEqual([
       ['image-480', true],

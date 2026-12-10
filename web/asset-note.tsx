@@ -5,8 +5,7 @@ export function AssetNote({ id, onSaved }: { id: string; onSaved?: () => void })
   const closeEditor = useContext(NoteSavedContext);
   const [note, setNote] = useState(''),
     [revision, setRevision] = useState<number | null>(null);
-  const [inherited, setInherited] = useState(''),
-    [error, setError] = useState(''),
+  const [error, setError] = useState(''),
     [saving, setSaving] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -21,7 +20,6 @@ export function AssetNote({ id, onSaved }: { id: string; onSaved?: () => void })
       .then((value) => {
         setNote(value.note);
         setRevision(value.revision);
-        setInherited(value.inherited ?? '');
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
@@ -37,7 +35,7 @@ export function AssetNote({ id, onSaved }: { id: string; onSaved?: () => void })
           value={note}
           maxLength={4000}
           disabled={revision === null || saving}
-          placeholder={inherited || 'Optional description for prompting'}
+          placeholder="Optional description for prompting"
           onChange={(e) => setNote(e.target.value)}
         />
       </label>

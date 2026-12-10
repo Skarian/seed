@@ -1,6 +1,6 @@
 import { usesInputs } from '../../shared/workflows.js';
 import { useRef, useState } from 'react';
-import type { ImageRequest } from '../../shared/generation.js';
+import type { GenerationRequest } from '../../shared/generation.js';
 import type { JobRecord } from '../../shared/jobs.js';
 import type { Reference } from '../references.js';
 import { uploadReferences } from '../uploads.js';
@@ -10,7 +10,7 @@ type SubmissionState =
   | { status: 'uploading' | 'submitting'; scope: string; progress?: string }
   | { status: 'error'; scope: string; message: string };
 type Input = {
-  request: ImageRequest;
+  request: GenerationRequest;
   references: Reference[];
   sourceJob?: string;
 };
@@ -26,7 +26,7 @@ export function useGenerationSubmission(scope: string) {
         fingerprint: string;
         body: string;
         url: string;
-        request: ImageRequest;
+        request: GenerationRequest;
         sourceJob?: string;
         restorable: boolean;
       }

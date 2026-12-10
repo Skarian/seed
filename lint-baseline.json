@@ -50,9 +50,9 @@
     "max-lines-per-function": 1,
     "no-explicit-any": 3,
     "no-non-null-assertion": 2,
-    "no-unsafe-argument": 7,
+    "no-unsafe-argument": 6,
     "no-unsafe-call": 4,
-    "no-unsafe-member-access": 16,
+    "no-unsafe-member-access": 15,
     "no-unsafe-return": 2,
     "no-unsafe-type-assertion": 2,
     "require-await": 2
@@ -119,8 +119,8 @@
     "no-useless-fallback-in-spread": 2
   },
   "server/chat/service.ts": {
-    "complexity": 4,
-    "max-depth": 5,
+    "complexity": 3,
+    "max-depth": 4,
     "max-lines": 1,
     "max-lines-per-function": 2,
     "no-explicit-any": 3,
@@ -133,7 +133,7 @@
     "no-unsafe-call": 4,
     "no-unsafe-member-access": 13,
     "no-unsafe-return": 4,
-    "no-unsafe-type-assertion": 16,
+    "no-unsafe-type-assertion": 14,
     "no-useless-fallback-in-spread": 1,
     "no-useless-spread": 1,
     "preserve-caught-error": 1,
@@ -149,7 +149,7 @@
     "no-unsafe-type-assertion": 1
   },
   "server/cli.ts": {
-    "max-depth": 17,
+    "max-depth": 16,
     "no-non-null-assertion": 4,
     "no-unnecessary-type-conversion": 1,
     "no-unsafe-assignment": 3,
@@ -175,10 +175,9 @@
     "require-await": 1
   },
   "server/db.ts": {
-    "no-unsafe-type-assertion": 4
+    "no-unsafe-type-assertion": 1
   },
   "server/diagnostics.ts": {
-    "complexity": 1,
     "max-lines": 1,
     "no-empty": 2,
     "no-explicit-any": 6,
@@ -212,17 +211,17 @@
     "max-lines": 1,
     "max-lines-per-function": 1,
     "no-empty": 1,
-    "no-explicit-any": 18,
-    "no-non-null-assertion": 5,
+    "no-explicit-any": 11,
+    "no-non-null-assertion": 3,
     "no-redundant-type-constituents": 1,
     "no-unnecessary-type-conversion": 1,
-    "no-unsafe-argument": 30,
-    "no-unsafe-assignment": 10,
+    "no-unsafe-argument": 17,
+    "no-unsafe-assignment": 5,
     "no-unsafe-call": 2,
-    "no-unsafe-member-access": 34,
+    "no-unsafe-member-access": 26,
     "no-unsafe-return": 3,
-    "no-unsafe-type-assertion": 58,
-    "require-await": 34
+    "no-unsafe-type-assertion": 41,
+    "require-await": 30
   },
   "server/image-edit.ts": {
     "complexity": 1,
@@ -237,13 +236,13 @@
     "max-lines": 1,
     "max-lines-per-function": 1,
     "no-floating-promises": 1,
-    "no-non-null-assertion": 40,
+    "no-non-null-assertion": 36,
     "no-param-reassign": 1,
     "no-shadow": 2,
     "no-unsafe-assignment": 5,
     "no-unsafe-member-access": 4,
     "no-unsafe-return": 5,
-    "no-unsafe-type-assertion": 6,
+    "no-unsafe-type-assertion": 5,
     "require-await": 1
   },
   "server/lifecycle.ts": {
@@ -294,27 +293,22 @@
     "no-unsafe-type-assertion": 2
   },
   "server/lora-imports.ts": {
-    "no-explicit-any": 11,
+    "no-explicit-any": 10,
     "no-non-null-assertion": 4,
     "no-unsafe-argument": 13,
-    "no-unsafe-assignment": 31,
+    "no-unsafe-assignment": 24,
     "no-unsafe-call": 10,
-    "no-unsafe-member-access": 92,
+    "no-unsafe-member-access": 82,
     "no-unsafe-return": 2,
     "no-useless-spread": 1,
-    "require-await": 2
+    "require-await": 1
   },
   "server/loras.ts": {
-    "no-empty": 1,
-    "no-explicit-any": 2,
     "no-non-null-assertion": 2,
-    "no-unsafe-argument": 2,
-    "no-unsafe-assignment": 8,
-    "no-unsafe-call": 1,
-    "no-unsafe-member-access": 9,
+    "no-unsafe-argument": 1,
+    "no-unsafe-assignment": 1,
     "no-unsafe-return": 1,
-    "no-unsafe-type-assertion": 4,
-    "no-unused-vars": 2,
+    "no-unsafe-type-assertion": 3,
     "preserve-caught-error": 1
   },
   "server/main.ts": {
@@ -323,8 +317,8 @@
   "server/media-cache.ts": {
     "complexity": 1,
     "max-depth": 1,
-    "no-non-null-assertion": 5,
-    "no-unsafe-type-assertion": 7
+    "no-non-null-assertion": 3,
+    "no-unsafe-type-assertion": 6
   },
   "server/media.ts": {
     "complexity": 2,
@@ -344,7 +338,7 @@
     "require-await": 3
   },
   "server/notes.ts": {
-    "no-unsafe-type-assertion": 5,
+    "no-unsafe-type-assertion": 4,
     "require-await": 2
   },
   "server/pool-errors.ts": {
@@ -408,16 +402,6 @@
     "no-unsafe-assignment": 2,
     "no-unsafe-member-access": 10,
     "no-unsafe-type-assertion": 1
-  },
-  "server/sequences.ts": {
-    "no-explicit-any": 7,
-    "no-unsafe-argument": 9,
-    "no-unsafe-assignment": 12,
-    "no-unsafe-call": 1,
-    "no-unsafe-member-access": 22,
-    "no-unsafe-return": 2,
-    "no-unsafe-type-assertion": 11,
-    "preserve-caught-error": 1
   },
   "server/settings.ts": {
     "no-unsafe-return": 1,
@@ -498,14 +482,11 @@
   "shared/generation.ts": {
     "no-unsafe-type-assertion": 1
   },
-  "shared/jobs.ts": {
-    "no-explicit-any": 1
-  },
   "shared/reference-labels.ts": {
     "consistent-return": 1
   },
   "shared/resolution.ts": {
-    "no-unsafe-type-assertion": 5
+    "no-unsafe-type-assertion": 4
   },
   "shared/workflows.ts": {
     "no-unsafe-type-assertion": 1
@@ -615,7 +596,7 @@
   },
   "tests/diagnostics.test.ts": {
     "no-explicit-any": 4,
-    "no-unsafe-argument": 36,
+    "no-unsafe-argument": 29,
     "no-unsafe-call": 6,
     "no-unsafe-member-access": 18,
     "require-await": 2
@@ -657,7 +638,7 @@
     "max-lines": 1,
     "no-unsafe-argument": 1,
     "no-unsafe-assignment": 6,
-    "no-unsafe-member-access": 26,
+    "no-unsafe-member-access": 24,
     "no-useless-escape": 1
   },
   "tests/image-edit.test.ts": {
@@ -679,9 +660,9 @@
     "max-lines": 1,
     "no-conditional-expect": 8,
     "no-explicit-any": 1,
-    "no-unsafe-assignment": 4,
-    "no-unsafe-type-assertion": 3,
-    "require-await": 37
+    "no-unsafe-assignment": 3,
+    "no-unsafe-type-assertion": 2,
+    "require-await": 36
   },
   "tests/local-adapters.test.ts": {
     "no-explicit-any": 2,
@@ -719,14 +700,13 @@
   "tests/lora-imports.test.ts": {
     "no-base-to-string": 1,
     "no-shadow": 2,
-    "require-await": 2,
+    "require-await": 1,
     "require-to-throw-message": 2
   },
   "tests/media-cache.test.ts": {
     "max-lines": 1,
     "no-shadow": 1,
-    "no-unsafe-member-access": 1,
-    "no-unsafe-type-assertion": 1
+    "no-unsafe-member-access": 1
   },
   "tests/media.test.ts": {
     "no-explicit-any": 1,
@@ -826,16 +806,6 @@
   "tests/resolution.test.ts": {
     "require-to-throw-message": 1
   },
-  "tests/sequences.test.ts": {
-    "no-explicit-any": 8,
-    "no-unsafe-argument": 9,
-    "no-unsafe-assignment": 1,
-    "no-unsafe-call": 26,
-    "no-unsafe-member-access": 23,
-    "no-unsafe-return": 8,
-    "no-unsafe-type-assertion": 1,
-    "require-to-throw-message": 3
-  },
   "tests/startup-logs.test.ts": {
     "no-explicit-any": 8,
     "no-unnecessary-type-assertion": 1,
@@ -848,11 +818,7 @@
     "require-await": 4
   },
   "tests/storage.test.ts": {
-    "no-conditional-expect": 2,
-    "no-explicit-any": 1,
-    "no-unsafe-argument": 1,
-    "no-unsafe-member-access": 1,
-    "no-unsafe-type-assertion": 1
+    "no-conditional-expect": 2
   },
   "tests/video.test.ts": {
     "no-explicit-any": 1,
@@ -917,9 +883,9 @@
   },
   "web/asset-note.tsx": {
     "no-misused-promises": 1,
-    "no-unsafe-argument": 7,
+    "no-unsafe-argument": 6,
     "no-unsafe-assignment": 1,
-    "no-unsafe-member-access": 7,
+    "no-unsafe-member-access": 6,
     "no-unsafe-return": 1,
     "no-unsafe-type-assertion": 1,
     "require-await": 1,
@@ -1001,31 +967,6 @@
     "no-misused-promises": 1,
     "no-unsafe-type-assertion": 1
   },
-  "web/frame-images.ts": {
-    "complexity": 1,
-    "exhaustive-deps": 1,
-    "exhaustive-effect-dependencies": 1,
-    "no-non-null-assertion": 1,
-    "no-unsafe-type-assertion": 2,
-    "refs": 4
-  },
-  "web/frame-viewer.tsx": {
-    "button-has-type": 8,
-    "complexity": 1,
-    "consistent-return": 1,
-    "exhaustive-deps": 1,
-    "exhaustive-effect-dependencies": 3,
-    "max-lines-per-function": 1,
-    "no-misused-promises": 1,
-    "no-non-null-assertion": 5,
-    "no-unnecessary-type-assertion": 5,
-    "no-unsafe-argument": 6,
-    "no-unsafe-assignment": 3,
-    "no-unsafe-member-access": 6,
-    "no-unsafe-return": 1,
-    "no-unsafe-type-assertion": 1,
-    "set-state-in-effect": 2
-  },
   "web/gallery-picker.tsx": {
     "exhaustive-deps": 1,
     "exhaustive-effect-dependencies": 1,
@@ -1069,7 +1010,7 @@
     "no-explicit-any": 1,
     "no-unsafe-argument": 1,
     "no-unsafe-assignment": 13,
-    "no-unsafe-member-access": 36,
+    "no-unsafe-member-access": 28,
     "no-unsafe-type-assertion": 3
   },
   "web/generation-progress.tsx": {
@@ -1095,14 +1036,13 @@
     "set-state-in-effect": 2
   },
   "web/hooks/use-branched-generation.ts": {
-    "complexity": 1,
     "consistent-return": 1,
     "exhaustive-deps": 1,
     "exhaustive-effect-dependencies": 1,
     "no-non-null-assertion": 2,
     "no-shadow": 2,
     "no-unsafe-assignment": 8,
-    "no-unsafe-member-access": 9,
+    "no-unsafe-member-access": 6,
     "no-unsafe-type-assertion": 1
   },
   "web/hooks/use-civitai-preview.ts": {
@@ -1204,12 +1144,7 @@
     "set-state-in-effect": 1
   },
   "web/import-activity.tsx": {
-    "no-array-index-key": 1,
-    "no-shadow": 1,
-    "no-unsafe-argument": 1,
-    "no-unsafe-assignment": 1,
-    "no-unsafe-member-access": 1,
-    "no-unsafe-type-assertion": 1
+    "no-array-index-key": 1
   },
   "web/inline-composer.tsx": {
     "complexity": 1,
@@ -1237,7 +1172,7 @@
   },
   "web/job-ui.tsx": {
     "await-thenable": 1,
-    "button-has-type": 14,
+    "button-has-type": 13,
     "complexity": 1,
     "exhaustive-effect-dependencies": 1,
     "jsx-no-useless-fragment": 1,
@@ -1327,7 +1262,7 @@
     "no-unsafe-argument": 2,
     "no-unsafe-assignment": 15,
     "no-unsafe-call": 2,
-    "no-unsafe-member-access": 14,
+    "no-unsafe-member-access": 13,
     "no-unsafe-return": 1,
     "no-unsafe-type-assertion": 8,
     "no-unused-vars": 2,

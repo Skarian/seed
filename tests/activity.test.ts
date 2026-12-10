@@ -48,12 +48,12 @@ function fixture() {
       prompt: 'Keep my request',
       count: 1,
       seed: '1',
-      output: { aspect: '16:9', size: '1mp' },
+      output: { aspect: '16:9', size: 'image-768' },
     },
   }));
   jobs.push({ ...jobs[1]!, id: 'save-recovery', recovery_blocked: true });
   jobs.push({ ...jobs[0]!, id: 'private', request: { ...jobs[0]!.request, mode: 'nsfw' } });
-  const imports: LoraImportActivity[] = ['ready', 'failed', 'downloading'].map((state, i) => ({
+  const imports: LoraImportActivity[] = ['ready', 'failed'].map((state, i) => ({
     id: 'import-' + i,
     name: 'Keep adapter',
     state: state as LoraImportActivity['state'],
@@ -105,7 +105,6 @@ it('shows new events and updated or retried records after a clear', () => {
   expect(visibleActivityJob({ ...f.jobs[0]!, updated_at: 'new-revision' }, cleared)).toBe(true);
   expect(visibleActivityJob({ ...f.jobs[0]!, state: 'running' }, cleared)).toBe(true);
   expect(visibleActivityImport(f.imports[0]!, cleared)).toBe(false);
-  expect(visibleActivityImport({ ...f.imports[0]!, state: 'downloading' }, cleared)).toBe(true);
   expect(visibleActivityImport({ ...f.imports[0]!, updated_at: 'retry-finished' }, cleared)).toBe(
     true,
   );

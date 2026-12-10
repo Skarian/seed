@@ -38,24 +38,28 @@ function readGeneratePreferences(
       'Cannot read remembered resolutions. Try again.',
     );
   }
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error();
-    const pair = value as Record<string, unknown>;
-    if (
-      Object.keys(pair).length !== 2 ||
-      !isResolutionSize('image', pair.image, candidates) ||
-      !isResolutionSize('video', pair.video, candidates)
-    )
-      throw Error();
-    return pair as GeneratePreferences;
+    value = JSON.parse(raw);
   } catch {
+    value = null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new PreferencesError(
       503,
       'generate_preferences_unavailable',
       'Repair generate-preferences.json before remembering another resolution.',
     );
-  }
+  // A retired or unknown size falls back to the default for that family.
+  const pair = value as Record<string, unknown>;
+  return {
+    image: isResolutionSize('image', pair.image, candidates)
+      ? pair.image
+      : defaultPreferences.image,
+    video: isResolutionSize('video', pair.video, candidates)
+      ? pair.video
+      : defaultPreferences.video,
+  } as GeneratePreferences;
 }
 
 function saveGeneratePreferences(

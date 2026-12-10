@@ -114,7 +114,7 @@ export class StartupLogs {
     this.protect(() => {
       let r = this.record(w.id);
       if (!r) {
-        if (previous) return; // Legacy acquisitions do not gain a raw capture window.
+        if (previous) return; // A worker already past launch does not gain a raw capture window.
         r = {
           worker_id: w.id,
           revision: 0,
@@ -344,7 +344,7 @@ export class StartupLogs {
           phase: 'complete',
           collection: 'sealed',
           availability: 'unavailable',
-          sealed_reason: 'legacy',
+          sealed_reason: 'not_captured',
           reason: 'Startup logs were not captured for this worker.',
           truncated: false,
           sections: [],

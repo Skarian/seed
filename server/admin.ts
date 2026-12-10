@@ -196,8 +196,4 @@ export function registerAdmin(
     { schema: { querystring: modeQuery } },
     handle((r) => ({ items: imports.list(r.query.mode ?? 'sfw') })),
   );
-  app.post(
-    '/api/v1/lora-imports/:id/retry',
-    handle((r) => imports.retry(r.params.id), 202),
-  );
 }

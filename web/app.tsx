@@ -168,7 +168,7 @@ function AppContent() {
               aria-label="New chat"
               title="New chat"
               onClick={() => {
-                sessionStorage.removeItem('seed.chat.selected.' + mode);
+                sessionStorage.removeItem('seed.chat.v2.selected.' + mode);
                 navigate('chat');
               }}
             >

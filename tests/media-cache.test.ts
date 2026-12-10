@@ -17,7 +17,6 @@ import { openDatabase } from '../server/db.js';
 import { Media, type PreparedReference } from '../server/media.js';
 import { removeAssetCaches, sweepMediaCaches } from '../server/media-cache.js';
 import { Previews } from '../server/previews.js';
-import { Sequences } from '../server/sequences.js';
 import { Jobs, type Job } from '../server/jobs.js';
 import { createApp } from '../server/http.js';
 import { prepareStorage, resolvePaths } from '../server/storage.js';
@@ -122,7 +121,7 @@ function fixture() {
           kind: ref.kind,
           role: ref.role,
         })),
-        output: { aspect: 'source', size: '1mp' },
+        output: { aspect: 'source', size: 'image-768' },
       },
       prepared,
       outputs: [],
@@ -227,7 +226,7 @@ it('fences a second thumbnail size while a real preview write drains, then leave
     const writing = previews.get('photo', 'media/originals/photo', 384);
     await entered.promise;
     let removed = false;
-    const deleting = previews.withDeletion(['photo'], [], () => {
+    const deleting = previews.withDeletion(['photo'], () => {
       removeAssetCaches(f.db, f.paths, f.jobs, ['photo']);
       unlinkSync(original);
       f.db.prepare('DELETE FROM assets WHERE id=?').run('photo');
@@ -248,19 +247,19 @@ it('fences a second thumbnail size while a real preview write drains, then leave
   }
 });
 
-it('fences sequence pages too and lets failed deletion be retried', async () => {
+it('lets failed deletion be retried', async () => {
   const f = fixture();
   try {
     await f.image('photo');
     const previews = new Previews(f.paths.data, f.paths.cache),
       held = deferred();
-    const deleting = previews.withDeletion(['photo'], ['seq'], async () => {
+    const deleting = previews.withDeletion(['photo'], async () => {
       await held.promise;
       throw Error('Fixture deletion failed');
     });
-    await expect(
-      previews.sheet('seq', 0, 1, [{ relative_path: 'media/originals/photo' }], 256, 128),
-    ).rejects.toThrow('being deleted');
+    await expect(previews.get('photo', 'media/originals/photo', 384)).rejects.toThrow(
+      'being deleted',
+    );
     held.release();
     await expect(deleting).rejects.toThrow('Fixture deletion failed');
     expect(existsSync(await previews.get('photo', 'media/originals/photo', 1280))).toBe(true);
@@ -333,7 +332,7 @@ it('protects a cancelled job until its real upload task unwinds', async () => {
         seed: '42',
         count: 1,
         references: [f.ref('photo')],
-        output: { aspect: 'source', size: '1mp' },
+        output: { aspect: 'source', size: 'image-768' },
       },
       'cache-inflight-fixture',
     );
@@ -412,44 +411,6 @@ it('never follows forged job paths or cache-directory links outside the intended
     expect(sweepMediaCaches(f.db, f.paths, f.jobs, report).failed).toBe(1);
     expect(report).toHaveBeenCalledWith({ area: 'prepared', code: 'UNSAFE_CACHE_PATH' });
     expect(readFileSync(file, 'utf8')).toBe('keep');
-  } finally {
-    await f.close();
-  }
-});
-
-it('preserves sequence originals on cache failure and recovers pending deletion with the same cleanup helper', async () => {
-  const f = fixture();
-  try {
-    const original = await f.image('frame'),
-      prepared = await f.media.prepare(f.ref('frame'), 'source', 5);
-    f.job('edit-frame', [prepared]);
-    f.db
-      .prepare('INSERT INTO sequences(id,mode,created_at) VALUES (?,?,?)')
-      .run('seq', 'sfw', new Date().toISOString());
-    f.db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('seq', 'frame', 0);
-    const previews = new Previews(f.paths.data, f.paths.cache),
-      page = await previews.sheet(
-        'seq',
-        0,
-        0,
-        [{ relative_path: 'media/originals/frame' }],
-        256,
-        128,
-      );
-    const sequences = new Sequences(f.db, f.paths.data, f.paths.cache, f.jobs as unknown as Jobs);
-    faults.locked.add(prepared.file);
-    expect(() => sequences.prune('seq', [], 0, true)).toThrow('cached copy');
-    expect(existsSync(original)).toBe(true);
-    expect(sequences.get('seq')?.cleanup_pending).toBe(true);
-    expect(sequences.assetIds('seq')).toEqual(['frame']);
-    const report = vi.fn();
-    sequences.recover(report);
-    expect(report).toHaveBeenCalledWith({ code: 'EBUSY' });
-    expect(existsSync(original)).toBe(true);
-    faults.locked.clear();
-    sequences.recover(report);
-    expect(sequences.get('seq')).toBeNull();
-    for (const file of [original, prepared.file, page]) expect(existsSync(file)).toBe(false);
   } finally {
     await f.close();
   }

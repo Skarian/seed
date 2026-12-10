@@ -37,11 +37,3 @@ export interface AssetCollection {
   mode: 'sfw' | 'nsfw';
   count: number;
 }
-
-export interface FrameSequence {
-  id: string;
-  revision: number;
-  mode: 'sfw' | 'nsfw';
-  cleanup_pending?: boolean;
-  frames: Array<{ id: string; index: number; time: number; width: number; height: number }>;
-}

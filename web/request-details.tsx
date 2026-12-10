@@ -2,7 +2,7 @@ import { SelectedLoras } from './lora-picker.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../shared/video-settings.js';
 import React, { useEffect, useState } from 'react';
-import type { ImageRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/generation.js';
 import { AssetThumbnail } from './asset-thumbnail.js';
 import { RequestDialog } from './request-dialog.js';
 import type { PreviewRequestInput } from './request-preview.js';
@@ -43,7 +43,7 @@ export function RequestSummary({
   seedLabel,
   dimensions,
 }: {
-  request: ImageRequest;
+  request: GenerationRequest;
   inputs?: InputInfo[];
   onPreview: PreviewRequestInput;
   seedLabel?: string;

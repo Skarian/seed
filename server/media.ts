@@ -15,6 +15,7 @@ import {
   isResolutionSize,
   resolveDimensions,
   type ImageSize,
+  editAuxiliarySize,
   type ResolutionSize,
 } from '../shared/resolution.js';
 import { assetOrganization } from './asset-organization.js';
@@ -296,9 +297,12 @@ export class Media {
     ref: InputReference,
     aspect: string,
     seconds: number,
-    size: ResolutionSize = aspect === 'source' ? '1mp' : '768p',
+    size: ResolutionSize | typeof editAuxiliarySize = aspect === 'source'
+      ? editAuxiliarySize
+      : '768p',
   ): Promise<PreparedReference> {
     if (
+      size !== editAuxiliarySize &&
       !isResolutionSize(
         aspect === 'source' ? 'image' : 'video',
         size,
@@ -320,7 +324,7 @@ export class Media {
       const { width, height } = editDimensions(
         rotated ? m.height! : m.width!,
         rotated ? m.width! : m.height!,
-        ref.role === 'source' ? (size as ImageSize) : '1mp',
+        ref.role === 'source' ? (size as ImageSize) : editAuxiliarySize,
       );
       const key = createHash('sha256')
         .update(
@@ -339,6 +343,7 @@ export class Media {
       for await (const chunk of createReadStream(file)) digest.update(chunk);
       return { ...ref, file, filename, sha256: digest.digest('hex'), width, height };
     }
+    if (size === editAuxiliarySize) throw Error('Choose a supported resolution.');
     const { width, height } = resolveDimensions('video', size, aspect);
     const key = createHash('sha256')
       .update(

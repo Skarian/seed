@@ -21,14 +21,13 @@ export function assetOrganization(
 ): AssetOrganization {
   const asset = db
     .prepare(
-      `SELECT COALESCE(json_extract(a.metadata_json,'$.mode'),s.mode,'sfw') AS mode,
-    COALESCE(json_extract(a.metadata_json,'$.state'),'ready') AS state, s.pending_json
-    FROM assets a LEFT JOIN sequence_frames f ON f.asset_id=a.id LEFT JOIN sequences s ON s.id=f.sequence_id WHERE a.id=?`,
+      `SELECT COALESCE(json_extract(metadata_json,'$.mode'),'sfw') AS mode,
+    COALESCE(json_extract(metadata_json,'$.state'),'ready') AS state FROM assets WHERE id=?`,
     )
-    .get(id) as { mode: Mode; state: string; pending_json: string | null } | undefined;
+    .get(id) as { mode: Mode; state: string } | undefined;
   if (!asset)
     throw new OrganizationError(404, 'asset_not_found', 'This file is no longer available.');
-  if (requireReady && (asset.state !== 'ready' || asset.pending_json !== null))
+  if (requireReady && asset.state !== 'ready')
     throw new OrganizationError(
       409,
       'asset_not_ready',
@@ -52,9 +51,8 @@ function collections(db: Database.Database, mode: Mode): AssetCollection[] {
   return db
     .prepare(
       `SELECT c.id,c.name,c.mode,(SELECT COUNT(*) FROM collection_assets ca JOIN assets a ON a.id=ca.asset_id
-    LEFT JOIN sequence_frames f ON f.asset_id=a.id LEFT JOIN sequences s ON s.id=f.sequence_id
-    WHERE ca.collection_id=c.id AND COALESCE(json_extract(a.metadata_json,'$.state'),'ready')='ready' AND s.pending_json IS NULL
-    AND COALESCE(json_extract(a.metadata_json,'$.mode'),s.mode,'sfw')=c.mode) AS count
+    WHERE ca.collection_id=c.id AND COALESCE(json_extract(a.metadata_json,'$.state'),'ready')='ready'
+    AND COALESCE(json_extract(a.metadata_json,'$.mode'),'sfw')=c.mode) AS count
     FROM collections c WHERE c.mode=? ORDER BY c.name COLLATE NOCASE,c.id`,
     )
     .all(mode) as AssetCollection[];

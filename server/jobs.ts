@@ -84,13 +84,6 @@ export class Jobs {
         recovering: this.inFlight.get(id)?.recovery ?? false,
       }),
     });
-    // Historical fal receipts remain readable; never submit them to a new executor.
-    for (const job of this.all().filter((j) => !j.worker && !terminal.includes(j.state))) {
-      job.state = 'needs_attention';
-      job.error =
-        'This request belongs to the retired API provider. Its saved history has been preserved; create a new request to use a GPU worker.';
-      this.save(job);
-    }
   }
   serialize<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.chain.then(fn);
@@ -138,7 +131,7 @@ export class Jobs {
     else if (job.worker.interruption) reason = 'engine_interrupted';
     else {
       try {
-        this.submission(job, worker);
+        this.submission(job);
       } catch {
         reason = 'submission_unavailable';
       }
@@ -316,9 +309,7 @@ export class Jobs {
       this.recoveryEvent(id, 'worker_not_ready');
       return;
     }
-    const body = this.submission(current.job, current.worker);
-    // Persist only the previously missing envelope, never rebuild graph, inputs, or seeds.
-    current.job.worker!.submission ??= { route: body.route, loras: body.loras };
+    const body = this.submission(current.job);
     current.job.submission_pending = true;
     this.save(current.job);
     current = this.recoveryWorker(id);
@@ -341,46 +332,10 @@ export class Jobs {
     this.save(current.job);
     await this.advance(current.job, current.worker);
   }
-  private submission(job: Job, worker: ExecutionWorker) {
-    if (!job.worker?.graph) throw Error('The original submission is unavailable.');
-    let metadata = job.worker.submission;
-    if (!metadata) {
-      // Compatibility for known saved graphs from before envelope persistence. No catalog lookups.
-      const route = executionRoute(job.request),
-        graph = job.worker.graph as Record<
-          string,
-          { class_type?: string; inputs?: Record<string, unknown> }
-        >;
-      const video = isVideoWorkflow(job.request.workflow),
-        output = graph[video ? '14' : '9'];
-      const model =
-        route === 'image'
-          ? 'krea2_turbo_int8_convrot.safetensors'
-          : route === 'image-edit'
-            ? 'qwen_image_2.1_int8_convrot.safetensors'
-            : `minimax_h3_${route}2va_pruned_int8_convrot.safetensors`;
-      if (
-        graph['1']?.class_type !== 'UNETLoader' ||
-        graph['1']?.inputs?.unet_name !== model ||
-        output?.class_type !== (video ? 'SeedVideoSave' : 'SaveImage') ||
-        output.inputs?.filename_prefix !== `seed/${executionId(job)}/${video ? 'video' : 'image'}`
-      )
-        throw Error('The saved submission format is not supported.');
-      const loras = this.selections(job, worker);
-      if (
-        Object.values(graph).filter((node) => node.class_type === 'LoraLoaderModelOnly').length !==
-          loras.length ||
-        loras.some(
-          (lora, i) =>
-            graph[String(30 + i)]?.class_type !== 'LoraLoaderModelOnly' ||
-            graph[String(30 + i)]?.inputs?.lora_name !== lora.filename ||
-            graph[String(30 + i)]?.inputs?.strength_model !== lora.strength_model,
-        )
-      )
-        throw Error('The saved adapter mapping is unavailable.');
-      metadata = { route, loras };
-    }
-    return { prompt_id: executionId(job), prompt: job.worker.graph, ...metadata };
+  private submission(job: Job) {
+    if (!job.worker?.graph || !job.worker.submission)
+      throw Error('The original submission is unavailable.');
+    return { prompt_id: executionId(job), prompt: job.worker.graph, ...job.worker.submission };
   }
   usesAsset(id: string) {
     return this.all().some(
@@ -466,7 +421,6 @@ export class Jobs {
         (Date.parse(job.metrics.terminal_at) - Date.parse(job.created_at)) / 1000;
     }
     delete job.recovery; // Recovery activity belongs to the current process, never restart intent.
-    delete job.activity; // Replaced by progress; older records may still carry it.
     const shown = jobState(job);
     if (shown === 'starting') {
       const assigned = job.worker?.id ? this.pool.executor(job.worker.id) : null;
@@ -665,14 +619,6 @@ export class Jobs {
       this.save(job);
       this.pool.complete(job.id);
     }
-  }
-  acknowledge(id: string) {
-    const job = this.get(id);
-    if (!job || job.state !== 'needs_attention')
-      throw Error('Only a request needing attention can be acknowledged.');
-    job.uncertainty_acknowledged = true;
-    this.save(job);
-    return job;
   }
   async tick() {
     if (this.stopped) return;
@@ -900,7 +846,7 @@ export class Jobs {
     job.worker!.submission = { route: executionRoute(job.request), loras };
     job.state = 'submitting';
     job.submission_pending = true;
-    job.metrics!.submitted_at = new Date().toISOString();
+    if (job.metrics) job.metrics.submitted_at = new Date().toISOString();
     this.save(job);
     try {
       await driver.submit({
@@ -1140,14 +1086,16 @@ export class Jobs {
       job.state = 'completed';
       job.error = null;
       job.recovery_blocked = false;
-      job.metrics!.saved_at = new Date().toISOString();
-      job.metrics!.elapsed_to_saved_seconds = (Date.now() - Date.parse(job.created_at)) / 1000;
+      if (job.metrics) {
+        job.metrics.saved_at = new Date().toISOString();
+        job.metrics.elapsed_to_saved_seconds = (Date.now() - Date.parse(job.created_at)) / 1000;
+      }
       this.save(job);
     })();
     try {
       this.loras.markVerified(job.worker!.loras, job.id, 'worker:' + w.worker_class);
     } catch {
-      /* Compatibility bookkeeping cannot invalidate a saved result. */
+      /* LoRA verification bookkeeping cannot invalidate a saved result. */
     }
   }
 }

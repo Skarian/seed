@@ -169,22 +169,6 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.provider-error {
-  border: 1px solid #8c6746;
-  background: #31291e;
-  padding: 14px;
-  border-radius: 8px;
-  margin: 12px 0;
-  font-size: 13px;
-  color: #edceb0;
-}
-.provider-error p {
-  margin: 6px 0;
-  line-height: 1.5;
-}
-.provider-error a {
-  color: #e8d9b4;
-}
 .lora-worker-notice {
   font-size: 12px;
   color: #c6d6af;

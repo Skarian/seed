@@ -29,7 +29,7 @@ async function fixture(options: AdminOptions = {}) {
   await app.ready();
   return { paths, fetcher, app, imports };
 }
-it('Admin configures every supported credential without exposing secrets or fal fields', async () => {
+it('Admin configures every supported credential without exposing secrets', async () => {
   const f = await fixture();
   try {
     const initial = (await f.app.inject('/api/v1/admin')).json();

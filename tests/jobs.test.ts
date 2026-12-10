@@ -25,7 +25,7 @@ async function fixture(run: (f: JobsFixture) => Promise<void>) {
     workflow: 'text-to-image',
     prompt: 'A forest',
     mode: 'sfw',
-    output: { aspect: '16:9', size: '1mp' },
+    output: { aspect: '16:9', size: 'image-768' },
     seed: '42',
     count: 1,
   };
@@ -184,36 +184,6 @@ it('rejects hidden adapters at admission and waits for the exact installed LoRA 
     expect(f.jobs.get(job!.id)!.state).toBe('completed');
     expect(f.worker.upload).not.toHaveBeenCalled();
   }));
-it('keeps unresolved historical fal jobs visible without replaying them on a worker', async () =>
-  fixture(async (f) => {
-    const at = new Date().toISOString(),
-      old = {
-        id: 'historical-fal',
-        state: 'running',
-        submission_id: 'old-submission',
-        submission_index: 0,
-        request: f.request,
-        seed: '42',
-        fal: { receipt: { request_id: 'old-receipt' }, loras: [] },
-        outputs: [],
-        error: null,
-        created_at: at,
-        updated_at: at,
-      };
-    f.db
-      .prepare('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)')
-      .run(old.id, 'text-to-image', 'running', JSON.stringify(old), at, at, old.submission_id, 0);
-    const restarted = new Jobs(f.db, f.paths, f.pool);
-    try {
-      await f.ready();
-      for (let i = 0; i < 3; i++) await restarted.reconcile();
-      expect(restarted.get(old.id)).toBeTruthy();
-      expect(f.worker.submit).not.toHaveBeenCalled();
-    } finally {
-      await restarted.close();
-    }
-  }));
-
 it('recovers an accepted submission after restart using its durable receipt without another POST', async () =>
   fixture(async (f) => {
     await f.ready();
@@ -799,7 +769,7 @@ it('keeps a recorded acceptance unknown while its current engine identity is una
     expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);
   }));
 
-it.each(['saved envelope', 'known legacy graph', 'unsupported legacy graph'] as const)(
+it.each(['saved envelope', 'missing envelope'] as const)(
   'preserves the exact selected LoRA and original graph for a %s',
   async (format) =>
     fixture(async (f) => {
@@ -838,13 +808,9 @@ it.each(['saved envelope', 'known legacy graph', 'unsupported legacy graph'] as 
       expect(body.loras).toEqual([
         expect.objectContaining({ strength_model: 0.75, sha256: 'a'.repeat(64) }),
       ]);
-      if (format !== 'saved envelope') {
+      if (format === 'missing envelope') {
         delete job.worker!.submission;
-        if (format === 'unsupported legacy graph')
-          delete (job.worker!.graph as Record<string, unknown>)['1'];
         f.jobs.save(job);
-      }
-      if (format === 'unsupported legacy graph') {
         expect(f.jobs.publicJob(f.jobs.get(job.id)!).recovery).toMatchObject({
           reason: 'submission_unavailable',
         });

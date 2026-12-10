@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imageRequest, seeds, type ImageRequest } from '../server/workflows.js';
+import { imageRequest, seeds, type GenerationRequest } from '../server/workflows.js';
 import {
   chatReferenceLabels,
   preserveChatLabels,
@@ -8,15 +8,15 @@ import {
 import { settingsOnlyMessage } from '../server/chat/context.js';
 import type { InputReference } from '../server/media.js';
 
-const image: ImageRequest = {
+const image: GenerationRequest = {
   workflow: 'text-to-image',
   mode: 'sfw',
   prompt: 'A fox resting in a forest',
   seed: '42',
   count: 1,
-  output: { aspect: '16:9', size: '1mp' },
+  output: { aspect: '16:9', size: 'image-768' },
 };
-const video: ImageRequest = {
+const video: GenerationRequest = {
   ...image,
   workflow: 'text-to-video',
   output: { aspect: '16:9', size: '768p', duration_seconds: 5 },
@@ -37,7 +37,10 @@ const clip = (id: string, kind: 'video' | 'audio', include_audio = false): Input
   range: { start_seconds: 0, duration_seconds: 3 },
   ...(kind === 'video' ? { include_audio } : {}),
 });
-const reference = (references: InputReference[], prompt = 'A fox walks forward'): ImageRequest => ({
+const reference = (
+  references: InputReference[],
+  prompt = 'A fox walks forward',
+): GenerationRequest => ({
   ...video,
   workflow: 'reference-to-video',
   references,
@@ -45,7 +48,7 @@ const reference = (references: InputReference[], prompt = 'A fox walks forward')
 });
 
 describe('workflow and reference combinations', () => {
-  const cases: [string, ImageRequest][] = [
+  const cases: [string, GenerationRequest][] = [
     ['image', image],
     ['text video', video],
     [

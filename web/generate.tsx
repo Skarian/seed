@@ -20,7 +20,7 @@ import {
   referencePromptIssue,
 } from './references.js';
 import { MediaPreview, type PreviewMedia } from './media-preview.js';
-import { JobDetails, JobMedia, ProviderError } from './job-ui.js';
+import { JobDetails, JobMedia } from './job-ui.js';
 import { workflowLabels } from './workflow-labels.js';
 import type { ComposerHandle } from './inline-composer.js';
 import { useGeneratePreferences } from './generate-preferences.js';
@@ -406,12 +406,6 @@ export function Generate({
           </div>
         </RequestDialog>
       )}
-      {feedback.jobs
-        .filter((job) => job.provider_issue)
-        .slice(0, 1)
-        .map((job) => (
-          <ProviderError key={job.id} issue={job.provider_issue} />
-        ))}
       <div className="generation-actions">
         <button
           className="generate-button"

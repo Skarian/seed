@@ -40,7 +40,7 @@ export function WorkerStartupLogs({
   const latest = provider?.text.split('\n').filter(Boolean).at(-1);
   const status = !record
     ? error || 'Loading startup logs…'
-    : record.sealed_reason === 'legacy'
+    : record.sealed_reason === 'not_captured'
       ? 'Startup logs unavailable'
       : saved
         ? record.sealed_reason === 'ready'
@@ -111,7 +111,7 @@ export function WorkerStartupLogs({
               Showing the latest captured lines. Older lines were trimmed.
             </p>
           )}
-          {record && record.sealed_reason !== 'legacy' && (
+          {record && record.sealed_reason !== 'not_captured' && (
             <p className="startup-log-time">
               Startup and setup only. Generation logs are not included.
             </p>

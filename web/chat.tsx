@@ -1,5 +1,4 @@
 import { workerClassFor } from '../shared/pool.js';
-import { ProviderError } from './job-ui.js';
 import { ApprovalCard, RequestCard } from './request-card.js';
 import { TurnTranscript } from './turn-transcript.js';
 import {
@@ -50,7 +49,6 @@ import { GalleryPicker } from './gallery-picker.js';
 import { useReferences, NoteModal } from './references.js';
 import { MediaPreview, type PreviewMedia } from './media-preview.js';
 import { AssetNote } from './asset-note.js';
-import { FrameViewer } from './frame-viewer.js';
 import { ConfirmDialog } from './confirm-dialog.js';
 import { useWorkerPool } from './hooks/use-worker-pool.js';
 import { submissionStatus } from './chat-submission-status.js';
@@ -64,14 +62,9 @@ const workflows: Record<ChatWorkflow, { label: string; command: string }> = {
     command: '/reference-to-video',
   },
 };
-// Import the retired storage key once for users upgrading from API-provider builds.
 function remembered(key: string) {
   try {
-    return (
-      sessionStorage.getItem('seed.chat.v2.' + key) ??
-      sessionStorage.getItem('seed.chat.fal.' + key) ??
-      ''
-    );
+    return sessionStorage.getItem('seed.chat.v2.' + key) ?? '';
   } catch {
     return '';
   }
@@ -193,15 +186,14 @@ export function Chat({
     [review, setReview] = useState<{ card: ChatCard; revision: ChatRevision } | null>(null);
   useEffect(() => setReviewError(''), [review?.card.id]);
   const [preview, setPreview] = useState<
-      | (PreviewMedia & {
-          id: string;
-          referenceLabel?: string;
-          gallery?: string[];
-          requestContext?: RequestPreviewContext;
-        })
-      | null
-    >(null),
-    [sequence, setSequence] = useState<string | null>(null);
+    | (PreviewMedia & {
+        id: string;
+        referenceLabel?: string;
+        gallery?: string[];
+        requestContext?: RequestPreviewContext;
+      })
+    | null
+  >(null);
   const previewLoad = useRef(0);
   function updatePreview(value: typeof preview) {
     ++previewLoad.current;
@@ -570,7 +562,6 @@ export function Chat({
     setText(restored ? remembered('draft.' + restored) : '');
     setReview(null);
     updatePreview(null);
-    setSequence(null);
     setGallery(false);
     setSelected([]);
     setRename(null);
@@ -1278,20 +1269,12 @@ export function Chat({
             />
           )}
           {cardJobs.length > 0 && (
-            <>
-              {cardJobs
-                .filter((j) => j.provider_issue)
-                .slice(0, 1)
-                .map((j) => (
-                  <ProviderError key={j.id} issue={j.provider_issue} />
-                ))}
-              <JobOutputs
-                jobs={cardJobs}
-                onSelect={(j) =>
-                  jobState(j) === 'completed' ? setJobPreview(j) : setJobDetail(j.id)
-                }
-              />
-            </>
+            <JobOutputs
+              jobs={cardJobs}
+              onSelect={(j) =>
+                jobState(j) === 'completed' ? setJobPreview(j) : setJobDetail(j.id)
+              }
+            />
           )}
           {!historical && card.revisions.length > 1 && (
             <RevisionControls
@@ -1826,7 +1809,6 @@ export function Chat({
           note={preview.id.startsWith('reference-') ? undefined : <AssetNote id={preview.id} />}
         />
       )}
-      {sequence && <FrameViewer id={sequence} onClose={() => setSequence(null)} />}
       {review && chat && target && (
         <Review
           key={review.card.id}

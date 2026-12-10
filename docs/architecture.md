@@ -65,9 +65,13 @@ submissions, receipts, output transfers, and release intent are recorded before
 irreversible external actions. On restart, Seed reconciles provider resources
 and worker receipts rather than repeating an uncertain launch or generation.
 
-Historical records from the retired API-provider implementation remain readable
-so upgrades do not lose job history or replay unfinished requests. They are
-migration data, not an active generation path.
+The database schema has one baseline and an ordered list of one-time
+migrations. A new profile gets the current schema directly. An existing profile
+must be at least schema version 10; older or newer schemas are refused. Before
+each migration runs on an existing profile, Seed saves a copy of the database as
+`studio-before-v<version>.sqlite` in the data directory. Config
+files are normalised once at startup and marked with `config-version.json`.
+Read paths do not carry compatibility code for older records.
 
 ## Interfaces
 

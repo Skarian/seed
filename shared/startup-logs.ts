@@ -8,7 +8,7 @@ export type StartupLogSnapshot = {
   checked_at?: string;
   captured_at?: string;
   sealed_at?: string;
-  sealed_reason?: 'ready' | 'quit' | 'released' | 'rejected' | 'legacy';
+  sealed_reason?: 'ready' | 'quit' | 'released' | 'rejected' | 'not_captured';
   reason?: string;
   truncated: boolean;
   sections: Array<{ source: string; captured_at: string; text: string }>;

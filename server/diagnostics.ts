@@ -211,14 +211,14 @@ export class Diagnostics {
   error(operation: string, error: unknown, context: Context = {}) {
     this.event({ ...context, category: 'server', level: 'error', operation, data: { error } });
   }
-  acquisition(w: RentalRecord, previous?: RentalRecord | null, legacy = false) {
+  acquisition(w: RentalRecord, previous?: RentalRecord | null) {
     try {
-      this.writeAcquisition(w, previous, legacy);
+      this.writeAcquisition(w, previous);
     } catch {
       this.writeFailed();
     }
   }
-  private writeAcquisition(w: RentalRecord, previous?: RentalRecord | null, legacy = false) {
+  private writeAcquisition(w: RentalRecord, previous?: RentalRecord | null) {
     const old = this.db
       .prepare('SELECT snapshot_json FROM acquisition_history WHERE worker_id=?')
       .get(w.id) as { snapshot_json: string } | undefined;
@@ -255,7 +255,7 @@ export class Diagnostics {
       issue,
       errors: errors.slice(0, 100),
       observed_since: history.observed_since ?? new Date(this.now()).toISOString(),
-      coverage: history.coverage ?? (legacy ? 'legacy_snapshot' : 'full'),
+      coverage: history.coverage ?? 'full',
       ready_without_recovery:
         history.ready_without_recovery ??
         (w.ready_at ? !(history.recovery_actions > 0) : undefined),
@@ -276,7 +276,7 @@ export class Diagnostics {
         v.released_at,
       ]);
     if (!previous || state(previous) !== state(w))
-      this.milestone(w.id, legacy ? 'legacy_import' : 'state_changed', {
+      this.milestone(w.id, 'state_changed', {
         state: w.state,
         phase,
         issue,
@@ -374,8 +374,8 @@ export class Diagnostics {
           : w.ready_at
             ? 'ready'
             : w.released_at
-              ? w.coverage === 'legacy_snapshot'
-                ? 'legacy_unknown'
+              ? w.coverage === 'not_captured'
+                ? 'not_captured'
                 : 'released_before_ready'
               : 'unresolved',
       };
@@ -399,8 +399,8 @@ export class Diagnostics {
             !w.manual_intervention,
         ).length,
         manually_assisted: list.filter((w) => w.manual_intervention).length,
-        legacy: list.filter((w) => w.coverage !== 'full').length,
-        legacy_unknown: list.filter((w) => w.outcome === 'legacy_unknown').length,
+        not_captured: list.filter((w) => w.coverage !== 'full').length,
+        not_captured_unknown: list.filter((w) => w.outcome === 'not_captured').length,
         median_ready_seconds: durations.length
           ? (durations[Math.floor((durations.length - 1) / 2)] +
               durations[Math.floor(durations.length / 2)]) /

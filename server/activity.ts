@@ -9,7 +9,6 @@ import type { WorkerPool } from './pool.js';
 import {
   emptyClearedActivity,
   finishedActivityJob,
-  finishedActivityImport,
   workerActivityRevision,
   type ClearedActivity,
 } from '../shared/activity.js';
@@ -55,8 +54,7 @@ export class Activity {
     };
     for (const job of jobs.all())
       if (job.request.mode === mode && finishedActivityJob(job)) next.jobs[job.id] = job.updated_at;
-    for (const job of imports.list(mode))
-      if (finishedActivityImport(job)) next.imports[job.id] = job.updated_at;
+    for (const job of imports.list(mode)) next.imports[job.id] = job.updated_at;
     for (const worker of pool.snapshot().workers)
       if (worker.state === 'released') next.workers[worker.id] = workerActivityRevision(worker);
     // Synchronous commit keeps simultaneous clears from losing one another's entries.

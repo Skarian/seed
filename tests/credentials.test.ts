@@ -37,15 +37,13 @@ it('setup needs no key, prompt, or local dotenv and preserves saved unrelated da
     falKey: 'legacy',
   });
 });
-it('canonical saved values and explicit removal override environment and legacy names', () => {
+it('canonical saved values and explicit removal override environment', () => {
   const f = fixture();
-  writeFileSync(f.file, JSON.stringify({ civitaiApiToken: 'old', vastApiKey: 'saved' }));
-  expect(credential(f.paths, 'civitaiKey', {})).toBe('old');
-  expect(storedCredentials(f.paths).civitaiKey).toBe('old');
+  writeFileSync(f.file, JSON.stringify({ civitaiKey: 'saved', vastApiKey: 'saved' }));
+  expect(credential(f.paths, 'civitaiKey', {})).toBe('saved');
+  expect(storedCredentials(f.paths).civitaiKey).toBe('saved');
   saveCredential(f.paths, 'civitaiKey', null);
-  expect(
-    credential(f.paths, 'civitaiKey', { CIVITAI_API_KEY: 'env', CIVITAI_API_TOKEN: 'legacy-env' }),
-  ).toBe('');
+  expect(credential(f.paths, 'civitaiKey', { CIVITAI_API_KEY: 'env' })).toBe('');
   expect(credential(f.paths, 'vastApiKey', { VAST_API_KEY: 'env' })).toBe('saved');
   expect(credential(f.paths, 'runpodApiKey', { RUNPOD_API_KEY: 'env' })).toBe('env');
   expect(credentialStatus(f.paths, {})).not.toHaveProperty('falKey');
@@ -65,17 +63,17 @@ it('keeps supported environment fallbacks available to the detached server only'
       RUNPOD_API_KEY: 'r',
       VAST_API_KEY: 'v',
       HF_TOKEN: 'h',
-      CIVITAI_API_TOKEN: 'c',
+      CIVITAI_API_KEY: 'c',
+      CIVITAI_API_TOKEN: 'drop',
       OPENROUTER_API_KEY: 'o',
       OTHER_SECRET: 'drop',
-      TS_AUTHKEY: 'drop',
       PATH: 'keep',
     }),
   ).toEqual({
     RUNPOD_API_KEY: 'r',
     VAST_API_KEY: 'v',
     HF_TOKEN: 'h',
-    CIVITAI_API_TOKEN: 'c',
+    CIVITAI_API_KEY: 'c',
     OPENROUTER_API_KEY: 'o',
     PATH: 'keep',
   });

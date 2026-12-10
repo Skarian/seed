@@ -1,9 +1,9 @@
-import type { ImageRequest } from '../workflows.js';
+import type { GenerationRequest } from '../workflows.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
-export function chatReferenceLabels(request: ImageRequest) {
+export function chatReferenceLabels(request: GenerationRequest) {
   return inputLabels(request.references ?? []);
 }
-export function validateChatReferences(request: ImageRequest) {
+export function validateChatReferences(request: GenerationRequest) {
   const allowed = new Set(chatReferenceLabels(request).values());
   if (
     request.prompt.includes('[removed reference]') ||
@@ -14,7 +14,7 @@ export function validateChatReferences(request: ImageRequest) {
     throw Error('Update the prompt to replace its missing reference labels.');
 }
 /** Preserve label-to-input-instance meaning when order changes without a prompt edit. */
-export function preserveChatLabels(previous: ImageRequest, next: ImageRequest) {
+export function preserveChatLabels(previous: GenerationRequest, next: GenerationRequest) {
   if (previous.prompt !== next.prompt) return next;
   const before = promptBindings(previous.references ?? []),
     after = promptBindings(next.references ?? []);

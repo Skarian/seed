@@ -18,7 +18,7 @@ function card(id: string, decision: ChatRevision['decision'] = 'approved'): Chat
           prompt: 'Synthetic landscape',
           seed: '42',
           count: 1,
-          output: { aspect: '16:9', size: '1mp' },
+          output: { aspect: '16:9', size: 'image-768' },
         },
       },
     ],

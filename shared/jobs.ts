@@ -1,10 +1,5 @@
 import type { GenerationProgress } from './generation-progress.js';
-import type { ImageRequest, LoraSelection } from './generation.js';
-import type {
-  HistoricalProviderIssue as ProviderIssue,
-  HistoricalFalReceipt as Receipt,
-  HistoricalEstimate as Estimate,
-} from './job-history.js';
+import type { GenerationRequest } from './generation.js';
 export type JobRecord = {
   output_dimensions?: { width: number; height: number };
   worker?: {
@@ -26,12 +21,8 @@ export type JobRecord = {
       | 'cancelled';
     worker_id?: string;
   };
-  /** Older records only. Replaced by progress. */
-  activity?: string;
   progress?: GenerationProgress;
   waiting_reason?: string;
-  estimate?: Estimate;
-  provider_issue?: ProviderIssue;
   source?: {
     chat_id?: string;
     card_id?: string;
@@ -65,26 +56,12 @@ export type JobRecord = {
   state: string;
   submission_id: string;
   submission_index: number;
-  request: ImageRequest;
+  request: GenerationRequest;
   seed: string;
-  /** Read-only migration data from releases before the worker pool. */
-  fal?: {
-    endpoint?: string;
-    receipt?: Receipt;
-    input?: Record<string, unknown>;
-    result?: any;
-    loras: LoraSelection[];
-    queued_at?: string;
-    running_at?: string;
-    completed_at?: string;
-    cancel_sent_at?: string;
-    upload_seconds?: number;
-  };
   outputs: string[];
   error: string | null;
   created_at: string;
   updated_at: string;
-  uncertainty_acknowledged?: boolean;
   submission_pending?: boolean;
   recovery_blocked?: boolean;
 };
@@ -117,11 +94,8 @@ export const jobStateLabels: Record<string, string> = {
 };
 export const jobActive = (j: JobRecord) =>
   !['completed', 'failed', 'cancelled', 'unknown', 'blocked'].includes(jobState(j));
-/** Acknowledging old API history must not hide unresolved worker assignments. */
 export const jobNeedsAttention = (job: JobRecord) =>
-  ['failed', 'blocked'].includes(jobState(job)) ||
-  (jobState(job) === 'unknown' &&
-    (Boolean(job.worker || job.recovery) || !job.uncertainty_acknowledged));
+  ['failed', 'blocked', 'unknown'].includes(jobState(job));
 export function groupJobs(jobs: JobRecord[]) {
   const groups = new Map<string, JobRecord[]>();
   for (const job of jobs) {

@@ -10,12 +10,10 @@ export async function ensureCredentials(paths: StudioPaths, _options?: unknown) 
   };
 }
 export function webServerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const allowed = new Set([...Object.values(credentialFields), 'CIVITAI_API_TOKEN']);
+  const allowed = new Set<string>(Object.values(credentialFields));
   return Object.fromEntries(
     Object.entries(env).filter(
-      ([name]) =>
-        allowed.has(name.toUpperCase()) ||
-        !(/_(KEY|TOKEN|SECRET|PASSWORD)$/i.test(name) || /^(TAILSCALE_|TS_)/i.test(name)),
+      ([name]) => allowed.has(name.toUpperCase()) || !/_(KEY|TOKEN|SECRET|PASSWORD)$/i.test(name),
     ),
   );
 }

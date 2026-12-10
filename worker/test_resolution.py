@@ -28,14 +28,13 @@ def module_at(name, filename):
 
 
 @pytest.mark.parametrize("flag", ["", "0", "true", "1"])
-def test_approved_and_historical_sizes_work_without_qualification(monkeypatch, flag):
+def test_approved_and_internal_sizes_work_without_qualification(monkeypatch, flag):
     monkeypatch.setenv("SEED_QUALIFY_RESOLUTIONS", flag)
     assert [entry["id"] for entry in size_choices("image")] == [
         "image-480",
         "image-768",
         "2mp",
         "image-1440",
-        "0.5mp",
         "1mp",
     ]
     assert [entry["id"] for entry in size_choices("video")] == ["480p", "768p"]
@@ -47,7 +46,6 @@ def test_approved_and_historical_sizes_work_without_qualification(monkeypatch, f
 @pytest.mark.parametrize(
     "family,width,height",
     [
-        ("image", 896, 504),
         ("image", 1280, 720),
         ("image", 1920, 1080),
         ("image", 864, 480),
@@ -75,13 +73,11 @@ def test_catalog_canvases_and_transposes(monkeypatch, family, width, height):
 @pytest.mark.parametrize(
     "size,width,height,accepted",
     [
-        ("0.5mp", 832, 640, True),
         ("1mp", 1440, 736, True),
         ("2mp", 1664, 1280, True),
         ("1mp", 512, 512, True),
         ("1mp", 64, 96, True),
         ("1mp", 32, 192, True),
-        ("0.5mp", 1440, 736, False),
         ("1mp", 1664, 1280, False),
         ("2mp", 2560, 2560, False),
         ("1mp", 1056, 1056, False),
@@ -107,7 +103,6 @@ def test_prepared_edit_guard_honors_rounding_without_enlarging_auxiliary_budget(
 @pytest.mark.parametrize(
     "size,area",
     [
-        ("0.5mp", 524288),
         ("1mp", 1048576),
         ("2mp", 2097152),
         ("image-480", 414720),
@@ -204,7 +199,7 @@ def edit_graph(size="1mp"):
     }
 
 
-@pytest.mark.parametrize("size", ["0.5mp", "1mp", "2mp", "image-480", "image-768", "image-1440"])
+@pytest.mark.parametrize("size", ["1mp", "2mp", "image-480", "image-768", "image-1440"])
 def test_edit_profile_selects_only_the_source_target(tmp_path, monkeypatch, size):
     adapters = module_at("seed_resolution_adapters", "adapters.py")
     monkeypatch.setenv("SEED_WORKER_CLASS", "")

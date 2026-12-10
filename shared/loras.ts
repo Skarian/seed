@@ -61,8 +61,7 @@ export type LoraGroup = LoraGuidance & {
     source_status: 'ready' | 'needs_source';
   }>;
 };
-export type ImportState =
-  'queued' | 'downloading' | 'validating' | 'uploading' | 'ready' | 'failed';
+export type ImportState = 'ready' | 'failed';
 export type LoraImportActivity = {
   id: string;
   name: string;

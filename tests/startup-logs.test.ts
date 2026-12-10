@@ -140,12 +140,12 @@ it('retains provider evidence, preparation failure and retry through readiness/r
     expect(collect).not.toHaveBeenCalled();
     expect(JSON.stringify(restored.read(w.id))).toContain('container layer');
   }));
-it('does not capture legacy workers or expose old mixed diagnostic events', () =>
+it('does not capture workers without a log record or expose old mixed diagnostic events', () =>
   fixture(async ({ logs, w, db }) => {
     db.prepare('DELETE FROM worker_startup_logs').run();
     const collect = vi.fn();
     await logs.collect(w, driver(collect));
-    expect(logs.read(w.id).sealed_reason).toBe('legacy');
+    expect(logs.read(w.id).sealed_reason).toBe('not_captured');
     expect(collect).not.toHaveBeenCalled();
   }));
 it('retains text on temporary errors and suspends auth failures until credentials change', () =>

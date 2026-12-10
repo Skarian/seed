@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useState } from 'react';
 import type { WorkflowId } from '../../shared/studio.js';
-import type { ImageRequest } from '../../shared/generation.js';
+import type { GenerationRequest } from '../../shared/generation.js';
 import {
   generationDraftReducer,
   restoreGenerationDrafts,
@@ -10,15 +10,7 @@ import {
 const storageKey = 'seed.drafts.v3';
 function load() {
   try {
-    // Older local drafts remain importable; all new writes use storageKey.
-    return restoreGenerationDrafts(
-      JSON.parse(
-        localStorage.getItem(storageKey) ??
-          localStorage.getItem('seed.drafts.fal.v2') ??
-          localStorage.getItem('seed.drafts.fal.v1') ??
-          '{}',
-      ),
-    );
+    return restoreGenerationDrafts(JSON.parse(localStorage.getItem(storageKey) ?? '{}'));
   } catch {
     return restoreGenerationDrafts();
   }
@@ -35,7 +27,7 @@ export function useGenerationDrafts(workflow: WorkflowId, mode: 'sfw' | 'nsfw') 
     }
   }, [drafts]);
   const change = useCallback(
-    (patch: Partial<ImageRequest>) => dispatch({ type: 'change', workflow, patch }),
+    (patch: Partial<GenerationRequest>) => dispatch({ type: 'change', workflow, patch }),
     [workflow],
   );
   const replace = useCallback(

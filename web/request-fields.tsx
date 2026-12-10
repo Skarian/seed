@@ -4,7 +4,7 @@ import { RequestSettings } from './request-settings.js';
 import type { ComposerHandle } from './inline-composer.js';
 import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
 import React, { useRef } from 'react';
-import type { ImageRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import type { PreviewRequestInput } from './request-preview.js';
 import { RequestInputs } from './request-inputs.js';
@@ -22,10 +22,10 @@ export function RequestFields({
   onChange,
   onPreview,
 }: {
-  request: ImageRequest;
+  request: GenerationRequest;
   assets: RequestAsset[];
   disabled?: boolean;
-  onChange: (request: ImageRequest) => void;
+  onChange: (request: GenerationRequest) => void;
   onPreview: PreviewRequestInput;
 }) {
   const promptEditor = useRef<ComposerHandle>(null);
@@ -59,7 +59,7 @@ export function RequestFields({
           (r) => r.id === (b.id.endsWith(':audio') ? b.id.slice(0, -6) : b.id),
         ) || Number(a.id.endsWith(':audio')) - Number(b.id.endsWith(':audio')),
   );
-  const change = (values: Partial<ImageRequest>) =>
+  const change = (values: Partial<GenerationRequest>) =>
     onChange(
       patchGeneration(request, {
         ...values,

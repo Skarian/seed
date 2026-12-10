@@ -147,8 +147,8 @@ A failed optional adapter can be retried or omitted before readiness. Once
 ready, the installed adapter inventory is frozen. Generation supports up to
 three explicitly selected adapters, each at strength 0–4. Successful worker
 outputs record compatibility evidence; old provider tests do not imply worker
-compatibility. Legacy converted adapters without a proven original source are
-marked for reimport rather than silently downloading different bytes.
+compatibility. Adapters without a proven original source are marked for
+reimport rather than silently downloading different bytes.
 
 ## Recovery and storage
 
@@ -164,19 +164,20 @@ save retains the remote output and offers a retry without generating it again.
 A missing job receipt never triggers an automatic duplicate generation.
 
 Use the standard user data/config directories (shown in Admin). In development,
-`STUDIO_DEV_ROOT` selects an isolated profile. Schema migration makes a
-`studio-before-pool.sqlite` backup before adding pool tables. Saved media,
-chat history, catalog metadata, and historical provider receipts remain intact.
-Old unfinished API-provider requests are parked for review, not resubmitted.
+`STUDIO_DEV_ROOT` selects an isolated profile. Seed opens profiles at schema
+version 10 or later. Upgrading to version 11 removes job history from the
+retired API provider, fails pool requests saved before submission envelopes
+(create them again), and turns frame sequences into ordinary Library images.
+Saved media files, Library assets, notes and chat history remain.
 
 ## Acquisition history and diagnostics
 
 Seed retains worker acquisition summaries and lifecycle milestones in its normal
 user data directory (`studio.sqlite`), including released and rejected attempts.
 History records the provider, GPU/host when supplied, pinned image, hourly rate,
-first readiness time, recovery actions and release confirmation. Existing rentals
-are marked as partial legacy history; missing readiness timestamps are unknown,
-not evidence that a historical worker failed.
+first readiness time, recovery actions and release confirmation. Rentals that
+predate history capture are marked `not_captured`; missing readiness timestamps
+are unknown, not evidence that a historical worker failed.
 
 `seed diagnostics --since YYYY-MM-DD --provider vast --class image` prints the
 acquisition report. `seed diagnostics --worker WORKER_ID` prints the timeline,

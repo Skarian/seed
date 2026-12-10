@@ -241,7 +241,7 @@ export function useReferences(deferUploads = false, workflow = 'reference-to-vid
             URL.revokeObjectURL(item.url);
             break;
           }
-          if (!saved.note && !saved.inherited) missingNotes.push(item.asset_id!);
+          if (!saved.note) missingNotes.push(item.asset_id!);
           change([...latest.current, item]);
         } catch (error) {
           messages.push((error as Error).message);

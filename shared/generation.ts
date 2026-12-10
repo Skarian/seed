@@ -28,7 +28,7 @@ type Output = {
   aspect: '16:9' | '9:16' | 'source';
   size: ResolutionSize;
   duration_seconds?: number;
-  format?: 'video' | 'images';
+  format?: 'video';
 };
 export type GenerationRequest = GenerationFields &
   (
@@ -38,8 +38,6 @@ export type GenerationRequest = GenerationFields &
         output: Output & { aspect: '16:9' | '9:16' };
       }
   );
-/** Compatibility name for existing callers and persisted jobs. */
-export type ImageRequest = GenerationRequest;
 
 /** Form edits stay in their workflow; workflow changes create/restore a separate draft. */
 export function patchGeneration(

@@ -200,79 +200,6 @@ it('edits metadata and mappings for later launches while old launch snapshots st
   });
   expect(f.loras.manifestSources('video')).toEqual([]);
 });
-it('preserves old local files and receipts while recovering only trustworthy pinned metadata', async () => {
-  const f = fixture(),
-    binary = path.join(f.paths.data, 'original.safetensors');
-  writeFileSync(binary, 'untouched-original');
-  const entry = {
-    id: 'legacy',
-    name: 'Legacy',
-    revision: 'a'.repeat(64),
-    route: 'image',
-    file: binary,
-    format: 'lora',
-    compatibility: 'verified',
-    upload: { url: 'https://fal.test/private', expires_at: '2099-01-01' },
-    source_url: 'https://civitai.com/models/5?modelVersionId=10',
-  };
-  writeFileSync(
-    path.join(f.paths.config, 'loras.json'),
-    JSON.stringify([
-      entry,
-      { ...entry, id: 'converted', revision: 'b'.repeat(64), conversion: 'h3-kohya-v1' },
-    ]),
-  );
-  writeFileSync(
-    path.join(f.paths.config, 'lora-imports.json'),
-    JSON.stringify([
-      {
-        id: 'old',
-        state: 'ready',
-        mode: 'sfw',
-        name: 'Legacy',
-        source_url: entry.source_url,
-        version_id: 10,
-        files: [
-          {
-            lora_id: 'legacy',
-            sha256: entry.revision,
-            file_id: 20,
-            download_url: f.version.files[0]!.downloadUrl,
-            total: 1024,
-          },
-        ],
-      },
-    ]),
-  );
-  const entries = f.loras.all();
-  expect(entries[0]).toMatchObject(entry);
-  expect(entries[0]!.source?.file_id).toBe(20);
-  expect(f.loras.list()[1]!.source_status).toBe('needs_source');
-  expect(readFileSync(binary, 'utf8')).toBe('untouched-original');
-  expect(f.fetcher).not.toHaveBeenCalled();
-});
-it('retains interrupted legacy imports as actionable history without resuming binary transfers', async () => {
-  const f = fixture();
-  writeFileSync(
-    path.join(f.paths.config, 'lora-imports.json'),
-    JSON.stringify([
-      {
-        id: 'old',
-        state: 'downloading',
-        mode: 'sfw',
-        name: 'Old',
-        created_at: '2026-01-01',
-        files: [{ name: 'file', route: 'image', state: 'downloading', bytes: 1, total: 2 }],
-      },
-    ]),
-  );
-  const restored = new LoraImports(f.paths, f.loras, f.fetcher);
-  expect(restored.list('sfw')[0]).toMatchObject({ state: 'failed' });
-  expect(restored.busy()).toBe(false);
-  expect(f.fetcher).not.toHaveBeenCalled();
-  await expect(restored.retry('old')).rejects.toThrow('Add the Civitai version again');
-  await restored.close();
-});
 it('standard sources are visible in both modes and private catalog entries retain visibility rules', async () => {
   const f = fixture();
   await f.imports.add({ ...f.input, mode: 'nsfw' });
@@ -326,7 +253,7 @@ it('deletes all mappings in a group without changing other modes, worker snapsho
   await f.imports.add(input);
   expect(restored.groups('sfw')[0]!.files).toHaveLength(2);
 });
-it('removes legacy catalog entries without deleting local binaries or unrelated entries', () => {
+it('removes catalog entries without deleting local binaries or unrelated entries', () => {
   const f = fixture(),
     binary = path.join(f.paths.data, 'original.safetensors');
   writeFileSync(binary, 'keep');

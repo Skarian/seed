@@ -1,5 +1,5 @@
-import { Sequences } from './sequences.js';
 import { closeService } from './service-close.js';
+import { upgradeConfig } from './config-upgrade.js';
 import { pickFrame } from './frames.js';
 import { registerAdmin } from './admin.js';
 import { registerGeneratePreferences } from './generate-preferences.js';
@@ -52,6 +52,7 @@ export async function createApp(options: {
   const releaseCoordinator = acquireCoordinator(options.paths);
   let db: ReturnType<typeof openDatabase>;
   try {
+    upgradeConfig(options.paths);
     db = openDatabase(options.paths.data);
   } catch (error) {
     releaseCoordinator();
@@ -76,16 +77,7 @@ export async function createApp(options: {
     const imports = new LoraImports(options.paths, jobs.loras, options.providerFetch);
     const activity = new Activity(options.paths);
     const chats = new Chats(db, options.paths, jobs, options.chatFetch);
-    const sequences = new Sequences(db, options.paths.data, options.paths.cache, jobs);
     const previews = new Previews(options.paths.data, options.paths.cache);
-    sequences.recover((failure) =>
-      diagnostics.event({
-        category: 'server',
-        operation: 'media.sequence_cleanup',
-        level: 'warn',
-        data: failure,
-      }),
-    );
     const sweepCaches = () =>
       sweepMediaCaches(db, options.paths, jobs, (failure) =>
         diagnostics.event({
@@ -499,18 +491,13 @@ export async function createApp(options: {
         loras_revision: jobs.loras.revision(),
         pool: pool.snapshot().summary,
         activity: {
-          waiting:
-            importJobs.filter((j) => j.state === 'queued').length +
-            activityJobs.filter((j) => j.state === 'queued').length,
-          active:
-            importJobs.filter((j) => ['downloading', 'validating', 'uploading'].includes(j.state))
-              .length +
-            activityJobs.filter(
-              (j) =>
-                ['uploading', 'submitting', 'running', 'copying', 'cancel_requested'].includes(
-                  j.state,
-                ) && !j.recovery_blocked,
-            ).length,
+          waiting: activityJobs.filter((j) => j.state === 'queued').length,
+          active: activityJobs.filter(
+            (j) =>
+              ['uploading', 'submitting', 'running', 'copying', 'cancel_requested'].includes(
+                j.state,
+              ) && !j.recovery_blocked,
+          ).length,
           needs_attention:
             importJobs.filter((j) => j.state === 'failed').length +
             activityJobs.filter((j) => jobNeedsAttention(j)).length,
@@ -585,88 +572,6 @@ export async function createApp(options: {
         return { items: items.slice(0, 50), next_cursor: items.length > 50 ? items[49]!.id : null };
       },
     );
-    app.get('/api/v1/sequences/:id', async (request, reply) => {
-      try {
-        return (
-          sequences.get((request.params as any).id) ??
-          fail(reply, 404, 'not_found', 'Sequence not found.', request.id)
-        );
-      } catch (e) {
-        return fail(reply, 409, 'sequence_busy', (e as Error).message, request.id);
-      }
-    });
-    app.get('/api/v1/sequences/:id/preview/:page', async (request, reply) => {
-      const { id, page: raw } = request.params as { id: string; page: string };
-      const page = Number(raw),
-        revision = Number((request.query as any).revision);
-      const sequence = sequences.get(id);
-      if (
-        !sequence ||
-        sequence.cleanup_pending ||
-        revision !== sequence.revision ||
-        !Number.isInteger(page) ||
-        page < 0 ||
-        page * 24 >= sequence.frames.length
-      )
-        return fail(reply, 409, 'sequence_changed', 'Reload the sequence preview.', request.id);
-      const first = sequence.frames[0]!;
-      const frames = sequence.frames.slice(page * 24, page * 24 + 24).map(
-        (f) =>
-          db.prepare('SELECT relative_path FROM assets WHERE id=?').get(f.id) as {
-            relative_path: string;
-          },
-      );
-      try {
-        const file = await previews.sheet(id, revision, page, frames, first.width, first.height);
-        return reply.type('image/webp').send(createReadStream(file));
-      } catch {
-        return fail(reply, 409, 'preview_failed', 'Could not load sequence preview.', request.id);
-      }
-    });
-    app.post('/api/v1/sequences/:id/keep-only', async (request, reply) =>
-      jobs.serialize(async () => {
-        try {
-          const body = request.body as any,
-            id = (request.params as any).id;
-          const result = await previews.withDeletion(sequences.assetIds(id), [id], () =>
-            sequences.prune(id, body?.asset_ids, body?.revision),
-          );
-          sweepCaches();
-          return result;
-        } catch (e) {
-          return fail(reply, 409, 'sequence_changed', (e as Error).message, request.id);
-        }
-      }),
-    );
-    app.post('/api/v1/sequences/:id/retry-cleanup', async (request, reply) =>
-      jobs.serialize(async () => {
-        try {
-          const id = (request.params as any).id;
-          const sequence = await previews.withDeletion(sequences.assetIds(id), [id], () =>
-            sequences.retry(id),
-          );
-          sweepCaches();
-          return { sequence };
-        } catch (e) {
-          return fail(reply, 409, 'cleanup_pending', (e as Error).message, request.id);
-        }
-      }),
-    );
-    app.delete('/api/v1/sequences/:id', async (request, reply) =>
-      jobs.serialize(async () => {
-        try {
-          const id = (request.params as any).id;
-          const sequence = db.prepare('SELECT revision FROM sequences WHERE id=?').get(id) as any;
-          await previews.withDeletion(sequences.assetIds(id), [id], () =>
-            sequences.prune(id, [], sequence?.revision ?? 0, true),
-          );
-          sweepCaches();
-          return reply.code(204).send();
-        } catch (e) {
-          return fail(reply, 409, 'delete_failed', (e as Error).message, request.id);
-        }
-      }),
-    );
     app.get('/api/v1/assets/:id/preview', async (request, reply) => {
       const id = (request.params as any).id;
       const asset = db
@@ -719,26 +624,6 @@ export async function createApp(options: {
           .prepare('SELECT relative_path, metadata_json FROM assets WHERE id=?')
           .get(id) as { relative_path: string; metadata_json: string } | undefined;
         if (!asset) return reply.code(204).send();
-        const membership = db
-          .prepare('SELECT sequence_id FROM sequence_frames WHERE asset_id=?')
-          .get(id) as { sequence_id: string } | undefined;
-        if (membership) {
-          try {
-            const sequence = sequences.get(membership.sequence_id)!;
-            if (sequence.cleanup_pending)
-              throw Error('This image is still being removed. Try again shortly.');
-            const keep = sequence.frames
-              .filter((frame) => frame.id !== id)
-              .map((frame) => frame.id);
-            await previews.withDeletion(sequences.assetIds(sequence.id), [sequence.id], () =>
-              sequences.prune(sequence.id, keep, sequence.revision, !keep.length),
-            );
-            sweepCaches();
-            return reply.code(204).send();
-          } catch (error) {
-            return fail(reply, 409, 'delete_failed', (error as Error).message, request.id);
-          }
-        }
         if (jobs.usesAsset(id))
           return fail(
             reply,
@@ -763,7 +648,7 @@ export async function createApp(options: {
           (existsSync(file) && !realpathSync(file).startsWith(root))
         )
           return fail(reply, 409, 'invalid_asset', 'Cannot delete this file location.', request.id);
-        return previews.withDeletion([id], [], async () => {
+        return previews.withDeletion([id], async () => {
           try {
             removeAssetCaches(db, options.paths, jobs, [id]);
           } catch {
@@ -934,15 +819,6 @@ export async function createApp(options: {
         },
       );
     }
-    app.post('/api/v1/jobs/:id/acknowledge', async (request, reply) => {
-      try {
-        return await jobs.serialize(async () =>
-          jobs.acknowledge((request.params as { id: string }).id),
-        );
-      } catch (error) {
-        return fail(reply, 409, 'acknowledge_failed', (error as Error).message, request.id);
-      }
-    });
     app.get('/api/v1/assets/:id/content', async (request, reply) => {
       const asset = db
         .prepare('SELECT relative_path, metadata_json FROM assets WHERE id=?')

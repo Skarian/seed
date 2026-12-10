@@ -15,7 +15,7 @@ const request = {
   prompt: 'A quiet landscape',
   seed: 'random',
   count: 1,
-  output: { aspect: '16:9', size: '1mp' },
+  output: { aspect: '16:9', size: 'image-768' },
 };
 function sse(chunk: unknown) {
   return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', {
@@ -380,7 +380,7 @@ it('persists the preparing handoff and recovers it without automatically admitti
     }
   }));
 
-it.each(['legacy', 'failed', 'all-denied', 'undecided'])(
+it.each(['unstarted', 'failed', 'all-denied', 'undecided'])(
   'recovers %s review records conservatively',
   async (state) =>
     fixture(async ({ chats, jobs, queue, db, paths }) => {
@@ -404,7 +404,7 @@ it.each(['legacy', 'failed', 'all-denied', 'undecided'])(
           saved = recovered.groups[0]!;
         expect(jobs.all()).toHaveLength(0);
         expect(recovered.error).toBe('An earlier agent error');
-        if (state === 'legacy') {
+        if (state === 'unstarted') {
           expect(saved.submission_error).toBe(
             'These approved requests did not start. Retry to continue.',
           );

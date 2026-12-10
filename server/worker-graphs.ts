@@ -1,7 +1,7 @@
-import type { ImageRequest } from './workflows.js';
+import type { GenerationRequest } from './workflows.js';
 import type { PreparedReference } from './media.js';
 import { loraRoute } from '../shared/workflows.js';
-import { resolveDimensions } from '../shared/resolution.js';
+import { editAuxiliarySize, resolveDimensions } from '../shared/resolution.js';
 import { videoDetail, videoSteps } from '../shared/video-settings.js';
 import type { HardwareProfile } from './hardware.js';
 export type GraphLora = {
@@ -27,7 +27,7 @@ function withLoras(graph: Graph, loras: GraphLora[], base: string) {
   return model;
 }
 export function graphFor(
-  request: ImageRequest,
+  request: GenerationRequest,
   id: string,
   seed: string,
   loras: GraphLora[],
@@ -103,7 +103,7 @@ export function graphFor(
 }
 
 function editGraph(
-  request: ImageRequest,
+  request: GenerationRequest,
   id: string,
   seed: string,
   refs: PreparedReference[],
@@ -165,7 +165,7 @@ function editGraph(
       class_type: 'SeedLoadEditImage',
       inputs: {
         image: 'seed/' + id + '/' + r.filename,
-        size: index === 0 ? request.output.size : '1mp',
+        size: index === 0 ? request.output.size : editAuxiliarySize,
       },
     };
     graph['4']!.inputs['images.image_' + (index + 1)] = [key, 0];
@@ -174,7 +174,7 @@ function editGraph(
 }
 
 function videoGraph(
-  request: ImageRequest,
+  request: GenerationRequest,
   id: string,
   seed: string,
   loras: GraphLora[],

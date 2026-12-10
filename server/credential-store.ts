@@ -31,11 +31,6 @@ export function storedCredentials(paths: StudioPaths): Record<string, unknown> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw Error('Cannot read Seed credentials. Repair credentials.json before continuing.');
   }
-  // Canonical null means explicitly removed, and must never resurrect a legacy key.
-  if (!Object.hasOwn(value, 'civitaiKey') && Object.hasOwn(value, 'civitaiApiToken')) {
-    value.civitaiKey = value.civitaiApiToken;
-    writeCredentials(paths, value);
-  }
   return value;
 }
 export function credential(
@@ -44,9 +39,7 @@ export function credential(
   env: NodeJS.ProcessEnv = process.env,
 ) {
   const saved = storedCredentials(paths);
-  const fallback =
-    env[credentialFields[field]] ?? (field === 'civitaiKey' ? env.CIVITAI_API_TOKEN : undefined);
-  const value = Object.hasOwn(saved, field) ? saved[field] : fallback;
+  const value = Object.hasOwn(saved, field) ? saved[field] : env[credentialFields[field]];
   return typeof value === 'string' ? value.trim() : '';
 }
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex');

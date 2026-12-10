@@ -16,11 +16,9 @@ export function MediaCard({
   onOpen,
   onDelete,
   deleting,
-  frameCount,
   actions,
 }: {
-  kind?: 'image' | 'video' | 'audio' | 'sequence';
-  frameCount?: number;
+  kind?: 'image' | 'video' | 'audio';
   src: string;
   name: string;
   onOpen: () => void;
@@ -35,10 +33,6 @@ export function MediaCard({
       <button
         className={`library-preview media-preview media-${state}`}
         onClick={() => {
-          if (kind === 'sequence') {
-            onOpen();
-            return;
-          }
           if (state === 'error') {
             setState('loading');
             setAttempt((value) => value + 1);
@@ -46,7 +40,7 @@ export function MediaCard({
         }}
         aria-label={state === 'error' ? `Retry loading ${name}` : name}
       >
-        {kind === 'image' || kind === 'sequence' ? (
+        {kind === 'image' ? (
           <img
             key={attempt}
             src={src}
@@ -78,7 +72,6 @@ export function MediaCard({
             <span className="audio-symbol">♫</span>
           </>
         )}
-        {kind === 'sequence' && <span className="frame-count">{frameCount} frames</span>}
         {state === 'ready' && kind === 'video' && (
           <span className="media-play" aria-hidden="true">
             ▶

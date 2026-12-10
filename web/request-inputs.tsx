@@ -1,12 +1,12 @@
 import { clientId } from './identity.js';
 import React, { useState, useRef, useEffect } from 'react';
-import type { ImageRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/generation.js';
 import type { RequestAsset } from './request-fields.js';
 import type { PreviewRequestInput } from './request-preview.js';
 import { AssetThumbnail } from './asset-thumbnail.js';
 import { RequestDialog } from './request-dialog.js';
 import './request-inputs.css';
-type Ref = NonNullable<ImageRequest['references']>[number];
+type Ref = NonNullable<GenerationRequest['references']>[number];
 const kindName = (kind: string) =>
   kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : 'Audio';
 function InputRow({

@@ -28,7 +28,7 @@ import type {
   ChatRevision,
 } from '../../shared/chat.js';
 import type { StudioPaths } from '../storage.js';
-import { imageRequest, seeds, type ImageRequest } from '../workflows.js';
+import { imageRequest, seeds, type GenerationRequest } from '../workflows.js';
 import type { Jobs } from '../jobs.js';
 import { createChatAgent, type ChatAccounting } from './provider.js';
 import { chatCredential } from './credentials.js';
@@ -37,7 +37,7 @@ import { chatReferenceLabels, preserveChatLabels, validateChatReferences } from 
 import { compactConversation, settingsOnlyMessage, type ConversationSummary } from './context.js';
 
 /** Agent snapshots mirror the flat tool fields; canonical requests remain persisted unchanged. */
-function agentRequest(request: ImageRequest, assets: ToolAsset[] = []) {
+function agentRequest(request: GenerationRequest, assets: ToolAsset[] = []) {
   const bindings = new Map(
     [...toolPromptBindings(request.references ?? [])].map(([id, label]) => [
       label,
@@ -132,21 +132,6 @@ export class Chats {
     for (const row of db.prepare('SELECT body_json FROM chats').all() as { body_json: string }[]) {
       const chat = JSON.parse(row.body_json) as StoredChat;
       let changed = false;
-      for (const card of chat.groups.flatMap((g) => g.cards))
-        for (const revision of card.revisions)
-          for (const id of revision.job_ids) {
-            const job = jobs.get(id);
-            if (job && !job.source) {
-              job.source = { chat_id: chat.id, card_id: card.id, revision: revision.number };
-              db.prepare('UPDATE jobs SET snapshot_json=? WHERE id=?').run(JSON.stringify(job), id);
-            }
-          }
-      if (chat.groups.some((g) => g.after_message_id === undefined)) {
-        for (const group of chat.groups)
-          if (group.after_message_id === undefined)
-            group.after_message_id = chat.messages.at(-1)?.id ?? null;
-        changed = true;
-      }
       for (const group of chat.groups) {
         if (
           group.state !== 'reviewing' ||
@@ -366,11 +351,11 @@ export class Chats {
       if (!asset || (asset.metadata.state ?? 'ready') !== 'ready')
         throw Error('An attached asset is missing or still uploading.');
       const row = this.db
-        .prepare(
-          `SELECT COALESCE(json_extract(metadata_json,'$.mode'),(SELECT json_extract(snapshot_json,'$.request.mode') FROM jobs WHERE jobs.id=json_extract(assets.metadata_json,'$.job_id')),'sfw') mode FROM assets WHERE id=?`,
+        .prepare<[string], { mode: string }>(
+          `SELECT COALESCE(json_extract(metadata_json,'$.mode'),'sfw') mode FROM assets WHERE id=?`,
         )
-        .get(id) as { mode: string };
-      if (!(allowExisting && chat.assets.includes(id)) && row.mode !== chat.mode)
+        .get(id);
+      if (!(allowExisting && chat.assets.includes(id)) && row?.mode !== chat.mode)
         throw Error('Choose assets available in this chat.');
     }
   }
@@ -379,17 +364,12 @@ export class Chats {
       const asset = this.jobs.media.get(id);
       const own = this.db.prepare('SELECT note FROM asset_notes WHERE id=?').get(id) as
         { note: string } | undefined;
-      const inherited = this.db
-        .prepare(
-          'SELECT n.note FROM sequence_frames f JOIN asset_notes n ON n.id=f.sequence_id WHERE f.asset_id=?',
-        )
-        .get(id) as { note: string } | undefined;
       return {
         id,
         name: asset?.name ?? 'Missing media',
         kind: asset?.kind,
         metadata: asset?.metadata,
-        note: own?.note || inherited?.note || '',
+        note: own?.note ?? '',
       };
     });
   }
@@ -397,14 +377,14 @@ export class Chats {
     chat: StoredChat,
     workflow: ChatWorkflow,
     raw: unknown,
-    previous?: ImageRequest,
-  ): ImageRequest {
+    previous?: GenerationRequest,
+  ): GenerationRequest {
     const value = raw as Record<string, unknown>;
     if (!value || typeof value !== 'object' || Array.isArray(value))
       throw Error('Provide request settings.');
     if (chat.mode === 'sfw' && Object.hasOwn(value, 'mode'))
       throw Error('This request cannot supply a mode field.');
-    let request: ImageRequest;
+    let request: GenerationRequest;
     request = imageRequest({
       ...value,
       workflow,
@@ -425,7 +405,7 @@ export class Chats {
   }
   private revision(
     chat: StoredChat,
-    request: ImageRequest,
+    request: GenerationRequest,
     number: number,
     sourceJobId?: string,
   ): ChatRevision {

@@ -118,7 +118,7 @@ for (const [workflow, role] of [
               workflow,
               mode: 'sfw',
               prompt: 'A synthetic red cube.',
-              output: { aspect: '16:9', size: '1mp' },
+              output: { aspect: '16:9', size: 'image-768' },
               seed: '1',
               count: 1,
             }
@@ -128,7 +128,7 @@ for (const [workflow, role] of [
                 mode: 'sfw',
                 prompt: 'Make it blue.',
                 references: [{ id: 'source', asset_id: 'photo', kind: 'image', role: 'source' }],
-                output: { aspect: 'source', size: '1mp' },
+                output: { aspect: 'source', size: 'image-768' },
                 seed: '1',
                 count: 1,
               }

@@ -23,7 +23,7 @@ import { StartupLogs } from './startup-logs.js';
 import { isRejectedLaunch } from '../shared/worker-outcome.js';
 import type { LocalWorker } from './local-worker.js';
 import { bindExecutor, localExecutor, LocalTransport, type ExecutionWorker } from './executors.js';
-import type { ImageRequest } from './workflows.js';
+import type { GenerationRequest } from './workflows.js';
 
 const stopped = (w: RentalRecord) => w.state === 'released';
 export class WorkerPool {
@@ -54,7 +54,7 @@ export class WorkerPool {
   }
   claimExecutor(
     job: string,
-    request: ImageRequest,
+    request: GenerationRequest,
     loras: LoraSelection[],
     created_at: string,
   ): ExecutionWorker | null {
@@ -107,13 +107,6 @@ export class WorkerPool {
     this.diagnostics = diagnostics;
     this.now = dependencies.now ?? Date.now;
     this.startupLogs = new StartupLogs(db, diagnostics, this.now);
-    if (diagnostics)
-      for (const w of this.all()) {
-        const known = this.db
-          .prepare('SELECT worker_id FROM acquisition_history WHERE worker_id=?')
-          .get(w.id);
-        if (!known) diagnostics.acquisition(w, null, true);
-      }
   }
   bindJobs(hooks: {
     pending: (w: RentalRecord) => boolean;

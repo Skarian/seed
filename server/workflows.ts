@@ -1,13 +1,13 @@
 import { videoRequest } from './video.js';
 import { editRequest } from './image-edit.js';
-import type { ImageRequest } from '../shared/generation.js';
-export type { ImageRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/generation.js';
+export type { GenerationRequest } from '../shared/generation.js';
 import { randomBytes } from 'node:crypto';
 import { isResolutionSize } from '../shared/resolution.js';
 
-export function imageRequest(value: unknown): ImageRequest {
+export function imageRequest(value: unknown): GenerationRequest {
   if (value && typeof value === 'object' && 'target' in value) {
-    const { target, ...rest } = value as ImageRequest;
+    const { target, ...rest } = value as GenerationRequest;
     if (!['auto', 'local', 'cloud'].includes(target as string))
       throw Error('Choose Auto, This PC, or Cloud.');
     return { ...imageRequest(rest), target };
@@ -17,7 +17,7 @@ export function imageRequest(value: unknown): ImageRequest {
     typeof value === 'object' &&
     ('note' in value || 'resolved_seeds' in value || 'loras' in value)
   ) {
-    const { note, resolved_seeds, loras, ...rest } = value as ImageRequest;
+    const { note, resolved_seeds, loras, ...rest } = value as GenerationRequest;
     const request = imageRequest(rest);
     if (request.workflow === 'image-to-image' && loras?.length)
       throw Error('Image editing does not support LoRAs.');
@@ -58,7 +58,7 @@ export function imageRequest(value: unknown): ImageRequest {
       ...(resolved_seeds ? { resolved_seeds } : {}),
     };
   }
-  const v = value as ImageRequest;
+  const v = value as GenerationRequest;
   if (v?.workflow === 'image-to-image') return editRequest(v);
   if (v?.workflow === 'text-to-video' || v?.workflow === 'reference-to-video')
     return videoRequest(v);
@@ -100,7 +100,7 @@ export function imageRequest(value: unknown): ImageRequest {
   };
 }
 
-export function seeds(request: ImageRequest) {
+export function seeds(request: GenerationRequest) {
   if (request.resolved_seeds) return [...request.resolved_seeds];
   const result = new Set<string>();
   while (result.size < request.count)

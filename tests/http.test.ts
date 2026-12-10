@@ -37,7 +37,7 @@ describe('local studio boundary', () => {
         workflow: 'text-to-image',
         prompt: 'PRIVATE_SYNTHETIC_FIXTURE',
         mode: 'sfw',
-        output: { aspect: '16:9', size: '1mp' },
+        output: { aspect: '16:9', size: 'image-768' },
         seed: '1',
         count: 1,
       },
@@ -70,7 +70,7 @@ describe('local studio boundary', () => {
       workflow: 'text-to-image',
       prompt: 'Keep this request',
       mode: 'sfw',
-      output: { aspect: '16:9', size: '1mp' },
+      output: { aspect: '16:9', size: 'image-768' },
       seed: '1',
       count: 2,
     };
@@ -228,7 +228,7 @@ describe('local studio boundary', () => {
     expect(asset.headers['content-encoding']).toBe('gzip');
     expect(asset.headers['cache-control']).toContain('immutable');
   });
-  it('filters Spicy-only catalog entries and persists availability without exposing private files', async () => {
+  it('filters Spicy-only catalog entries and persists availability', async () => {
     const file = path.join(resolvePaths(root).config, 'loras.json');
     writeFileSync(
       file,
@@ -239,8 +239,6 @@ describe('local studio boundary', () => {
           revision: 'sha',
           route: 'image',
           availability: 'spicy',
-          file: 'private-file',
-          upload: { url: 'private-url', expires_at: '2099-01-01' },
         },
       ]),
     );
@@ -248,8 +246,6 @@ describe('local studio boundary', () => {
     expect((await standard()).json().items).toEqual([]);
     const spicy = (await app.inject({ url: '/api/v1/loras?mode=nsfw', headers: { host } })).json();
     expect(spicy.items).toHaveLength(1);
-    expect(spicy.items[0]).not.toHaveProperty('file');
-    expect(spicy.items[0]).not.toHaveProperty('upload');
     expect(
       (
         await app.inject({
@@ -272,7 +268,7 @@ describe('local studio boundary', () => {
     ).toBe(200);
     expect((await standard()).json().items[0]).toMatchObject({ availability: 'all' });
   });
-  it('lists frames as images and deletes each through the ordinary asset endpoint', async () => {
+  it('lists saved images and deletes each through the asset endpoint', async () => {
     const paths = resolvePaths(root),
       db = openDatabase(paths.data),
       headers = { host, origin: `http://${host}` };
@@ -281,11 +277,6 @@ describe('local studio boundary', () => {
     })
       .png()
       .toBuffer();
-    db.prepare('INSERT INTO sequences(id,mode,created_at) VALUES (?,?,?)').run(
-      'sequence',
-      'sfw',
-      new Date().toISOString(),
-    );
     for (let i = 0; i < 3; i++) {
       writeFileSync(path.join(paths.data, `media/outputs/frame${i}.png`), bytes);
       db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
@@ -296,7 +287,6 @@ describe('local studio boundary', () => {
         JSON.stringify({ width: 1344, height: 768 }),
         new Date().toISOString(),
       );
-      db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('sequence', 'frame' + i, i);
     }
     expect(
       (await app.inject({ url: '/api/v1/assets?kind=image', headers: { host } })).json().items,

@@ -19,7 +19,6 @@ type ImportJob = LoraImportActivity & {
   mode: 'sfw' | 'nsfw';
   version_id?: number;
   source_url?: string;
-  input?: unknown;
 };
 const validId = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
 const familyOf = (base: string): LoraFamily | null =>
@@ -129,36 +128,7 @@ export class LoraImports {
     this.file = path.join(paths.config, 'lora-imports.json');
     const saved = existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : [];
     if (!Array.isArray(saved)) throw Error('Cannot read LoRA import history.');
-    // Let the catalog recover already-pinned legacy sources before normalizing history.
-    this.loras.all();
-    this.jobs = saved.map((old: any) => {
-      const entry = this.loras.all().find((e) => e.id === old.lora_id);
-      const job: ImportJob = {
-        ...old,
-        group_id: old.group_id ?? (entry ? loraGroupId(entry) : 'import-' + old.id),
-        updated_at: old.updated_at ?? old.created_at,
-        files: old.files ?? [
-          {
-            name: entry?.filename ?? 'Imported adapter',
-            route: old.route,
-            state: old.state,
-            bytes: old.bytes ?? 0,
-            total: old.total ?? 0,
-          },
-        ],
-      };
-      if (!['ready', 'failed'].includes(job.state)) {
-        job.state = 'failed';
-        job.error =
-          'This earlier import was interrupted. Add its Civitai version again to prepare it on new workers.';
-        job.files = job.files.map((file) => ({
-          ...file,
-          state: file.state === 'ready' ? 'ready' : 'failed',
-        }));
-      }
-      return job;
-    });
-    if (saved.length) this.save();
+    this.jobs = saved;
   }
   private save() {
     const temporary = this.file + '.' + randomUUID() + '.tmp';
@@ -189,9 +159,6 @@ export class LoraImports {
           ...(error ? { error } : {}),
         })),
       }));
-  }
-  busy() {
-    return false;
   }
   async close() {
     this.abort.abort();
@@ -367,12 +334,5 @@ export class LoraImports {
         total: 0,
       })),
     });
-  }
-  async retry(id: string) {
-    const job = this.jobs.find((j) => j.id === id);
-    if (!job || job.state !== 'failed') throw Error('This import cannot be retried.');
-    if (!job.input)
-      throw Error('Add the Civitai version again to confirm its sources and workflow mappings.');
-    return this.add(job.input);
   }
 }

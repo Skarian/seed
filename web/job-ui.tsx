@@ -3,18 +3,7 @@ import { useActivity } from './hooks/use-activity.js';
 import { ImportActivity } from './import-activity.js';
 import { useWorkerPool } from './hooks/use-worker-pool.js';
 import { WorkerActivityRow } from './worker-pool.js';
-import {
-  finishedActivityJob,
-  finishedActivityImport,
-  visibleActivityWorker,
-} from '../shared/activity.js';
-type ProviderIssue = {
-  code: string;
-  message: string;
-  action?: string;
-  url?: string;
-  retry_after_seconds?: number;
-};
+import { finishedActivityJob, visibleActivityWorker } from '../shared/activity.js';
 import { RequestSummary } from './request-details.js';
 import { RequestInputPreview } from './request-input-preview.js';
 import type { RequestPreviewContext } from './request-preview.js';
@@ -261,7 +250,7 @@ function OutputTile({
       <JobDot state={state} />
       {state === 'completed' && asset && !missing ? (
         <>
-          {!isVideoWorkflow(job.request.workflow) || job.request.output.format === 'images' ? (
+          {!isVideoWorkflow(job.request.workflow) ? (
             <img
               src={'/api/v1/assets/' + asset + '/content'}
               alt="Generated output"
@@ -276,7 +265,7 @@ function OutputTile({
               onError={() => setMissing(true)}
             />
           )}
-          {isVideoWorkflow(job.request.workflow) && job.request.output.format !== 'images' && (
+          {isVideoWorkflow(job.request.workflow) && (
             <span className="job-tile-play">
               <JobIcon name="play" />
             </span>
@@ -543,7 +532,7 @@ export function JobDetails({
             {state === 'completed' ? (
               job.outputs.length ? (
                 <>
-                  {!isVideoWorkflow(request.workflow) || request.output.format === 'images' ? (
+                  {!isVideoWorkflow(request.workflow) ? (
                     <button
                       className="job-large-preview"
                       title="Open full screen preview"
@@ -579,7 +568,6 @@ export function JobDetails({
                         ? 'This output is already generated. Fix the connection or storage issue, then retry saving. This does not generate again.'
                         : 'This output could not be completed. See the error below before trying again.'}
                 </p>
-                <ProviderError issue={job.provider_issue} />
                 <details>
                   <summary>Error details</summary>
                   <pre>{job.error || 'No additional error details.'}</pre>
@@ -623,14 +611,6 @@ export function JobDetails({
                     />
                   </>
                 )}
-                {state === 'unknown' && !job.recovery && !job.uncertainty_acknowledged && (
-                  <button
-                    disabled={pending}
-                    onClick={() => void action('jobs/' + job.id + '/acknowledge')}
-                  >
-                    I reviewed the worker status
-                  </button>
-                )}
               </>
             ) : (
               <>
@@ -651,7 +631,7 @@ export function JobDetails({
                   ) : state === 'cancelling' ? (
                     'Cancellation requested. The worker remains rented until you quit it.'
                   ) : (
-                    (job.activity ?? 'Generating this output.')
+                    'Generating this output.'
                   )}
                 </p>
                 {state === 'queued' && (
@@ -747,7 +727,7 @@ export function JobsView({ mode, onClose }: { mode: string; onClose: () => void 
   const canClear =
     loaded &&
     (jobs.some(finishedActivityJob) ||
-      imports.some(finishedActivityImport) ||
+      imports.length > 0 ||
       workers.some((worker) => worker.state === 'released'));
   async function clear() {
     if (clearPending.current) return;
@@ -818,13 +798,7 @@ export function JobsView({ mode, onClose }: { mode: string; onClose: () => void 
           if (record.type === 'worker')
             return <WorkerActivityRow key={'worker-' + record.worker.id} worker={record.worker} />;
           if (record.type === 'import')
-            return (
-              <ImportActivity
-                key={'import-' + record.job.id}
-                job={record.job}
-                onRefresh={refresh}
-              />
-            );
+            return <ImportActivity key={'import-' + record.job.id} job={record.job} />;
           const group = record.group;
           const first = group[0]!,
             active = group.filter(jobActive),
@@ -906,26 +880,4 @@ export function JobsView({ mode, onClose }: { mode: string; onClose: () => void 
       {preview && <JobMedia job={preview} jobs={jobs} onClose={() => setPreview(null)} />}
     </Modal>
   );
-}
-
-export function ProviderError({ issue }: { issue?: ProviderIssue }) {
-  return issue ? (
-    <div className="provider-error" role="alert">
-      <strong>{issue.message}</strong>
-      <p>
-        {issue.action}
-        {issue.retry_after_seconds ? ` Wait at least ${issue.retry_after_seconds} seconds.` : ''}
-      </p>
-      {issue.url && (
-        <a
-          href={issue.url}
-          {...(issue.url.startsWith('https:')
-            ? { target: '_blank', rel: 'noopener noreferrer' }
-            : {})}
-        >
-          {issue.code === 'invalid_credentials' ? 'Open Credentials' : 'Open provider ↗'}
-        </a>
-      )}
-    </div>
-  ) : null;
 }

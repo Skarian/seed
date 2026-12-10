@@ -11,7 +11,6 @@ export type CacheCleanupFailure = { area: Area; code: string };
 const terminal = new Set(['completed', 'failed', 'cancelled']);
 const prepared = /^([a-f0-9]{64}(?:-audio)?\.(?:png|mp4|wav))(?:\.(?:[a-f0-9-]{36}\.)?tmp)?$/;
 const thumbnail = /^([\w-]+)-(?:384|1280)\.webp(?:\.part)?$/;
-const sheet = /^sequence-([\w-]+)-(\d+)-(\d+)\.webp(?:\.part)?$/;
 
 function invalidEntry() {
   return Object.assign(
@@ -89,10 +88,8 @@ export function removeAssetCaches(
   paths: Paths,
   jobs: CacheJobs,
   assetIds: string[],
-  sequenceIds: string[] = [],
 ) {
   const targets = new Set(assetIds),
-    sequences = new Set(sequenceIds),
     records = jobs.all();
   for (const job of records)
     if (
@@ -117,10 +114,8 @@ export function removeAssetCaches(
       if (match && candidates.has(match[1]!)) remove(paths, 'prepared', name);
     }
     for (const name of entries(paths, 'previews')) {
-      const page = sheet.exec(name),
-        image = thumbnail.exec(name);
-      if (page ? sequences.has(page[1]!) : image && targets.has(image[1]!))
-        remove(paths, 'previews', name);
+      const image = thumbnail.exec(name);
+      if (image && targets.has(image[1]!)) remove(paths, 'previews', name);
     }
   } catch (error) {
     throw Object.assign(
@@ -140,11 +135,6 @@ export function sweepMediaCaches(
   const live = new Set(
     (db.prepare('SELECT id FROM assets').all() as { id: string }[]).map((row) => row.id),
   );
-  const sequences = new Map(
-    (
-      db.prepare('SELECT id,revision FROM sequences').all() as { id: string; revision: number }[]
-    ).map((row) => [row.id, row.revision]),
-  );
   const keep = retained(paths, jobs, jobs.all(), live, new Set());
   const result = { removed: 0, failed: 0 };
   const failed = (area: Area, error: unknown) => {
@@ -160,14 +150,11 @@ export function sweepMediaCaches(
       continue;
     }
     for (const name of files) {
-      const page = sheet.exec(name),
-        image = thumbnail.exec(name);
+      const image = thumbnail.exec(name);
       const orphan =
         area === 'prepared'
           ? prepared.test(name) && !keep.has(name)
-          : page
-            ? sequences.get(page[1]!) !== Number(page[2])
-            : image && !live.has(image[1]!);
+          : image && !live.has(image[1]!);
       if (!orphan) continue;
       try {
         if (remove(paths, area, name)) result.removed++;

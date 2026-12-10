@@ -65,12 +65,12 @@ afterEach(async () => {
 });
 
 describe('installation Generate preferences', () => {
-  it('accepts every approved choice without a flag and preserves saved legacy selections', async () => {
+  it('accepts every approved choice without a flag and replaces a retired saved size', async () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '');
     const { app, file } = fixture();
     writeFileSync(file, JSON.stringify({ image: '1mp', video: '768p' }));
     expect((await app.inject(endpoint)).json().preferences).toEqual({
-      image: '1mp',
+      image: 'image-768',
       video: '768p',
     });
     for (const image of ['image-480', 'image-768', '2mp', 'image-1440']) {
@@ -124,14 +124,14 @@ describe('installation Generate preferences', () => {
   it('commits different-family updates and the last same-family update, surviving restart', async () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     const { app, file, start } = fixture();
-    const changes = [{ image: '0.5mp' }, { video: '480p' }, { image: '2mp' }];
+    const changes = [{ image: 'image-480' }, { video: '480p' }, { image: '2mp' }];
     const results = await Promise.all(
       changes.map((payload) => app.inject({ method: 'PATCH', url: endpoint, payload })),
     );
     expect(results.map((r) => r.statusCode)).toEqual([200, 200, 200]);
     expect(results.map((r) => r.json())).toEqual([
-      { preferences: { image: '0.5mp', video: '768p' }, candidates: true },
-      { preferences: { image: '0.5mp', video: '480p' }, candidates: true },
+      { preferences: { image: 'image-480', video: '768p' }, candidates: true },
+      { preferences: { image: 'image-480', video: '480p' }, candidates: true },
       { preferences: { image: '2mp', video: '480p' }, candidates: true },
     ]);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ image: '2mp', video: '480p' });
@@ -159,19 +159,27 @@ describe('installation Generate preferences', () => {
     });
   });
 
-  it('treats malformed or unsupported saved data as corruption, preserving it on PATCH', async () => {
+  it('uses defaults for unsupported saved sizes', async () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '');
     const { app, file } = fixture();
     for (const raw of [
-      '{broken',
-      'null',
-      '[]',
       '{}',
       '{"image":"1mp"}',
       '{"image":"768p","video":"1mp"}',
       '{"image":"unknown","video":"768p"}',
-      '{"image":"1mp","video":"768p","extra":1}',
+      '{"image":"0.5mp","video":"768p","extra":1}',
     ]) {
+      writeFileSync(file, raw);
+      const read = await app.inject(endpoint);
+      expect(read.statusCode, raw).toBe(200);
+      expect(read.json()).toMatchObject({ preferences: defaults });
+    }
+  });
+
+  it('treats malformed saved data as corruption, preserving it on PATCH', async () => {
+    vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '');
+    const { app, file } = fixture();
+    for (const raw of ['{broken', 'null', '[]']) {
       writeFileSync(file, raw);
       const read = await app.inject(endpoint);
       expect(read.statusCode, raw).toBe(503);

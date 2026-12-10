@@ -7,7 +7,7 @@ import { LOCAL_MODEL_IDLE_MINUTES } from '../shared/local-worker.js';
 import { enginePhase, workerPhaseLabel } from '../shared/generation-progress.js';
 import { LocalRuntime, type StopOutcome } from './local-runtime.js';
 import { engineSpec, hardwareProfile } from './hardware.js';
-import type { ImageRequest } from './workflows.js';
+import type { GenerationRequest } from './workflows.js';
 import { executionProfile, loraRoute } from '../shared/workflows.js';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -136,13 +136,13 @@ export class LocalWorker {
       record.state = this.restingState(record);
     });
   }
-  private adapterSources(request: ImageRequest) {
+  private adapterSources(request: GenerationRequest) {
     const route = loraRoute(request);
     return this.loras
       .manifestSources(route === 'image' ? 'image' : 'video')
       .filter((source) => source.route === route);
   }
-  supports(request: ImageRequest) {
+  supports(request: GenerationRequest) {
     if (request.loras?.length) {
       if (request.workflow === 'image-to-image') return false;
       const available = this.adapterSources(request);
@@ -201,7 +201,7 @@ export class LocalWorker {
     }
     return this.get();
   }
-  claim(job: string, request: ImageRequest): LocalWorkerRecord | null {
+  claim(job: string, request: GenerationRequest): LocalWorkerRecord | null {
     if (this.closing || this.changing || !this.supports(request)) return null;
     return this.db.transaction(() => {
       const record = this.get();

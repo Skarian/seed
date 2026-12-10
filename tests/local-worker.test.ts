@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { openDatabase } from '../server/db.js';
 import { resolvePaths, prepareStorage } from '../server/storage.js';
 import { LocalWorker } from '../server/local-worker.js';
-import type { ImageRequest } from '../server/workflows.js';
+import type { GenerationRequest } from '../server/workflows.js';
 import { fakePool } from './fake-pool.js';
 import { Jobs } from '../server/jobs.js';
 import { bindExecutor } from '../server/executors.js';
@@ -93,7 +93,7 @@ async function fixture(run: (context: any) => Promise<void>) {
     cancelPreparation: vi.fn(async () => {}),
   };
   const local = new LocalWorker(db, paths, { runtime: runtime as any, now: () => now });
-  const request: ImageRequest = {
+  const request: GenerationRequest = {
     workflow: 'text-to-image',
     prompt: 'fixture',
     mode: 'sfw',
@@ -279,7 +279,7 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
     const local = new LocalWorker(db, paths, { runtime });
     await local.enable(true);
     expect(local.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
-    for (const size of ['image-480', 'image-768', '2mp', 'image-1440', '0.5mp', '1mp'])
+    for (const size of ['image-480', 'image-768', '2mp', 'image-1440'])
       for (const aspect of ['16:9', '9:16'])
         expect(local.supports({ ...request, output: { size, aspect } })).toBe(true);
     expect(

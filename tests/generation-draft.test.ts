@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest';
 import { generationDraftReducer, restoreGenerationDrafts } from '../web/generation-draft.js';
 
-it('defaults new videos to 20 steps while preserving old 30-step drafts and explicit selections', () => {
+it('defaults videos to 20 steps while preserving explicit selections', () => {
   expect(restoreGenerationDrafts()['text-to-video'].request.steps).toBe(20);
   expect(
-    restoreGenerationDrafts({ 'text-to-video': { request: { prompt: 'Old video' } } })[
+    restoreGenerationDrafts({ 'text-to-video': { request: { prompt: 'Saved video' } } })[
       'text-to-video'
     ].request.steps,
-  ).toBe(30);
+  ).toBe(20);
   const saved = restoreGenerationDrafts({
     'reference-to-video': { request: { prompt: 'Six inputs', steps: 15 } },
   });
@@ -16,17 +16,17 @@ it('defaults new videos to 20 steps while preserving old 30-step drafts and expl
   expect(saved['text-to-image'].request.steps).toBeUndefined();
 });
 
-it('migrates saved prompts, settings, and repeat seeds from the original draft format', () => {
+it('restores saved prompts, settings, and repeat seeds', () => {
   const restored = restoreGenerationDrafts({
     'text-to-video': {
-      prompt: 'A quiet lake',
-      count: 2,
-      aspect: '9:16',
-      duration: '10',
-      seed: '42',
-      randomSeed: false,
-      resolvedSeeds: ['42', '43'],
-      audio: 'silent',
+      request: {
+        prompt: 'A quiet lake',
+        count: 2,
+        output: { aspect: '9:16', duration_seconds: 10 },
+        seed: '42',
+        resolved_seeds: ['42', '43'],
+        audio: { output: 'silent' },
+      },
       sourceJob: 'prior',
     },
   });
@@ -74,10 +74,12 @@ it('isolates workflow changes and invalidates repeat seeds only when their seque
 it('normalizes invalid saved settings without discarding a valid prompt', () => {
   const restored = restoreGenerationDrafts({
     'reference-to-video': {
-      prompt: 'Keep this',
-      count: -1,
-      duration: 'not a number',
-      resolvedSeeds: ['1', '2'],
+      request: {
+        prompt: 'Keep this',
+        count: -1,
+        output: { duration_seconds: 'not a number' },
+        resolved_seeds: ['1', '2'],
+      },
     },
   });
   expect(restored['reference-to-video'].request).toMatchObject({

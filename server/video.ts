@@ -1,4 +1,4 @@
-import type { ImageRequest } from './workflows.js';
+import type { GenerationRequest } from './workflows.js';
 import { isResolutionSize } from '../shared/resolution.js';
 import { isVideoDetail, isVideoSteps } from '../shared/video-settings.js';
 export interface RequestIssue {
@@ -14,7 +14,7 @@ export class VideoRequestError extends Error {
     this.name = 'VideoRequestError';
   }
 }
-export function videoRequest(value: any): ImageRequest {
+export function videoRequest(value: any): GenerationRequest {
   const issues: RequestIssue[] = [];
   const add = (field: string, message: string, fix?: string) =>
     issues.push({ field, message, ...(fix ? { fix } : {}) });
@@ -230,6 +230,6 @@ export function videoRequest(value: any): ImageRequest {
   if (issues.length) throw new VideoRequestError(issues);
   return { ...value, seed, count, references, audio };
 }
-export function videoRoute(request: ImageRequest) {
+export function videoRoute(request: GenerationRequest) {
   return request.references?.some((r) => r.role === 'reference') ? 'ref' : 'fl';
 }

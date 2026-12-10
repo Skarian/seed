@@ -35,14 +35,9 @@ export type Lora = {
   trigger_words?: string[];
   route: 'image' | 'fl' | 'ref';
   revision: string;
-  file?: string;
   source?: LoraSource;
-  format: 'lora' | 'lokr' | 'unknown';
   compatibility: 'untested' | 'verified';
-  source_sha256?: string;
-  conversion?: 'h3-kohya-v1';
   verification?: { request_id: string; endpoint: string; at: string };
-  upload?: { url: string; expires_at: string };
 };
 export async function digest(file: string) {
   const hash = createHash('sha256');
@@ -106,40 +101,6 @@ export class Loras {
     try {
       const entries = JSON.parse(readFileSync(this.file, 'utf8'));
       if (!Array.isArray(entries)) throw Error();
-      // Older imports already persisted pinned metadata. Recover that metadata
-      // without reading, converting, downloading or deleting their local files.
-      let changed = false;
-      let imports: any[] = [];
-      try {
-        const saved = JSON.parse(
-          readFileSync(path.join(path.dirname(this.file), 'lora-imports.json'), 'utf8'),
-        );
-        if (Array.isArray(saved)) imports = saved;
-      } catch {}
-      for (const entry of entries as Lora[]) {
-        if (entry.source) continue;
-        for (const job of imports) {
-          const file = job.files?.find(
-            (f: any) => f.lora_id === entry.id && f.sha256 === entry.revision,
-          );
-          const modelId = Number(String(job.source_url ?? '').match(/\/models\/(\d+)/)?.[1]);
-          const source: LoraSource = {
-            provider: 'civitai',
-            model_id: modelId,
-            version_id: job.version_id,
-            file_id: file?.file_id,
-            url: file?.download_url,
-            sha256: file?.sha256,
-            size_bytes: file?.total,
-          };
-          if (sourceReady(source)) {
-            entry.source = source;
-            changed = true;
-            break;
-          }
-        }
-      }
-      if (changed) this.save(entries);
       return entries;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
@@ -160,14 +121,11 @@ export class Loras {
           (admin || entry.enabled !== false) &&
           (mode !== 'sfw' || entry.availability !== 'spicy'),
       )
-      .map(({ file, upload, ...entry }) => ({
+      .map((entry) => ({
         ...entry,
         source_status: sourceReady(entry.source) ? ('ready' as const) : ('needs_source' as const),
         enabled: entry.enabled !== false,
         availability: entry.availability ?? 'all',
-        compatibility: entry.verification?.endpoint.startsWith('worker:')
-          ? entry.compatibility
-          : 'untested',
         min_scale: 0,
         max_scale: 4,
         default_scale: entry.default_scale ?? 1,
@@ -246,9 +204,7 @@ export class Loras {
           id: e.id,
           name: e.filename ?? 'Imported adapter',
           route: e.route,
-          compatibility: e.verification?.endpoint.startsWith('worker:')
-            ? e.compatibility
-            : 'untested',
+          compatibility: e.compatibility,
           source_status: sourceReady(e.source) ? 'ready' : 'needs_source',
         })),
       };
@@ -267,7 +223,7 @@ export class Loras {
       .map((entry) => {
         const source = entry.source!;
         // The worker protocol pins one exact file, not Civitai's default file for
-        // a version. Legacy catalog URLs may omit selectors or name another file.
+        // a version. A saved catalog URL may omit selectors or name another file.
         const url = `https://civitai.com/api/download/models/${source.version_id}?fileId=${source.file_id}`;
         return {
           id: entry.id,
@@ -305,7 +261,6 @@ export class Loras {
       filename: file.name,
       route: file.route,
       revision: file.source.sha256,
-      format: 'unknown' as const,
       compatibility: 'untested' as const,
       source: { ...file.source },
       staged: false,

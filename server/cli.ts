@@ -77,8 +77,6 @@ try {
           fileMustExist: true,
         });
         try {
-          if (!db.prepare("SELECT name FROM sqlite_master WHERE name='acquisition_history'").get())
-            throw Error('Acquisition history starts after running the updated app.');
           const value = (flag: string) =>
             args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
           const date = (flag: string) => {
