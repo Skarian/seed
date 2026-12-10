@@ -15,7 +15,7 @@ import type {
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { api, jobsChanged, keys } from './api.js';
+import { api, jobsChanged, keys, read } from './api.js';
 import { hasCapacity } from './generation.js';
 import { useStore } from './store.js';
 
@@ -42,14 +42,13 @@ function accept(client: QueryClient, chat: ChatDetails) {
 export const useChatConfig = () =>
   useQuery({
     queryKey: chatKeys.config,
-    queryFn: ({ signal }) => api<ChatConfig>('/chat-config', ['configured'], { signal }),
+    queryFn: read<ChatConfig>('/chat-config', ['configured']),
   });
 
 export const useChats = (mode: Mode) =>
   useQuery({
     queryKey: chatKeys.list(mode),
-    queryFn: ({ signal }) =>
-      api<{ items: ChatSummary[] }>(`/chats?mode=${mode}`, ['items'], { signal }),
+    queryFn: read<{ items: ChatSummary[] }>(`/chats?mode=${mode}`, ['items']),
     select: (data) => data.items,
     refetchInterval: 2000,
   });
@@ -90,13 +89,13 @@ export function useChat(id: string | undefined) {
   return query;
 }
 
+/** A field of an untyped value, if it is an object that has it. */
+export const field = (value: unknown, key: string): unknown =>
+  value && typeof value === 'object' && key in value ? Reflect.get(value, key) : undefined;
 const isMessage = (value: unknown): value is ChatMessage =>
-  !!value &&
-  typeof value === 'object' &&
-  'id' in value &&
-  typeof value.id === 'string' &&
-  'text' in value &&
-  'assets' in value;
+  typeof field(value, 'id') === 'string' &&
+  field(value, 'text') !== undefined &&
+  field(value, 'assets') !== undefined;
 const activities = ['idle', 'thinking', 'preparing', 'generating'] as const;
 /** A stream event over the shown chat, or nothing when it is older or malformed. */
 function patch(current: ChatDetails, data: string): ChatDetails | undefined {
@@ -106,14 +105,14 @@ function patch(current: ChatDetails, data: string): ChatDetails | undefined {
   } catch {
     return undefined;
   }
-  if (!value || typeof value !== 'object' || !('version' in value)) return undefined;
-  if (typeof value.version !== 'number' || value.version < current.version) return undefined;
+  const version = field(value, 'version');
+  if (typeof version !== 'number' || version < current.version) return undefined;
   const text = (key: string) => {
-    const field: unknown = key in value ? Reflect.get(value, key) : undefined;
-    return typeof field === 'string' ? field : undefined;
+    const found = field(value, key);
+    return typeof found === 'string' ? found : undefined;
   };
   const activity = activities.find((item) => item === text('activity')) ?? current.activity;
-  const message: unknown = 'stream_message' in value ? value.stream_message : undefined;
+  const message = field(value, 'stream_message');
   const messages = isMessage(message)
     ? current.messages.some((item) => item.id === message.id)
       ? current.messages.map((item) => (item.id === message.id ? message : item))
@@ -123,11 +122,11 @@ function patch(current: ChatDetails, data: string): ChatDetails | undefined {
   const idle = activity === 'idle';
   return {
     ...current,
-    version: value.version,
+    version,
     activity,
     partial: idle ? current.partial : text('partial'),
     partial_reasoning: idle ? current.partial_reasoning : text('partial_reasoning'),
-    error: 'error' in value ? (text('error') ?? null) : current.error,
+    error: field(value, 'error') !== undefined ? (text('error') ?? null) : current.error,
     messages,
   };
 }

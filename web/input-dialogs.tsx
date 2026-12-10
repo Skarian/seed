@@ -1,93 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import type { LibraryAsset } from '../shared/contracts/library.js';
+import { errorText } from './api.js';
 import { Filters } from './collections.js';
-import type { InputItem, Inputs } from './inputs.js';
+import { Thumb, type InputItem, type Inputs } from './inputs.js';
 import { LoadMore, Tile, grid } from './library.js';
 import { noteQuery, useLibrary, useSaveNote, type LibraryFilter } from './library-api.js';
-import { inputThumbnail } from './media-files.js';
-import { marks } from './organize.js';
 import { Dialog } from './overlays.js';
 import { MediaPreview } from './preview.js';
 import { useMode } from './store.js';
-import { Button, Checkbox, Field, Notice, Select, Spinner, TextArea, TextInput, cx } from './ui.js';
+import { Button, Checkbox, Field, Loading, Notice, Select, TextArea, TextInput, cx } from './ui.js';
 
 // The dialogs around inputs: previewing and editing one, describing new ones, choosing from the Library.
 
-/** A small square of an input: its media, its upload state and an optional badge. */
-export function Thumb({
-  item,
-  badge,
-  className,
-}: {
-  item: InputItem;
-  badge?: string;
-  className?: string;
-}) {
-  return (
-    <span
-      className={cx(
-        'relative grid shrink-0 place-items-center overflow-hidden rounded-md bg-sunken text-subtle',
-        className,
-      )}
-    >
-      {item.kind === 'image' ? (
-        <img src={inputThumbnail(item)} alt="" loading="lazy" className="size-full object-cover" />
-      ) : item.kind === 'video' ? (
-        <video
-          src={`${item.url}#t=0.1`}
-          muted
-          playsInline
-          preload="metadata"
-          className="size-full object-cover"
-        />
-      ) : (
-        marks.audio
-      )}
-      {item.kind === 'video' && (
-        <span className="absolute bottom-1 left-1 grid size-5 place-items-center rounded-full bg-black/55 text-white [&_svg]:size-2.5">
-          {marks.play}
-        </span>
-      )}
-      {badge && (
-        <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
-          {badge}
-        </span>
-      )}
-      {item.upload === 'uploading' && (
-        <span
-          role="status"
-          aria-label={`Uploading ${item.name}`}
-          className="absolute inset-0 grid place-items-center bg-black/45 text-xs font-medium tabular-nums text-white"
-        >
-          {Math.round((item.progress ?? 0) * 100)}%
-        </span>
-      )}
-      {item.upload === 'failed' && (
-        <span className="absolute inset-0 grid place-items-center bg-danger-fill/70 text-xs font-medium text-white">
-          Failed
-        </span>
-      )}
-    </span>
-  );
-}
+export { InputErrors, Thumb } from './inputs.js';
 
 const roles = {
-  editing: [
-    ['source', 'Source image'],
-    ['reference', 'Reference'],
-  ],
-  video: [
-    ['reference', 'Reference'],
-    ['first_frame', 'First frame'],
-    ['last_frame', 'Last frame'],
-  ],
-} as const;
+  editing: { source: 'Source image', reference: 'Reference' },
+  video: { reference: 'Reference', first_frame: 'First frame', last_frame: 'Last frame' },
+};
 const isRole = (value: string): value is InputItem['role'] =>
   ['source', 'reference', 'first_frame', 'last_frame'].includes(value);
-/** Role, clip range, soundtrack and framing for one input, shown beside its preview. */
+/** Order, role, clip range, soundtrack and framing for one input, shown beside its preview.
+ *  The order sets the input labels; when editing, the source image stays first. */
 function InputControls({ item, inputs }: { item: InputItem; inputs: Inputs }) {
   const set = (patch: Partial<InputItem>) => inputs.update(item.id, patch);
+  const { items, editing } = inputs;
+  const index = items.indexOf(item);
+  const fixed = editing && (item.role === 'source' || items[index - 1]?.role === 'source');
   const seconds = (key: 'start' | 'end', label: string) => (
     <Field label={label}>
       <TextInput
@@ -103,6 +43,20 @@ function InputControls({ item, inputs }: { item: InputItem; inputs: Inputs }) {
   );
   return (
     <div className="grid gap-4">
+      {items.length > 1 && (
+        <div role="group" aria-label={`Order of ${item.name}`} className="flex gap-2">
+          <Button size="sm" disabled={!index || fixed} onClick={() => inputs.move(item.id, -1)}>
+            Move earlier
+          </Button>
+          <Button
+            size="sm"
+            disabled={index === items.length - 1 || (editing && item.role === 'source')}
+            onClick={() => inputs.move(item.id, 1)}
+          >
+            Move later
+          </Button>
+        </div>
+      )}
       {item.kind === 'image' && (
         <Field label="Use as">
           <Select
@@ -110,7 +64,7 @@ function InputControls({ item, inputs }: { item: InputItem; inputs: Inputs }) {
             value={item.role}
             onChange={(event) => isRole(event.target.value) && set({ role: event.target.value })}
           >
-            {roles[inputs.editing ? 'editing' : 'video'].map(([value, label]) => (
+            {Object.entries(roles[editing ? 'editing' : 'video']).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -118,7 +72,7 @@ function InputControls({ item, inputs }: { item: InputItem; inputs: Inputs }) {
           </Select>
         </Field>
       )}
-      {!inputs.editing && item.kind === 'image' && item.role !== 'reference' && (
+      {!editing && item.kind === 'image' && item.role !== 'reference' && (
         <Field label="Framing">
           <Select
             value={item.framing ?? 'fit'}
@@ -159,43 +113,26 @@ function InputControls({ item, inputs }: { item: InputItem; inputs: Inputs }) {
   );
 }
 
+const frames: Partial<Record<InputItem['role'], string>> = {
+  first_frame: 'First frame',
+  last_frame: 'Last frame',
+};
 /** Previews inputs one at a time, with their editors, note and Delete file. */
-export function InputPreview({
-  inputs,
-  id,
-  onClose,
-}: {
-  inputs: Inputs;
-  id: string;
-  onClose: () => void;
-}) {
-  const [selected, setSelected] = useState(id);
+export function InputPreview(props: { inputs: Inputs; id: string; onClose: () => void }) {
+  const { inputs, onClose } = props;
+  const [selected, setSelected] = useState(props.id);
   const index = Math.max(
     0,
     inputs.items.findIndex((item) => item.id === selected),
   );
   const item = inputs.items[index];
   if (!item) return null;
+  const { name, url, kind, width, height, duration } = item;
   return (
     <MediaPreview
       label="Input preview"
-      badge={
-        inputs.labels.get(item.id)?.slice(1, -1) ??
-        (item.role === 'first_frame'
-          ? 'First frame'
-          : item.role === 'last_frame'
-            ? 'Last frame'
-            : undefined)
-      }
-      media={{
-        name: item.name,
-        url: item.url,
-        kind: item.kind,
-        mime_type: item.type,
-        width: item.width,
-        height: item.height,
-        duration: item.duration,
-      }}
+      badge={inputs.labels.get(item.id)?.slice(1, -1) ?? frames[item.role]}
+      media={{ name, url, kind, width, height, duration, mime_type: item.type }}
       noteId={item.asset_id}
       nav={{
         noun: 'input',
@@ -215,7 +152,7 @@ export function InputPreview({
 
 /** "Describe assets": an optional note for each new input. Saves only changed notes; a file not
  *  uploaded yet keeps its note until it is. */
-export function NotesDialog({ inputs }: { inputs: Inputs }) {
+function NotesDialog({ inputs }: { inputs: Inputs }) {
   const rows = inputs.items.filter((item) => inputs.notes.includes(item.id));
   const saved = useQueries({
     queries: rows.map((item) => ({ ...noteQuery(item.asset_id ?? ''), enabled: !!item.asset_id })),
@@ -239,7 +176,7 @@ export function NotesDialog({ inputs }: { inputs: Inputs }) {
       }
       inputs.dismissNotes();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save notes.');
+      setError(errorText(failure, 'Could not save notes.'));
     } finally {
       setBusy(false);
     }
@@ -286,9 +223,9 @@ export function NotesDialog({ inputs }: { inputs: Inputs }) {
         ))}
       </ul>
       {error && (
-        <div className="mt-3">
-          <Notice tone="danger">{error}</Notice>
-        </div>
+        <Notice tone="danger" className="mt-3">
+          {error}
+        </Notice>
       )}
       {preview && (
         <InputPreview inputs={inputs} id={preview} onClose={() => setPreview(undefined)} />
@@ -298,17 +235,18 @@ export function NotesDialog({ inputs }: { inputs: Inputs }) {
 }
 
 /** Choose Library files as inputs. Tiles are disabled once a limit is reached. */
-export function GalleryPicker(props: {
+function GalleryPicker(props: {
   images: boolean;
   /** Kinds and asset ids already added. */
   existing: Array<{ kind: LibraryAsset['kind']; asset_id?: string }>;
   onClose: () => void;
   onSelect: (assets: LibraryAsset[]) => Promise<void>;
 }) {
+  const { images, existing, onClose } = props;
   const mode = useMode();
   const [opened] = useState(mode);
   const [filter, setFilter] = useState<LibraryFilter>({
-    kind: props.images ? 'image' : 'all',
+    kind: images ? 'image' : 'all',
     favorites: false,
     collection: '',
   });
@@ -316,22 +254,21 @@ export function GalleryPicker(props: {
   const [selected, setSelected] = useState<LibraryAsset[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const { onClose } = props;
   useEffect(() => {
     if (mode !== opened) onClose();
   }, [mode, opened, onClose]);
-  const max = props.images ? 10 : 12;
-  const chosen = [...props.existing, ...selected];
+  const max = images ? 10 : 12;
+  const chosen = [...existing, ...selected];
   const full = (asset: LibraryAsset) =>
-    props.existing.some((item) => item.asset_id === asset.id) ||
+    existing.some((item) => item.asset_id === asset.id) ||
     chosen.length >= max ||
     chosen.filter((item) => item.kind === asset.kind).length >=
-      (props.images ? 10 : asset.kind === 'image' ? 9 : 3);
+      (images ? 10 : asset.kind === 'image' ? 9 : 3);
   const select = () => {
     setSaving(true);
     setError('');
     props.onSelect(selected).catch((failure: unknown) => {
-      setError(failure instanceof Error ? failure.message : 'Could not add these files.');
+      setError(errorText(failure, 'Could not add these files.'));
       setSaving(false);
     });
   };
@@ -339,7 +276,7 @@ export function GalleryPicker(props: {
     <Dialog
       title="Choose from gallery"
       size="lg"
-      description={`${selected.length} selected${props.existing.length ? ` · ${props.existing.length} already added` : ''}, up to ${max}. ${props.images ? 'One source image and up to 9 optional reference images.' : 'Up to 9 images, 3 videos and 3 audio files; 12 combined, including video soundtracks.'}`}
+      description={`${selected.length} selected${existing.length ? ` · ${existing.length} already added` : ''}, up to ${max}. ${images ? 'One source image and up to 9 optional reference images.' : 'Up to 9 images, 3 videos and 3 audio files; 12 combined, including video soundtracks.'}`}
       onClose={() => !saving && onClose()}
       footer={
         <>
@@ -361,28 +298,17 @@ export function GalleryPicker(props: {
         />
       </div>
       {error && (
-        <div className="mb-3">
-          <Notice tone="danger">{error}</Notice>
-        </div>
+        <Notice tone="danger" className="mb-3">
+          {error}
+        </Notice>
       )}
       {query.isError && !query.isFetchNextPageError && (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="sm" onClick={() => void query.refetch()}>
-              Retry
-            </Button>
-          }
-        >
+        <Notice tone="danger" onRetry={() => void query.refetch()}>
           Could not load the gallery.
         </Notice>
       )}
       {!query.data ? (
-        !query.isError && (
-          <p role="status" className="flex items-center gap-2 py-10 text-muted">
-            <Spinner /> Loading gallery…
-          </p>
-        )
+        !query.isError && <Loading className="py-10">Loading gallery…</Loading>
       ) : !query.data.length ? (
         <p className="py-10 text-center text-muted">No matching files in the gallery.</p>
       ) : (
@@ -409,4 +335,55 @@ export function GalleryPicker(props: {
       <LoadMore query={query} disabled={saving} />
     </Dialog>
   );
+}
+
+/** The file chooser, Library picker, preview and notes dialogs around a set of inputs. Chat
+ *  closes the picker before adding; Generate keeps it open to show progress and errors. */
+export function useInputDialogs(
+  inputs: Inputs,
+  options: { label: string; accept: string; images: boolean; closeFirst?: boolean },
+) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [gallery, setGallery] = useState(false);
+  const [preview, setPreview] = useState<string>();
+  const dialogs = (
+    <>
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        aria-label={options.label}
+        accept={options.accept}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          void inputs.add(files);
+        }}
+      />
+      {gallery && (
+        <GalleryPicker
+          images={options.images}
+          existing={inputs.items}
+          onClose={() => setGallery(false)}
+          onSelect={async (assets) => {
+            if (options.closeFirst) setGallery(false);
+            await inputs.add(assets);
+            setGallery(false);
+          }}
+        />
+      )}
+      {preview && (
+        <InputPreview inputs={inputs} id={preview} onClose={() => setPreview(undefined)} />
+      )}
+      {inputs.notes.length > 0 && <NotesDialog inputs={inputs} />}
+    </>
+  );
+  return {
+    browse: () => picker.current?.click(),
+    openGallery: () => setGallery(true),
+    preview: setPreview,
+    previewing: !!preview,
+    dialogs,
+  };
 }

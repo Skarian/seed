@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import * as Context from '@radix-ui/react-context-menu';
@@ -22,6 +22,41 @@ type DialogProps = {
   /** 44 px buttons and disclosures on phones, for dialogs used on the go. */
   touch?: boolean;
 };
+/** Which edges of a dialog body have more content scrolled out of view beyond them. A sticky
+ *  action bar already marks the bottom edge. */
+const edges = (body: HTMLElement) => ({
+  top: body.scrollTop > 1,
+  bottom:
+    body.scrollTop + body.clientHeight < body.scrollHeight - 1 && !body.querySelector('.sticky'),
+});
+const fadeMask = (top: boolean, bottom: boolean) =>
+  top || bottom
+    ? `linear-gradient(transparent, #000 ${top ? 24 : 0}px, #000 calc(100% - ${bottom ? 24 : 0}px), transparent)`
+    : undefined;
+/** Fades the body's top and bottom edges while it scrolls. */
+function useScrollFade() {
+  const [fade, setFade] = useState({ top: false, bottom: false });
+  const measure = useCallback((body: HTMLElement) => {
+    const next = edges(body);
+    setFade((old) => (old.top === next.top && old.bottom === next.bottom ? old : next));
+  }, []);
+  const ref = useCallback(
+    (body: HTMLDivElement | null) => {
+      if (!body?.firstElementChild) return undefined;
+      const observer = new ResizeObserver(() => measure(body));
+      observer.observe(body);
+      observer.observe(body.firstElementChild);
+      return () => observer.disconnect();
+    },
+    [measure],
+  );
+  return {
+    ref,
+    style: { maskImage: fadeMask(fade.top, fade.bottom) },
+    onScroll: (event: React.UIEvent<HTMLElement>) => measure(event.currentTarget),
+  };
+}
+
 const touchTargets =
   'max-sm:[&_button:not([role=checkbox])]:min-h-11 max-sm:[&_button:not([role=checkbox])]:min-w-11 max-sm:[&_summary]:min-h-11';
 /** Open while mounted; focus returns to whatever was focused when it opened. */
@@ -31,6 +66,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
   const descriptionId = useId();
+  const fade = useScrollFade();
   return (
     <Primitive.Root open onOpenChange={(open) => !open && onClose()}>
       <Primitive.Portal>
@@ -75,7 +111,9 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
               </IconButton>
             )}
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{children}</div>
+          <div {...fade} className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            <div>{children}</div>
+          </div>
           {footer && (
             <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
               {footer}

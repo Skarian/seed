@@ -10,9 +10,20 @@ import {
   useSetCollection,
   type LibraryFilter,
 } from './library-api.js';
-import { marks, useHistoryEntry } from './organize.js';
+import { useHistoryEntry } from './organize.js';
 import { Confirm, Dialog } from './overlays.js';
-import { Button, Checkbox, Field, Notice, Select, Spinner, TextInput } from './ui.js';
+import {
+  Button,
+  Checkbox,
+  ErrorText,
+  Field,
+  Loading,
+  Notice,
+  Select,
+  TextInput,
+  cx,
+  icons,
+} from './ui.js';
 
 // Collections: the Library filter, a file's collections and the collection manager.
 
@@ -40,7 +51,7 @@ export function Filters(props: {
         onClick={() => onChange({ favorites: !props.favorites })}
         className="aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-ink"
       >
-        {props.favorites ? marks.starred : marks.star} Favorites
+        {props.favorites ? icons.starred : icons.star} Favorites
       </Button>
       <Select
         aria-label="Collection"
@@ -58,14 +69,7 @@ export function Filters(props: {
       </Select>
       {props.children}
       {collections.isError && (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="sm" onClick={() => void collections.refetch()}>
-              Retry
-            </Button>
-          }
-        >
+        <Notice tone="danger" onRetry={() => void collections.refetch()}>
           {collections.error.message}
         </Notice>
       )}
@@ -82,40 +86,27 @@ export function AssetCollections({ id, onClose }: { id: string; onClose: () => v
   const create = useChangeCollection();
   const pending = usePendingCollections(id);
   const busy = useOrganizing(id) || create.isPending;
-  const [name, setName] = useState('');
   const included = (collection: string) =>
     [...pending].reverse().find((change) => change.collection === collection)?.included ??
     !!asset.data?.collection_ids?.includes(collection);
   const failure = asset.error ?? collections.error;
   const error = set.error ?? create.error;
-  async function add(event: React.FormEvent) {
-    event.preventDefault();
-    if (busy || !name.trim()) return;
-    const collection = await create.mutateAsync({ action: 'create', name: name.trim() });
-    setName('');
+  const add = async (name: string) => {
+    const collection = await create.mutateAsync({ action: 'create', name });
     if ('id' in collection && typeof collection.id === 'string')
       set.mutate({ collection: collection.id, included: true });
-  }
+  };
   return (
     <Dialog title="Add to collection" size="sm" onClose={() => close()}>
       {failure ? (
         <Notice
           tone="danger"
-          action={
-            <Button
-              size="sm"
-              onClick={() => void Promise.all([asset.refetch(), collections.refetch()])}
-            >
-              Retry
-            </Button>
-          }
+          onRetry={() => void Promise.all([asset.refetch(), collections.refetch()])}
         >
           {failure.message}
         </Notice>
       ) : !asset.data || !collections.data ? (
-        <p role="status" className="flex items-center gap-2 text-muted">
-          <Spinner /> Loading collections…
-        </p>
+        <Loading>Loading collections…</Loading>
       ) : collections.data.length ? (
         <fieldset disabled={busy} className="grid gap-2.5">
           <legend className="mb-2.5 text-sm font-medium text-muted">Save this file in</legend>
@@ -138,25 +129,14 @@ export function AssetCollections({ id, onClose }: { id: string; onClose: () => v
       ) : (
         <p className="text-muted">No collections yet. Create one below.</p>
       )}
-      <form
-        onSubmit={(event) => void add(event).catch(() => {})}
-        className="mt-5 flex items-end gap-2 border-t border-line pt-4"
+      <NewCollection
+        placeholder="New collection"
+        busy={busy}
+        onCreate={add}
+        className="mt-5 border-t border-line pt-4"
       >
-        <div className="flex-1">
-          <Field label="Collection name">
-            <TextInput
-              value={name}
-              maxLength={80}
-              placeholder="New collection"
-              disabled={busy}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
-        </div>
-        <Button type="submit" disabled={busy || !name.trim()}>
-          {create.isPending ? 'Adding…' : 'Create collection'}
-        </Button>
-      </form>
+        {create.isPending ? 'Adding…' : 'Create collection'}
+      </NewCollection>
       <div className="mt-3 grid gap-2">
         {set.isPending && (
           <p role="status" className="text-sm text-muted">
@@ -166,6 +146,50 @@ export function AssetCollections({ id, onClose }: { id: string; onClose: () => v
         {error && <Notice tone="danger">{error.message}</Notice>}
       </div>
     </Dialog>
+  );
+}
+
+/** A field and button that create a collection, emptied once it exists. */
+function NewCollection(props: {
+  placeholder: string;
+  busy: boolean;
+  primary?: boolean;
+  className?: string;
+  children: React.ReactNode;
+  onCreate: (name: string) => Promise<unknown>;
+}) {
+  const [name, setName] = useState('');
+  return (
+    <form
+      className={cx('flex items-end gap-2', props.className)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (props.busy || !name.trim()) return;
+        void props.onCreate(name.trim()).then(
+          () => setName(''),
+          () => {},
+        );
+      }}
+    >
+      <div className="flex-1">
+        <Field label="Collection name">
+          <TextInput
+            value={name}
+            maxLength={80}
+            placeholder={props.placeholder}
+            disabled={props.busy}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </Field>
+      </div>
+      <Button
+        type="submit"
+        variant={props.primary ? 'primary' : 'secondary'}
+        disabled={props.busy || !name.trim()}
+      >
+        {props.children}
+      </Button>
+    </form>
   );
 }
 
@@ -244,11 +268,7 @@ function CollectionRow(props: {
           Cancel
         </Button>
       </form>
-      {change.error && (
-        <p role="alert" className="mt-1.5 text-sm text-danger">
-          {change.error.message}
-        </p>
-      )}
+      <ErrorText className="mt-1.5">{change.error?.message}</ErrorText>
     </li>
   );
 }
@@ -257,7 +277,6 @@ export function CollectionManager({ onClose }: { onClose: () => void }) {
   const close = useHistoryEntry(onClose);
   const collections = useCollections();
   const change = useChangeCollection();
-  const [name, setName] = useState('');
   const [deleting, setDeleting] = useState<AssetCollection>();
   const busy = change.isPending;
   return (
@@ -266,46 +285,23 @@ export function CollectionManager({ onClose }: { onClose: () => void }) {
       description="Keep related files together."
       onClose={() => !busy && close()}
     >
-      <form
-        className="flex items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          change.mutate({ action: 'create', name: name.trim() }, { onSuccess: () => setName('') });
-        }}
+      <NewCollection
+        placeholder="e.g. Summer portraits"
+        busy={busy}
+        primary
+        onCreate={(name) => change.mutateAsync({ action: 'create', name })}
       >
-        <div className="flex-1">
-          <Field label="Collection name">
-            <TextInput
-              value={name}
-              maxLength={80}
-              placeholder="e.g. Summer portraits"
-              disabled={busy}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
-        </div>
-        <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
-          Create collection
-        </Button>
-      </form>
+        Create collection
+      </NewCollection>
       {change.error && (
-        <div className="mt-3">
-          <Notice tone="danger">{change.error.message}</Notice>
-        </div>
+        <Notice tone="danger" className="mt-3">
+          {change.error.message}
+        </Notice>
       )}
       {collections.isError ? (
-        <div className="mt-5">
-          <Notice
-            tone="danger"
-            action={
-              <Button size="sm" onClick={() => void collections.refetch()}>
-                Retry
-              </Button>
-            }
-          >
-            {collections.error.message}
-          </Notice>
-        </div>
+        <Notice tone="danger" className="mt-5" onRetry={() => void collections.refetch()}>
+          {collections.error.message}
+        </Notice>
       ) : !collections.data ? (
         <p role="status" className="mt-5 text-muted">
           Loading collections…

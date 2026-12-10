@@ -4,9 +4,12 @@ import { LOCAL_MODEL_IDLE_MINUTES } from '../shared/local-worker.js';
 import { useLocalAction, useLocalSetup, usePool, type LocalAction } from './api.js';
 import { bytes } from './format.js';
 import { Confirm } from './overlays.js';
-import { Badge, Button, Disclosure, Progress, cx } from './ui.js';
+import { Badge, Button, Disclosure, ErrorText, Progress, cx } from './ui.js';
+
+// A cloud worker's setup progress, and This PC: the user's own GPU.
 
 type Preparation = NonNullable<PoolWorker['preparation']>;
+type File = Preparation['files'][number];
 const startupTitles = {
   downloading_container: 'Downloading worker container',
   verifying_container: 'Verifying worker container',
@@ -55,14 +58,14 @@ function freshness(prep: Preparation, serverTime?: string) {
   if (age < 3600) return `${Math.floor(age / 60)}m ago`;
   return `${Math.floor(age / 3600)}h ${Math.floor((age % 3600) / 60)}m ago`;
 }
-function fileLabel(file: Preparation['files'][number], worker: PoolWorker) {
+function fileLabel(file: File, worker: PoolWorker) {
   const media = worker.worker_class === 'image' ? 'Image' : 'Video';
   if (file.path.startsWith('text_encoders/')) return 'Text encoder';
   if (file.path.includes('audio')) return 'Audio model';
   if (file.path.startsWith('vae/')) return `${media} decoder`;
   return file.path.includes('ref2va') ? 'Reference video model' : `${media} model`;
 }
-function fileStatus(file: Preparation['files'][number]) {
+function fileStatus(file: File) {
   if (file.omitted) return 'Skipped';
   if (file.error) return 'Needs attention';
   if (file.ready) return 'Verified';
@@ -77,11 +80,10 @@ function rateLabel(prep: Preparation, failed: boolean) {
   return rate > 0 ? `${bytes(rate)}/s` : 'Measuring rate';
 }
 
-const stages = ['Acquire', 'Models', 'Engine'];
 function Stages({ step }: { step: number }) {
   return (
     <ol aria-label="Setup stages" className="grid grid-cols-3 gap-1.5 text-xs">
-      {stages.map((label, index) => (
+      {['Acquire', 'Models', 'Engine'].map((label, index) => (
         <li key={label} aria-current={index === step ? 'step' : undefined}>
           <div
             className={cx(
@@ -100,16 +102,15 @@ function Stages({ step }: { step: number }) {
 }
 
 /** Acquire → Models → Engine, until the worker is first ready. */
-const preparing = (worker: PoolWorker) =>
-  !worker.ready_at &&
-  !['ready', 'generating', 'saving', 'released', 'releasing'].includes(worker.state);
 export function Preparation({ worker, serverTime }: { worker: PoolWorker; serverTime?: string }) {
-  if (!preparing(worker)) return null;
+  const done = ['ready', 'generating', 'saving', 'released', 'releasing'];
+  if (worker.ready_at || done.includes(worker.state)) return null;
   const prep = worker.preparation;
   const failed = ['needs_attention', 'reconnecting'].includes(worker.state);
   const step = !prep ? 0 : prep.stage === 'starting_engine' ? 2 : 1;
   const moving = !failed && !prep?.stalled && (prep?.bytes_per_second ?? 0) > 0;
   const eta = moving && step === 1 && prep?.stage !== 'verifying' ? prep?.eta_seconds : null;
+  const title = <strong className="font-semibold">{preparationTitle(worker, failed)}</strong>;
   return (
     <section
       aria-label="Setup progress"
@@ -117,9 +118,9 @@ export function Preparation({ worker, serverTime }: { worker: PoolWorker; server
     >
       <Stages step={step} />
       {step === 1 && prep ? (
-        <Transfer worker={worker} prep={prep} failed={failed} serverTime={serverTime} />
+        <Transfer prep={prep} failed={failed} serverTime={serverTime} title={title} />
       ) : (
-        <strong className="font-semibold">{preparationTitle(worker, failed)}</strong>
+        title
       )}
       <p className="text-sm text-muted">{preparationHint(worker, failed, eta)}</p>
       {step === 1 && prep && <ModelFiles worker={worker} prep={prep} />}
@@ -128,10 +129,10 @@ export function Preparation({ worker, serverTime }: { worker: PoolWorker; server
 }
 
 function Transfer(props: {
-  worker: PoolWorker;
   prep: Preparation;
   failed: boolean;
   serverTime?: string;
+  title: React.ReactNode;
 }) {
   const { prep, failed } = props;
   const checking = prep.stage === 'verifying';
@@ -141,7 +142,7 @@ function Transfer(props: {
   return (
     <>
       <div className="flex items-baseline justify-between gap-3">
-        <strong className="font-semibold">{preparationTitle(props.worker, failed)}</strong>
+        {props.title}
         {total > 0 && (
           <span className="text-sm tabular-nums">{Math.floor((done / total) * 100)}%</span>
         )}
@@ -157,8 +158,7 @@ function Transfer(props: {
 }
 
 function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation }) {
-  const adapters = new Map<string, number>();
-  for (const file of prep.files) if (file.optional) adapters.set(file.path, adapters.size + 1);
+  const adapters = prep.files.filter((file) => file.optional).map((file) => file.path);
   const verified = prep.files.filter((file) => file.ready).length;
   const counted = prep.files.filter((file) => !file.omitted).length;
   return (
@@ -167,7 +167,9 @@ function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation })
         {prep.files.map((file) => (
           <li key={file.path} className="flex justify-between gap-3">
             <span>
-              {file.optional ? `Adapter ${adapters.get(file.path)}` : fileLabel(file, worker)}
+              {file.optional
+                ? `Adapter ${adapters.indexOf(file.path) + 1}`
+                : fileLabel(file, worker)}
             </span>
             <span className="tabular-nums text-muted">{fileStatus(file)}</span>
           </li>
@@ -189,7 +191,6 @@ const localLabels: Record<string, string> = {
   needs_attention: 'Needs attention',
   releasing: 'Stopping',
 };
-const gib = (value: number) => (value / 1024 ** 3).toFixed(1);
 const cleanupText = {
   models: 'its downloaded models',
   runtime: 'its installed runtime',
@@ -249,9 +250,19 @@ function localNote(worker: LocalWorkerView | null, setup?: LocalSetupStatus) {
   return `${media} ${idle} Selected image LoRAs download on first use and stay cached. Add more in Admin at any time.`;
 }
 
-const localTone = (worker: LocalWorkerView | null) =>
-  worker?.issue ? 'warn' : worker?.enabled && !worker.paused ? 'success' : 'neutral';
-
+function Problem({ text, onRetry }: { text?: string; onRetry?: () => void }) {
+  if (!text) return null;
+  return (
+    <ErrorText>
+      {text}{' '}
+      {onRetry && (
+        <Button size="sm" variant="ghost" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </ErrorText>
+  );
+}
 function useSetupRead() {
   const read = useLocalSetup();
   return {
@@ -260,19 +271,8 @@ function useSetupRead() {
     retry: () => void read.refetch(),
   };
 }
-function Problem({ text, onRetry }: { text?: string | false; onRetry?: () => void }) {
-  if (!text) return null;
-  return (
-    <p role="alert" className="text-sm text-danger">
-      {text}{' '}
-      {onRetry && (
-        <Button size="sm" variant="ghost" onClick={onRetry}>
-          Retry
-        </Button>
-      )}
-    </p>
-  );
-}
+const localTone = (worker: LocalWorkerView | null) =>
+  worker?.issue ? 'warn' : worker?.enabled && !worker.paused ? 'success' : 'neutral';
 
 /** This PC: the user's own GPU. Its worker comes with the pool; setup has its own read. */
 export function ThisPc() {
@@ -339,14 +339,12 @@ export function ThisPc() {
   );
 }
 
-function LocalProgress({
-  worker,
-  setup,
-}: {
-  worker: LocalWorkerView | null;
-  setup?: LocalSetupStatus;
-}) {
-  const download = worker?.adapter_download;
+const gib = (value: number) => (value / 1024 ** 3).toFixed(1);
+const mib = (value: number) => (value / 1024 ** 2).toFixed(0);
+
+function LocalProgress(props: { worker: LocalWorkerView | null; setup?: LocalSetupStatus }) {
+  const { setup } = props;
+  const download = props.worker?.adapter_download;
   return (
     <>
       {setup?.state === 'running' && (
@@ -361,9 +359,9 @@ function LocalProgress({
           </span>
         </div>
       )}
-      {worker?.current_activity && (
+      {props.worker?.current_activity && (
         <p role="status" className="text-sm font-medium">
-          {worker.current_activity}
+          {props.worker.current_activity}
         </p>
       )}
       {download && (
@@ -373,8 +371,7 @@ function LocalProgress({
             value={download.bytes_total ? download.bytes_done / download.bytes_total : undefined}
           />
           <span className="tabular-nums text-muted">
-            {(download.bytes_done / 1024 ** 2).toFixed(0)} /{' '}
-            {(download.bytes_total / 1024 ** 2).toFixed(0)} MiB
+            {mib(download.bytes_done)} / {mib(download.bytes_total)} MiB
           </span>
         </div>
       )}

@@ -5,8 +5,8 @@ import { ApiError, useLaunch, usePool } from './api.js';
 import { money, newId, plural, providerName, providers } from './format.js';
 import { Popover } from './overlays.js';
 import { useStore } from './store.js';
-import { Button, Checkbox, ChevronIcon, Disclosure, Select, cx, toast } from './ui.js';
-import { credentialIssue, useOpenCredentials } from './worker-card.js';
+import { Button, Checkbox, ChevronIcon, Disclosure, ErrorText, Select, cx, toast } from './ui.js';
+import { credentialIssue } from './worker-card.js';
 
 /** A type that sells out while chosen stays listed, so the filter never silently broadens. */
 export function GpuTypeFilter(props: {
@@ -255,7 +255,7 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
   const hourly = usePool().data?.summary.hourly ?? 0;
   const launch = useLaunch();
   const keys = useLaunchKeys();
-  const openCredentials = useOpenCredentials();
+  const openCredentials = useStore((state) => state.openCredentials);
   const quantity = (offer: WorkerOffer) => selection[offer.id] ?? 0;
   const count = selected.reduce((sum, offer) => sum + quantity(offer), 0);
   const rate = selected.reduce((sum, offer) => sum + offer.hourly * quantity(offer), 0);
@@ -313,11 +313,9 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
               : 'Start workers'}
         </Button>
       </div>
-      {expired && (
-        <p role="alert" className="text-sm text-danger">
-          These quotes expired. Refresh availability before starting.
-        </p>
-      )}
+      <ErrorText>
+        {expired && 'These quotes expired. Refresh availability before starting.'}
+      </ErrorText>
       {launch.error && (
         <p role="alert" className="text-sm text-danger">
           {launch.error.message}{' '}

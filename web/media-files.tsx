@@ -1,10 +1,11 @@
 import { Upload } from 'tus-js-client';
 import type { Mode } from '../shared/contracts/common.js';
-import { api } from './api.js';
+import { errorText, readAsset } from './api.js';
 import type { InputItem, InputSource } from './inputs.js';
-import type { AssetDetails } from '../shared/contracts/library.js';
+import { icons } from './ui.js';
 
-// Reading a chosen file the way the browser will show it, and uploading it with tus.
+// Showing saved files, reading a chosen file the way the browser will show it, and uploading
+// it with tus.
 
 const images = ['jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif', 'tiff'].map(
   (type) => `image/${type}`,
@@ -17,15 +18,28 @@ export const thumbnail = (id: string, size: 384 | 1280 = 384) =>
 /** A chosen file shows itself; a saved one its preview. */
 export const inputThumbnail = (item: Pick<InputItem, 'url' | 'asset_id'>) =>
   item.asset_id && !item.url.startsWith('blob:') ? thumbnail(item.asset_id) : item.url;
+
+/** The inside of a square tile: an image, a video's first frame when `video` is its address
+ *  (otherwise the play mark), or the audio mark. */
+export function MediaThumb(props: { kind: string; image: string; video?: string }) {
+  const cover = 'size-full object-cover';
+  if (props.kind === 'image')
+    return <img src={props.image} alt="" loading="lazy" decoding="async" className={cover} />;
+  if (props.kind !== 'video') return icons.audio;
+  if (!props.video) return icons.play;
+  const frame = `${props.video}#t=0.1`;
+  return <video src={frame} muted playsInline preload="metadata" className={cover} />;
+}
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let created = 0;
+type Metadata = { width?: number; height?: number; duration?: number };
 
 /** Reads type, size and duration the way the browser will show it; 15 s at most. */
 export async function inspect(source: InputSource): Promise<InputItem> {
   const saved =
     source instanceof File
       ? undefined
-      : await api<AssetDetails>(`/assets/${encodeURIComponent(source.id)}`, ['kind']).catch(() => {
+      : await readAsset(source.id).catch(() => {
           throw new Error(`${source.name}: this file is no longer available.`);
         });
   const type = source instanceof File ? source.type : (saved?.mime_type ?? `${saved?.kind}/*`);
@@ -37,41 +51,37 @@ export async function inspect(source: InputSource): Promise<InputItem> {
   const url = source instanceof File ? URL.createObjectURL(source) : content(source.id);
   const element = kind === 'image' ? new Image() : document.createElement(kind);
   try {
-    const metadata = await new Promise<{ width?: number; height?: number; duration?: number }>(
-      (resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Preview could not be read.')), 15000);
-        const done = (value: { width?: number; height?: number; duration?: number }) => {
-          clearTimeout(timer);
-          resolve(value);
+    const metadata = await new Promise<Metadata>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Preview could not be read.')), 15000);
+      const done = (value: Metadata | Error) => {
+        clearTimeout(timer);
+        if (value instanceof Error) reject(value);
+        else resolve(value);
+      };
+      element.onerror = () =>
+        done(
+          new Error(
+            kind === 'image'
+              ? 'This browser cannot preview this file. Try a valid JPEG, PNG or WebP image.'
+              : 'This browser cannot preview this file. Try MP4 or WAV/MP3.',
+          ),
+        );
+      if (element instanceof HTMLImageElement)
+        element.onload = () => done({ width: element.naturalWidth, height: element.naturalHeight });
+      else {
+        element.preload = 'metadata';
+        element.onloadedmetadata = () => {
+          if (!Number.isFinite(element.duration) || element.duration <= 0)
+            return done(new Error('No readable duration.'));
+          const size =
+            element instanceof HTMLVideoElement
+              ? { width: element.videoWidth, height: element.videoHeight }
+              : {};
+          done({ duration: element.duration, ...size });
         };
-        element.onerror = () => {
-          clearTimeout(timer);
-          reject(
-            new Error(
-              kind === 'image'
-                ? 'This browser cannot preview this file. Try a valid JPEG, PNG or WebP image.'
-                : 'This browser cannot preview this file. Try MP4 or WAV/MP3.',
-            ),
-          );
-        };
-        if (element instanceof HTMLImageElement)
-          element.onload = () =>
-            done({ width: element.naturalWidth, height: element.naturalHeight });
-        else {
-          element.preload = 'metadata';
-          element.onloadedmetadata = () => {
-            if (!Number.isFinite(element.duration) || element.duration <= 0)
-              return reject(new Error('No readable duration.'));
-            const size =
-              element instanceof HTMLVideoElement
-                ? { width: element.videoWidth, height: element.videoHeight }
-                : {};
-            done({ duration: element.duration, ...size });
-          };
-        }
-        element.src = url;
-      },
-    );
+      }
+      element.src = url;
+    });
     return {
       ...(source instanceof File
         ? { file: source, upload: 'queued' }
@@ -88,10 +98,9 @@ export async function inspect(source: InputSource): Promise<InputItem> {
     };
   } catch (error) {
     URL.revokeObjectURL(url);
-    throw new Error(
-      `${source.name}: ${error instanceof Error ? error.message : 'Preview could not be read.'}`,
-      { cause: error },
-    );
+    throw new Error(`${source.name}: ${errorText(error, 'Preview could not be read.')}`, {
+      cause: error,
+    });
   } finally {
     element.onerror = null;
     if (!(element instanceof HTMLImageElement)) element.removeAttribute('src');
@@ -123,7 +132,7 @@ export async function upload(item: InputItem, mode: Mode, progress: (value: numb
     }, reject);
   });
   for (let tries = 0; ; tries++) {
-    const asset = await api<AssetDetails>(`/assets/${encodeURIComponent(id)}`, ['kind']);
+    const asset = await readAsset(id);
     if (!asset.state || asset.state === 'ready') return id;
     if (asset.state === 'error') throw new Error(asset.error ?? `${item.name}: the upload failed.`);
     if (tries > 180)

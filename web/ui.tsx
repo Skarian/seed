@@ -2,64 +2,14 @@ import React, { createContext, useContext, useEffect, useId, useRef, useState } 
 import * as RadixTabs from '@radix-ui/react-tabs';
 import * as RadixCheckbox from '@radix-ui/react-checkbox';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { Resizable } from './resizable.js';
+import { CheckIcon, ChevronIcon, icons } from './icons.js';
 
 export { toast } from 'react-hot-toast/headless';
 
 export const cx = (...names: Array<string | false | null | undefined>) =>
   names.filter(Boolean).join(' ');
 
-const icon = 'size-4 shrink-0';
-export const CheckIcon = () => (
-  <svg viewBox="0 0 16 16" className={icon} fill="none" stroke="currentColor" aria-hidden="true">
-    <path d="m3.5 8.5 3 3 6-7" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-export const CloseIcon = () => (
-  <svg viewBox="0 0 16 16" className={icon} fill="none" stroke="currentColor" aria-hidden="true">
-    <path d="m4 4 8 8m0-8-8 8" strokeWidth="1.5" strokeLinecap="round" />
-  </svg>
-);
-export const ChevronIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" className={cx(icon, className)} fill="none" aria-hidden="true">
-    <path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke="currentColor" strokeWidth="1.5" />
-  </svg>
-);
-
-const svg = (paths: React.ReactNode) => (
-  <svg
-    viewBox="0 0 20 20"
-    className="size-[18px] shrink-0"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    {paths}
-  </svg>
-);
-/** The app's line icons: 20px grid, 1.5px stroke. */
-export const icons = {
-  chat: svg(
-    <path d="M4 4.5h12a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z" />,
-  ),
-  generate: svg(
-    <path d="M10 2.5v3m0 9v3M2.5 10h3m9 0h3M4.7 4.7l2.1 2.1m6.4 6.4 2.1 2.1m0-10.6-2.1 2.1m-6.4 6.4-2.1 2.1" />,
-  ),
-  library: svg(
-    <path d="M3 3.5h5.5V9H3zM11.5 3.5H17V9h-5.5zM3 11h5.5v5.5H3zM11.5 11H17v5.5h-5.5z" />,
-  ),
-  gpu: svg(
-    <path d="M5 5h10v10H5zM8 8h4v4H8zM8 2.5V5m4-2.5V5M8 15v2.5m4-2.5v2.5M2.5 8H5m-2.5 4H5m10-4h2.5M15 12h2.5" />,
-  ),
-  activity: svg(<path d="M2.5 10h3l2-5 4 10 2-5h4" />),
-  admin: svg(<path d="M4 5.5h7m3 0h2M4 14.5h2m3 0h7M11 3.5v4m-2 5v4" />),
-  menu: svg(<path d="M3.5 6h13M3.5 10h13M3.5 14h13" />),
-  close: svg(<path d="m5.5 5.5 9 9m0-9-9 9" />),
-  plus: svg(<path d="M10 4.5v11M4.5 10h11" />),
-};
+export { CheckIcon, ChevronIcon, CloseIcon, icons } from './icons.js';
 const variants = {
   primary:
     'bg-accent text-on-accent hover:bg-accent-hover disabled:bg-selected disabled:text-subtle disabled:opacity-100',
@@ -230,6 +180,54 @@ function useField(props: { id?: string; 'aria-describedby'?: string }) {
     'aria-invalid': field?.invalid || undefined,
   };
 }
+/** A text field with a resize grip: drag it, or focus it and press the up and down arrow keys.
+ *  It replaces the native corner handle, which iOS does not have, with a 44 px target on touch
+ *  screens. The field keeps its own height until it is resized. */
+function Resizable({ children }: { children: React.ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; height: number }>(undefined);
+  const field = () => root.current?.querySelector('textarea');
+  const measured = () => field()?.offsetHeight ?? 160;
+  const resize = (value: number) => {
+    const element = field();
+    const height = Math.round(Math.max(96, Math.min(Math.max(240, innerHeight * 0.7), value)));
+    if (element) element.style.height = `${height}px`;
+  };
+  const stop = () => void (drag.current = undefined);
+  return (
+    <div
+      ref={root}
+      className="relative grid [&>textarea]:resize-none [&>textarea]:pr-11 pointer-coarse:[&>textarea]:pr-14"
+    >
+      {children}
+      <button
+        type="button"
+        aria-label="Resize field"
+        title="Drag to resize, or use the up and down arrow keys"
+        className="absolute bottom-0.5 right-0.5 grid size-8 cursor-ns-resize touch-none select-none place-items-center rounded-md text-subtle hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:size-11"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          drag.current = { y: event.clientY, height: measured() };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (drag.current) resize(drag.current.height + event.clientY - drag.current.y);
+        }}
+        onPointerUp={stop}
+        onPointerCancel={stop}
+        onLostPointerCapture={stop}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          resize(measured() + (event.key === 'ArrowDown' ? 24 : -24));
+        }}
+      >
+        {icons.resize}
+      </button>
+    </div>
+  );
+}
+
 const control =
   'w-full rounded-md border border-line-strong bg-surface px-3 text-fg transition-[border-color,box-shadow] placeholder:text-subtle hover:border-subtle focus-visible:border-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-accent/20 disabled:opacity-50 aria-[invalid=true]:border-danger';
 export const TextInput = ({ className, ...props }: React.ComponentProps<'input'>) => (
@@ -362,6 +360,9 @@ export function Notice(props: {
   role?: 'alert' | 'status';
   children: React.ReactNode;
   action?: React.ReactNode;
+  /** Adds a Retry button. */
+  onRetry?: () => void;
+  className?: string;
 }) {
   return (
     <div
@@ -369,13 +370,34 @@ export function Notice(props: {
       className={cx(
         'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-3 py-2.5 text-sm',
         notices[props.tone ?? 'warn'],
+        props.className,
       )}
     >
       <div className="min-w-0 flex-1">{props.children}</div>
       {props.action}
+      {props.onRetry && (
+        <Button size="sm" onClick={props.onRetry}>
+          Retry
+        </Button>
+      )}
     </div>
   );
 }
+
+/** A short error under the control it belongs to; nothing while there is none. */
+export const ErrorText = (props: { children?: React.ReactNode; className?: string }) =>
+  props.children ? (
+    <p role="alert" className={cx('text-sm text-danger', props.className)}>
+      {props.children}
+    </p>
+  ) : null;
+
+/** A spinner and what is loading. */
+export const Loading = (props: { children: React.ReactNode; className?: string }) => (
+  <p role="status" className={cx('flex items-center gap-2 text-muted', props.className)}>
+    <Spinner /> {props.children}
+  </p>
+);
 
 /** The time, refreshed every `interval` ms while `running`: for countdowns and expiry. */
 export function useNow(interval: number, running = true) {

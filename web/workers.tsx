@@ -174,11 +174,9 @@ export function WorkersDialog() {
         <Stat label="Spent" value={summary ? spend(summary.estimated_spend) : '—'} />
       </div>
       {pool.isError && (
-        <div className="mb-4">
-          <Notice action={<Button onClick={() => void pool.refetch()}>Retry</Button>}>
-            Worker status is unavailable. Reconnecting…
-          </Notice>
-        </div>
+        <Notice className="mb-4" onRetry={() => void pool.refetch()}>
+          Worker status is unavailable. Reconnecting…
+        </Notice>
       )}
       <Tabs
         label="GPU worker views"

@@ -4,10 +4,10 @@ import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/c
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import { useChatActions } from './chat-api.js';
-import { isOpen, message, requestStatus } from './chat-cards.js';
-import { RequestView } from './chat-request.js';
+import { Stepper, isOpen, requestStatus, useRun } from './chat-cards.js';
 import type { ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
+import { RequestSummary } from './jobs.js';
 import { referenceItems } from './generation.js';
 import {
   InputsPanel,
@@ -17,11 +17,11 @@ import {
   type Inputs,
 } from './input-panel.js';
 import type { InputItem } from './inputs.js';
+import { MediaThumb, content } from './media-files.js';
 import { Dialog } from './overlays.js';
 import { PromptComposer } from './prompt-composer.js';
-import { ChatFiles } from './review-files.js';
 import { RequestForm, requestIssues, usePreferences } from './request-form.js';
-import { Button, ChevronIcon, Field, IconButton, Notice, TextArea, TextInput } from './ui.js';
+import { Button, Field, Notice, TextArea, TextInput, icons } from './ui.js';
 
 // Review a prepared request: change it, step through its revisions, approve or restore one.
 
@@ -98,39 +98,6 @@ function useDraft(chat: ChatDetails, cardId: string, initial?: number) {
   };
 }
 
-function RevisionNav({
-  number,
-  total,
-  onShow,
-}: {
-  number: number;
-  total: number;
-  onShow: (n: number) => void;
-}) {
-  return (
-    <div className="flex items-center gap-1 text-sm text-muted">
-      <IconButton
-        label="Previous revision"
-        size="sm"
-        disabled={number <= 1}
-        onClick={() => onShow(number - 1)}
-      >
-        <ChevronIcon className="rotate-90" />
-      </IconButton>
-      <span className="tabular-nums">{`${number}/${total}`}</span>
-      <IconButton
-        label="Next revision"
-        size="sm"
-        disabled={number >= total}
-        onClick={() => onShow(number + 1)}
-      >
-        <ChevronIcon className="-rotate-90" />
-      </IconButton>
-      {number < total && <span className="ml-2">Earlier revision · read-only</span>}
-    </div>
-  );
-}
-
 /** Which revision shows, where the request stands, and what approving it is called. */
 function standing(chat: ChatDetails, group: ChatGroup, card: ChatCard, revision: ChatRevision) {
   const total = card.revisions.length;
@@ -152,8 +119,7 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
   const actions = useChatActions();
   const candidates = usePreferences().data?.candidates === true;
   const draft = useDraft(chat, cardId, props.revision);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useRun();
   const { card, revision, request, inputs } = draft;
   const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
   if (!group || !card || !revision || !request) return null;
@@ -164,13 +130,6 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
     candidates,
     missing: draft.missing,
   });
-  const run = (task: () => Promise<unknown>) => {
-    setBusy(true);
-    setError('');
-    task()
-      .catch((failure: unknown) => setError(message(failure)))
-      .finally(() => setBusy(false));
-  };
   const send = async (restore: boolean) => {
     const body = (await draft.body()) ?? {};
     if (!restore || isOpen(group)) return actions.revise(chat.id, card.id, total, body);
@@ -209,7 +168,17 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
       footer={footer}
     >
       <div className="mb-4 flex items-center gap-1 empty:hidden">
-        {total > 1 && <RevisionNav number={revision.number} total={total} onShow={draft.show} />}
+        {total > 1 && (
+          <Stepper
+            noun="revision"
+            number={revision.number}
+            total={total}
+            onShow={draft.show}
+            className="gap-1 text-muted"
+          >
+            {historical && <span className="ml-2">Earlier revision · read-only</span>}
+          </Stepper>
+        )}
         {stop && working && (
           <Button
             size="sm"
@@ -225,7 +194,7 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
         )}
       </div>
       {historical ? (
-        <RequestView request={request} names={chat.asset_manifest} notes={revision.notes} />
+        <RequestSummary request={request} inputs={chat.asset_manifest} notes={revision.notes} />
       ) : (
         <EditForm chat={chat} request={request} inputs={inputs} busy={busy} onChange={draft.edit} />
       )}
@@ -342,6 +311,69 @@ function Footer(props: {
         >
           {props.approve}
         </Button>
+      )}
+    </>
+  );
+}
+
+/** Adds a file already in the chat as an input of the request under review. */
+function ChatFiles({ chat, inputs }: { chat: ChatDetails; inputs: Inputs }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const files = chat.asset_manifest.filter(
+    (file) => !inputs.editing || (file.kind ?? 'image') === 'image',
+  );
+  const shown = files.filter((file) =>
+    file.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="justify-self-start"
+        disabled={inputs.busy}
+        onClick={() => setOpen(true)}
+      >
+        {icons.plus} Add from this chat
+      </Button>
+      {open && (
+        <Dialog title="Add input" onClose={() => setOpen(false)}>
+          <TextInput
+            aria-label="Search files in this chat"
+            placeholder="Search files in this chat"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {shown.length ? (
+            <ul className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {shown.map((file) => (
+                <li key={file.id}>
+                  <button
+                    type="button"
+                    aria-label={`Add ${file.name}`}
+                    onClick={() => {
+                      setOpen(false);
+                      void inputs.add([{ id: file.id, name: file.name }]);
+                    }}
+                    className="grid w-full gap-1 text-left text-xs text-muted hover:text-fg"
+                  >
+                    <span className="grid aspect-square place-items-center overflow-hidden rounded-md bg-sunken">
+                      <MediaThumb kind={file.kind ?? 'image'} image={content(file.id)} />
+                    </span>
+                    <span className="truncate">{file.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3 text-sm text-muted">
+              {files.length
+                ? 'No matching files.'
+                : 'No other files in this chat. Attach a file in the composer first.'}
+            </p>
+          )}
+        </Dialog>
       )}
     </>
   );

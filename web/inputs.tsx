@@ -4,11 +4,13 @@ import type { InputReference } from '../shared/contracts/generation.js';
 import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
 import { api } from './api.js';
 import type { AssetNote } from '../shared/contracts/library.js';
-import { content, inspect, upload } from './media-files.js';
+import { MediaThumb, content, inputThumbnail, inspect, upload } from './media-files.js';
 import { useMode } from './store.js';
+import { cx, icons } from './ui.js';
 
-// Reference and attachment inputs for Generate and Chat: reading, limits, uploads, labels.
-// The panel, gallery and notes dialogs that show them are in input-panel.tsx.
+// Reference and attachment inputs for Generate and Chat: reading, limits, uploads, labels,
+// and their thumbnails. The panel and dialogs that show them are in input-panel.tsx and
+// input-dialogs.tsx.
 
 type Kind = InputReference['kind'];
 export type InputWorkflow = 'image-to-image' | 'reference-to-video';
@@ -264,6 +266,16 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
         items(mode).filter((item) => item.id !== id),
       );
     },
+    /** Moves an input one place, which renumbers the labels. */
+    move: (mode: Mode, id: string, by: -1 | 1) => {
+      const list = items(mode);
+      const from = list.findIndex((item) => item.id === id);
+      const rest = list.filter((item) => item.id !== id);
+      const item = list[from];
+      const to = from + by;
+      if (item && to >= 0 && to <= rest.length)
+        write(mode, [...rest.slice(0, to), item, ...rest.slice(to)]);
+    },
     /** Replaces the inputs (clears them by default) and drops an add still reading files. */
     replace: (mode: Mode, list: InputItem[] = []) => {
       epoch++;
@@ -304,6 +316,7 @@ export function useInputs(workflow: InputWorkflow, options: { defer?: boolean } 
     commit: () => store.commit(mode),
     update: (id: string, patch: Partial<InputItem>) => store.change(mode, id, patch),
     remove: (id: string) => store.remove(mode, id),
+    move: (id: string, by: -1 | 1) => store.move(mode, id, by),
     reset: (list?: InputItem[]) => store.replace(mode, list),
   };
 }
@@ -332,4 +345,52 @@ export function usePromptLabels(
   return prompt.includes('[removed reference]') || dangling
     ? 'Edit the prompt to replace or remove its missing reference.'
     : '';
+}
+
+/** A small square of an input: its media, its upload state and an optional badge. */
+export function Thumb(props: { item: InputItem; badge?: string; className?: string }) {
+  const { item, badge } = props;
+  const overlay = 'absolute inset-0 grid place-items-center text-xs font-medium text-white';
+  return (
+    <span
+      className={cx(
+        'relative grid shrink-0 place-items-center overflow-hidden rounded-md bg-sunken text-subtle',
+        props.className,
+      )}
+    >
+      <MediaThumb kind={item.kind} image={inputThumbnail(item)} video={item.url} />
+      {item.kind === 'video' && (
+        <span className="absolute bottom-1 left-1 grid size-5 place-items-center rounded-full bg-black/55 text-white [&_svg]:size-2.5">
+          {icons.play}
+        </span>
+      )}
+      {badge && (
+        <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
+          {badge}
+        </span>
+      )}
+      {item.upload === 'uploading' && (
+        <span
+          role="status"
+          aria-label={`Uploading ${item.name}`}
+          className={cx(overlay, 'bg-black/45 tabular-nums')}
+        >
+          {Math.round((item.progress ?? 0) * 100)}%
+        </span>
+      )}
+      {item.upload === 'failed' && <span className={cx(overlay, 'bg-danger-fill/70')}>Failed</span>}
+    </span>
+  );
+}
+
+/** Problems with the inputs, listed under them. */
+export function InputErrors({ inputs, className }: { inputs: Inputs; className?: string }) {
+  if (!inputs.errors.length) return null;
+  return (
+    <ul role="alert" className={cx('grid gap-1 text-sm text-danger', className)}>
+      {inputs.errors.map((text) => (
+        <li key={text}>{text}</li>
+      ))}
+    </ul>
+  );
 }

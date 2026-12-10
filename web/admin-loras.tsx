@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Mode } from '../shared/contracts/common.js';
 import type { LoraGroup, LoraGuidance } from '../shared/contracts/loras.js';
 import { loraFamilyLabels, loraWorkflowLabels } from '../shared/loras.js';
-import { api, keys } from './api.js';
+import { api, keys, read } from './api.js';
 import {
   FileMappings,
   GuidanceFields,
@@ -177,8 +177,7 @@ export function AdminLoras() {
   const mode = useMode();
   const catalog = useQuery({
     queryKey: catalogKey(mode),
-    queryFn: ({ signal }) =>
-      api<{ items: LoraGroup[] }>(`/admin/loras?mode=${mode}`, ['items'], { signal }),
+    queryFn: read<{ items: LoraGroup[] }>(`/admin/loras?mode=${mode}`, ['items']),
     select: (data) => data.items,
   });
   /** Open with a source to reimport, in the mode the LoRA was imported in. */

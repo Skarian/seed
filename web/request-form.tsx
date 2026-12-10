@@ -15,7 +15,7 @@ import {
   videoSteps,
 } from '../shared/video-settings.js';
 import { isVideoWorkflow, loraRoute } from '../shared/workflows.js';
-import { api } from './api.js';
+import { errorText, read } from './api.js';
 import { LoraPicker } from './loras.js';
 import { Field, Select, TextInput, cx } from './ui.js';
 
@@ -28,7 +28,7 @@ export const preferencesKey = ['generate-preferences'];
 export const usePreferences = () =>
   useQuery({
     queryKey: preferencesKey,
-    queryFn: ({ signal }) => api<Preferences>('/generate-preferences', ['preferences'], { signal }),
+    queryFn: read<Preferences>('/generate-preferences', ['preferences']),
   });
 
 /** What is known of the request's inputs: their roles pick the LoRA route, and the source
@@ -47,11 +47,7 @@ function resolution(request: GenerationRequest, { inputs, reading, candidates }:
     const options = resolutionOptions(workflow, output.aspect, output.size, size, candidates);
     return { options, error: '', supported };
   } catch (error) {
-    return {
-      options: [],
-      error: error instanceof Error ? error.message : String(error),
-      supported,
-    };
+    return { options: [], error: errorText(error), supported };
   }
 }
 
@@ -162,13 +158,8 @@ function Orientation(props: { value: string; onChange: (aspect: '16:9' | '9:16')
 }
 
 /** Random, or fixed from a starting seed that is kept when switching back and forth. */
-function Seed({
-  request,
-  onChange,
-}: {
-  request: GenerationRequest;
-  onChange: (seed: string) => void;
-}) {
+function Seed(props: { request: GenerationRequest; onChange: (seed: string) => void }) {
+  const { request, onChange } = props;
   const random = request.seed === 'random';
   const [last, setLast] = useState(random ? '0' : request.seed);
   const hint = random
@@ -205,13 +196,8 @@ function Seed({
   );
 }
 
-function VideoFields({
-  request,
-  onChange,
-}: {
-  request: GenerationRequest;
-  onChange: (patch: Partial<GenerationRequest>) => void;
-}) {
+function VideoFields(props: Pick<FormProps, 'request' | 'onChange'>) {
+  const { request, onChange } = props;
   return (
     <>
       <Choice

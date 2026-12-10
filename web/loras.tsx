@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Mode } from '../shared/contracts/common.js';
 import type { LoraSelection } from '../shared/contracts/generation.js';
 import type { LoraEntry as Lora, LoraRoute } from '../shared/contracts/loras.js';
-import { api, keys, usePool } from './api.js';
+import { keys, read, usePool } from './api.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
 import { Checkbox, Disclosure, TextInput, cx } from './ui.js';
@@ -14,7 +14,7 @@ import { Checkbox, Disclosure, TextInput, cx } from './ui.js';
 const useLoras = (mode: Mode, enabled = true) =>
   useQuery({
     queryKey: [...keys.loras, mode],
-    queryFn: ({ signal }) => api<{ items: Lora[] }>(`/loras?mode=${mode}`, ['items'], { signal }),
+    queryFn: read<{ items: Lora[] }>(`/loras?mode=${mode}`, ['items']),
     select: (data) => data.items,
     enabled,
   });

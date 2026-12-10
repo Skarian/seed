@@ -1,5 +1,5 @@
 import React, { useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
-import { marks } from './organize.js';
+import { MediaThumb } from './media-files.js';
 import { cx } from './ui.js';
 
 // A contenteditable where slash commands and input mentions are atomic chips: the chat
@@ -20,6 +20,12 @@ export type Choice = {
 };
 /** How a token in the text shows as a chip. */
 export type Chip = { label: string; title?: string; missing?: boolean; onOpen?: () => void };
+/** A mention of an input that is gone. */
+export const missingChip: Chip = {
+  label: 'Missing input',
+  missing: true,
+  title: 'Remove or replace this missing input',
+};
 export type ComposerHandle = { focus: () => void; insert: (text: string) => void };
 type Props = {
   label: string;
@@ -97,15 +103,6 @@ function chipNode(token: string, chip: Chip) {
   return node;
 }
 
-const Thumb = ({ media }: { media: NonNullable<Choice['media']> }) => (
-  <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-sm bg-sunken text-subtle">
-    {media.kind === 'image' ? (
-      <img src={media.url} alt="" loading="lazy" className="size-full object-cover" />
-    ) : (
-      marks[media.kind === 'video' ? 'play' : 'audio']
-    )}
-  </span>
-);
 function Picker(props: {
   id: string;
   menu: ReturnType<typeof usePicker>;
@@ -129,7 +126,11 @@ function Picker(props: {
           onClick={() => props.onChoose(item)}
           className="flex cursor-default items-center gap-2.5 rounded-sm px-2.5 py-1.5 aria-selected:bg-hover"
         >
-          {item.media && <Thumb media={item.media} />}
+          {item.media && (
+            <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-sm bg-sunken text-subtle">
+              <MediaThumb kind={item.media.kind} image={item.media.url} />
+            </span>
+          )}
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
           <span className="truncate text-sm text-subtle">{item.detail}</span>
           {item.tag && <span className="shrink-0 text-xs text-subtle">{item.tag}</span>}

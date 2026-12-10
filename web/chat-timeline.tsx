@@ -6,10 +6,9 @@ import { SentRequest } from './chat-request.js';
 import { Reply, Transcript } from './chat-transcript.js';
 import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
-import { content, thumbnail } from './media-files.js';
-import { marks } from './organize.js';
+import { MediaThumb, content, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { Disclosure, Notice, Spinner } from './ui.js';
+import { Disclosure, Loading, Notice } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
@@ -90,15 +89,8 @@ function UserText({ text, onOpen }: { text: string; onOpen: (asset: string) => v
 }
 
 type Open = (assets: string[], initial: string) => void;
-function Message({
-  chat,
-  message,
-  onOpen,
-}: {
-  chat: ChatDetails;
-  message: ChatMessage;
-  onOpen: Open;
-}) {
+function Message(props: { chat: ChatDetails; message: ChatMessage; onOpen: Open }) {
+  const { chat, message, onOpen } = props;
   const user = message.role === 'user';
   if (message.role === 'event')
     return /^Workflow( turned off\.$|: )/.test(message.text) ? null : (
@@ -106,24 +98,20 @@ function Message({
     );
   const files = message.assets.length > 0 && (
     <div className="flex flex-wrap justify-end gap-1.5">
-      {message.assets.map((id) => {
-        const kind = chat.asset_manifest.find((item) => item.id === id)?.kind ?? 'image';
-        return (
-          <button
-            key={id}
-            type="button"
-            aria-label="Preview attachment"
-            onClick={() => onOpen(message.assets, id)}
-            className="grid size-16 place-items-center overflow-hidden rounded-md bg-sunken text-subtle"
-          >
-            {kind === 'image' ? (
-              <img src={thumbnail(id)} alt="" loading="lazy" className="size-full object-cover" />
-            ) : (
-              marks[kind === 'video' ? 'play' : 'audio']
-            )}
-          </button>
-        );
-      })}
+      {message.assets.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-label="Preview attachment"
+          onClick={() => onOpen(message.assets, id)}
+          className="grid size-16 place-items-center overflow-hidden rounded-md bg-sunken text-subtle"
+        >
+          <MediaThumb
+            kind={chat.asset_manifest.find((item) => item.id === id)?.kind ?? 'image'}
+            image={thumbnail(id)}
+          />
+        </button>
+      ))}
     </div>
   );
   return (
@@ -136,7 +124,11 @@ function Message({
         </Disclosure>
       )}
       {message.request_attachment && (
-        <SentRequest chat={chat} attachment={message.request_attachment} onOpen={onOpen} />
+        <SentRequest
+          names={chat.asset_manifest}
+          attachment={message.request_attachment}
+          onOpen={onOpen}
+        />
       )}
       {files}
       {user ? (
@@ -151,16 +143,9 @@ function Message({
 }
 
 /** A chat file in the media preview, stepping through the files it was shown with. */
-export function AssetPreview({
-  ids,
-  initial,
-  onClose,
-}: {
-  ids: string[];
-  initial: string;
-  onClose: () => void;
-}) {
-  const [id, setId] = useState(initial);
+export function AssetPreview(props: { ids: string[]; initial: string; onClose: () => void }) {
+  const { ids } = props;
+  const [id, setId] = useState(props.initial);
   const asset = useAsset(id);
   const nav = { noun: 'file' as const, index: Math.max(0, ids.indexOf(id)), total: ids.length };
   return (
@@ -170,7 +155,7 @@ export function AssetPreview({
       error={asset.error ? 'This file is no longer available.' : undefined}
       onRetry={() => void asset.refetch()}
       nav={{ ...nav, go: (index) => setId(ids[index] ?? id) }}
-      onClose={onClose}
+      onClose={props.onClose}
     />
   );
 }
@@ -190,16 +175,7 @@ export function Timeline(props: {
         message ? (
           <Message key={key} chat={chat} message={message} onOpen={props.onOpen} />
         ) : (
-          card && (
-            <RequestCard
-              key={key}
-              chat={chat}
-              {...card}
-              onReview={props.onReview}
-              onOpen={props.onOpen}
-              onStop={props.onStop}
-            />
-          )
+          card && <RequestCard key={key} {...props} {...card} />
         ),
       )}
       {chat.partial_reasoning && (
@@ -208,11 +184,7 @@ export function Timeline(props: {
         </Disclosure>
       )}
       {chat.partial && <Reply text={chat.partial} streaming />}
-      {chat.activity === 'thinking' && !streaming && (
-        <p role="status" className="flex items-center gap-2 text-muted">
-          <Spinner /> Thinking…
-        </p>
-      )}
+      {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}
     </div>
   );

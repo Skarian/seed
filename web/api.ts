@@ -6,15 +6,14 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
+import type { Mode } from '../shared/contracts/common.js';
 import type {
   ClearedActivity,
   JobRecord,
   JobsPage,
   StudioSnapshot,
 } from '../shared/contracts/jobs.js';
-import type { Mode } from '../shared/contracts/common.js';
-
-type Items<T> = { items: T[] };
+import type { AssetDetails } from '../shared/contracts/library.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
 import type {
   LaunchRequest,
@@ -104,6 +103,20 @@ export async function api<T extends object>(
   return data;
 }
 
+/** A query function that reads `path`, cancelled with its query. */
+export const read =
+  <T extends object>(path: string, fields: ReadonlyArray<keyof T>) =>
+  ({ signal }: { signal: AbortSignal }) =>
+    api<T>(path, fields, { signal });
+
+/** A saved file's details. */
+export const readAsset = (id: string, signal?: AbortSignal) =>
+  api<AssetDetails>(`/assets/${encodeURIComponent(id)}`, ['kind', 'name'], { signal });
+
+/** The message of a failed call, or a fallback. */
+export const errorText = (error: unknown, fallback = 'Something went wrong. Try again.') =>
+  error instanceof Error ? error.message : fallback;
+
 export const keys = {
   studio: ['studio'],
   pool: ['pool'],
@@ -128,7 +141,7 @@ export function useStudio() {
   const client = useQueryClient();
   const query = useQuery({
     queryKey: keys.studio,
-    queryFn: ({ signal }) => api<StudioSnapshot>('/studio', ['activity', 'pool'], { signal }),
+    queryFn: read<StudioSnapshot>('/studio', ['activity', 'pool']),
     refetchInterval: 3000,
   });
   const revision = query.data?.loras_revision;
@@ -146,7 +159,7 @@ export function useStudio() {
 export const usePool = () =>
   useQuery({
     queryKey: keys.pool,
-    queryFn: ({ signal }) => api<PoolSnapshot>('/pool', ['workers', 'summary'], { signal }),
+    queryFn: read<PoolSnapshot>('/pool', ['workers', 'summary']),
     refetchInterval: 2000,
     refetchIntervalInBackground: true,
   });
@@ -154,15 +167,19 @@ export const usePool = () =>
 export const useJobs = () =>
   useQuery({
     queryKey: keys.jobs,
-    queryFn: ({ signal }) => api<JobsPage>('/jobs', ['items'], { signal }),
+    queryFn: read<JobsPage>('/jobs', ['items']),
     select: (page) => page.items,
     refetchInterval: 3000,
   });
 
 export const jobsChanged = (client: QueryClient) => {
-  void client.invalidateQueries({ queryKey: keys.studio });
-  void client.invalidateQueries({ queryKey: keys.jobs });
-  void client.invalidateQueries({ queryKey: keys.activity });
+  for (const key of [keys.studio, keys.jobs, keys.activity])
+    void client.invalidateQueries({ queryKey: key });
+};
+/** A worker action or launch answers with the pool, which replaces the polled one. */
+const poolChanged = (client: QueryClient) => async (snapshot: PoolSnapshot) => {
+  await writeResponse(client, keys.pool, snapshot);
+  jobsChanged(client);
 };
 
 /** `scope` is a worker id, or 'pool' for actions on every cloud worker; see `usePoolBusy`. */
@@ -176,10 +193,7 @@ export function usePoolAction(scope: string) {
         ['workers', 'summary'],
         { body: { action: input.action, ...(input.paths ? { paths: input.paths } : {}) } },
       ),
-    onSuccess: async (snapshot) => {
-      await writeResponse(client, keys.pool, snapshot);
-      jobsChanged(client);
-    },
+    onSuccess: poolChanged(client),
   });
 }
 /** True while an action on this worker, or on the whole pool, is running. */
@@ -192,10 +206,7 @@ export const usePoolBusy = (workerId: string) =>
 export const useOffers = (workerClass: WorkerClass) =>
   useQuery({
     queryKey: [...keys.offers, workerClass],
-    queryFn: ({ signal }) =>
-      api<OffersResponse>(`/pool/offers?worker_class=${workerClass}`, ['items', 'issues'], {
-        signal,
-      }),
+    queryFn: read<OffersResponse>(`/pool/offers?worker_class=${workerClass}`, ['items', 'issues']),
     refetchOnMount: 'always',
   });
 
@@ -208,10 +219,7 @@ export function useLaunch() {
         body: input.request,
         idempotencyKey: input.key,
       }),
-    onSuccess: async (snapshot) => {
-      await writeResponse(client, keys.pool, snapshot);
-      jobsChanged(client);
-    },
+    onSuccess: poolChanged(client),
   });
 }
 
@@ -219,7 +227,7 @@ export function useLaunch() {
 export const useLocalSetup = () =>
   useQuery({
     queryKey: keys.localSetup,
-    queryFn: ({ signal }) => api<LocalPoolStatus>('/pool/local', ['setup'], { signal }),
+    queryFn: read<LocalPoolStatus>('/pool/local', ['setup']),
     select: (data) => data.setup,
     refetchInterval: 2000,
   });
@@ -248,12 +256,10 @@ export function useLocalAction() {
 export const useStartupLogs = (workerId: string, enabled: boolean, state: string) =>
   useQuery({
     queryKey: ['startup-logs', workerId, state],
-    queryFn: ({ signal }) =>
-      api<StartupLogSnapshot>(
-        `/pool/workers/${encodeURIComponent(workerId)}/startup-logs`,
-        ['worker_id', 'sections'],
-        { signal },
-      ),
+    queryFn: read<StartupLogSnapshot>(
+      `/pool/workers/${encodeURIComponent(workerId)}/startup-logs`,
+      ['worker_id', 'sections'],
+    ),
     enabled,
     placeholderData: (previous) => previous,
     refetchInterval: (query) => (query.state.data?.collection === 'sealed' ? false : 5000),
@@ -264,19 +270,17 @@ export function useActivity(mode: Mode) {
   const poll = { refetchInterval: 2000 } as const;
   const jobs = useQuery({
     queryKey: [...keys.activity, 'jobs', mode],
-    queryFn: ({ signal }) => api<JobsPage>(`/jobs?mode=${mode}`, ['items'], { signal }),
+    queryFn: read<JobsPage>(`/jobs?mode=${mode}`, ['items']),
     ...poll,
   });
   const imports = useQuery({
     queryKey: [...keys.activity, 'imports', mode],
-    queryFn: ({ signal }) =>
-      api<Items<LoraImportActivity>>(`/lora-imports?mode=${mode}`, ['items'], { signal }),
+    queryFn: read<{ items: LoraImportActivity[] }>(`/lora-imports?mode=${mode}`, ['items']),
     ...poll,
   });
   const cleared = useQuery({
     queryKey: [...keys.activity, 'cleared'],
-    queryFn: ({ signal }) =>
-      api<ClearedActivity>('/activity/cleared', ['jobs', 'imports', 'workers'], { signal }),
+    queryFn: read<ClearedActivity>('/activity/cleared', ['jobs', 'imports', 'workers']),
     ...poll,
   });
   return { jobs, imports, cleared };

@@ -5,14 +5,23 @@ import { workerStatusLabel } from '../shared/worker-outcome.js';
 import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';
 import { useStore } from './store.js';
-import { Badge, Button, Disclosure, Notice, cx } from './ui.js';
+import { Badge, Button, Disclosure, ErrorText, Notice, cx } from './ui.js';
 import { Preparation } from './worker-setup.js';
 
 export type Shutdown = { action: 'finish' | 'quit'; worker?: PoolWorker };
 
-/** Admin's credentials, keeping the worker selection for the way back. */
-export const useOpenCredentials = () => useStore((state) => state.openCredentials);
 export const credentialIssue = (code = '') => /credential|account|auth|config/i.test(code);
+/** Admin's credentials, when an issue is about a provider key. The store keeps the worker
+ *  selection for the way back. */
+export function CredentialsButton(props: { code?: string; size?: 'sm' }) {
+  const openCredentials = useStore((state) => state.openCredentials);
+  if (!credentialIssue(props.code)) return null;
+  return (
+    <Button size={props.size} onClick={openCredentials}>
+      Open Credentials
+    </Button>
+  );
+}
 
 const card = 'grid gap-3 rounded-lg border bg-surface p-4';
 const RoleBadge = ({ worker }: { worker: Pick<PoolWorker, 'worker_class'> }) => (
@@ -24,7 +33,6 @@ const RoleBadge = ({ worker }: { worker: Pick<PoolWorker, 'worker_class'> }) => 
 export function LaunchFailure({ worker }: { worker: PoolWorker }) {
   const dismiss = usePoolAction(worker.id);
   const findAnother = useStore((state) => state.findAnother);
-  const openCredentials = useOpenCredentials();
   return (
     <article
       aria-label={`${workerClassLabels[worker.worker_class]} worker launch failed`}
@@ -49,9 +57,7 @@ export function LaunchFailure({ worker }: { worker: PoolWorker }) {
         <Button variant="primary" onClick={() => findAnother(worker.worker_class)}>
           Find another GPU
         </Button>
-        {credentialIssue(worker.issue?.code) && (
-          <Button onClick={openCredentials}>Open Credentials</Button>
-        )}
+        <CredentialsButton code={worker.issue?.code} />
         <Button
           disabled={dismiss.isPending}
           onClick={() => dismiss.mutate({ action: 'dismiss_launch_failure' })}
@@ -59,11 +65,7 @@ export function LaunchFailure({ worker }: { worker: PoolWorker }) {
           Dismiss
         </Button>
       </div>
-      {dismiss.error && (
-        <p role="alert" className="text-sm text-danger">
-          {dismiss.error.message}
-        </p>
-      )}
+      <ErrorText>{dismiss.error?.message}</ErrorText>
     </article>
   );
 }
@@ -92,7 +94,6 @@ export function WorkerCard(props: {
   const { worker } = props;
   const action = usePoolAction(worker.id);
   const busy = usePoolBusy(worker.id);
-  const openCredentials = useOpenCredentials();
   const failed =
     worker.preparation?.files.filter((file) => file.optional && file.error && !file.omitted) ?? [];
   const retrying = action.isPending && action.variables.action === 'retry_preparation';
@@ -130,15 +131,7 @@ export function WorkerCard(props: {
       </div>
       <Preparation worker={worker} serverTime={props.serverTime} />
       {worker.issue && (
-        <Notice
-          action={
-            credentialIssue(worker.issue.code) && (
-              <Button size="sm" onClick={openCredentials}>
-                Open Credentials
-              </Button>
-            )
-          }
-        >
+        <Notice action={<CredentialsButton size="sm" code={worker.issue.code} />}>
           {worker.issue.message}
         </Notice>
       )}
@@ -187,11 +180,7 @@ export function WorkerCard(props: {
           </div>
         </div>
       )}
-      {action.error && (
-        <p role="alert" className="text-sm text-danger">
-          {action.error.message}
-        </p>
-      )}
+      <ErrorText>{action.error?.message}</ErrorText>
       <div className="flex flex-wrap gap-x-6 gap-y-2">
         <StartupLogs worker={worker} selected={props.selected} />
         <WorkerDetails worker={worker} />
@@ -253,14 +242,8 @@ function WorkerDetails({ worker }: { worker: PoolWorker }) {
   );
 }
 
-const time = (value?: string) =>
-  value
-    ? new Date(value).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-    : '';
+const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' } as const;
+const time = (value?: string) => (value ? new Date(value).toLocaleTimeString([], clock) : '');
 function logStatus(record: StartupLogSnapshot | undefined, error: boolean) {
   if (!record) return error ? 'Could not refresh startup logs.' : 'Loading startup logs…';
   if (record.sealed_reason === 'not_captured') return 'Startup logs unavailable';

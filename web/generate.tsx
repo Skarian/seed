@@ -12,7 +12,7 @@ import { PromptComposer } from './prompt-composer.js';
 import { RequestForm, outputPatch, requestIssues, usePreferences } from './request-form.js';
 import { Results, useFeedback } from './results.js';
 import { useMode, useStore } from './store.js';
-import { Button, Field, IconButton, Notice, TextArea, TextInput } from './ui.js';
+import { Button, Field, IconButton, Notice, TextArea, TextInput, icons } from './ui.js';
 
 const placeholders: Record<WorkflowId, string> = {
   'text-to-image': 'Describe your image…',
@@ -29,26 +29,21 @@ const link = 'font-medium text-accent-ink hover:underline';
 /** Both input workflows keep their inputs, and their prompt labels in step, all the time.
  *  Returns them with the current workflow's inputs and missing-label message, if it has any. */
 function useInputSets(workflow: WorkflowId) {
+  const drafts = useStore((state) => state.drafts);
   const edit = useInputs('image-to-image');
   const video = useInputs('reference-to-video');
-  const drafts = useStore((state) => state.drafts);
-  const missing = {
-    'image-to-image': usePromptLabels(edit, drafts['image-to-image'].request.prompt, setEditPrompt),
-    'reference-to-video': usePromptLabels(
-      video,
-      drafts['reference-to-video'].request.prompt,
-      setVideoPrompt,
-    ),
+  const prompts = {
+    edit: drafts['image-to-image'].request.prompt,
+    video: drafts['reference-to-video'].request.prompt,
   };
+  const editMissing = usePromptLabels(edit, prompts.edit, setEditPrompt);
+  const videoMissing = usePromptLabels(video, prompts.video, setVideoPrompt);
   const sets = { 'image-to-image': edit, 'reference-to-video': video };
-  const id =
-    workflow === 'image-to-image' || workflow === 'reference-to-video' ? workflow : undefined;
-  return {
-    sets,
-    inputs: id && sets[id],
-    missing: id ? missing[id] : '',
-    reading: id === 'image-to-image' && edit.busy,
-  };
+  if (workflow === 'image-to-image')
+    return { sets, inputs: edit, missing: editMissing, reading: edit.busy };
+  if (workflow === 'reference-to-video')
+    return { sets, inputs: video, missing: videoMissing, reading: false };
+  return { sets, inputs: undefined, missing: '', reading: false };
 }
 
 /** Edit image from any preview: replaces the editing draft, asking first if it has content. */
@@ -164,16 +159,7 @@ function PromptArea(props: {
             Prompt
           </label>
           <IconButton label="Reset form" size="sm" onClick={props.onReset}>
-            <svg
-              viewBox="0 0 20 20"
-              className="size-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <path d="M3.5 8.5a6.5 6.5 0 1 1 1 5M3.5 3.5v5h5" strokeLinecap="round" />
-            </svg>
+            {icons.reset}
           </IconButton>
         </div>
         {props.inputs ? (
@@ -299,6 +285,7 @@ export function Generate({ active }: { active: boolean }) {
     add: (...args) => (edited(), actions.add(...args)),
     update: (...args) => (edited(), actions.update(...args)),
     remove: (...args) => (edited(), actions.remove(...args)),
+    move: (...args) => (edited(), actions.move(...args)),
   });
   const branchNotice = problem?.mode === mode && (problem.workflow ?? workflow) === workflow;
   return (

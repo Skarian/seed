@@ -8,8 +8,8 @@ import { Dialog, Menu } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
-import { Button, Disclosure, IconButton, Notice, icons } from './ui.js';
-import { OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
+import { Button, Disclosure, ErrorText, IconButton, Notice, icons } from './ui.js';
+import { ChatLink, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
 
 function unknownText(job: JobRecord) {
   const recovery = job.recovery;
@@ -61,24 +61,13 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
   const [selectedId, setSelectedId] = useState(props.initial);
   const job = props.jobs.find((item) => item.id === selectedId) ?? props.jobs[0];
   if (!job) return null;
-  const chat = job.source?.chat_id;
   return (
     <Dialog
       title={workflowNames[job.request.workflow]}
       description={
         <>
           {dateTime(job.created_at)}
-          {chat && (
-            <>
-              {' · '}
-              <a
-                href={`/chat?chat=${encodeURIComponent(chat)}`}
-                className="font-medium text-accent-ink hover:underline"
-              >
-                View chat ↗
-              </a>
-            </>
-          )}
+          <ChatLink chat={job.source?.chat_id} />
         </>
       }
       size="lg"
@@ -86,7 +75,12 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
     >
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="grid content-start gap-4">
-          <RequestSummary job={job} />
+          <RequestSummary
+            request={job.request}
+            seed={job.seed}
+            inputs={job.input_snapshot}
+            dimensions={job.output_dimensions ?? null}
+          />
           <Technical job={job} />
         </div>
         <section aria-label="Outputs" className="grid content-start gap-3">
@@ -149,11 +143,7 @@ function Technical({ job }: { job: JobRecord }) {
           Download
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
-      )}
+      <ErrorText>{error}</ErrorText>
       <pre
         tabIndex={0}
         className="max-h-64 overflow-auto rounded-md bg-sunken p-2.5 font-mono text-xs"

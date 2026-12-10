@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { ChatDetails } from '../shared/contracts/chat.js';
 import { jobActive } from '../shared/jobs.js';
 import { workflowIds, type WorkflowId } from '../shared/studio.js';
-import { ApiError } from './api.js';
+import { ApiError, errorText } from './api.js';
 import {
   remembered,
   useChat,
@@ -11,8 +11,7 @@ import {
   useConnection,
   type Connection,
 } from './chat-api.js';
-import { message as errorText } from './chat-cards.js';
-import { AttachedRequest, useBranchDraft, type Feedback } from './chat-draft.js';
+import { AttachedRequest, useBranchDraft, type Feedback } from './chat-request.js';
 import { Attachments, useMentions } from './chat-inputs.js';
 import { useFollow, useSend } from './chat-send.js';
 import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
@@ -69,11 +68,9 @@ function useStop(chat: ChatDetails | undefined) {
   };
 }
 
+type TimelineProps = React.ComponentProps<typeof Timeline>;
 function Conversation(
-  props: { chat?: ChatDetails; loading: boolean } & Omit<
-    React.ComponentProps<typeof Timeline>,
-    'chat'
-  >,
+  props: Omit<TimelineProps, 'chat'> & { chat?: ChatDetails; loading: boolean },
 ) {
   const { chat } = props;
   if (props.loading) return <Spinner label="Loading chat" />;
@@ -335,15 +332,14 @@ function Actions(props: {
   onStop?: () => void;
 }) {
   const { connection, send } = props;
+  const lost = connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed';
+  const note =
+    connection.state !== 'online' ? lost : send.state === 'uploading' ? 'Uploading…' : '';
   return (
     <div className="flex items-center gap-2 pb-2 pl-12 pr-2">
       <span role="status" className="min-w-0 flex-1 truncate text-sm text-danger">
-        {connection.state !== 'online' ? (
-          <span className="text-muted">
-            {connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed'}
-          </span>
-        ) : send.state === 'uploading' ? (
-          <span className="text-muted">Uploading…</span>
+        {note ? (
+          <span className="text-muted">{note}</span>
         ) : (
           props.error && `Couldn’t send. ${props.error}`
         )}

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useState } from 'react';
 import type { TurnStep, TurnTranscript } from '../shared/contracts/chat.js';
+import { field } from './chat-api.js';
 import { ChevronIcon, Notice, cx, useNow } from './ui.js';
 
 // What the assistant did in a turn: its reasoning and the tools it called, with their input
@@ -28,24 +29,18 @@ const operations: Record<string, string> = {
   inspect: 'Read request',
 };
 function toolName(step: TurnStep) {
-  const input: unknown = step.input;
-  const list: unknown =
-    input && typeof input === 'object' && 'operations' in input ? input.operations : undefined;
-  const first: unknown = Array.isArray(list) ? list[0] : undefined;
-  const operation =
-    first && typeof first === 'object' && 'operation' in first ? String(first.operation) : '';
-  return operations[operation] ?? tools[step.name ?? ''] ?? step.name ?? 'Tool call';
+  const list = field(step.input, 'operations');
+  const operation = field(Array.isArray(list) ? list[0] : undefined, 'operation');
+  return operations[String(operation)] ?? tools[step.name ?? ''] ?? step.name ?? 'Tool call';
 }
 /** The first sentence of a rejected tool's text result. */
 function rejection(result: unknown) {
-  const parts: unknown =
-    result && typeof result === 'object' && 'content' in result ? result.content : undefined;
+  const parts = field(result, 'content');
   const text = (Array.isArray(parts) ? parts : [])
-    .map((part: unknown) =>
-      part && typeof part === 'object' && 'text' in part && typeof part.text === 'string'
-        ? part.text
-        : '',
-    )
+    .map((part: unknown) => {
+      const value = field(part, 'text');
+      return typeof value === 'string' ? value : '';
+    })
     .join(' ')
     .trim();
   return text && (/^.*?[.!?](?:\s|$)/.exec(text)?.[0] ?? text.split('\n')[0] ?? '').slice(0, 180);

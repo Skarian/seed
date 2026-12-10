@@ -46,7 +46,7 @@ function useZoom(onZoom: (zoomed: boolean) => void) {
     if (surface.current) observer.observe(surface.current);
     return () => observer.disconnect();
   }, []);
-  const point = (event: React.PointerEvent): Point => {
+  const point = (event: React.MouseEvent): Point => {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
       x: event.clientX - rect.left - rect.width / 2,
@@ -96,11 +96,7 @@ function useZoom(onZoom: (zoomed: boolean) => void) {
       void pointers.current.delete(event.pointerId),
     onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => {
       if (current.current.scale > 1) return reset();
-      const rect = event.currentTarget.getBoundingClientRect();
-      const at = {
-        x: event.clientX - rect.left - rect.width / 2,
-        y: event.clientY - rect.top - rect.height / 2,
-      };
+      const at = point(event);
       update({ scale: 2.5, x: -at.x * 1.5, y: -at.y * 1.5 });
     },
   };

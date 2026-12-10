@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
-import { useJobAction } from './api.js';
+import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { plural, workflowNames } from './format.js';
 import { FirstInput, LoraChips } from './chat-request.js';
@@ -10,13 +10,26 @@ import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs } from './jobs.js';
 import { ContextMenu, Popover } from './overlays.js';
 import { OutputPreview } from './preview.js';
-import { Button, ChevronIcon, IconButton, cx, icons } from './ui.js';
+import { Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
 
 // A request the assistant prepared, in the chat's timeline: its state, decision and outputs.
 
+/** Runs one action at a time and keeps the last one's error. */
+export function useRun() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = (task: () => unknown) => {
+    setBusy(true);
+    setError('');
+    void Promise.resolve()
+      .then(task)
+      .catch((failure: unknown) => setError(errorText(failure)))
+      .finally(() => setBusy(false));
+  };
+  return { busy, error, run };
+}
+
 export const isOpen = (group: ChatGroup) => group.state !== 'released' && group.state !== 'stopped';
-export const message = (error: unknown) =>
-  error instanceof Error ? error.message : 'Something went wrong. Try again.';
 
 type Status = { label: string; error?: string; next?: ChatCard; retry?: string };
 /** Where a request stands before it has jobs. Jobs report their own state. */
@@ -134,36 +147,59 @@ function useShownRevision(card: ChatCard, revision: ChatRevision) {
   return { shown, browsing, total: card.revisions.length, show };
 }
 
-/** "· revision 2/3" on earlier entries; arrows to step through them on the latest one. */
-function Revisions(props: { revision: ChatRevision; revisions: Shown }) {
-  const { revision, revisions } = props;
-  const { total, show } = revisions;
-  const number = revision.number;
-  if (!revisions.browsing)
-    return total > 1 ? (
-      <span className="text-sm text-subtle">{`revision ${number}/${total}`}</span>
-    ) : null;
+/** Arrows to step through numbered revisions. */
+export function Stepper(props: {
+  noun: string;
+  number: number;
+  total: number;
+  onShow: (number: number) => void;
+  label?: string;
+  className: string;
+  children?: React.ReactNode;
+}) {
+  const { number, total } = props;
+  const Box = props.label ? 'nav' : 'div';
   return (
-    <nav aria-label="Request revision history" className="flex items-center text-sm text-subtle">
+    <Box aria-label={props.label} className={cx('flex items-center text-sm', props.className)}>
       <IconButton
-        label="Previous request revision"
+        label={`Previous ${props.noun}`}
         size="sm"
         disabled={number <= 1}
-        onClick={() => show(number - 1)}
+        onClick={() => props.onShow(number - 1)}
       >
         <ChevronIcon className="rotate-90" />
       </IconButton>
       <span aria-live="polite" className="tabular-nums">{`${number}/${total}`}</span>
       <IconButton
-        label="Next request revision"
+        label={`Next ${props.noun}`}
         size="sm"
         disabled={number >= total}
-        onClick={() => show(number + 1)}
+        onClick={() => props.onShow(number + 1)}
       >
         <ChevronIcon className="-rotate-90" />
       </IconButton>
-    </nav>
+      {props.children}
+    </Box>
   );
+}
+
+/** "· revision 2/3" on earlier entries; arrows to step through them on the latest one. */
+function Revisions({ revision, revisions }: { revision: ChatRevision; revisions: Shown }) {
+  const { total } = revisions;
+  if (revisions.browsing)
+    return (
+      <Stepper
+        label="Request revision history"
+        noun="request revision"
+        number={revision.number}
+        total={total}
+        onShow={revisions.show}
+        className="text-subtle"
+      />
+    );
+  return total > 1 ? (
+    <span className="text-sm text-subtle">{`revision ${revision.number}/${total}`}</span>
+  ) : null;
 }
 
 export function RequestCard(props: CardProps) {
@@ -181,8 +217,7 @@ type BodyProps = CardProps & { revisions: Shown };
 function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof BodyProps>) {
   const { chat, group, card, revision, onReview, onOpen, onStop, revisions, className, ...rest } =
     props;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { busy, error, run } = useRun();
   const [preview, setPreview] = useState<string>();
   const [details, setDetails] = useState<string>();
   const jobs = chat.jobs
@@ -193,14 +228,6 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
     jobs,
     setDetails,
   );
-  const run = (action: Action) => {
-    setBusy(true);
-    setError('');
-    void Promise.resolve()
-      .then(action.run)
-      .catch((failure: unknown) => setError(message(failure)))
-      .finally(() => setBusy(false));
-  };
   const count = revision.request.references?.length;
   return (
     <article
@@ -228,16 +255,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
         <Revisions revision={revision} revisions={revisions} />
         {editable && (
           <IconButton label="Edit request" size="sm" onClick={() => onReview(card.id)}>
-            <svg
-              viewBox="0 0 20 20"
-              className="size-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <path d="m12.5 4.5 3 3-8 8h-3v-3l8-8Z" strokeLinejoin="round" />
-            </svg>
+            {icons.edit}
           </IconButton>
         )}
       </header>
@@ -261,11 +279,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
           ))}
         </div>
       )}
-      {(error || status?.error) && (
-        <p role="alert" className="px-4 pb-3 text-sm text-danger">
-          {error || status?.error}
-        </p>
-      )}
+      <ErrorText className="px-4 pb-3">{error || status?.error}</ErrorText>
       <footer className="flex min-h-11 flex-wrap items-center justify-end gap-2 border-t border-line bg-sunken/60 px-4 py-2">
         <span className="mr-auto text-sm font-medium text-muted">
           {status?.label ?? (pending && 'Nothing runs until you approve.')}
@@ -276,7 +290,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
             size="sm"
             variant={action.tone}
             disabled={busy}
-            onClick={() => run(action)}
+            onClick={() => run(action.run)}
           >
             {action.label}
           </Button>

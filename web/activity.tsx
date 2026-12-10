@@ -17,11 +17,11 @@ import type { Mode } from '../shared/contracts/common.js';
 import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
 import { dateTime, money, providerName, spend, workflowNames } from './format.js';
 import { JobDetails } from './job-details.js';
-import { OutputTile, ProgressText } from './jobs.js';
+import { ChatLink, OutputTile, ProgressText } from './jobs.js';
 import { Dialog } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
-import { Button, Empty, Notice, cx, icons } from './ui.js';
+import { Button, Empty, ErrorText, Notice, cx, icons } from './ui.js';
 
 const submission = (job: JobRecord) => job.submission_id || job.id;
 type Entry =
@@ -31,7 +31,6 @@ type Entry =
 
 /** Generations, LoRA imports and workers, newest first. Workers are global; the rest follow
  *  the current mode. Finished entries stay hidden after Clear until they change again. */
-/** The visible entries: everything except finished ones cleared at their current revision. */
 function useEntries(mode: Mode) {
   const activity = useActivity(mode);
   const pool = usePool();
@@ -206,7 +205,6 @@ function GenerationRow(props: {
     ]
       .filter(Boolean)
       .join(' · ') || 'Finished';
-  const chat = first.source?.chat_id;
   return (
     <Row
       title={workflowNames[first.request.workflow]}
@@ -226,17 +224,7 @@ function GenerationRow(props: {
       <p className="line-clamp-2 text-sm">{first.request.prompt}</p>
       <p className="text-xs text-subtle">
         {dateTime(first.created_at)}
-        {chat && (
-          <>
-            {' · '}
-            <a
-              href={`/chat?chat=${encodeURIComponent(chat)}`}
-              className="font-medium text-accent-ink hover:underline"
-            >
-              View chat ↗
-            </a>
-          </>
-        )}
+        <ChatLink chat={first.source?.chat_id} />
       </p>
       {saved.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-2">
@@ -282,11 +270,7 @@ function ImportRow({ job }: { job: LoraImportActivity }) {
           </li>
         ))}
       </ul>
-      {job.error && (
-        <p role="alert" className="text-sm text-danger">
-          {job.error}
-        </p>
-      )}
+      <ErrorText>{job.error}</ErrorText>
     </Row>
   );
 }

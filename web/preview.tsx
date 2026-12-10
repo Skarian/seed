@@ -4,9 +4,9 @@ import type { JobRecord } from '../shared/contracts/jobs.js';
 import { useAsset } from './library-api.js';
 import { content } from './media-files.js';
 import { AssetCollections } from './collections.js';
-import { AssetNote, FavoriteButton, marks, useHistoryEntry } from './organize.js';
+import { AssetNote, FavoriteButton, useHistoryEntry } from './organize.js';
 import { useStore } from './store.js';
-import { CloseIcon } from './ui.js';
+import { CloseIcon, icons } from './ui.js';
 import {
   Arrows,
   FramePicker,
@@ -68,7 +68,7 @@ function Toolbar({ media, panels, change, close, size, noteId, children }: Toolb
         <>
           <FavoriteButton id={id} saved={media.favorite} className={tool} />
           <Tool label="Add to collection" onClick={() => change({ organizing: true })}>
-            {marks.collect}
+            {icons.collect}
           </Tool>
         </>
       )}
@@ -90,7 +90,7 @@ function Toolbar({ media, panels, change, close, size, noteId, children }: Toolb
           aria-expanded={!!panels.note}
           onClick={() => change({ note: !panels.note })}
         >
-          {marks.note}
+          {icons.note}
         </Tool>
       )}
       <a
@@ -100,7 +100,7 @@ function Toolbar({ media, panels, change, close, size, noteId, children }: Toolb
         title="Download"
         className={tool}
       >
-        {marks.download}
+        {icons.download}
       </a>
       {children}
     </div>
@@ -220,7 +220,7 @@ export function MediaPreview(props: PreviewProps) {
               <Toolbar {...{ media, panels, change, close, size, noteId }}>
                 {props.onDelete && (
                   <Tool label="Delete file" onClick={props.onDelete}>
-                    {marks.trash}
+                    {icons.trash}
                   </Tool>
                 )}
               </Toolbar>

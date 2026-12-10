@@ -19,7 +19,7 @@ import type {
   LibraryPage,
   SavedFrame,
 } from '../shared/contracts/library.js';
-import { api, jobsChanged } from './api.js';
+import { api, jobsChanged, read, readAsset } from './api.js';
 import { useMode } from './store.js';
 
 const keys = { library: ['library'], collections: ['collections'] } as const;
@@ -45,6 +45,8 @@ const pageQuery = (mode: string, { kind, favorites, collection }: LibraryFilter,
   if (cursor) query.set('cursor', cursor);
   return `/assets?${query}`;
 };
+const readPage = (path: string, signal: AbortSignal) =>
+  api<LibraryPage>(path, ['items', 'next_cursor'], { signal });
 /** A fresh first page replaces the old one. With more pages loaded, the old first page's other
  *  files stay, since the next page was read from its cursor. */
 function mergeFirst(data: Pages, fresh: LibraryPage): Pages {
@@ -62,8 +64,7 @@ export function useLibrary(filter: LibraryFilter) {
   const { kind, favorites, collection } = filter;
   const query = useInfiniteQuery({
     queryKey: [...keys.library, mode, kind, favorites, collection],
-    queryFn: ({ signal, pageParam }) =>
-      api<LibraryPage>(pageQuery(mode, filter, pageParam), ['items', 'next_cursor'], { signal }),
+    queryFn: ({ signal, pageParam }) => readPage(pageQuery(mode, filter, pageParam), signal),
     initialPageParam: '',
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     select: unique,
@@ -80,13 +81,11 @@ export function useLibrary(filter: LibraryFilter) {
         void client.refetchQueries({ queryKey });
         return;
       }
-      const read = client.getQueryState(queryKey)?.dataUpdatedAt;
-      const fresh = await api<LibraryPage>(path, ['items', 'next_cursor'], {
-        signal: controller.signal,
-      }).catch(() => undefined);
+      const readAt = client.getQueryState(queryKey)?.dataUpdatedAt;
+      const fresh = await readPage(path, controller.signal).catch(() => undefined);
       // A change written or read meanwhile is newer than this page.
       const state = client.getQueryState(queryKey);
-      if (!fresh || controller.signal.aborted || state?.dataUpdatedAt !== read) return;
+      if (!fresh || controller.signal.aborted || state?.dataUpdatedAt !== readAt) return;
       if (client.isFetching({ queryKey })) return;
       client.setQueryData<Pages>(queryKey, (data) => data && mergeFirst(data, fresh));
     };
@@ -124,7 +123,7 @@ async function editLibrary(
 export const useAsset = (id: string | undefined) =>
   useQuery({
     queryKey: ['asset', id],
-    queryFn: ({ signal }) => api<AssetDetails>(asset(id ?? ''), ['kind', 'name'], { signal }),
+    queryFn: ({ signal }) => readAsset(id ?? '', signal),
     enabled: !!id,
   });
 
@@ -195,8 +194,7 @@ export const useCollections = () => {
   const mode = useMode();
   return useQuery({
     queryKey: [...keys.collections, mode],
-    queryFn: ({ signal }) =>
-      api<CollectionList>(`/collections?mode=${mode}`, ['items'], { signal }),
+    queryFn: read<CollectionList>(`/collections?mode=${mode}`, ['items']),
     select: (data) => data.items,
     refetchOnWindowFocus: 'always',
   });
@@ -226,8 +224,7 @@ export function useChangeCollection() {
 
 export const noteQuery = (id: string) => ({
   queryKey: ['note', id],
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    api<AssetNote>(`/notes/${encodeURIComponent(id)}`, ['note', 'revision'], { signal }),
+  queryFn: read<AssetNote>(`/notes/${encodeURIComponent(id)}`, ['note', 'revision']),
   staleTime: 0,
 });
 export const useNote = (id: string) => useQuery(noteQuery(id));

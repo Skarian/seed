@@ -13,9 +13,8 @@ import { patchGeneration } from '../shared/generation.js';
 import { isResolutionSize, resolutionFamily, type ResolutionFamily } from '../shared/resolution.js';
 import type { WorkflowId } from '../shared/studio.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { ApiError, api, keys } from './api.js';
+import { ApiError, api, errorText, keys, readAsset } from './api.js';
 import type { InputItem, Inputs } from './inputs.js';
-import type { AssetDetails } from '../shared/contracts/library.js';
 import { newId } from './format.js';
 import { content } from './media-files.js';
 import { outputPatch, preferencesKey, usePreferences, type Preferences } from './request-form.js';
@@ -126,7 +125,7 @@ export function useSubmission() {
       // The server answered and refused: the next try is a new request.
       const refused = error instanceof ApiError && error.status > 0 && error.status < 500;
       if (refused || !attempt) attempts.current.delete(scope);
-      const message = error instanceof Error ? error.message : 'Could not submit generation.';
+      const message = errorText(error, 'Could not submit generation.');
       const retained = attempts.current.has(scope);
       setState({
         scope,
@@ -248,9 +247,7 @@ export function useResolution(scope: string, draft: GenerationDraft, pending?: G
 export const referenceItems = (references: InputReference[] = []) =>
   Promise.all(
     references.map(async ({ range, ...ref }): Promise<InputItem> => {
-      const asset = await api<AssetDetails>(`/assets/${encode(ref.asset_id)}`, ['kind']).catch(
-        () => undefined,
-      );
+      const asset = await readAsset(ref.asset_id).catch(() => undefined);
       const { name = 'No longer available', mime_type, duration, width, height } = asset ?? {};
       const start = range?.start_seconds ?? 0;
       const end = start + (range?.duration_seconds ?? 0);
@@ -302,8 +299,7 @@ export function useBranch(active: boolean, mode: Mode, onLoad: (branch: Branch) 
   const load = useEffectEvent(onLoad);
   useEffect(() => {
     let live = !!from;
-    const failed = (error: unknown) =>
-      live && setProblem({ mode, message: error instanceof Error ? error.message : String(error) });
+    const failed = (error: unknown) => live && setProblem({ mode, message: errorText(error) });
     if (live)
       void loadBranch(from, mode).then((branch) => {
         if (!live) return;

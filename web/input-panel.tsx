@@ -1,8 +1,7 @@
-import { useRef, useState } from 'react';
-import { GalleryPicker, InputPreview, NotesDialog, Thumb } from './input-dialogs.js';
+import { useState } from 'react';
+import { useInputDialogs } from './input-dialogs.js';
 import { plural } from './format.js';
-import type { Inputs } from './inputs.js';
-import { marks } from './organize.js';
+import { InputErrors, Thumb, type Inputs } from './inputs.js';
 import { Popover } from './overlays.js';
 import { Button, IconButton, Spinner, icons } from './ui.js';
 
@@ -13,7 +12,7 @@ export { toReference, useInputs, usePromptLabels, type Inputs } from './inputs.j
 function Limits({ count, editing }: { count: number; editing: boolean }) {
   const trigger = (
     <IconButton label="Asset limits" size="sm">
-      {marks.info}
+      {icons.info}
     </IconButton>
   );
   return (
@@ -31,19 +30,15 @@ function Limits({ count, editing }: { count: number; editing: boolean }) {
 }
 
 /** The drop box: add files or Library picks, preview and edit them, insert their labels. */
-export function InputsPanel({
-  inputs,
-  onInsert,
-}: {
-  inputs: Inputs;
-  onInsert: (label: string) => void;
-}) {
-  const picker = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
-  const [gallery, setGallery] = useState(false);
-  const [preview, setPreview] = useState<string>();
+export function InputsPanel(props: { inputs: Inputs; onInsert: (label: string) => void }) {
+  const { inputs } = props;
   const { items, editing, busy } = inputs;
-  const browse = () => picker.current?.click();
+  const [dragging, setDragging] = useState(false);
+  const dialogs = useInputDialogs(inputs, {
+    label: 'Choose reference files',
+    accept: editing ? 'image/*' : 'image/*,video/*,audio/*',
+    images: editing,
+  });
   const chips = items.filter((item) => item.role === 'reference' || item.role === 'source');
   return (
     <section
@@ -55,26 +50,13 @@ export function InputsPanel({
           {editing ? 'Source & references' : 'References'}
         </h3>
         <Limits count={items.length} editing={editing} />
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setGallery(true)}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={dialogs.openGallery}>
           {icons.library} Gallery
         </Button>
-        <IconButton label="Add references" size="sm" disabled={busy} onClick={browse}>
+        <IconButton label="Add references" size="sm" disabled={busy} onClick={dialogs.browse}>
           {busy ? <Spinner /> : icons.plus}
         </IconButton>
       </div>
-      <input
-        ref={picker}
-        type="file"
-        multiple
-        hidden
-        aria-label="Choose reference files"
-        accept={editing ? 'image/*' : 'image/*,video/*,audio/*'}
-        onChange={(event) => {
-          const files = Array.from(event.target.files ?? []);
-          event.target.value = '';
-          void inputs.add(files);
-        }}
-      />
       <div
         data-dragging={dragging || undefined}
         onDragOver={(event) => {
@@ -96,18 +78,18 @@ export function InputsPanel({
                 <button
                   type="button"
                   aria-label={`Preview ${item.name}`}
-                  onClick={() => setPreview(item.id)}
+                  onClick={() => dialogs.preview(item.id)}
                   className="block rounded-md"
                 >
                   <Thumb
                     item={item}
                     className="size-[72px]"
                     badge={
-                      editing
-                        ? item.role === 'source'
+                      !editing
+                        ? undefined
+                        : item.role === 'source'
                           ? 'Source'
                           : inputs.labels.get(item.id)
-                        : undefined
                     }
                   />
                 </button>
@@ -118,7 +100,7 @@ export function InputsPanel({
           <button
             type="button"
             disabled={busy}
-            onClick={browse}
+            onClick={dialogs.browse}
             className="w-full py-6 text-sm text-muted hover:text-fg"
           >
             {busy
@@ -129,13 +111,7 @@ export function InputsPanel({
           </button>
         )}
       </div>
-      {inputs.errors.length > 0 && !preview && (
-        <ul role="alert" className="grid gap-1 text-sm text-danger">
-          {inputs.errors.map((message) => (
-            <li key={message}>{message}</li>
-          ))}
-        </ul>
-      )}
+      {!dialogs.previewing && <InputErrors inputs={inputs} />}
       {chips.length > 0 && (
         <div
           role="group"
@@ -149,7 +125,7 @@ export function InputsPanel({
                 key={item.id}
                 type="button"
                 title={`Insert ${label} in prompt`}
-                onClick={() => onInsert(label)}
+                onClick={() => props.onInsert(label)}
                 className="h-6 rounded-full border border-line-strong bg-surface px-2 font-mono text-xs text-muted hover:border-accent hover:text-accent-ink"
               >
                 {label}
@@ -158,21 +134,7 @@ export function InputsPanel({
           })}
         </div>
       )}
-      {gallery && (
-        <GalleryPicker
-          images={editing}
-          existing={items}
-          onClose={() => setGallery(false)}
-          onSelect={async (assets) => {
-            await inputs.add(assets);
-            setGallery(false);
-          }}
-        />
-      )}
-      {preview && (
-        <InputPreview inputs={inputs} id={preview} onClose={() => setPreview(undefined)} />
-      )}
-      {inputs.notes.length > 0 && <NotesDialog inputs={inputs} />}
+      {dialogs.dialogs}
     </section>
   );
 }

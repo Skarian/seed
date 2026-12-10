@@ -5,8 +5,8 @@ import { useOffers } from './api.js';
 import { plural, providerName, providers } from './format.js';
 import { GpuTypeFilter, LaunchBar, OfferCard } from './offers.js';
 import { useStore } from './store.js';
-import { credentialIssue, useOpenCredentials } from './worker-card.js';
-import { Button, Empty, Field, Notice, Select, Spinner, TextInput, cx, useNow } from './ui.js';
+import { CredentialsButton } from './worker-card.js';
+import { Button, Empty, Field, Loading, Notice, Select, TextInput, cx, useNow } from './ui.js';
 
 type Filters = { region: string; ceiling: string; sort: OfferSort; gpuTypes: string[] };
 const defaults: Filters = { region: 'all', ceiling: '', sort: 'price', gpuTypes: [] };
@@ -101,9 +101,7 @@ export function AddWorkers() {
         <IssueNotice key={`${issue.provider ?? ''}:${issue.code}:${issue.message}`} issue={issue} />
       ))}
       {searching && !items.length ? (
-        <p role="status" className="flex items-center justify-center gap-2 py-10 text-muted">
-          <Spinner /> Searching available GPUs…
-        </p>
+        <Loading className="justify-center py-10">Searching available GPUs…</Loading>
       ) : view.filtered.length ? (
         <div className="grid gap-2.5">
           {view.filtered.map((offer) => (
@@ -164,21 +162,11 @@ function ProviderButton(props: {
 }
 
 function IssueNotice({ issue }: { issue: PoolIssue }) {
-  const openCredentials = useOpenCredentials();
   const name = issue.provider && providerName(issue.provider);
   const prefix =
     name && !issue.message.toLowerCase().includes(name.toLowerCase()) ? `${name}: ` : '';
   return (
-    <Notice
-      role="status"
-      action={
-        credentialIssue(issue.code) && (
-          <Button size="sm" onClick={openCredentials}>
-            Open Credentials
-          </Button>
-        )
-      }
-    >
+    <Notice role="status" action={<CredentialsButton size="sm" code={issue.code} />}>
       {prefix}
       {issue.message}
     </Notice>
@@ -257,29 +245,28 @@ function OfferFilters(props: {
         <Select
           value={filters.sort}
           onChange={(event) => {
-            const sort = sorts.find((option) => option === event.target.value);
+            const sort = sorts[props.provider].find((option) => option === event.target.value);
             if (sort) setFilter({ sort });
           }}
         >
-          <option value="price">Lowest hourly rate</option>
-          {vast ? (
-            <>
-              <option value="download_cost">Lowest download cost</option>
-              <option value="download_speed">Fastest download</option>
-              <option value="reliability">Highest reliability</option>
-            </>
-          ) : (
-            <option value="availability">Highest availability</option>
-          )}
+          {sorts[props.provider].map((sort) => (
+            <option key={sort} value={sort}>
+              {sortLabels[sort]}
+            </option>
+          ))}
         </Select>
       </Field>
     </div>
   );
 }
-const sorts: OfferSort[] = [
-  'price',
-  'download_cost',
-  'download_speed',
-  'reliability',
-  'availability',
-];
+const sortLabels: Record<OfferSort, string> = {
+  price: 'Lowest hourly rate',
+  download_cost: 'Lowest download cost',
+  download_speed: 'Fastest download',
+  reliability: 'Highest reliability',
+  availability: 'Highest availability',
+};
+const sorts: Record<Provider, OfferSort[]> = {
+  vast: ['price', 'download_cost', 'download_speed', 'reliability'],
+  runpod: ['price', 'availability'],
+};

@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from 'react';
 import type { ChatDetails } from '../shared/contracts/chat.js';
-import { ApiError } from './api.js';
+import { ApiError, errorText } from './api.js';
 import { remembered, useChatActions } from './chat-api.js';
-import { isOpen, message as errorText } from './chat-cards.js';
-import type { Branch, Feedback } from './chat-draft.js';
+import { isOpen } from './chat-cards.js';
+import type { Branch, Feedback } from './chat-request.js';
 import { mentionPattern } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
 import { navigate } from './router.js';
@@ -53,19 +53,16 @@ export function useFollow(content: RefObject<HTMLElement | null>, signature: str
       if (following.current) toEnd();
     });
     if (content.current) observer.observe(content.current);
-    const passive = { passive: true };
+    const listening = new AbortController();
+    const passive = { passive: true, signal: listening.signal };
     addEventListener('scroll', scroll, passive);
     addEventListener('wheel', wheel, passive);
     addEventListener('touchstart', start, passive);
     addEventListener('touchmove', drag, passive);
-    addEventListener('keydown', key);
+    addEventListener('keydown', key, { signal: listening.signal });
     return () => {
       observer.disconnect();
-      removeEventListener('scroll', scroll);
-      removeEventListener('wheel', wheel);
-      removeEventListener('touchstart', start);
-      removeEventListener('touchmove', drag);
-      removeEventListener('keydown', key);
+      listening.abort();
     };
   }, [content]);
   useLayoutEffect(() => {

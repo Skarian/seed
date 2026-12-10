@@ -12,7 +12,7 @@ import {
 } from '../shared/credentials.js';
 import { AdminLoras } from './admin-loras.js';
 import { SectionHeading, card } from './lora-import.js';
-import { api, keys } from './api.js';
+import { api, keys, read } from './api.js';
 import { navigate, type AdminSection } from './router.js';
 import { useMode, useStore } from './store.js';
 import { Badge, Button, Disclosure, Notice, TabPanel, Tabs, TextInput, cx } from './ui.js';
@@ -133,7 +133,7 @@ function Credential({ provider, configured }: { provider: Provider; configured: 
 function Credentials() {
   const settings = useQuery({
     queryKey: settingsKey,
-    queryFn: ({ signal }) => api<AdminSettings>('/admin', ['credentials', 'storage'], { signal }),
+    queryFn: read<AdminSettings>('/admin', ['credentials', 'storage']),
   });
   const data = settings.data;
   return (
@@ -182,7 +182,7 @@ function Access() {
   const client = useQueryClient();
   const settings = useQuery({
     queryKey: accessKey,
-    queryFn: ({ signal }) => api<AccessSettings>('/admin/access', accessFields, { signal }),
+    queryFn: read<AccessSettings>('/admin/access', accessFields),
   });
   const [typed, setTyped] = useState<string>();
   const save = useMutation({
@@ -325,19 +325,18 @@ function ReturnToWorkers() {
   const openWorkers = useStore((state) => state.openWorkers);
   if (!returning) return null;
   return (
-    <div className="mb-6">
-      <Notice
-        tone="neutral"
-        role="status"
-        action={
-          <Button size="sm" onClick={() => openWorkers(workerClass)}>
-            Return to workers ↗
-          </Button>
-        }
-      >
-        Your worker selection is saved.
-      </Notice>
-    </div>
+    <Notice
+      tone="neutral"
+      role="status"
+      className="mb-6"
+      action={
+        <Button size="sm" onClick={() => openWorkers(workerClass)}>
+          Return to workers ↗
+        </Button>
+      }
+    >
+      Your worker selection is saved.
+    </Notice>
   );
 }
 

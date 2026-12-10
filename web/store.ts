@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ChatSummary } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { WorkerClass } from '../shared/contracts/pool.js';
@@ -74,6 +75,9 @@ type State = {
   /** An image to edit: Generate opens Image to image with it and then clears it. */
   editing: Asset | null;
   editImage: (asset: Asset | null) => void;
+  /** A sidebar chat being renamed or deleted. Its dialog renders outside the phone drawer. */
+  chatDialog: { kind: 'rename' | 'delete'; chat: ChatSummary } | null;
+  setChatDialog: (chatDialog: State['chatDialog']) => void;
 };
 
 export const useStore = create<State>()((set, get) => {
@@ -139,6 +143,8 @@ export const useStore = create<State>()((set, get) => {
       set({ editing, activityOpen: false });
       if (editing) navigate('/');
     },
+    chatDialog: null,
+    setChatDialog: (chatDialog) => set({ chatDialog }),
   };
 });
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Composer, type Choice, type Chip, type ComposerHandle } from './composer.js';
+import { Composer, missingChip, type Choice, type Chip, type ComposerHandle } from './composer.js';
 import { InputPreview } from './input-dialogs.js';
 import type { Inputs } from './inputs.js';
 
@@ -9,11 +9,6 @@ import type { Inputs } from './inputs.js';
 const label = '<(?:(?:Picture|Video|Audio) [1-9][0-9]*|image[1-9][0-9]*)>';
 const tokens = new RegExp(`(${label}|\\[removed reference\\])`);
 const whole = new RegExp(`^(?:${label}|\\[removed reference\\])$`);
-const missing: Chip = {
-  label: 'Missing input',
-  missing: true,
-  title: 'Remove or replace this missing input',
-};
 
 export function PromptComposer(props: {
   inputs: Inputs;
@@ -49,7 +44,7 @@ export function PromptComposer(props: {
   const chip = (token: string): Chip | undefined => {
     if (!whole.test(token)) return undefined;
     const mention = mentions.find((item) => item.token === token);
-    if (!mention) return missing;
+    if (!mention) return missingChip;
     return {
       label: mention.label,
       title: `Preview ${mention.detail}`,

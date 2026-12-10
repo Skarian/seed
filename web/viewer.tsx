@@ -2,9 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
 import { bytes } from './format.js';
-import { marks } from './organize.js';
 import { Popover } from './overlays.js';
-import { Spinner, cx } from './ui.js';
+import { Spinner, cx, icons } from './ui.js';
 import { ZoomImage } from './zoom.js';
 
 // The parts of the media viewer: its buttons, gestures, zoom, file information and frame picker.
@@ -117,7 +116,7 @@ export function Info({ media, size }: { media: PreviewMedia; size?: Size }) {
       label="File information"
       align="end"
       hover
-      trigger={<Tool label="File information">{marks.info}</Tool>}
+      trigger={<Tool label="File information">{icons.info}</Tool>}
     >
       <p className="break-words font-medium">{media.name}</p>
       <ul className="mt-1.5 grid gap-0.5 text-muted">
@@ -187,7 +186,7 @@ export function FramePicker(props: {
         disabled={save.isPending || time <= 0}
         onClick={() => seek(time - 1 / fps)}
       >
-        {marks.previous}
+        {icons.previous}
       </Tool>
       <input
         type="range"
@@ -195,14 +194,14 @@ export function FramePicker(props: {
         {...{ min: 0, max: end, step: 1 / fps, value: time }}
         disabled={save.isPending}
         onChange={(event) => seek(Number(event.target.value))}
-        className="min-w-40 flex-1 accent-[var(--accent-ink)]"
+        className="min-w-40 flex-1 accent-accent-ink"
       />
       <Tool
         label="Next frame"
         disabled={save.isPending || time >= end}
         onClick={() => seek(time + 1 / fps)}
       >
-        {marks.next}
+        {icons.next}
       </Tool>
       <time className="w-14 text-sm tabular-nums text-white/70">{time.toFixed(2)}s</time>
       <Pill disabled={save.isPending || seeking} onClick={() => void saveFrame()}>
@@ -227,26 +226,17 @@ export function FramePicker(props: {
 export function Arrows({ nav }: { nav: PreviewNav }) {
   const round = 'absolute top-1/2 size-11 -translate-y-1/2 rounded-full bg-black/40 max-sm:hidden';
   if (nav.total < 2 && !nav.more) return null;
-  return (
-    <>
-      <Tool
-        label={`Previous ${nav.noun}`}
-        disabled={!nav.index}
-        onClick={() => step(nav, -1)}
-        className={cx(round, 'left-2')}
-      >
-        {marks.previous}
-      </Tool>
-      <Tool
-        label={`Next ${nav.noun}`}
-        disabled={last(nav)}
-        onClick={() => step(nav, 1)}
-        className={cx(round, 'right-2')}
-      >
-        {marks.next}
-      </Tool>
-    </>
-  );
+  return ([-1, 1] as const).map((by) => (
+    <Tool
+      key={by}
+      label={`${by < 0 ? 'Previous' : 'Next'} ${nav.noun}`}
+      disabled={by < 0 ? !nav.index : last(nav)}
+      onClick={() => step(nav, by)}
+      className={cx(round, by < 0 ? 'left-2' : 'right-2')}
+    >
+      {by < 0 ? icons.previous : icons.next}
+    </Tool>
+  ));
 }
 
 /** ArrowLeft and ArrowRight, only in the topmost dialog and never from a field or player. */
@@ -291,7 +281,7 @@ export function Stage({ media, error, onRetry, ...props }: StageProps) {
   if (media.kind === 'audio')
     return (
       <div className="grid w-full max-w-md justify-items-center gap-6 text-white/60">
-        <span className="scale-[2.5]">{marks.audio}</span>
+        <span className="scale-[2.5]">{icons.audio}</span>
         <audio key={media.url} src={media.url} controls preload="metadata" className="w-full" />
       </div>
     );

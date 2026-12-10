@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import type { ChatSummary } from '../shared/contracts/chat.js';
 import { markRead, remembered, useChatActions, useChats, useReadReplies } from './chat-api.js';
 import { Confirm, ContextMenu } from './overlays.js';
-import { useRoute } from './router.js';
-import { useMode } from './store.js';
+import { navigate, useRoute } from './router.js';
+import { useMode, useStore } from './store.js';
 import { Field, IconButton, TextInput, cx, icons } from './ui.js';
 
 // The sidebar's chats: open, rename or delete one, start a new one, and see which have news.
@@ -47,16 +47,45 @@ function Rename({ chat, onClose }: { chat: ChatSummary; onClose: () => void }) {
   );
 }
 
-export function ChatList({ go }: { go: (path: string) => void }) {
+/** The chat menu's Rename and Delete dialogs, outside the sidebar so the phone drawer closes. */
+export function ChatDialogs() {
+  const mode = useMode();
+  const route = useRoute();
+  const actions = useChatActions();
+  const dialog = useStore((state) => state.chatDialog);
+  const setDialog = useStore((state) => state.setChatDialog);
+  if (!dialog) return null;
+  const { chat } = dialog;
+  const close = () => setDialog(null);
+  if (dialog.kind === 'rename') return <Rename chat={chat} onClose={close} />;
+  return (
+    <Confirm
+      title="Delete chat?"
+      description="Uploaded and generated media stays in Library. Stop active generation before deleting a chat."
+      action="Delete chat"
+      onClose={close}
+      onConfirm={async () => {
+        await actions.remove(chat.id);
+        if (remembered.get(`selected.${mode}`) === chat.id) remembered.set(`selected.${mode}`, '');
+        if (route.page === 'chat' && route.chatId === chat.id) navigate('/chat');
+      }}
+    />
+  );
+}
+
+/** `onOpen` closes the phone drawer when a chat's dialog opens. */
+export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: () => void }) {
   const mode = useMode();
   const route = useRoute();
   const chats = useChats(mode);
-  const actions = useChatActions();
   const items = chats.data ?? [];
   const open = route.page === 'chat' ? route.chatId : undefined;
   const unread = useUnread(items, open);
-  const [renaming, setRenaming] = useState<ChatSummary>();
-  const [deleting, setDeleting] = useState<ChatSummary>();
+  const setDialog = useStore((state) => state.setChatDialog);
+  const show = (kind: 'rename' | 'delete', chat: ChatSummary) => {
+    setDialog({ kind, chat });
+    onOpen();
+  };
   const start = () => {
     remembered.set(`selected.${mode}`, '');
     go('/chat');
@@ -83,8 +112,8 @@ export function ChatList({ go }: { go: (path: string) => void }) {
             <li key={item.id}>
               <ContextMenu
                 items={[
-                  { label: 'Rename', onSelect: () => setRenaming(item) },
-                  { label: 'Delete', danger: true, onSelect: () => setDeleting(item) },
+                  { label: 'Rename', onSelect: () => show('rename', item) },
+                  { label: 'Delete', danger: true, onSelect: () => show('delete', item) },
                 ]}
               >
                 <button
@@ -122,21 +151,6 @@ export function ChatList({ go }: { go: (path: string) => void }) {
           );
         })}
       </ul>
-      {renaming && <Rename chat={renaming} onClose={() => setRenaming(undefined)} />}
-      {deleting && (
-        <Confirm
-          title="Delete chat?"
-          description="Uploaded and generated media stays in Library. Stop active generation before deleting a chat."
-          action="Delete chat"
-          onClose={() => setDeleting(undefined)}
-          onConfirm={async () => {
-            await actions.remove(deleting.id);
-            if (remembered.get(`selected.${mode}`) === deleting.id)
-              remembered.set(`selected.${mode}`, '');
-            if (open === deleting.id) go('/chat');
-          }}
-        />
-      )}
     </section>
   );
 }

@@ -3,11 +3,11 @@ import type { LibraryAsset } from '../shared/contracts/library.js';
 import { useDeleteAsset, useLibrary, type LibraryFilter, type LibraryKind } from './library-api.js';
 import { content, thumbnail } from './media-files.js';
 import { AssetCollections, CollectionManager, Filters } from './collections.js';
-import { FavoriteButton, marks } from './organize.js';
+import { FavoriteButton } from './organize.js';
 import { Confirm } from './overlays.js';
 import { MediaPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
-import { Button, Empty, Notice, Spinner, cx, icons } from './ui.js';
+import { Button, Empty, ErrorText, Loading, Notice, Spinner, cx, icons } from './ui.js';
 
 type Library = ReturnType<typeof useLibrary>;
 const kinds: Array<[LibraryKind, string]> = [
@@ -79,7 +79,7 @@ export function Tile(props: {
         ) : (
           <span className="grid size-full place-items-center bg-panel text-subtle">
             <audio {...media} preload="metadata" onLoadedMetadata={ready} />
-            <span className="scale-150">{marks.audio}</span>
+            <span className="scale-150">{icons.audio}</span>
           </span>
         )}
         {state === 'loading' && (
@@ -94,7 +94,7 @@ export function Tile(props: {
         )}
         {asset.kind === 'video' && state === 'ready' && (
           <span className="absolute bottom-1.5 left-1.5 grid size-6 place-items-center rounded-full bg-black/50 text-white [&_svg]:size-3">
-            {marks.play}
+            {icons.play}
           </span>
         )}
         {props.pressed && (
@@ -125,11 +125,7 @@ export function LoadMore({ query, disabled }: { query: Library; disabled?: boole
   if (!hasNextPage) return null;
   return (
     <div ref={ref} className="mt-6 grid justify-items-center gap-2">
-      {isFetchNextPageError && (
-        <p role="alert" className="text-sm text-danger">
-          Could not load older media. Try again.
-        </p>
-      )}
+      <ErrorText>{isFetchNextPageError && 'Could not load older media. Try again.'}</ErrorText>
       <Button disabled={isFetchingNextPage || disabled} onClick={() => void fetchNextPage()}>
         {isFetchingNextPage ? 'Loading…' : 'Load more'}
       </Button>
@@ -233,20 +229,16 @@ export function Library() {
               aria-label="Manage collections"
               onClick={() => setManaging(true)}
             >
-              {marks.collect} <span className="max-sm:hidden">Manage</span>
+              {icons.collect} <span className="max-sm:hidden">Manage</span>
             </Button>
           </Filters>
         </div>
       </header>
       {query.isError && !query.isFetchNextPageError && (
-        <div className="mb-4">
-          <Notice>Could not load Library. Retrying…</Notice>
-        </div>
+        <Notice className="mb-4">Could not load Library. Retrying…</Notice>
       )}
       {!query.data ? (
-        <p role="status" className="flex items-center justify-center gap-2 py-20 text-muted">
-          <Spinner /> Loading Library…
-        </p>
+        <Loading className="justify-center py-20">Loading Library…</Loading>
       ) : !items.length ? (
         <Empty icon={icons.library} title={emptyText(filter)} />
       ) : (
@@ -270,7 +262,7 @@ export function Library() {
                   className={overlay}
                   onClick={() => setOrganizing(item.id)}
                 >
-                  {marks.collect}
+                  {icons.collect}
                 </button>
                 <button
                   type="button"
@@ -280,7 +272,7 @@ export function Library() {
                   className={overlay}
                   onClick={() => setDeleting(item)}
                 >
-                  {marks.trash}
+                  {icons.trash}
                 </button>
               </div>
             </Tile>

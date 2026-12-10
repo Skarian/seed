@@ -1,10 +1,9 @@
-import React, { useRef, useState } from 'react';
 import type { ChatDetails } from '../shared/contracts/chat.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { inputLabels } from '../shared/reference-labels.js';
 import { mentionPattern } from './chat-timeline.js';
-import type { Choice, Chip } from './composer.js';
-import { GalleryPicker, InputPreview, NotesDialog, Thumb } from './input-dialogs.js';
+import { missingChip, type Choice, type Chip } from './composer.js';
+import { InputErrors, Thumb, useInputDialogs } from './input-dialogs.js';
 import type { Inputs } from './input-panel.js';
 import { content } from './media-files.js';
 import { Menu } from './overlays.js';
@@ -118,11 +117,6 @@ export function useMentions(
     const id = mentionPattern.exec(token)?.[2];
     return id === undefined ? undefined : (sources.find((source) => source.id === id) ?? null);
   };
-  const gone: Chip = {
-    label: 'Missing input',
-    missing: true,
-    title: 'Remove or replace this missing input',
-  };
   return {
     choices: [...attached, ...choices],
     /** The request input a mention names, when it names one. */
@@ -131,10 +125,10 @@ export function useMentions(
       text.includes('[removed reference]') ||
       [...text.matchAll(all())].some(([token]) => find(token) === null),
     chip: (token: string): Chip | undefined => {
-      if (token === '[removed reference]') return gone;
+      if (token === '[removed reference]') return missingChip;
       const source = find(token);
       if (source === undefined) return undefined;
-      if (!source) return gone;
+      if (!source) return missingChip;
       const label = mentionPattern.exec(token)?.[1] ?? source.name;
       const ids = sources.filter((item) => !item.local).map((item) => item.id);
       return {
@@ -158,10 +152,12 @@ export function Attachments(props: {
   onRemove: (id: string) => void;
 }) {
   const { inputs } = props;
-  const picker = useRef<HTMLInputElement>(null);
-  const [gallery, setGallery] = useState(false);
-  const [preview, setPreview] = useState<string>();
-  const disabled = props.disabled || inputs.busy;
+  const dialogs = useInputDialogs(inputs, {
+    label: 'Choose files to attach',
+    accept: 'image/*,video/*,audio/*',
+    images: false,
+    closeFirst: true,
+  });
   return (
     <>
       {inputs.items.length > 0 && (
@@ -171,7 +167,7 @@ export function Attachments(props: {
               <button
                 type="button"
                 aria-label={`Preview ${item.name}`}
-                onClick={() => setPreview(item.id)}
+                onClick={() => dialogs.preview(item.id)}
               >
                 <Thumb item={item} className="size-14" />
               </button>
@@ -190,54 +186,21 @@ export function Attachments(props: {
           ))}
         </ul>
       )}
-      {inputs.errors.length > 0 && (
-        <ul role="alert" className="grid gap-1 px-3 pt-2 text-sm text-danger">
-          {inputs.errors.map((error) => (
-            <li key={error}>{error}</li>
-          ))}
-        </ul>
-      )}
+      <InputErrors inputs={inputs} className="px-3 pt-2" />
       <div className="absolute bottom-2 left-2">
         <Menu
           items={[
-            { label: 'Add files', onSelect: () => picker.current?.click() },
-            { label: 'Add from Library', onSelect: () => setGallery(true) },
+            { label: 'Add files', onSelect: dialogs.browse },
+            { label: 'Add from Library', onSelect: dialogs.openGallery },
           ]}
           trigger={
-            <IconButton label="Add attachments" disabled={disabled}>
+            <IconButton label="Add attachments" disabled={props.disabled || inputs.busy}>
               {inputs.busy ? <Spinner /> : icons.plus}
             </IconButton>
           }
         />
       </div>
-      <input
-        ref={picker}
-        type="file"
-        multiple
-        hidden
-        aria-label="Choose files to attach"
-        accept="image/*,video/*,audio/*"
-        onChange={(event) => {
-          const files = Array.from(event.target.files ?? []);
-          event.target.value = '';
-          void inputs.add(files);
-        }}
-      />
-      {gallery && (
-        <GalleryPicker
-          images={false}
-          existing={inputs.items}
-          onClose={() => setGallery(false)}
-          onSelect={async (assets) => {
-            setGallery(false);
-            await inputs.add(assets);
-          }}
-        />
-      )}
-      {preview && (
-        <InputPreview inputs={inputs} id={preview} onClose={() => setPreview(undefined)} />
-      )}
-      {inputs.notes.length > 0 && <NotesDialog inputs={inputs} />}
+      {dialogs.dialogs}
     </>
   );
 }

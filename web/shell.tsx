@@ -6,8 +6,11 @@ import { Menu, useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
 import { Badge, CheckIcon, ChevronIcon, IconButton, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
-import { ChatList } from './chat-list.js';
-import { PageContent } from './pages.js';
+import { Admin } from './admin.js';
+import { Chat } from './chat.js';
+import { ChatDialogs, ChatList } from './chat-list.js';
+import { Generate } from './generate.js';
+import { Library } from './library.js';
 import { WorkerToasts, WorkersDialog, WorkersStatus } from './workers.js';
 import { navigate, useRoute, type Route } from './router.js';
 
@@ -31,22 +34,6 @@ function useViewportHeight() {
     return () => viewport?.removeEventListener('resize', update);
   }, []);
 }
-
-const SeedMark = () => (
-  <span className="grid size-7 place-items-center rounded-[7px] bg-accent-soft text-accent-ink">
-    <svg
-      viewBox="4 4 24 24"
-      className="size-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      aria-hidden="true"
-    >
-      <rect x="8.5" y="6.5" width="15" height="19" rx="2.5" transform="rotate(14 16 16)" />
-      <rect x="8.5" y="6.5" width="15" height="19" rx="2.5" transform="rotate(-14 16 16)" />
-    </svg>
-  </span>
-);
 
 const pages = [
   { page: 'chat', path: '/chat', label: 'Chat', hint: 'Create with an assistant' },
@@ -86,7 +73,9 @@ function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
       }}
       onClick={toggle}
     >
-      <SeedMark />
+      <span className="grid size-7 place-items-center rounded-[7px] bg-accent-soft text-accent-ink">
+        {icons.seed}
+      </span>
       <span className="flex-1 text-[15px] font-semibold tracking-[-0.02em]">seed</span>
       <ChevronIcon className="text-subtle" />
     </button>
@@ -164,17 +153,13 @@ function NavButton(props: {
   );
 }
 
-function Sidebar({
-  route,
-  go,
-  onOpen,
-  drawer,
-}: {
+type SidebarProps = {
   route: Route;
   go: (path: string) => void;
   onOpen: () => void;
   drawer: boolean;
-}) {
+};
+function Sidebar({ route, go, onOpen, drawer }: SidebarProps) {
   return (
     <div className="flex h-full flex-col bg-panel">
       <div className="flex items-center gap-1 px-2 pb-2 pt-3">
@@ -196,7 +181,7 @@ function Sidebar({
           />
         ))}
       </nav>
-      <ChatList go={go} />
+      <ChatList go={go} onOpen={onOpen} />
       <div className="px-2 pb-1">
         <NavButton
           label="Admin"
@@ -280,7 +265,8 @@ export function Shell() {
               aria-describedby={undefined}
               onCloseAutoFocus={(event) => {
                 event.preventDefault();
-                toggle.current?.focus();
+                // A chat's Rename or Delete dialog, opened from the drawer, keeps the focus.
+                if (!useStore.getState().chatDialog) toggle.current?.focus();
               }}
               className="fixed inset-y-0 left-0 z-40 w-[min(300px,84vw)] animate-slide border-r border-line shadow-float outline-none"
             >
@@ -306,11 +292,16 @@ export function Shell() {
           </header>
         )}
         <main className="min-w-0 flex-1">
-          <PageContent route={route} />
+          {/* Generate stays mounted, hidden, while another page shows. */}
+          <Generate active={route.page === 'generate'} />
+          {route.page === 'chat' && <Chat chatId={route.chatId} />}
+          {route.page === 'library' && <Library />}
+          {route.page === 'admin' && <Admin section={route.section} />}
         </main>
       </div>
       {workersOpen && <WorkersDialog />}
       {activityOpen && <ActivityDialog />}
+      <ChatDialogs />
       <WorkerToasts />
       <Toasts />
     </div>
