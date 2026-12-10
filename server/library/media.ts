@@ -14,6 +14,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
+import type { Diagnostics } from '../core/diagnostics.js';
 import { parseJson, type StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
@@ -142,10 +143,12 @@ export class Media {
   private activeUploads = new Set<string>();
   private store?: FileStore;
   private db: Database.Database;
+  private diagnostics?: Diagnostics;
   readonly paths: StudioPaths;
-  constructor(db: Database.Database, paths: StudioPaths) {
+  constructor(db: Database.Database, paths: StudioPaths, diagnostics?: Diagnostics) {
     this.db = db;
     this.paths = paths;
+    this.diagnostics = diagnostics;
     this.directory = path.join(paths.data, 'media/originals');
     mkdirSync(this.directory, { recursive: true });
   }
@@ -279,8 +282,9 @@ export class Media {
         let item;
         try {
           item = this.get(row.id);
-        } catch {
-          continue; // Damaged details: the other uploads still finish verifying.
+        } catch (error) {
+          this.damagedUpload(row.id, error);
+          continue;
         }
         const file = path.join(this.directory, row.id);
         if (!item || this.activeUploads.has(row.id)) continue;
@@ -308,5 +312,20 @@ export class Media {
     });
     this.chain = task.catch(() => {});
     return task;
+  }
+  /** Ends an upload whose details are damaged. Only its state changes; the details stay for review. */
+  private damagedUpload(id: string, error: unknown) {
+    const data = { asset_id: id, error };
+    this.diagnostics?.event({
+      category: 'library',
+      operation: 'upload.damaged',
+      level: 'warn',
+      data,
+    });
+    this.db
+      .prepare(
+        "UPDATE assets SET metadata_json=json_set(metadata_json,'$.state','error','$.error',?) WHERE id=?",
+      )
+      .run('The details of this upload are damaged. Choose the file again.', id);
   }
 }

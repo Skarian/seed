@@ -33,7 +33,7 @@ export class Jobs {
   constructor(db: Database.Database, paths: StudioPaths, pool: WorkerPool) {
     this.db = db;
     this.pool = pool;
-    this.media = new Media(db, paths);
+    this.media = new Media(db, paths, pool.diagnostics);
     this.loras = new Loras(paths);
     this.store = new JobStore(db, pool);
     this.runner = new JobRunner(this.store, paths, this.loras);

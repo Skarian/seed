@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { Media, transcode, verifyMediaTools } from '../server/library/media.js';
 import { prepareReference } from '../server/library/prepare.js';
 import { openDatabase } from '../server/core/db.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
 import { isRecord, prepareStorage } from '../server/core/storage.js';
 import path from 'node:path';
 import { createApp } from '../server/app/http.js';
@@ -122,6 +123,41 @@ it('prepares oriented phone photos without stretching and expires abandoned rese
     );
     await media.scan();
     expect(media.get('old')?.metadata.state).toBe('error');
+  } finally {
+    await media.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it('ends an upload with damaged details once, keeping its details', async () => {
+  const root = mkdtempSync(path.resolve('.local/tests/damaged-upload-')),
+    paths = resolvePaths(root);
+  prepareStorage(paths);
+  const db = openDatabase(paths.data),
+    media = new Media(db, paths, new Diagnostics(db, paths));
+  try {
+    const insert = db.prepare(
+      "INSERT INTO assets VALUES (?,'image','a.png','media/originals/a',?,?)",
+    );
+    insert.run(
+      'damaged',
+      JSON.stringify({ state: 'verifying', size: '100' }),
+      new Date().toISOString(),
+    );
+    await media.scan();
+    await media.scan();
+    expect(db.prepare("SELECT metadata_json AS json FROM assets WHERE id='damaged'").get()).toEqual(
+      {
+        json: JSON.stringify({
+          state: 'error',
+          size: '100',
+          error: 'The details of this upload are damaged. Choose the file again.',
+        }),
+      },
+    );
+    expect(db.prepare('SELECT operation, data_json FROM diagnostic_events').all()).toMatchObject([
+      { operation: 'upload.damaged', data_json: expect.stringContaining('damaged') as unknown },
+    ]);
   } finally {
     await media.close();
     db.close();
