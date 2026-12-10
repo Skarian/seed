@@ -153,7 +153,7 @@ it('keeps paging, polls and the pool working around a damaged job', async () => 
     let cursor: string | null = '';
     while (cursor !== null) {
       const response = await app.inject({ url: '/api/v1/jobs?cursor=' + cursor, headers });
-      const page = checked(JobsPage, response.json());
+      const page: JobsPage = checked(JobsPage, response.json());
       ids.push(...page.items.map((job) => job.id));
       cursor = page.next_cursor;
     }

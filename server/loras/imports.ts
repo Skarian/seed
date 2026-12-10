@@ -31,34 +31,47 @@ const ImportJob = Type.Object({
   source_url: Type.Optional(Type.String()),
 });
 type ImportJob = Static<typeof ImportJob>;
-/** The fields Seed reads from Civitai's model and model-version responses. */
+/**
+ * The fields Seed reads from Civitai's model and model-version responses. Only ids are
+ * required: an odd version or file is skipped or listed as unsupported, never the reply.
+ */
 const loose = Type.Optional(Type.Unknown());
 const CivitaiFile = Type.Object({
   id: Type.Number(),
   name: loose,
-  sizeKB: Type.Number(),
-  // Files such as a readme may come without a download link; they are listed as unsupported.
-  downloadUrl: Type.Optional(Type.String()),
-  hashes: Type.Optional(Type.Object({ SHA256: loose })),
+  sizeKB: loose,
+  downloadUrl: loose,
+  hashes: loose,
 });
 type CivitaiFile = Static<typeof CivitaiFile>;
-const versionFields = {
+/** A version as `/models/:id` lists it, which leaves out its modelId and model. */
+const ListedVersion = Type.Object({
   id: Type.Number(),
-  modelId: Type.Number(),
   name: loose,
   baseModel: loose,
-  trainedWords: Type.Optional(Type.Array(Type.Unknown())),
-  files: Type.Optional(Type.Array(CivitaiFile)),
-};
-const modelFields = { name: loose, type: loose };
-const CivitaiVersion = Type.Object({ ...versionFields, model: Type.Object(modelFields) });
-type CivitaiVersion = Static<typeof CivitaiVersion>;
-const CivitaiModel = Type.Object({
-  ...modelFields,
-  id: Type.Number(),
-  modelVersions: Type.Optional(Type.Array(Type.Object(versionFields))),
+  trainedWords: loose,
+  files: loose,
 });
-type CivitaiModel = Static<typeof CivitaiModel>;
+type ListedVersion = Static<typeof ListedVersion>;
+const TriggerWord = Type.String();
+const modelFields = { name: loose, type: loose };
+const CivitaiVersion = Type.Object({
+  ...ListedVersion.properties,
+  modelId: Type.Number(),
+  model: Type.Object(modelFields),
+});
+type CivitaiVersion = Static<typeof CivitaiVersion>;
+const CivitaiModel = Type.Object({ ...modelFields, id: Type.Number(), modelVersions: loose });
+/** The entries of `items` that match `schema`; anything else is left out. */
+const entries = <T extends TSchema>(schema: T, items: unknown) =>
+  Array.isArray(items) ? items.filter((item): item is Static<T> => matches(schema, item)) : [];
+/** A file's size in bytes, read as the old code did; 0 when Civitai sends no number. */
+const fileBytes = (file: CivitaiFile) => {
+  const kib = Number(file.sizeKB);
+  return Number.isFinite(kib) ? Math.round(kib * 1024) : 0;
+};
+const fileHash = (file: CivitaiFile) =>
+  isRecord(file.hashes) && typeof file.hashes.SHA256 === 'string' ? file.hashes.SHA256 : '';
 const validId = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
 const familyOf = (base: string): LoraFamily | null =>
   /krea[ -]?2/i.test(base) ? 'krea2' : /minimax.*h3|\bh3\b/i.test(base) ? 'h3' : null;
@@ -119,7 +132,7 @@ function mappings<F extends { route: LoraRoute }>(files: F[], family: LoraFamily
 function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
   let url: URL;
   try {
-    url = new URL(file.downloadUrl ?? '');
+    url = new URL(typeof file.downloadUrl === 'string' ? file.downloadUrl : '');
   } catch {
     throw Error('Civitai returned an invalid adapter source.');
   }
@@ -128,15 +141,14 @@ function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
     throw Error('Civitai returned an unsupported adapter source.');
   for (const key of url.searchParams.keys())
     if (!['type', 'format', 'size', 'fp'].includes(key)) url.searchParams.delete(key);
-  const sha256 = file.hashes?.SHA256;
   const source: LoraSource = {
     provider: 'civitai',
     model_id: version.modelId,
     version_id: version.id,
     file_id: file.id,
     url: url.toString(),
-    sha256: typeof sha256 === 'string' ? sha256.toLowerCase() : '',
-    size_bytes: Math.round(file.sizeKB * 1024),
+    sha256: fileHash(file).toLowerCase(),
+    size_bytes: fileBytes(file),
   };
   if (!sourceReady(source))
     throw Error('Choose a supported adapter file with a checksum and size under 8 GiB.');
@@ -225,12 +237,12 @@ export class LoraImports {
     }
     const model = await this.metadata('models/' + location.modelId, CivitaiModel);
     if (model.id !== location.modelId) throw Error('Civitai returned a different model.');
-    return this.preview(model, model.id, model.modelVersions ?? []);
+    return this.preview(model, model.id, entries(ListedVersion, model.modelVersions));
   }
   private preview(
     model: CivitaiVersion['model'],
     modelId: number,
-    versions: NonNullable<CivitaiModel['modelVersions']>,
+    versions: ListedVersion[],
   ): LoraPreview {
     if (!['lora', 'locon'].includes(String(model.type).toLowerCase()))
       throw Error('Choose a LoRA or LoKR adapter, not a base model.');
@@ -243,20 +255,16 @@ export class LoraImports {
         base_model: String(v.baseModel),
         family: familyOf(String(v.baseModel)),
         supported: familyOf(String(v.baseModel)) !== null,
-        trigger_words: (v.trainedWords ?? [])
-          .filter((w): w is string => typeof w === 'string')
-          .slice(0, 30),
-        files: (v.files ?? []).map((f) => ({
+        trigger_words: entries(TriggerWord, v.trainedWords).slice(0, 30),
+        files: entries(CivitaiFile, v.files).map((f) => ({
           id: f.id,
           name: String(f.name),
-          size_bytes: Math.round(f.sizeKB * 1024),
+          size_bytes: fileBytes(f),
           supported:
             /\.safetensors$/i.test(String(f.name)) &&
-            typeof f.hashes?.SHA256 === 'string' &&
-            /^[a-f0-9]{64}$/i.test(f.hashes.SHA256) &&
-            Number.isFinite(f.sizeKB) &&
-            f.sizeKB > 0 &&
-            f.sizeKB * 1024 <= 8 * 1024 ** 3,
+            /^[a-f0-9]{64}$/i.test(fileHash(f)) &&
+            fileBytes(f) > 0 &&
+            fileBytes(f) <= 8 * 1024 ** 3,
         })),
       })),
     };
@@ -278,7 +286,7 @@ export class LoraImports {
       throw Error('This model is not supported. Choose a Krea 2 or MiniMax H3 LoRA.');
     const selected = mappings(check(ImportFiles, body, unmapped).files, preview.family);
     const files = selected.map((mapping) => {
-      const file = version.files?.find(
+      const file = entries(CivitaiFile, version.files).find(
         (f) => f.id === mapping.file_id && /\.safetensors$/i.test(String(f.name)),
       );
       if (!file) throw Error('Choose a supported adapter file.');

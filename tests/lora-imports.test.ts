@@ -71,6 +71,37 @@ it('only accepts supported Civitai page URLs', () => {
     'Choose a Civitai model or model-version page.',
   );
 });
+it('previews a model page whose versions omit modelId and carry odd files', async () => {
+  const f = fixture();
+  const { id, name, baseModel, trainedWords, files } = f.version;
+  const odd = [
+    { id: 21, name: 'sizeless.safetensors', hashes: { SHA256: 'b'.repeat(64) } },
+    { id: '22', name: 'text-id.safetensors', sizeKB: 1 },
+    { id: 23, name: 'hashless.safetensors', sizeKB: '1024', hashes: null },
+  ];
+  // Civitai's /models/:id lists each version without its modelId or model.
+  const model = {
+    id: 5,
+    ...f.version.model,
+    modelVersions: [
+      { id, name, baseModel, trainedWords: [...trainedWords, 7], files: [...files, ...odd] },
+      { name: 'idless' },
+    ],
+  };
+  f.fetcher.mockImplementationOnce(() => Promise.resolve(Response.json(model)));
+  const preview = await f.imports.inspect('https://civitai.com/models/5');
+  expect(preview.versions).toHaveLength(1);
+  expect(preview.versions[0]).toMatchObject({
+    id: 10,
+    family: 'krea2',
+    trigger_words: ['watercolor'],
+  });
+  expect(preview.versions[0]!.files).toEqual([
+    { id: 20, name: 'arbitrary.safetensors', size_bytes: 1024 ** 2, supported: true },
+    { id: 21, name: 'sizeless.safetensors', size_bytes: 0, supported: false },
+    { id: 23, name: 'hashless.safetensors', size_bytes: 1024 ** 2, supported: false },
+  ]);
+});
 it('Apply pins metadata without downloading, uploading, or creating local adapter files', async () => {
   const f = fixture();
   const preview = await f.imports.inspect('https://civitai.com/models/5?modelVersionId=10');

@@ -87,9 +87,17 @@ export const providerFetch: typeof fetch = async (input) => {
   }
   if (url.hostname === 'civitai.com' && url.pathname.includes('/models/')) {
     const id = Number(url.pathname.split('/').at(-1));
-    const version = versions.find((v) => v.modelId === id);
-    return version
-      ? Response.json({ ...version.model, id, modelVersions: [version] })
+    const own = versions.filter((v) => v.modelId === id);
+    // Like Civitai, a model lists its versions without their modelId or model.
+    const modelVersions = own.map((v) => ({
+      id: v.id,
+      name: v.name,
+      baseModel: v.baseModel,
+      trainedWords: v.trainedWords,
+      files: v.files,
+    }));
+    return own[0]
+      ? Response.json({ ...own[0].model, id, modelVersions })
       : new Response('Not found', { status: 404 });
   }
   // Key checks for Vast, RunPod, OpenRouter, Civitai and Hugging Face.
