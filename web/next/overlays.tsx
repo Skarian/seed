@@ -1,0 +1,310 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import * as Primitive from '@radix-ui/react-dialog';
+import * as Dropdown from '@radix-ui/react-dropdown-menu';
+import * as Context from '@radix-ui/react-context-menu';
+import * as RadixPopover from '@radix-ui/react-popover';
+import { Button, CheckIcon, CloseIcon, IconButton, cx } from './ui.js';
+
+const sizes = { sm: 'max-w-[420px]', md: 'sm:max-w-[560px]', lg: 'sm:max-w-[760px]' };
+type DialogProps = {
+  title: string;
+  description?: React.ReactNode;
+  /** Escape and the close button. Outside clicks never close a dialog. */
+  onClose: () => void;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  /** Full-screen sheet on phones (default), or a small centred card everywhere. */
+  sheet?: boolean;
+  size?: keyof typeof sizes;
+  role?: 'dialog' | 'alertdialog';
+};
+/** Open while mounted; focus returns to whatever was focused when it opened. */
+export function Dialog({ title, description, onClose, children, footer, ...options }: DialogProps) {
+  const { sheet = true, size = 'md', role = 'dialog' } = options;
+  const [opener] = useState(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
+  const descriptionId = useId();
+  return (
+    <Primitive.Root open onOpenChange={(open) => !open && onClose()}>
+      <Primitive.Portal>
+        <Primitive.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim" />
+        <Primitive.Content
+          role={role}
+          aria-describedby={description ? descriptionId : undefined}
+          onInteractOutside={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => {
+            // Focus the dialog itself so screen readers start at the title and no tooltip pops.
+            event.preventDefault();
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener?.isConnected) opener.focus();
+          }}
+          className={cx(
+            'fixed z-50 flex animate-pop flex-col bg-surface text-fg outline-none',
+            sizes[size],
+            'sm:left-1/2 sm:top-1/2 sm:max-h-[min(88dvh,880px)] sm:w-[calc(100vw-48px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg sm:border sm:border-line sm:shadow-float',
+            sheet
+              ? 'inset-0 h-[var(--viewport-height,100dvh)] sm:inset-auto sm:h-auto'
+              : 'left-1/2 top-1/2 w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line shadow-float',
+          )}
+        >
+          <header className="flex items-start gap-3 px-5 pb-3 pt-4">
+            <div className="min-w-0 flex-1">
+              <Primitive.Title className="text-lg font-semibold tracking-[-0.01em]">
+                {title}
+              </Primitive.Title>
+              {description && (
+                <Primitive.Description id={descriptionId} className="mt-1 text-sm text-muted">
+                  {description}
+                </Primitive.Description>
+              )}
+            </div>
+            {sheet && (
+              <IconButton label={`Close ${title}`} className="-mr-2 -mt-1" onClick={onClose}>
+                <CloseIcon />
+              </IconButton>
+            )}
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{children}</div>
+          {footer && (
+            <footer className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
+              {footer}
+            </footer>
+          )}
+        </Primitive.Content>
+      </Primitive.Portal>
+    </Primitive.Root>
+  );
+}
+
+/** Escape closes only this dialog, and nothing closes it while the action runs. */
+export function Confirm(props: {
+  title: string;
+  description: string;
+  action: string;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+  tone?: 'danger' | 'primary';
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+  async function confirm() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await props.onConfirm();
+      props.onClose();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Something went wrong. Try again.');
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      title={props.title}
+      description={props.description}
+      role="alertdialog"
+      sheet={false}
+      size="sm"
+      onClose={() => !pending.current && props.onClose()}
+      footer={
+        <>
+          <Button disabled={busy} onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button variant={props.tone ?? 'danger'} disabled={busy} onClick={() => void confirm()}>
+            {busy ? 'Working…' : props.action}
+          </Button>
+        </>
+      }
+    >
+      {error && (
+        <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+export type MenuEntry = {
+  label: string;
+  hint?: string;
+  onSelect: () => void;
+  checked?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+};
+type MenuItem = typeof Dropdown.Item;
+const floating =
+  'z-50 min-w-48 animate-pop rounded-md border border-line bg-surface p-1 text-fg shadow-float outline-none';
+function menuItems(entries: MenuEntry[], Item: MenuItem) {
+  return entries.map((entry) => (
+    <Item
+      key={entry.label}
+      disabled={entry.disabled}
+      onSelect={entry.onSelect}
+      className={cx(
+        'flex cursor-default select-none items-center gap-3 rounded-sm px-2.5 py-1.5 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-hover',
+        entry.danger && 'text-danger',
+      )}
+    >
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span>{entry.label}</span>
+        {entry.hint && <span className="text-sm text-subtle">{entry.hint}</span>}
+      </span>
+      {entry.checked && (
+        <span className="text-accent-ink">
+          <CheckIcon />
+        </span>
+      )}
+    </Item>
+  ));
+}
+
+export function Menu(props: {
+  trigger: React.ReactElement;
+  items: MenuEntry[];
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  align?: 'start' | 'end';
+}) {
+  return (
+    <Dropdown.Root open={props.open} onOpenChange={props.onOpenChange}>
+      <Dropdown.Trigger asChild>{props.trigger}</Dropdown.Trigger>
+      <Dropdown.Portal>
+        <Dropdown.Content align={props.align ?? 'start'} sideOffset={6} className={floating}>
+          {menuItems(props.items, Dropdown.Item)}
+        </Dropdown.Content>
+      </Dropdown.Portal>
+    </Dropdown.Root>
+  );
+}
+
+/** A press held for `delay` ms. `held` stays true until the next press so the click is skipped. */
+export function useLongPress(delay: number, onLongPress: (x: number, y: number) => void) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const origin = useRef({ x: 0, y: 0 });
+  const held = useRef(false);
+  const cancel = () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const start = (x: number, y: number) => {
+    cancel();
+    held.current = false;
+    origin.current = { x, y };
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      held.current = true;
+      onLongPress(x, y);
+    }, delay);
+  };
+  const handlers = {
+    onPointerMove: (event: React.PointerEvent) => {
+      const moved = Math.hypot(event.clientX - origin.current.x, event.clientY - origin.current.y);
+      if (moved > 10) cancel();
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onPointerLeave: cancel,
+    onBlur: cancel,
+    onClickCapture: (event: React.MouseEvent) => {
+      if (!held.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  };
+  const reset = () => {
+    held.current = false;
+  };
+  return { start, cancel, reset, held, handlers };
+}
+
+/** Right click, a touch long-press, the ContextMenu key or Shift+F10 open the menu. */
+export function ContextMenu(props: {
+  items: MenuEntry[];
+  children: React.ReactElement;
+  delay?: number;
+}) {
+  const trigger = useRef<HTMLSpanElement>(null);
+  const touching = useRef(false);
+  const open = (clientX: number, clientY: number) =>
+    trigger.current?.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY }),
+    );
+  const press = useLongPress(props.delay ?? 550, open);
+  const release = () => {
+    touching.current = false;
+    press.cancel();
+  };
+  return (
+    <Context.Root>
+      <Context.Trigger
+        asChild
+        ref={trigger}
+        className="select-none [-webkit-touch-callout:none]"
+        {...press.handlers}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onPointerDown={(event) => {
+          press.reset();
+          if (event.pointerType === 'mouse') return;
+          // Our timer replaces Radix's fixed one, so the delay is configurable.
+          event.preventDefault();
+          touching.current = true;
+          press.start(event.clientX, event.clientY);
+        }}
+        onContextMenu={(event) => {
+          // The browser's own touch long-press: wait for ours instead.
+          if (touching.current && event.nativeEvent.isTrusted) event.preventDefault();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+          event.preventDefault();
+          const box = event.currentTarget.getBoundingClientRect();
+          open(box.left + 12, box.bottom);
+        }}
+      >
+        {props.children}
+      </Context.Trigger>
+      <Context.Portal>
+        <Context.Content className={floating}>
+          {menuItems(props.items, Context.Item)}
+        </Context.Content>
+      </Context.Portal>
+    </Context.Root>
+  );
+}
+
+export function Popover(props: {
+  trigger: React.ReactElement;
+  children: React.ReactNode;
+  label?: string;
+  align?: 'start' | 'center' | 'end';
+}) {
+  return (
+    <RadixPopover.Root>
+      <RadixPopover.Trigger asChild>{props.trigger}</RadixPopover.Trigger>
+      <RadixPopover.Portal>
+        <RadixPopover.Content
+          aria-label={props.label}
+          align={props.align ?? 'center'}
+          sideOffset={6}
+          className={cx(floating, 'w-72 p-3 text-sm')}
+        >
+          {props.children}
+        </RadixPopover.Content>
+      </RadixPopover.Portal>
+    </RadixPopover.Root>
+  );
+}
