@@ -1,6 +1,6 @@
 import { videoProfile, type VideoDetail } from './video-settings.js';
 import type { WorkflowId } from './studio.js';
-export const workflows = {
+const workflows = {
   'text-to-image': {
     label: 'Text to image',
     worker: 'image',

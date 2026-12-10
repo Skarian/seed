@@ -3,7 +3,7 @@ import type { EnginePhase } from './generation-progress.js';
 
 export const LOCAL_MODEL_IDLE_MINUTES = 20;
 
-export type LocalWorkerState = WorkerState | 'sleeping' | 'disabled' | 'recovering';
+type LocalWorkerState = WorkerState | 'sleeping' | 'disabled' | 'recovering';
 export type LocalWorkerView = {
   executor: 'local';
   id: string;

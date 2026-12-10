@@ -57,7 +57,7 @@ export const jobName = (workflow: string) =>
       : workflow === 'text-to-video'
         ? 'Text to video'
         : 'Text to image';
-export function JobIcon({ name }: { name: string }) {
+function JobIcon({ name }: { name: string }) {
   return (
     <svg
       aria-hidden="true"
@@ -216,7 +216,7 @@ export function SeedMenu({
     </span>
   );
 }
-export function JobDot({ state }: { state: string }) {
+function JobDot({ state }: { state: string }) {
   return (
     <span
       className={'job-dot ' + state}

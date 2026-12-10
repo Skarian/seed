@@ -29,7 +29,7 @@ export const loraFamilyLabels: Record<LoraFamily, string> = { krea2: 'Krea 2', h
 export function familyRoutes(family: LoraFamily): LoraRoute[] {
   return family === 'krea2' ? ['image'] : ['fl', 'ref'];
 }
-export type LoraFilePreview = { id: number; name: string; size_bytes: number; supported: boolean };
+type LoraFilePreview = { id: number; name: string; size_bytes: number; supported: boolean };
 export type LoraVersionPreview = {
   id: number;
   name: string;

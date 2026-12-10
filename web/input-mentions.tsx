@@ -26,7 +26,7 @@ const wholeMentionPattern = new RegExp('^(?:' + mentionSource + ')$');
 export function isInputMention(value: string) {
   return wholeMentionPattern.test(value);
 }
-export function MentionThumbnail({ item }: { item: InputMention }) {
+function MentionThumbnail({ item }: { item: InputMention }) {
   return (
     <span className="mention-thumbnail" aria-hidden="true">
       {item.kind === 'image' ? (

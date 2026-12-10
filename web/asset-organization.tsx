@@ -6,14 +6,6 @@ import { useAssetOrganization } from './hooks/use-asset-organization.js';
 import { collectionApi, useCollections } from './collections.js';
 import './asset-organization.css';
 
-export {
-  ORGANIZATION_CHANGED,
-  getOrganizationEpoch,
-  reconcileOrganization,
-  publishOrganizationChange,
-} from './hooks/use-asset-organization.js';
-export type { OrganizationChange, AssetOrganization } from './hooks/use-asset-organization.js';
-
 export function CollectionGlyph() {
   return (
     <svg

@@ -1,5 +1,5 @@
 import { test as base, expect } from '@playwright/test';
-export type { Page, APIRequestContext, Locator } from '@playwright/test';
+export type { Page, APIRequestContext } from '@playwright/test';
 /** Browser tests can only reach the isolated local fixture server. */
 export const test = base.extend({
   page: async ({ page }, use) => {

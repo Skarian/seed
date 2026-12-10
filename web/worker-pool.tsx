@@ -28,7 +28,7 @@ import {
   workerStatusLabel,
 } from '../shared/worker-outcome.js';
 
-export const money = (value: number) =>
+const money = (value: number) =>
   new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',

@@ -42,7 +42,7 @@ type Connection = {
   workspace_id: string;
   protocol_version: 2;
 };
-export function validateWorkerEndpoint(value: unknown, localTestOrigin?: string): string {
+function validateWorkerEndpoint(value: unknown, localTestOrigin?: string): string {
   if (typeof value !== 'string') throw new Error('Invalid worker address.');
   const url = new URL(value);
   if (

@@ -1,7 +1,7 @@
 import type { AgentEvent } from '@earendil-works/pi-agent-core';
 import type { TurnTranscript } from '../../shared/chat.js';
 // Keep display data structured; never persist binary media from tool output here.
-export function displayResult(value: unknown): unknown {
+function displayResult(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(displayResult);
   if (value && typeof value === 'object') {
     const v = value as Record<string, unknown>;

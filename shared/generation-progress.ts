@@ -46,12 +46,12 @@ export function nextProgress(
   return percent === undefined ? { phase, since } : { phase, percent, since };
 }
 
-export function elapsedSeconds(progress: GenerationProgress, now: number) {
+function elapsedSeconds(progress: GenerationProgress, now: number) {
   const started = Date.parse(progress.since);
   return Number.isFinite(started) ? Math.max(0, Math.floor((now - started) / 1000)) : 0;
 }
 
-export function formatElapsed(seconds: number) {
+function formatElapsed(seconds: number) {
   if (seconds < 60) return `${seconds} s`;
   const minutes = Math.floor(seconds / 60),
     rest = seconds % 60;

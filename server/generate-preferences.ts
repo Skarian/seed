@@ -23,7 +23,7 @@ class PreferencesError extends Error {
   }
 }
 
-export function readGeneratePreferences(
+function readGeneratePreferences(
   paths: StudioPaths,
   candidates = candidatesEnabled(),
 ): GeneratePreferences {
@@ -58,7 +58,7 @@ export function readGeneratePreferences(
   }
 }
 
-export function saveGeneratePreferences(
+function saveGeneratePreferences(
   paths: StudioPaths,
   change: unknown,
   candidates = candidatesEnabled(),

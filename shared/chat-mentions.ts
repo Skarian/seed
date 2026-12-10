@@ -13,7 +13,7 @@ export interface MentionBinding {
     framing?: string;
   };
 }
-export const chatMentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/g;
+const chatMentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/g;
 export function chatMentions(text: string) {
   return [...text.matchAll(chatMentionPattern)].map((match) => ({
     token: match[0],

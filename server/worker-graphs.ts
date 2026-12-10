@@ -173,7 +173,7 @@ function editGraph(
   return graph;
 }
 
-export function videoGraph(
+function videoGraph(
   request: ImageRequest,
   id: string,
   seed: string,

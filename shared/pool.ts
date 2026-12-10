@@ -69,7 +69,7 @@ export type InstalledLora = {
   filename: string;
   sha256: string;
 };
-export type PreparationFile = {
+type PreparationFile = {
   path: string;
   name: string;
   ready: boolean;

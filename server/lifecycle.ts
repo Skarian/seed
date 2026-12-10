@@ -6,7 +6,7 @@ import type { StudioPaths } from './storage.js';
 
 export type Running = { port: number; token: string; url: string; pid: number };
 const stateFile = (paths: StudioPaths) => path.join(paths.config, 'running.json');
-export function readRunning(paths: StudioPaths): Running | null {
+function readRunning(paths: StudioPaths): Running | null {
   try {
     return JSON.parse(readFileSync(stateFile(paths), 'utf8'));
   } catch {

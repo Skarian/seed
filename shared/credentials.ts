@@ -31,7 +31,7 @@ export const credentialDefinitions = [
   },
 ] as const;
 export type CredentialField = (typeof credentialDefinitions)[number]['id'];
-export type CredentialStatus = {
+type CredentialStatus = {
   configured: boolean;
   validation: 'unchecked' | 'valid' | 'invalid';
   checked_at?: string;

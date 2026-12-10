@@ -9,7 +9,7 @@ export const failureClasses = [
   'AggregateError',
   'Unknown',
 ] as const;
-export const failureRoutes = ['generate', 'chat', 'library', 'admin', 'unknown'] as const;
+const failureRoutes = ['generate', 'chat', 'library', 'admin', 'unknown'] as const;
 export type ClientFailure = {
   kind: 'render' | 'async';
   error_class: (typeof failureClasses)[number];

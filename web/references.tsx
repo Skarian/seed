@@ -9,7 +9,7 @@ import { MediaPreview, Glyph } from './media-preview.js';
 import { useSpicy } from './spicy-mode.js';
 import { uploadReferences } from './uploads.js';
 import { AssetNote } from './asset-note.js';
-export type MediaKind = 'image' | 'video' | 'audio';
+type MediaKind = 'image' | 'video' | 'audio';
 export type Reference = {
   file?: File;
   note?: string;
@@ -336,7 +336,7 @@ export function referenceIssues(items: Reference[]) {
     issues.push('Choose at most 12 files and 3 audio clips, including video soundtracks.');
   return issues;
 }
-export function referenceLabels(items: Reference[]) {
+function referenceLabels(items: Reference[]) {
   return inputLabels(items.map((item) => ({ ...item, asset_id: item.id })));
 }
 export function referencePromptIssue(prompt: string, items: Reference[]) {

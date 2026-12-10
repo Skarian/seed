@@ -33,7 +33,7 @@ type FixtureOptions = {
   siblings?: number;
 };
 type FixtureAction = { path: string; body: any; cardId: string | undefined };
-export const names = {
+const names = {
   none: [],
   short: [{ name: 'Ink' }],
   medium: [{ name: 'Studio Krea 2', version: 'Krea 2 v1.4' }],
