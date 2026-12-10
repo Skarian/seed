@@ -11,6 +11,7 @@ import type {
 import type { Mode } from '../../shared/contracts/common.js';
 import type { StudioPaths } from '../core/storage.js';
 import { errorMessage } from '../core/http.js';
+import { cancelIntent } from '../core/db.js';
 import { seeds } from '../requests/workflows.js';
 import type { Jobs } from '../jobs/jobs.js';
 import { chatCredential } from './credentials.js';
@@ -45,7 +46,7 @@ export class Chats extends ChatStore {
       (job) =>
         !['needs_attention', 'blocked'].includes(job.state) &&
         !job.recovery_blocked &&
-        !this.db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(job.id),
+        !cancelIntent(this.db, job.id),
     );
   }
   private working(id: string) {

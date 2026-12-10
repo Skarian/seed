@@ -132,6 +132,10 @@ function retireLegacyRecords(db: Database.Database, dataDirectory: string) {
   };
 }
 
+/** Whether the user asked to cancel this job. */
+export const cancelIntent = (db: Database.Database, id: string) =>
+  Boolean(db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(id));
+
 export function openDatabase(dataDirectory: string) {
   const db = new Database(path.join(dataDirectory, 'studio.sqlite'));
   try {

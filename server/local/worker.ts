@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { StudioPaths } from '../core/storage.js';
 import { errorMessage } from '../core/http.js';
+import { cancelIntent } from '../core/db.js';
 import { LocalRuntime, type StopOutcome } from './runtime.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { Capabilities } from '../worker/contracts.js';
@@ -16,8 +17,6 @@ type Reservation = local.LocalWorkerRecord;
 type Runtime = Omit<LocalRuntime, 'root'>;
 /** Only this reservation may consume an asynchronous result; jobs can finish meanwhile. */
 type Assignment = { held: () => boolean; update: (change: (value: Reservation) => void) => void };
-export const cancelIntent = (db: Db, id: string) =>
-  Boolean(db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(id));
 const STOP_PENDING =
   'The local engine has not finished stopping. Retry in a moment, or restart Seed if it stays stuck.';
 

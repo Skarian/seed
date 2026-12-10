@@ -9,7 +9,7 @@ import { transition, type Transitions } from '../core/states.js';
 import { matches } from '../core/storage.js';
 import { PreparedReference } from '../library/prepare.js';
 import { parseSavedRequests } from '../requests/workflows.js';
-import { cancelIntent } from '../local/worker.js';
+import { cancelIntent } from '../core/db.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { WorkerPool } from '../pool/pool.js';
 import { JobRecord as WorkerJob, OutputManifest } from '../worker/contracts.js';
