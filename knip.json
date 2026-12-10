@@ -4,10 +4,6 @@
     "server/main.ts",
     "server/cli.ts",
     "web/main.tsx",
-    "web/next/main.tsx",
-    "web/next/api.ts",
-    "web/next/overlays.tsx",
-    "web/next/input-panel.tsx",
     "shared/contracts/*.ts",
     "scripts/*.{mjs,cjs}",
     "scripts/local-lock.d.mts"
@@ -15,8 +11,7 @@
   "project": [
     "server/**/*.ts",
     "shared/**/*.ts",
-    "web/**/*.{ts,tsx}",
-    "web/next/*.css",
+    "web/**/*.{ts,tsx,css}",
     "scripts/**/*.{mjs,cjs,mts}",
     "tests/**/*.ts"
   ],

@@ -32,10 +32,7 @@ test('ask Chat to edit an image from the Library', async ({ page, seed }) => {
   await composer.press('Enter');
 
   await page.getByRole('button', { name: 'Add attachments' }).click();
-  await page
-    .getByRole('menuitem', { name: 'Add from Library' })
-    .or(page.getByRole('button', { name: 'Add from Library' }))
-    .click();
+  await page.getByRole('menuitem', { name: 'Add from Library' }).click();
   const picker = page.getByRole('dialog', { name: 'Choose from gallery' });
   await picker.getByRole('button', { name: 'Select Generated image' }).click();
   await picker.getByRole('button', { name: 'Select (1)' }).click();

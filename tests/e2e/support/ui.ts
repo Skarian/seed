@@ -1,10 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-/** A view switcher: a tab in the rebuilt app, a button in the current one. */
-export const tab = (scope: Locator, name: string) =>
-  scope
-    .getByRole('tab', { name, exact: true })
-    .or(scope.getByRole('button', { name, exact: true }));
+/** A view switcher tab. */
+export const tab = (scope: Locator, name: string) => scope.getByRole('tab', { name, exact: true });
 
 /** Opens the GPU workers dialog and returns it. */
 export async function openWorkers(page: Page, view?: 'Add workers') {
@@ -35,6 +32,5 @@ export async function openPreview(page: Page, name: string) {
   return preview;
 }
 
-/** The prompt editor: a textbox, or a combobox when it offers @ mentions. */
-export const prompt = (page: Page) =>
-  page.getByRole('textbox', { name: 'Prompt' }).or(page.getByRole('combobox', { name: 'Prompt' }));
+/** Generate's prompt field. */
+export const prompt = (page: Page) => page.getByRole('textbox', { name: 'Prompt' });

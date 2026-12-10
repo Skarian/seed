@@ -7,7 +7,7 @@ import {
   sizeChoices,
 } from '../shared/resolution.js';
 import { patchGeneration } from '../shared/generation.js';
-import { emptyGeneration, restoreGenerationDrafts } from '../web/generation-draft.js';
+import { emptyDraft, restoreDrafts } from '../web/drafts.js';
 
 it('offers the approved catalog without flags and rejects internal or retired IDs', () => {
   expect(sizeChoices('text-to-image').map((p) => p.id)).toEqual([
@@ -76,18 +76,18 @@ it('starts all fresh workflows with the common baseline, leaving saved selection
     'text-to-video',
     'reference-to-video',
   ] as const)
-    expect(emptyGeneration(workflow).request.output.size).toBe(
+    expect(emptyDraft(workflow).request.output.size).toBe(
       workflow.includes('video') ? '768p' : 'image-768',
     );
   expect(
-    restoreGenerationDrafts({
+    restoreDrafts({
       'text-to-image': { request: { output: { aspect: '16:9', size: '1mp' } } },
     })['text-to-image'].request.output.size,
   ).toBe('1mp');
 });
 
 it('keeps image-edit size through ordinary patches and draft restoration', () => {
-  const request = patchGeneration(emptyGeneration('image-to-image').request, {
+  const request = patchGeneration(emptyDraft('image-to-image').request, {
     output: { aspect: 'source', size: '2mp' },
   });
   expect(patchGeneration(request, { prompt: 'edit' }).output).toEqual({
@@ -95,15 +95,13 @@ it('keeps image-edit size through ordinary patches and draft restoration', () =>
     size: '2mp',
   });
   expect(
-    restoreGenerationDrafts({ 'image-to-image': { request, sourceJob: 'original' } })[
-      'image-to-image'
-    ],
+    restoreDrafts({ 'image-to-image': { request, sourceJob: 'original' } })['image-to-image'],
   ).toMatchObject({
     sourceJob: 'original',
     request: { output: { aspect: 'source', size: '2mp' } },
   });
   expect(
-    restoreGenerationDrafts({
+    restoreDrafts({
       'text-to-video': { request: { output: { aspect: '9:16', size: 'future' } } },
     })['text-to-video'].request.output.size,
   ).toBe('future');

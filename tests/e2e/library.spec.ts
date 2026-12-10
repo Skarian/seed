@@ -72,6 +72,16 @@ test('browse previews with the keyboard and keep a note', async ({ page, seed })
   await expect(preview).toBeHidden();
 });
 
+test('Back closes the preview and stays in the Library', async ({ page, seed }) => {
+  await seed.create('text-to-image');
+  await page.goto('/library');
+  const preview = await openPreview(page, 'Generated image');
+  await page.goBack();
+  await expect(preview).toBeHidden();
+  await expect(page).toHaveURL(/\/library$/);
+  await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
+});
+
 test('filter by media type', async ({ page, seed }) => {
   await seed.create('text-to-image');
   await seed.create('text-to-video');

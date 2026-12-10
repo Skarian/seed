@@ -20,6 +20,10 @@ npm run build
 npm test
 ```
 
+The web app in `web/` uses React, Tailwind CSS, Radix, TanStack Query and
+zustand; see the [architecture](architecture.md#web-app) for its layout. Vite
+builds it into `dist/web`, which the server serves.
+
 `npm run dev` builds and starts Seed. Set `STUDIO_DEV_ROOT` to an isolated
 directory when developing against disposable application data. Provider and
 worker tests use injected transports and fixtures unless a command explicitly

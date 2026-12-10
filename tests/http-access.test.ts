@@ -234,6 +234,7 @@ describe('local and proxy HTTP boundary', () => {
   it('loads page navigations after an identity-provider redirect', async () => {
     saveSettings(paths, { ...settings(paths), publicOrigin });
     await start();
+    const nonces = new Set<string>();
     for (const site of ['cross-site', 'same-site']) {
       const headers = {
         host: remoteHeaders.host,
@@ -241,12 +242,33 @@ describe('local and proxy HTTP boundary', () => {
         'sec-fetch-mode': 'navigate',
         'sec-fetch-dest': 'document',
       };
-      for (const url of ['/', '/index.html', '/library', '/chat?chat=example', '/admin']) {
+      for (const url of [
+        '/',
+        '/index.html',
+        '/library',
+        '/chat?chat=example',
+        '/chat/example',
+        '/admin?section=loras',
+      ]) {
         const response = await app!.inject({ url, headers });
         expect(response.statusCode, `${site} ${url}`).toBe(200);
         expect(response.headers['content-type']).toContain('text/html');
         expect(response.body).toContain('<div id="root">');
+        // Each page load gets its own style nonce, in both the policy and the page.
+        const nonce = /name="csp-nonce" content="([^"]+)"/.exec(response.body)?.[1];
+        expect(nonce).toMatch(/^[\w+/]{22}==$/);
+        expect(nonces.has(String(nonce))).toBe(false);
+        nonces.add(String(nonce));
+        expect(response.headers['content-security-policy']).toContain(
+          `style-src 'self' 'nonce-${nonce}';`,
+        );
       }
+    }
+    for (const url of ['/api/v1/missing', '/next/', '/chat/a/b']) {
+      const response = await app!.inject({ url, headers: { host: remoteHeaders.host } });
+      expect(response.statusCode, url).toBe(404);
+      expect(response.json(), url).toMatchObject({ error: { code: 'not_found' } });
+      expect(response.headers['content-security-policy']).toContain("style-src 'self';");
     }
   });
 
@@ -264,6 +286,7 @@ describe('local and proxy HTTP boundary', () => {
       '/api/v1/assets',
       '/api/v1/assets/example/content',
       '/admin/../api/v1/assets',
+      '/chat/../api/v1/assets',
     ]) {
       expect((await app!.inject({ url, headers: navigation })).statusCode, url).toBe(403);
     }

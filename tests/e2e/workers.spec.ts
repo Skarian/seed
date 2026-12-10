@@ -14,7 +14,7 @@ test('rent an image worker, use it, then finish and quit', async ({ page }) => {
 
   await openWorkers(page);
   await dialog.getByRole('button', { name: 'Finish jobs and quit', exact: true }).click();
-  const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog').last());
+  const confirm = page.getByRole('alertdialog');
   await expect(confirm.getByText('Finish jobs and quit?')).toBeVisible();
   await confirm.getByRole('button', { name: 'Finish and quit' }).click();
   await expectWorkerStatus(page, 'No workers running');

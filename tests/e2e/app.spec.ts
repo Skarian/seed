@@ -42,15 +42,45 @@ test('pages have their own addresses and history', async ({ page }) => {
   await expect(page).toHaveURL(/\/chat/);
 });
 
+test('a reload keeps the page and section', async ({ page }) => {
+  await page.goto('/admin?section=loras');
+  const loras = page.getByRole('tab', { name: 'LoRAs', exact: true });
+  await expect(loras).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'Access', exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\?section=access$/);
+  await page.reload();
+  await expect(page.getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+});
+
+test('opening dialogs logs no console errors', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.reload();
+  await expect(page.locator('body')).toHaveCSS('overflow', 'visible');
+  await page.getByRole('button', { name: /^GPU workers/ }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  // The scroll lock's style element is admitted by the page's CSP nonce.
+  await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
+  await page.getByRole('button', { name: 'Close GPU workers' }).click();
+  await page.getByRole('button', { name: /^Activity/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Activity' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  expect(errors).toEqual([]);
+});
+
 test('on a phone the sidebar is a drawer @phone', async ({ page, seed }) => {
   await seed.rent('image');
   const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
   await expect(toggle).toBeVisible();
   await toggle.click();
   await expect(page.getByRole('button', { name: /^GPU workers/ })).toContainText('1 ready');
-  // The rebuilt app picks workflows on the page, not in the sidebar.
-  if (await page.locator('[role=group][aria-label=Workflow]').count())
-    await page.getByRole('button', { name: 'Close sidebar' }).click();
+  // Workflows are picked on the page, so the drawer closes first.
+  await page.getByRole('button', { name: 'Close sidebar' }).click();
   await page.getByRole('button', { name: 'Text to video' }).click();
   await expect(toggle).toBeVisible();
   await expect(page.getByRole('region', { name: 'Text to video' })).toBeVisible();

@@ -1,454 +1,360 @@
+import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
+import { workflowIds, type WorkflowId } from '../shared/studio.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import React, { useEffect, useRef, useState } from 'react';
-import type { StudioSnapshot, JobRecord } from '../shared/contracts/jobs.js';
-import type { ResolutionSize } from '../shared/contracts/generation.js';
-import type { WorkflowId } from '../shared/studio.js';
-import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
-import { loraRoute, usesInputs } from '../shared/workflows.js';
-import { RequestDialog } from './request-dialog.js';
-import { emptyGeneration } from './generation-draft.js';
-import { useGenerationDrafts } from './hooks/use-generation-drafts.js';
-import { useGenerationSubmission } from './hooks/use-generation-submission.js';
-import { useBranchedGeneration } from './hooks/use-branched-generation.js';
-import { GenerateFeedback, useGenerationFeedback } from './generate-feedback.js';
-import { useWorkerPool } from './hooks/use-worker-pool.js';
-import { PromptField } from './prompt-field.js';
-import { RequestSettings } from './request-settings.js';
-import {
-  ReferenceInputs,
-  useReferences,
-  referenceIssues,
-  referencePromptIssue,
-} from './references.js';
-import { MediaPreview, type PreviewMedia } from './media-preview.js';
-import { JobDetails, JobMedia } from './job-ui.js';
-import { workflowLabels } from './workflow-labels.js';
-import type { ComposerHandle } from './inline-composer.js';
-import { useGeneratePreferences } from './generate-preferences.js';
-import { isResolutionSize, resolutionFamily, resolveDimensions } from '../shared/resolution.js';
+import { usePool } from './api.js';
+import { workflowNames } from './format.js';
+import { hasCapacity, useBranch, useResolution, useSubmission } from './generation.js';
+import { InputsPanel, useInputs, usePromptLabels, type Inputs } from './input-panel.js';
+import { Dialog } from './overlays.js';
+import { RequestForm, outputPatch, requestIssues, usePreferences } from './request-form.js';
+import { Results, useFeedback } from './results.js';
+import { useMode, useStore } from './store.js';
+import { Button, Field, IconButton, Notice, TextArea, TextInput } from './ui.js';
 
-type Props = {
-  active: boolean;
-  workflow: WorkflowId;
-  mode: 'sfw' | 'nsfw';
-  studio: StudioSnapshot | null;
-  jobs: JobRecord[];
-  error?: string;
-  onWorkflowChange: (workflow: WorkflowId) => void;
-  onSubmitted: (jobs: JobRecord[]) => void;
-  onRefresh: () => void;
-  onLibrary: () => void;
-};
 const placeholders: Record<WorkflowId, string> = {
   'text-to-image': 'Describe your image…',
   'image-to-image': 'Describe what to change and what to keep…',
   'text-to-video': 'Describe the scene, movement and sound…',
   'reference-to-video': 'Describe the scene using your references…',
 };
+type Asset = { id: string; name: string };
+const { changeDraft, replaceDraft } = useStore.getState();
+const setEditPrompt = (prompt: string) => changeDraft('image-to-image', { prompt });
+const setVideoPrompt = (prompt: string) => changeDraft('reference-to-video', { prompt });
+const link = 'font-medium text-accent-ink hover:underline';
 
-/** Kept mounted by the shell so navigation preserves drafts, uploads, and completion notices. */
-export function Generate({
-  active,
-  workflow,
-  mode,
-  studio,
-  jobs,
-  error,
-  onWorkflowChange,
-  onSubmitted,
-  onRefresh,
-  onLibrary,
-}: Props) {
-  const draft = useGenerationDrafts(workflow, mode),
-    request = draft.request;
-  const preferences = useGeneratePreferences();
-  const activation = useRef<{ key: string; waiting: boolean; touched: boolean } | null>(null);
-  const [resolutionReady, setResolutionReady] = useState(false);
-  const family = resolutionFamily(workflow);
-  function chooseResolution(size: ResolutionSize) {
-    if (activation.current) activation.current.waiting = false;
-    setResolutionReady(true);
-    changeDraft({ output: { ...request.output, size } } as Partial<typeof request>);
-    preferences.remember(family, size);
-  }
-  const videoReferences = useReferences(false, 'reference-to-video');
-  const editReferences = useReferences(false, 'image-to-image');
-  const references = workflow === 'image-to-image' ? editReferences : videoReferences;
-  const [pendingEdit, setPendingEdit] = useState<{ id: string; name: string } | null>(null);
-  const [editError, setEditError] = useState('');
-  const promptInput = useRef<ComposerHandle>(null);
-  const [inputPreview, setInputPreview] = useState<PreviewMedia | null>(null);
-  const [outputPreview, setOutputPreview] = useState<JobRecord | null>(null);
-  const [detail, setDetail] = useState<string | null>(null);
-  const branchError = useBranchedGeneration(
-    mode,
-    draft.replace,
-    videoReferences,
-    onWorkflowChange,
-    editReferences,
-  );
-  async function startEdit(asset: { id: string; name: string }) {
-    setPendingEdit(null);
-    setEditError('');
-    submission.edited(mode + ':image-to-image');
-    const fresh = emptyGeneration('image-to-image');
-    if (preferences.preferences) fresh.request.output.size = preferences.preferences.image;
-    draft.replace('image-to-image', fresh);
-    editReferences.reset();
-    await editReferences.add([{ ...asset, kind: 'image', created_at: '' }], { askForNotes: false });
-  }
-  useEffect(() => {
-    const open = (event: Event) => {
-      const asset = (event as CustomEvent).detail;
-      if (!asset?.id) return;
-      if (editReferences.items.length || draft.editHasPrompt) setPendingEdit(asset);
-      else void startEdit(asset).catch((e) => setEditError(e.message));
-    };
-    window.addEventListener('seed:edit-image', open);
-    return () => window.removeEventListener('seed:edit-image', open);
+/** Both input workflows keep their inputs, and their prompt labels in step, all the time.
+ *  Returns them with the current workflow's inputs and missing-label message, if it has any. */
+function useInputSets(workflow: WorkflowId) {
+  const edit = useInputs('image-to-image');
+  const video = useInputs('reference-to-video');
+  const drafts = useStore((state) => state.drafts);
+  const missing = {
+    'image-to-image': usePromptLabels(edit, drafts['image-to-image'].request.prompt, setEditPrompt),
+    'reference-to-video': usePromptLabels(
+      video,
+      drafts['reference-to-video'].request.prompt,
+      setVideoPrompt,
+    ),
+  };
+  const sets = { 'image-to-image': edit, 'reference-to-video': video };
+  const id =
+    workflow === 'image-to-image' || workflow === 'reference-to-video' ? workflow : undefined;
+  return {
+    sets,
+    inputs: id && sets[id],
+    missing: id ? missing[id] : '',
+    reading: id === 'image-to-image' && edit.busy,
+  };
+}
+
+/** Edit image from any preview: replaces the editing draft, asking first if it has content. */
+function useEditImage(inputs: Inputs, start: (asset: Asset) => Promise<void>, open: () => void) {
+  const [replacing, setReplacing] = useState<Asset>();
+  const onEdit = useEffectEvent((asset: Asset) => {
+    open();
+    const prompt = useStore.getState().drafts['image-to-image'].request.prompt;
+    if (inputs.items.length || prompt.trim()) setReplacing(asset);
+    else void start(asset);
   });
-  const submission = useGenerationSubmission(mode + ':' + workflow);
-  function changeDraft(patch: Partial<typeof request>) {
-    submission.edited(mode + ':' + workflow);
-    draft.change(patch);
-  }
-  useEffect(() => {
-    if (!active) {
-      activation.current = null;
-      return;
-    }
-    const key = mode + ':' + workflow;
-    if (activation.current?.key !== key) {
-      activation.current = { key, waiting: true, touched: false };
-      setResolutionReady(false);
-      void preferences.refresh();
-      const pendingDraft = submission.pendingDraft(key);
-      if (pendingDraft) {
-        draft.replace(workflow, pendingDraft);
-        activation.current.waiting = false;
-        setResolutionReady(true);
-        return;
+  useEffect(
+    () =>
+      useStore.subscribe(({ editing }) => {
+        if (!editing) return;
+        useStore.setState({ editing: null });
+        onEdit(editing);
+      }),
+    [],
+  );
+  if (!replacing) return null;
+  return (
+    <Dialog
+      title="Replace your editing draft?"
+      description={`Your current editing instruction and images will be replaced with ${replacing.name}.`}
+      role="alertdialog"
+      sheet={false}
+      size="sm"
+      onClose={() => setReplacing(undefined)}
+      footer={
+        <>
+          <Button onClick={() => setReplacing(undefined)}>Keep draft</Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setReplacing(undefined);
+              void start(replacing);
+            }}
+          >
+            Replace draft
+          </Button>
+        </>
       }
-    }
-    const entry = activation.current;
-    if (
-      draft.sourceJob ||
-      submission.hasPending(key) ||
-      !isResolutionSize(workflow, request.output.size, preferences.candidates)
-    ) {
-      entry.waiting = false;
-      setResolutionReady(true);
-      return;
-    }
-    if (entry.waiting && !entry.touched && preferences.preferences) {
-      draft.change({
-        output: { ...request.output, size: preferences.preferences[family] },
-      } as Partial<typeof request>);
-      entry.waiting = false;
-      setResolutionReady(true);
-    }
-  }, [active, workflow, mode, draft.sourceJob, preferences.preferences]);
-  const pool = useWorkerPool();
-  const feedback = useGenerationFeedback(jobs, workflow, mode);
-  const priorInputs = useRef<{
-    workflow: WorkflowId;
-    labels: Map<string, string>;
-    prompt: string;
-  } | null>(null);
-  const labels = inputLabels(references.items.map((ref) => ({ ...ref, asset_id: ref.id })));
-  const bindings = promptBindings(references.items.map((ref) => ({ ...ref, asset_id: ref.id })));
-  const mentions = [...labels].map(([id, token]) => {
-    const ref = references.items.find(
-      (ref) => ref.id === (id.endsWith(':audio') ? id.slice(0, -6) : id),
-    )!;
-    return {
-      id,
-      token,
-      label: token.slice(1, -1),
-      name: ref.name + (id.endsWith(':audio') ? ' · soundtrack' : ''),
-      kind: ref.kind,
-      url: ref.url,
-      onPreview: () => setInputPreview(ref),
-    };
-  });
-  mentions.sort(
-    (a, b) =>
-      references.items.findIndex(
-        (ref) => ref.id === (a.id.endsWith(':audio') ? a.id.slice(0, -6) : a.id),
-      ) -
-        references.items.findIndex(
-          (ref) => ref.id === (b.id.endsWith(':audio') ? b.id.slice(0, -6) : b.id),
-        ) || Number(a.id.endsWith(':audio')) - Number(b.id.endsWith(':audio')),
+    >
+      {null}
+    </Dialog>
   );
-  useEffect(() => {
-    const prior = priorInputs.current;
-    let prompt = request.prompt;
-    if (prior?.workflow === workflow && prior.prompt === prompt) {
-      prompt = remapReferences(prompt, prior.labels, bindings);
-      if (prompt !== request.prompt) draft.change({ prompt });
-    }
-    priorInputs.current = { workflow, labels: bindings, prompt };
-  }, [workflow, request.prompt, JSON.stringify([...bindings])]);
-  useEffect(() => {
-    setInputPreview(null);
-    setOutputPreview(null);
-    setDetail(null);
-  }, [mode, active, workflow]);
+}
 
-  const video = isVideoWorkflow(workflow);
-  const sourceInput =
-    workflow === 'image-to-image'
-      ? references.items.find((ref) => ref.role === 'source')
-      : undefined;
-  const source =
-    sourceInput?.width && sourceInput.height
-      ? { width: sourceInput.width, height: sourceInput.height }
-      : undefined;
-  let resolutionError = '';
-  if (!isResolutionSize(workflow, request.output.size, preferences.candidates))
-    resolutionError = 'Choose a supported resolution.';
-  else
-    try {
-      resolveDimensions(workflow, request.output.size, request.output.aspect, source);
-    } catch (failure) {
-      resolutionError = (failure as Error).message;
-    }
-  const seedValid =
-    request.seed === 'random' ||
-    (/^(0|[1-9][0-9]{0,15})$/.test(request.seed) &&
-      BigInt(request.seed) + BigInt(request.count - 1) <= 9007199254740991n);
-  const missingReference = usesInputs(workflow)
-    ? referencePromptIssue(request.prompt, references.items)
-    : '';
-  const canGenerate = Boolean(
-    resolutionReady &&
-    !resolutionError &&
-    request.prompt.trim() &&
-    seedValid &&
-    !missingReference &&
-    (!usesInputs(workflow) ||
-      (references.items.length &&
-        !references.busy &&
-        referenceIssues(references.items).length === 0)),
+function WorkflowPicker(props: { value: WorkflowId; onChange: (workflow: WorkflowId) => void }) {
+  return (
+    <div
+      role="group"
+      aria-label="Workflow"
+      className="grid w-full grid-cols-2 gap-1 rounded-lg bg-sunken p-1 ring-1 ring-line ring-inset sm:w-auto sm:grid-cols-4"
+    >
+      {workflowIds.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={id === props.value}
+          onClick={() => props.onChange(id)}
+          className="h-8 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:text-fg aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-sm"
+        >
+          {workflowNames[id]}
+        </button>
+      ))}
+    </div>
   );
+}
 
-  async function generate() {
-    if (!canGenerate) return;
-    const records = await submission.submit({
-      request,
-      references: references.items,
-      sourceJob: draft.sourceJob,
-    });
-    if (records?.length) {
-      onSubmitted(records);
-      feedback.submitted(records, workflow, mode);
-      if (!pool.hasCapacity(video ? 'video' : 'image', request.loras, workflow, request.target))
-        pool.open(video ? 'video' : 'image');
-    }
+function ResolutionNote({ resolution }: { resolution: ReturnType<typeof useResolution> }) {
+  const { status, family } = resolution;
+  return (
+    <>
+      Remembered for all {family} workflows.
+      {status === 'saving' && ' Saving…'}
+      {status === 'saved' && ' Saved.'}
+      {status === 'error' && ' Selection not remembered. '}
+      {status === 'error' && (
+        <button type="button" className={link} onClick={resolution.retry}>
+          Retry
+        </button>
+      )}
+      {resolution.failed && ' Remembered resolution unavailable. '}
+      {resolution.failed && (
+        <button type="button" className={link} onClick={resolution.refetch}>
+          Retry loading
+        </button>
+      )}
+    </>
+  );
+}
+
+/** The prompt, with input labels inserted at the caret, and the inputs of input workflows. */
+function PromptArea(props: {
+  workflow: WorkflowId;
+  value: string;
+  onChange: (prompt: string) => void;
+  onReset: () => void;
+  inputs?: Inputs;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const unsaved = useStore((state) => state.draftsUnsaved);
+  /** Inserts at the caret; the field keeps its caret because React sees the same value. */
+  function insert(label: string) {
+    const textarea = field.current;
+    if (!textarea) return;
+    textarea.focus();
+    textarea.setRangeText(`${label} `, textarea.selectionStart, textarea.selectionEnd, 'end');
+    props.onChange(textarea.value);
   }
-  if (!active) return null;
-  const selected = jobs.find((job) => job.id === detail);
   return (
     <section
-      className="composer"
-      aria-label={workflowLabels[workflow]}
-      onInputCapture={() => {
-        if (activation.current) activation.current.touched = true;
-      }}
+      aria-label={workflowNames[props.workflow]}
+      className="grid content-start gap-4 lg:[grid-area:prompt]"
     >
-      <div className="prompt-heading">
-        <label htmlFor="prompt">Prompt</label>
-        <button
-          className="icon-button"
-          aria-label="Reset form"
-          title="Reset this workflow"
-          onClick={() => {
-            submission.edited(mode + ':' + workflow);
-            const fresh = emptyGeneration(workflow);
-            if (preferences.preferences)
-              fresh.request.output.size = preferences.preferences[family];
-            draft.replace(workflow, fresh);
-            activation.current = {
-              key: mode + ':' + workflow,
-              waiting: !preferences.preferences,
-              touched: false,
-            };
-            setResolutionReady(!!preferences.preferences);
-            if (usesInputs(workflow)) references.reset();
-          }}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            aria-hidden="true"
-          >
-            <path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" />
-          </svg>
-        </button>
+      <div className="grid gap-1.5">
+        <div className="flex items-center justify-between">
+          <label htmlFor="prompt" className="text-sm font-medium">
+            Prompt
+          </label>
+          <IconButton label="Reset form" size="sm" onClick={props.onReset}>
+            <svg
+              viewBox="0 0 20 20"
+              className="size-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <path d="M3.5 8.5a6.5 6.5 0 1 1 1 5M3.5 3.5v5h5" strokeLinecap="round" />
+            </svg>
+          </IconButton>
+        </div>
+        <TextArea
+          ref={field}
+          id="prompt"
+          rows={7}
+          value={props.value}
+          placeholder={placeholders[props.workflow]}
+          onChange={(event) => props.onChange(event.target.value)}
+          className="min-h-40 text-[15px]"
+        />
       </div>
-      <PromptField
-        key={workflow}
-        ref={promptInput}
-        id="prompt"
-        value={request.prompt}
-        onChange={(prompt) => changeDraft({ prompt })}
-        mentions={usesInputs(workflow) ? mentions : undefined}
-        placeholder={placeholders[workflow]}
-      />
-      {draft.storageError && (
-        <p role="alert">Draft could not be saved. Keep a copy before closing.</p>
-      )}
-      {usesInputs(workflow) && (
-        <ReferenceInputs
-          state={{
-            ...references,
-            add: (...args) => {
-              submission.edited(mode + ':' + workflow);
-              return references.add(...args);
-            },
-            update: (...args) => {
-              submission.edited(mode + ':' + workflow);
-              references.update(...args);
-            },
-            remove: (...args) => {
-              submission.edited(mode + ':' + workflow);
-              references.remove(...args);
-            },
-          }}
-          onInsert={(label) => promptInput.current?.insert(label + ' ')}
-        />
-      )}
-      <RequestSettings
-        request={request}
-        route={
-          workflow === 'image-to-image'
-            ? undefined
-            : loraRoute({ workflow, references: references.items })
-        }
-        onChange={changeDraft}
-        source={source}
-        sourceError={
-          workflow === 'image-to-image' && references.busy ? 'Reading source image…' : undefined
-        }
-        resolutionReady={resolutionReady}
-        onResolutionChange={chooseResolution}
-        resolutionNote={
-          <p className="resolution-memory" role="status">
-            Choosing a resolution remembers it for {family} workflows.
-            {preferences.status[family] === 'saving' && ' Saving…'}
-            {preferences.status[family] === 'saved' && ' Saved.'}
-            {preferences.status[family] === 'error' && (
-              <>
-                {' '}
-                Selection not remembered.{' '}
-                <button
-                  type="button"
-                  onClick={() => preferences.remember(family, request.output.size)}
-                >
-                  Retry
-                </button>
-              </>
-            )}
-            {preferences.error && (
-              <>
-                {' '}
-                {preferences.error}{' '}
-                <button type="button" onClick={() => void preferences.refresh()}>
-                  Retry loading
-                </button>
-              </>
-            )}
-          </p>
-        }
-      />
-      {resolutionError && resolutionReady && <p role="alert">{resolutionError}</p>}
-      {!seedValid && (
-        <p role="alert">
-          Use a whole number from 0 to 9007199254740991, leaving room for all outputs.
-        </p>
-      )}
-      <label className="generation-note">
-        Note
-        <input
-          maxLength={4000}
-          placeholder="Optional note for the generated assets"
-          value={request.note ?? ''}
-          onChange={(event) => changeDraft({ note: event.target.value })}
-        />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      {missingReference && <p role="alert">{missingReference}</p>}
-      {branchError?.mode === mode && branchError.workflow === workflow && (
-        <p role="alert">{branchError.message}</p>
-      )}
-      {submission.error && <p role="alert">{submission.error}</p>}
-      {editError && <p role="alert">{editError}</p>}
-      {pendingEdit && (
-        <RequestDialog
-          title="Replace your editing draft?"
-          label="Replace editing draft"
-          close={() => setPendingEdit(null)}
-        >
-          <p>
-            Your current editing instruction and images will be replaced with {pendingEdit.name}.
-          </p>
-          <div className="request-actions">
-            <button onClick={() => setPendingEdit(null)}>Keep draft</button>
-            <button className="primary-action" onClick={() => void startEdit(pendingEdit)}>
-              Replace draft
-            </button>
-          </div>
-        </RequestDialog>
-      )}
-      <div className="generation-actions">
-        <button
-          className="generate-button"
-          disabled={submission.busy || !canGenerate}
-          title={canGenerate ? undefined : 'Enter a prompt and complete the required inputs.'}
-          onClick={() => void generate()}
-        >
-          {submission.busy ? (
-            'Submitting…'
-          ) : (
-            <>
-              Create{' '}
-              {request.count > 1
-                ? `${request.count} ${video ? 'videos' : 'images'}`
-                : video
-                  ? 'video'
-                  : 'image'}{' '}
-              <span>↗</span>
-            </>
-          )}
-        </button>
-      </div>
-      {submission.progress && <p role="status">{submission.progress}</p>}
-      <GenerateFeedback
-        jobs={feedback.jobs}
-        onPreview={setOutputPreview}
-        onDetails={setDetail}
-        onLibrary={onLibrary}
-      />
-      {inputPreview && (
-        <MediaPreview
-          media={inputPreview}
-          referenceLabel={mentions.find((mention) => mention.url === inputPreview.url)?.label}
-          onClose={() => setInputPreview(null)}
-        />
-      )}
-      {outputPreview && (
-        <JobMedia job={outputPreview} jobs={jobs} onClose={() => setOutputPreview(null)} />
-      )}
-      {selected && (
-        <JobDetails
-          initial={selected.id}
-          jobs={jobs.filter((job) => job.submission_id === selected.submission_id)}
-          onClose={() => setDetail(null)}
-          onRefresh={onRefresh}
-        />
-      )}
+      {unsaved && <Notice>Draft could not be saved. Keep a copy before closing.</Notice>}
+      {props.inputs && <InputsPanel inputs={props.inputs} onInsert={insert} />}
     </section>
+  );
+}
+
+/** Messages that block the request, upload progress and the Create button. */
+function CreateArea(props: {
+  request: GenerationRequest;
+  notices: Array<string | false | undefined>;
+  error?: string;
+  uploading?: { name: string; progress?: number };
+  busy: boolean;
+  ready: boolean;
+  onCreate: () => void;
+}) {
+  const { workflow, count } = props.request;
+  const noun = isVideoWorkflow(workflow) ? 'video' : 'image';
+  return (
+    <div className="grid content-start gap-3 lg:[grid-area:create]">
+      {props.notices.map((notice) => notice && <Notice key={notice}>{notice}</Notice>)}
+      {props.error && <Notice tone="danger">{props.error}</Notice>}
+      <div className="flex flex-wrap items-center gap-3">
+        {props.uploading && (
+          <p role="status" className="text-sm tabular-nums text-muted">
+            Uploading {props.uploading.name} · {Math.round((props.uploading.progress ?? 0) * 100)}%
+          </p>
+        )}
+        <Button
+          variant="primary"
+          size="lg"
+          disabled={props.busy || !props.ready}
+          title={props.ready ? undefined : 'Enter a prompt and complete the required inputs.'}
+          onClick={props.onCreate}
+          className="ml-auto min-w-44 max-sm:w-full"
+        >
+          {props.busy ? 'Submitting…' : `Create ${count > 1 ? `${count} ${noun}s` : noun} ↗`}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Generate: build one request directly. It stays mounted while other pages show, so drafts,
+ *  uploads, branch loading and completion toasts carry on in the background. */
+export function Generate({ active }: { active: boolean }) {
+  const mode = useMode();
+  const [workflow, setWorkflow] = useState<WorkflowId>('text-to-image');
+  const [view, setView] = useState(0);
+  const scope = `${mode}:${workflow}`;
+  const draft = useStore((state) => state.drafts[workflow]);
+  const request: GenerationRequest = { ...draft.request, mode };
+  const { sets, inputs, missing, reading } = useInputSets(workflow);
+  const submission = useSubmission();
+  const resolution = useResolution(active ? scope : '', draft, submission.pending(scope));
+  const feedback = useFeedback(mode);
+  const pool = usePool().data;
+  const candidates = usePreferences().data?.candidates === true;
+  const edited = (id = workflow) => submission.edited(`${mode}:${id}`);
+  const edit = (patch: Partial<GenerationRequest>) => {
+    edited();
+    changeDraft(workflow, patch);
+  };
+  const problem = useBranch(active, mode, ({ draft: branch, items }) => {
+    const id = branch.request.workflow;
+    edited(id);
+    replaceDraft(id, branch);
+    if (id === 'image-to-image' || id === 'reference-to-video') sets[id].reset(items);
+    setWorkflow(id);
+    setView((count) => count + 1);
+  });
+  const replaceDialog = useEditImage(
+    sets['image-to-image'],
+    async (asset) => {
+      edited('image-to-image');
+      replaceDraft('image-to-image', resolution.fresh('image-to-image'));
+      sets['image-to-image'].reset();
+      await sets['image-to-image'].add([asset], false);
+    },
+    () => setWorkflow('image-to-image'),
+  );
+  const issues = requestIssues(request, { inputs: inputs?.items, reading, candidates, missing });
+  const inputsReady = !inputs || (inputs.items.length > 0 && !inputs.busy && inputs.valid);
+  async function create() {
+    const jobs = await submission.submit(scope, { ...draft, request }, inputs);
+    if (!jobs?.length) return;
+    feedback.submitted(jobs, workflow, mode);
+    if (!hasCapacity(pool, request))
+      useStore.getState().openWorkers(isVideoWorkflow(workflow) ? 'video' : 'image');
+  }
+  const tracked = (actions: Inputs): Inputs => ({
+    ...actions,
+    add: (...args) => (edited(), actions.add(...args)),
+    update: (...args) => (edited(), actions.update(...args)),
+    remove: (...args) => (edited(), actions.remove(...args)),
+  });
+  const branchNotice = problem?.mode === mode && (problem.workflow ?? workflow) === workflow;
+  return (
+    <div
+      hidden={!active}
+      className="mx-auto w-full max-w-[1200px] px-4 pb-16 pt-6 sm:px-8 wide:pt-10"
+    >
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 wide:mb-8">
+        <h1 className="text-2xl font-semibold tracking-[-0.025em] max-wide:sr-only">Generate</h1>
+        <WorkflowPicker value={workflow} onChange={setWorkflow} />
+      </header>
+      <div
+        key={`${scope}:${active}:${view}`}
+        onInput={resolution.touch}
+        className="grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[auto_auto_1fr] lg:[grid-template-areas:'prompt_settings''create_settings''results_settings']"
+      >
+        <PromptArea
+          workflow={workflow}
+          value={request.prompt}
+          onChange={(prompt) => edit({ prompt })}
+          onReset={() => {
+            edited();
+            replaceDraft(workflow, resolution.fresh(workflow));
+            inputs?.reset();
+          }}
+          inputs={inputs && tracked(inputs)}
+        />
+        <section
+          aria-label="Settings"
+          className="grid content-start gap-4 lg:[grid-area:settings] lg:border-l lg:border-line lg:pl-8"
+        >
+          <RequestForm
+            request={request}
+            onChange={edit}
+            inputs={inputs?.items}
+            reading={reading}
+            resolution={{
+              ready: resolution.ready,
+              note: <ResolutionNote resolution={resolution} />,
+              choose: (size) => {
+                resolution.choose(size);
+                edit(outputPatch(request, { size }));
+              },
+            }}
+          />
+          <Field label="Note">
+            <TextInput
+              maxLength={4000}
+              placeholder="Optional note for the generated assets"
+              value={request.note ?? ''}
+              onChange={(event) => edit({ note: event.target.value })}
+            />
+          </Field>
+        </section>
+        <CreateArea
+          request={request}
+          notices={[missing, branchNotice && problem.message]}
+          error={submission.error(scope)}
+          uploading={inputs?.items.find((item) => item.upload === 'uploading')}
+          busy={submission.busy}
+          ready={resolution.ready && !issues.length && inputsReady}
+          onCreate={() => void create()}
+        />
+        <div className="min-w-0 border-t border-line pt-6 lg:[grid-area:results]">
+          <Results latest={feedback.latest(workflow)} all={feedback.jobs} workflow={workflow} />
+        </div>
+      </div>
+      {replaceDialog}
+    </div>
   );
 }

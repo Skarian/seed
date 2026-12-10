@@ -5,7 +5,6 @@ import path from 'node:path';
 import { createApp } from '../server/app/http.js';
 import { resolvePaths } from '../server/core/storage.js';
 import sharp from 'sharp';
-import { gunzipSync } from 'node:zlib';
 import { workflowIds } from '../shared/studio.js';
 
 let app: Awaited<ReturnType<typeof createApp>>;
@@ -215,12 +214,12 @@ describe('local studio boundary', () => {
       expect(chat.workflow).toBe(workflow);
     }
   });
-  it('serves the compressed entry page and caches hashed scripts', async () => {
+  it('serves the entry page uncached and hashed scripts compressed and cached', async () => {
+    // The entry page carries a per-load style nonce, so it is never served precompressed.
     const response = await app.inject({ url: '/', headers: { host, 'accept-encoding': 'gzip' } });
     expect(response.statusCode).toBe(200);
-    expect(response.headers['content-encoding']).toBe('gzip');
     expect(response.headers['cache-control']).toBe('no-cache');
-    const html = gunzipSync(response.rawPayload).toString(),
+    const html = response.body,
       script = html.match(/src="(\/assets\/[^\"]+\.js)"/)?.[1];
     expect(script).toBeTruthy();
     const asset = await app.inject({ url: script!, headers: { host, 'accept-encoding': 'gzip' } });

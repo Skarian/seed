@@ -71,6 +71,21 @@ test('rename, switch and delete chats', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Open chat:/ })).toHaveCount(0);
 });
 
+test('a chat has its own address that opens it in a new tab', async ({ page, seed }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await expect(page.getByRole('button', { name: 'Open chat: Mountain lake' })).toBeVisible();
+  const id = new URL(page.url()).searchParams.get('chat');
+  expect(id).toBeTruthy();
+
+  const tab = await page.context().newPage();
+  await tab.goto(`${seed.url}/chat/${id}`);
+  await expect(tab.getByText('A mountain lake at dawn please')).toBeVisible();
+  await tab.reload();
+  await expect(tab.getByText('A mountain lake at dawn please')).toBeVisible();
+  await tab.close();
+});
+
 test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');

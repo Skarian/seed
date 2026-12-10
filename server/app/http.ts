@@ -1,7 +1,8 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Health } from '../../shared/contracts/admin.js';
 import { HttpAccess } from '../admin/access.js';
@@ -34,9 +35,11 @@ import type { PoolDependencies } from '../worker/contracts.js';
 import { upgradeConfig } from './config-upgrade.js';
 import { acquireCoordinator } from './coordinator-lock.js';
 
-const pages = ['/library', '/chat', '/admin'];
-const contentSecurityPolicy =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+// The web app's client routes. A reload or deep link to any of them opens the app.
+const pages = ['/', '/index.html', '/library', '/chat', '/chat/:id', '/admin'];
+/** `styleNonce` admits the <style> elements the page's dialogs add to lock scrolling. */
+const contentSecurityPolicy = (styleNonce?: string) =>
+  `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ''}; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 
 export async function createApp(options: {
   paths: StudioPaths;
@@ -103,7 +106,9 @@ export async function createApp(options: {
       // Allow only the HTML entry pages; API/media reads and all writes remain isolated.
       const pageNavigation =
         read &&
-        ['/', '/index.html', ...pages].includes(request.url.split('?')[0] ?? '') &&
+        /^\/(?:index\.html|library|chat(?:\/[\w-]+)?|admin)?$/.test(
+          request.url.split('?')[0] ?? '',
+        ) &&
         request.headers['sec-fetch-mode'] === 'navigate' &&
         request.headers['sec-fetch-dest'] === 'document';
       if (
@@ -135,7 +140,8 @@ export async function createApp(options: {
       }
       reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Referrer-Policy', 'no-referrer');
-      reply.header('Content-Security-Policy', contentSecurityPolicy);
+      if (!reply.hasHeader('Content-Security-Policy'))
+        reply.header('Content-Security-Policy', contentSecurityPolicy());
       if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
       return payload;
     });
@@ -194,7 +200,7 @@ export async function createApp(options: {
       await app.register(fastifyStatic, {
         root: webRoot,
         dotfiles: 'deny',
-        index: ['index.html'],
+        index: false,
         preCompressed: true,
         cacheControl: false,
         setHeaders(response, file) {
@@ -206,9 +212,18 @@ export async function createApp(options: {
           );
         },
       });
-      for (const page of pages) app.get(page, (_request, reply) => reply.sendFile('index.html'));
-      // The rebuilt web app: every address under /next/ opens its page.
-      app.get('/next/*', (_request, reply) => reply.sendFile('next/index.html'));
+      // Every page gets a fresh style nonce, which the app hands to the scroll lock. The
+      // placeholder is the csp-nonce meta tag in web/index.html.
+      for (const page of pages)
+        app.get(page, async (_request, reply) => {
+          const nonce = randomBytes(16).toString('base64');
+          const html = await readFile(path.join(webRoot, 'index.html'), 'utf8');
+          return reply
+            .header('Content-Security-Policy', contentSecurityPolicy(nonce))
+            .header('Cache-Control', 'no-cache')
+            .type('text/html; charset=utf-8')
+            .send(html.replace('content="seed-csp-nonce"', `content="${nonce}"`));
+        });
     }
     app.setNotFoundHandler((_request, reply) =>
       fail(reply, 404, 'not_found', 'This page or operation is not available.'),
