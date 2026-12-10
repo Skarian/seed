@@ -48,6 +48,9 @@ test('on a phone the sidebar is a drawer @phone', async ({ page, seed }) => {
   await expect(toggle).toBeVisible();
   await toggle.click();
   await expect(page.getByRole('button', { name: /^GPU workers/ })).toContainText('1 ready');
+  // The rebuilt app picks workflows on the page, not in the sidebar.
+  if (await page.locator('[role=group][aria-label=Workflow]').count())
+    await page.getByRole('button', { name: 'Close sidebar' }).click();
   await page.getByRole('button', { name: 'Text to video' }).click();
   await expect(toggle).toBeVisible();
   await expect(page.getByRole('region', { name: 'Text to video' })).toBeVisible();

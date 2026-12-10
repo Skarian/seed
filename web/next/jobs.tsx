@@ -91,7 +91,13 @@ function TileBody({ job, state }: { job: JobRecord; state: string }) {
   );
 }
 /** One output: its media when saved, otherwise its state and progress. */
-export function OutputTile(props: { job: JobRecord; onSelect: () => void; selected?: boolean }) {
+export function OutputTile(props: {
+  job: JobRecord;
+  onSelect: () => void;
+  selected?: boolean;
+  label?: string;
+  className?: string;
+}) {
   const state = jobState(props.job);
   const label = jobStateLabels[state] ?? state;
   return (
@@ -99,15 +105,17 @@ export function OutputTile(props: { job: JobRecord; onSelect: () => void; select
       type="button"
       aria-pressed={props.selected}
       aria-label={
-        props.selected === undefined
+        props.label ??
+        (props.selected === undefined
           ? state === 'completed'
             ? 'Open details'
             : label
-          : `Select output: ${label}`
+          : `Select output: ${label}`)
       }
       onClick={props.onSelect}
       className={cx(
-        'relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
+        'relative grid shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
+        props.className ?? 'size-20',
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >

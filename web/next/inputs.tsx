@@ -264,11 +264,11 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
         items(mode).filter((item) => item.id !== id),
       );
     },
-    /** Clears the inputs and drops an add that is still reading files. */
-    reset: (mode: ChatMode) => {
+    /** Replaces the inputs (clears them by default) and drops an add still reading files. */
+    replace: (mode: ChatMode, list: InputItem[] = []) => {
       epoch++;
       items(mode).forEach(forget);
-      write(mode, []);
+      write(mode, list);
       set({ errors: { list: [] }, notes: { list: [] } });
     },
     dismissNotes: () => set({ notes: { list: [] } }),
@@ -304,7 +304,7 @@ export function useInputs(workflow: InputWorkflow, options: { defer?: boolean } 
     commit: () => store.commit(mode),
     update: (id: string, patch: Partial<InputItem>) => store.change(mode, id, patch),
     remove: (id: string) => store.remove(mode, id),
-    reset: () => store.reset(mode),
+    reset: (list?: InputItem[]) => store.replace(mode, list),
   };
 }
 export type Inputs = ReturnType<typeof useInputs>;

@@ -7,7 +7,13 @@ import { Popover } from './overlays.js';
 import { Button, IconButton, Spinner, icons } from './ui.js';
 
 /** The inputs API for Generate and Chat: the hooks own the state and this panel shows it. */
-export { toReference, useInputs, usePromptLabels, type InputWorkflow } from './inputs.js';
+export {
+  toReference,
+  useInputs,
+  usePromptLabels,
+  type InputWorkflow,
+  type Inputs,
+} from './inputs.js';
 
 /** How many files fit, behind an ⓘ button. */
 function Limits({ count, editing }: { count: number; editing: boolean }) {

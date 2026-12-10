@@ -38,6 +38,8 @@ export function useRoute() {
     return parse(pathname, search);
   }, [href]);
 }
+/** The address's query: for one-off parameters such as a branch into Generate. */
+export const useSearch = () => useSyncExternalStore(onHistory, () => location.search);
 export function navigate(to: string, options: { replace?: boolean } = {}) {
   history[options.replace ? 'replaceState' : 'pushState'](null, '', base + to);
   dispatchEvent(new PopStateEvent('popstate'));

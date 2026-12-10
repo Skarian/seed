@@ -81,9 +81,11 @@ export function useHistoryEntry(onClose: () => void) {
     const pop = () => {
       if (stack().includes(id)) return;
       current.registered = false;
-      callback.current();
-      after.current?.();
+      // Taken first: `after` may navigate, which dispatches popstate again.
+      const then = after.current;
       after.current = undefined;
+      callback.current();
+      then?.();
     };
     addEventListener('popstate', pop);
     return () => {

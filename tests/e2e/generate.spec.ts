@@ -56,7 +56,8 @@ test('a failed generation explains itself', async ({ page, seed }) => {
   await page.getByRole('button', { name: 'Create image ↗' }).click();
   await expect(page.getByText('Generation needs attention').first()).toBeVisible();
   await page.getByRole('button', { name: 'View issue' }).click();
-  const details = page.getByRole('dialog', { name: 'Request details' });
+  // The rebuilt app titles the dialog with the workflow.
+  const details = page.getByRole('dialog', { name: /^(Request details|Text to image)$/ });
   await expect(details.getByRole('heading', { name: 'Failed' })).toBeVisible();
   seed.gpu.scenario.generation = 'ok';
   await details.getByRole('button', { name: 'Retry' }).click();
@@ -96,9 +97,9 @@ test('create a video with sound, then pick a frame from it', async ({ page, seed
   await page.getByRole('button', { name: 'Save frame' }).click();
   await page.getByRole('button', { name: 'Close preview' }).click();
   await page.getByRole('button', { name: 'Images', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: 'Generated video · 0.00s', exact: true }),
-  ).toBeVisible();
+  // One step right: the current app steps by 1/24 s before it reads the clip's frame rate and
+  // saves the frame on screen (0.00 s); the rebuilt app steps one real frame of the 12 fps clip.
+  await expect(page.getByRole('button', { name: /^Generated video · 0\.(00|08)s$/ })).toBeVisible();
 });
 
 test('use an imported LoRA at a chosen strength', async ({ page, seed }) => {

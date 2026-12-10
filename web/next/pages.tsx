@@ -1,12 +1,8 @@
-import React, { useState } from 'react';
-import { workflowIds, type WorkflowId } from '../../shared/studio.js';
-import { isVideoWorkflow } from '../../shared/workflows.js';
-import { useStudio } from './api.js';
-import { workflowNames } from './format.js';
+import React from 'react';
+import { Generate } from './generate.js';
 import { navigate, type AdminSection, type Route } from './router.js';
-import { useStore } from './store.js';
 import { Library } from './library.js';
-import { Button, Empty, Field, Select, TabPanel, Tabs, TextArea, cx, icons } from './ui.js';
+import { Button, Empty, TabPanel, Tabs, TextArea, cx, icons } from './ui.js';
 
 // Placeholders that establish layout and type. Each area replaces its own in a later phase.
 const page = 'mx-auto w-full max-w-[1200px] px-4 pb-16 pt-6 sm:px-8 wide:pt-10';
@@ -27,89 +23,6 @@ function Header(props: { title: string; description: string; children?: React.Re
     </header>
   );
 }
-const hints: Record<WorkflowId, string> = {
-  'text-to-image': 'From a prompt',
-  'image-to-image': 'Edit a picture',
-  'text-to-video': 'From a prompt',
-  'reference-to-video': 'From images and clips',
-};
-function Generate() {
-  const [workflow, setWorkflow] = useState<WorkflowId>('text-to-image');
-  const prompt = useStore((state) => state.drafts[workflow].request.prompt);
-  const changeDraft = useStore((state) => state.changeDraft);
-  const offline = useStudio().isError;
-  const video = isVideoWorkflow(workflow);
-  return (
-    <div className={page}>
-      <Header title="Generate" description="Describe a shot and render it on your GPU workers." />
-      <div className="grid gap-10 lg:grid-cols-[400px_minmax(0,1fr)]">
-        <section aria-label={workflowNames[workflow]} className="grid content-start gap-6">
-          <div className="grid grid-cols-2 gap-2">
-            {workflowIds.map((id) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={id === workflow}
-                onClick={() => setWorkflow(id)}
-                className={cx(
-                  'rounded-md border px-3 py-2.5 text-left transition-colors',
-                  id === workflow
-                    ? 'border-accent bg-accent-soft'
-                    : 'border-line bg-surface hover:border-line-strong',
-                )}
-              >
-                <span className="block font-medium">{workflowNames[id]}</span>
-                <span className="text-sm text-muted">{hints[id]}</span>
-              </button>
-            ))}
-          </div>
-          <Field label="Prompt" hint="Subject, setting, light and lens. Plain sentences work best.">
-            <TextArea
-              rows={6}
-              value={prompt}
-              placeholder={
-                video ? 'A slow dolly through a misty pine forest…' : 'A lighthouse at dusk…'
-              }
-              onChange={(event) => changeDraft(workflow, { prompt: event.target.value })}
-            />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Aspect">
-              <Select defaultValue="16:9">
-                <option>16:9</option>
-                <option>9:16</option>
-              </Select>
-            </Field>
-            <Field label="Resolution">
-              <Select defaultValue="hd">
-                <option value="hd">1280 × 720</option>
-                <option value="fhd">1920 × 1080</option>
-              </Select>
-            </Field>
-          </div>
-          <Button variant="primary" size="lg" disabled={!prompt.trim() || offline}>
-            Create {video ? 'video' : 'image'} ↗
-          </Button>
-          {offline && (
-            <p role="alert" className="text-sm text-warn">
-              Seed is unavailable. Reconnecting…
-            </p>
-          )}
-        </section>
-        <section
-          aria-label="Results"
-          className="grid min-h-80 place-items-center rounded-lg bg-panel"
-        >
-          <Empty icon={icons.generate} title="Nothing rendered yet">
-            New {video ? 'videos' : 'images'} appear here as they finish, and every one is kept in
-            your Library.
-          </Empty>
-        </section>
-      </div>
-    </div>
-  );
-}
-
 function Chat({ chatId }: { chatId?: string }) {
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[760px] flex-col px-4 pb-6 wide:min-h-dvh">
@@ -163,9 +76,16 @@ function Admin({ section }: { section: AdminSection }) {
   );
 }
 
-export function PageContent({ route }: { route: Route }) {
+function Page({ route }: { route: Route }) {
   if (route.page === 'chat') return <Chat chatId={route.chatId} />;
   if (route.page === 'library') return <Library />;
   if (route.page === 'admin') return <Admin section={route.section} />;
-  return <Generate />;
+  return null;
 }
+/** Generate stays mounted, hidden, while another page shows. */
+export const PageContent = ({ route }: { route: Route }) => (
+  <>
+    <Generate active={route.page === 'generate'} />
+    <Page route={route} />
+  </>
+);
