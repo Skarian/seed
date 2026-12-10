@@ -23,7 +23,7 @@ const Verified = Type.Object({ files: Type.Array(Model) });
 /** Status needs only the probed GPU and engine revision of a runtime, even a partial one. */
 const Runtime = Type.Partial(Type.Pick(LocalInstallation, ['revision', 'gpu']));
 /** A small JSON file of `schema`, or undefined when it is missing or unreadable. */
-function readJson<T extends TSchema>(file: string, schema: T) {
+function readValid<T extends TSchema>(file: string, schema: T) {
   try {
     const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
     return Value.Check(schema, value) ? value : undefined;
@@ -42,7 +42,7 @@ export class LocalSetup {
   private progress: Static<typeof Progress>;
   constructor(paths: StudioPaths, root?: string) {
     this.root = localRoot(paths, root);
-    const saved = readJson(path.join(this.root, 'setup-status.json'), Progress);
+    const saved = readValid(path.join(this.root, 'setup-status.json'), Progress);
     this.progress = saved ?? { state: 'idle', phase: 'Not set up' };
     if (this.progress.state === 'running')
       this.progress = {
@@ -57,7 +57,7 @@ export class LocalSetup {
     await fs.rename(file + '.tmp', file);
   }
   async status(): Promise<LocalSetupStatus> {
-    const ready = readJson(path.join(this.root, 'runtime-ready.json'), Runtime);
+    const ready = readValid(path.join(this.root, 'runtime-ready.json'), Runtime);
     // The detected GPU picks the profile once the runtime exists; until then show the first estimate.
     const models = modelFiles(ready?.gpu);
     let bytes = 0,
@@ -69,7 +69,7 @@ export class LocalSetup {
       bytes += Math.min(size ?? statSync(file + '.part', absent)?.size ?? 0, model.size);
     }
     const runtime = ready?.revision === engineSpec().revision;
-    const saved = readJson(path.join(this.root, 'models-verified.json'), Verified);
+    const saved = readValid(path.join(this.root, 'models-verified.json'), Verified);
     const verified = models.every((model) =>
       saved?.files.some(
         (entry) =>
