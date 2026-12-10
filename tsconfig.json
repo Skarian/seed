@@ -14,6 +14,7 @@
     "types": ["node"]
   },
   "include": [
+    "scripts/*.ts",
     "server",
     "shared",
     "web",

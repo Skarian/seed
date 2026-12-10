@@ -16,9 +16,9 @@ const remoteHeaders = {
   'sec-fetch-site': 'same-origin',
 };
 let root: string, paths: StudioPaths, app: Awaited<ReturnType<typeof createApp>> | undefined;
-const offline = vi.fn<typeof fetch>(async () => {
-  throw Error('External requests are forbidden in this fixture.');
-});
+const offline = vi.fn<typeof fetch>(() =>
+  Promise.reject(Error('External requests are forbidden in this fixture.')),
+);
 
 beforeEach(() => {
   mkdirSync('.local/tests', { recursive: true });
@@ -32,8 +32,8 @@ afterEach(async () => {
   await app?.close();
   app = undefined;
   await new Promise((resolve) => setTimeout(resolve, 30));
-  expect(offline).not.toHaveBeenCalled();
   rmSync(root, { recursive: true, force: true });
+  if (offline.mock.calls.length) throw Error('A test made an outside request.');
 });
 async function start() {
   app = await createApp({
@@ -45,7 +45,7 @@ async function start() {
   });
   return app;
 }
-async function update(value: unknown, headers = localHeaders) {
+function update(value: unknown, headers = localHeaders) {
   return app!.inject({
     method: 'PATCH',
     url: '/api/v1/admin/access',
@@ -93,7 +93,10 @@ describe('explicit remote address settings', () => {
   ])('rejects invalid or ambiguous origin %j without changing settings', (value) => {
     const access = new HttpAccess(paths, '127.0.0.1', 4311);
     const before = readFileSync(path.join(paths.config, 'settings.json'), 'utf8');
-    expect(() => access.update(value as string)).toThrow();
+    // The route's schema admits only strings; the parser itself rejects anything else.
+    const attempt = () =>
+      typeof value === 'string' ? access.update(value) : normalizePublicOrigin(value, localUrl);
+    expect(attempt).toThrow(/HTTPS address|remote URL/);
     expect(access.snapshot()).toEqual({ localUrl, publicOrigin: null });
     expect(readFileSync(path.join(paths.config, 'settings.json'), 'utf8')).toBe(before);
   });
@@ -126,7 +129,7 @@ describe('local and proxy HTTP boundary', () => {
   it('enables, replaces and clears the address immediately while retaining LAN and the same server instance', async () => {
     await start();
     const health = () => app!.inject({ url: '/api/v1/health', headers: { host } });
-    const before = (await health()).json().instance_id;
+    const before: unknown = (await health()).json();
     expect((await app!.inject({ url: '/api/v1/admin/access', headers: { host } })).json()).toEqual({
       localUrl,
       publicOrigin: null,
@@ -164,7 +167,7 @@ describe('local and proxy HTTP boundary', () => {
         })
       ).statusCode,
     ).toBe(200);
-    expect((await health()).json().instance_id).toBe(before);
+    expect((await health()).json()).toEqual(before);
     expect((await update(null)).json()).toEqual({ localUrl, publicOrigin: null });
     expect(
       (await app!.inject({ url: '/api/v1/health', headers: { host: 'new.example.com' } }))
@@ -227,7 +230,7 @@ describe('local and proxy HTTP boundary', () => {
         payload: { publicOrigin: null },
       });
       expect(result.statusCode).toBe(403);
-      expect(result.json().error.code).toBe('origin_required');
+      expect(result.json()).toHaveProperty('error.code', 'origin_required');
     }
   });
 
@@ -347,7 +350,10 @@ describe('local and proxy HTTP boundary', () => {
     mkdirSync(path.join(paths.config, 'settings.json.tmp'));
     const result = await update(null);
     expect(result.statusCode).toBe(409);
-    expect(result.json().error.message).toBe('Could not save access settings. Try again.');
+    expect(result.json()).toHaveProperty(
+      'error.message',
+      'Could not save access settings. Try again.',
+    );
     expect(
       (await app!.inject({ url: '/api/v1/admin/access', headers: remoteHeaders })).json(),
     ).toEqual({ localUrl, publicOrigin });

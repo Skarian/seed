@@ -1,13 +1,20 @@
 // Measures tracked source per area and enforces the size budgets in budget.json.
-//   node scripts/budget.mjs          check against budget.json (CI)
-//   node scripts/budget.mjs --write  lower budget.json to the current size (never raises it)
-//   node scripts/budget.mjs --json   print the measurement as JSON
+//   node scripts/budget.ts          check against budget.json (CI)
+//   node scripts/budget.ts --write  lower budget.json to the current size (never raises it)
+//   node scripts/budget.ts --json   print the measurement as JSON
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
 
 const SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs|css|py)$/;
-const AREAS = ['web', 'server', 'shared', 'worker', 'tests', 'scripts'];
+const AREAS = ['web', 'server', 'shared', 'worker', 'tests', 'scripts'] as const;
+const METRICS = ['files', 'lines'] as const;
 const BUDGET_FILE = 'budget.json';
+const Budget = Type.Record(
+  Type.String(),
+  Type.Object({ files: Type.Optional(Type.Number()), lines: Type.Optional(Type.Number()) }),
+);
 
 function measure() {
   const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
@@ -17,17 +24,17 @@ function measure() {
     .filter((file) => SOURCE.test(file));
   const result = Object.fromEntries(AREAS.map((area) => [area, { files: 0, lines: 0, bytes: 0 }]));
   for (const file of files) {
-    const area = AREAS.find((name) => file.startsWith(name + '/'));
-    if (!area) continue;
+    const size = result[file.split('/')[0] ?? ''];
+    if (!size) continue;
     let text;
     try {
       text = readFileSync(file, 'utf8');
     } catch {
       continue; // Deleted in the working tree but still in the index.
     }
-    result[area].files += 1;
-    result[area].lines += text.split('\n').filter((line) => line.trim() !== '').length;
-    result[area].bytes += Buffer.byteLength(text);
+    size.files += 1;
+    size.lines += text.split('\n').filter((line) => line.trim() !== '').length;
+    size.bytes += Buffer.byteLength(text);
   }
   return result;
 }
@@ -40,13 +47,15 @@ if (args.has('--json')) {
   process.exit(0);
 }
 
-const budget = JSON.parse(readFileSync(BUDGET_FILE, 'utf8'));
+const budget: unknown = JSON.parse(readFileSync(BUDGET_FILE, 'utf8'));
+if (!Value.Check(Budget, budget))
+  throw Error(`${BUDGET_FILE} must map areas to file and line limits.`);
 const rows = [];
 let failed = false;
 for (const area of AREAS) {
-  for (const metric of ['files', 'lines']) {
+  for (const metric of METRICS) {
     const limit = budget[area]?.[metric];
-    const value = current[area][metric];
+    const value = current[area]?.[metric] ?? 0;
     const over = limit !== undefined && value > limit;
     failed ||= over;
     rows.push(
@@ -58,10 +67,10 @@ console.log(rows.join('\n'));
 
 if (args.has('--write')) {
   for (const area of AREAS) {
-    budget[area] ??= {};
-    for (const metric of ['files', 'lines']) {
-      const value = current[area][metric];
-      budget[area][metric] = Math.min(budget[area][metric] ?? value, value);
+    const limits = (budget[area] ??= {});
+    for (const metric of METRICS) {
+      const value = current[area]?.[metric] ?? 0;
+      limits[metric] = Math.min(limits[metric] ?? value, value);
     }
   }
   writeFileSync(BUDGET_FILE, JSON.stringify(budget, null, 2) + '\n');

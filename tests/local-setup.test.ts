@@ -1,18 +1,33 @@
 import { it, expect, vi } from 'vitest';
+import {
+  spawn,
+  type ChildProcessWithoutNullStreams,
+  type SpawnOptionsWithoutStdio,
+} from 'node:child_process';
+import { rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { prepareLocalAdapters, type AdapterProgress } from '../server/local/adapters.js';
 import { LocalSetup } from '../server/local/setup.js';
+import type { LoraSourceManifest } from '../shared/loras.js';
+import { tempStudio } from './fake-pool.js';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
-import { localLease } from '../scripts/local-lock.mjs';
+import { localLease, modelFiles } from '../scripts/setup-local-worker.js';
 import { engineSpec } from '../server/core/hardware.js';
+
+vi.mock('../scripts/setup-local-worker.js', async (original) => {
+  const actual = await original<typeof import('../scripts/setup-local-worker.js')>();
+  return { ...actual, modelFiles: vi.fn(actual.modelFiles) };
+});
 
 it('reports installed only when the current runtime and every verified model are present', async () => {
   await mkdir('.local/tests', { recursive: true });
   const root = await mkdtemp(path.resolve('.local/tests/setup-models-'));
   const setup = new LocalSetup(resolvePaths(root), root);
-  const image = { path: 'diffusion_models/image.bin', size: 3, sha256: 'image-hash' },
-    video = { path: 'diffusion_models/video.bin', size: 4, sha256: 'video-hash' };
-  vi.spyOn(setup as any, 'models').mockImplementation(async () => [image, video]);
+  const url = 'https://example.com/model',
+    image = { path: 'diffusion_models/image.bin', size: 3, sha256: 'image-hash', url },
+    video = { path: 'diffusion_models/video.bin', size: 4, sha256: 'video-hash', url };
+  vi.mocked(modelFiles).mockReturnValue([image, video]);
   try {
     await mkdir(path.join(root, 'models/diffusion_models'), { recursive: true });
     await writeFile(path.join(root, 'models', image.path), 'img');
@@ -30,6 +45,7 @@ it('reports installed only when the current runtime and every verified model are
     await writeFile(path.join(root, 'runtime-ready.json'), JSON.stringify({ revision: 'old' }));
     expect((await setup.status()).installed).toBe(false);
   } finally {
+    vi.mocked(modelFiles).mockRestore();
     await setup.close();
     await rm(root, { recursive: true, force: true });
   }
@@ -46,16 +62,18 @@ it('picks models for the detected GPU and removes duplicates', async () => {
       path.join(root, 'runtime-ready.json'),
       JSON.stringify({ revision: engineSpec().revision, gpu: 'NVIDIA GeForce RTX 5090' }),
     );
-    const paths = (await (setup as any).models()).map((file: any) => file.path);
+    const paths = modelFiles('NVIDIA GeForce RTX 5090').map((file) => file.path);
     expect(paths).toContain(video);
     expect(new Set(paths).size).toBe(paths.length);
+    expect((await setup.status()).files_total).toBe(paths.length);
     await writeFile(
       path.join(root, 'runtime-ready.json'),
       JSON.stringify({ revision: engineSpec().revision, gpu: 'Fixture GPU' }),
     );
-    const imageOnly = (await (setup as any).models()).map((file: any) => file.path);
+    const imageOnly = modelFiles('Fixture GPU').map((file) => file.path);
     expect(imageOnly).toContain(image);
     expect(imageOnly).not.toContain(video);
+    expect((await setup.status()).files_total).toBe(imageOnly.length);
   } finally {
     await setup.close();
     await rm(root, { recursive: true, force: true });
@@ -143,3 +161,122 @@ it('refuses redirected cleanup targets before deleting any installation files', 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+type Options = Parameters<typeof prepareLocalAdapters>[0];
+type Spawn = NonNullable<Parameters<typeof prepareLocalAdapters>[1]>;
+async function fixture(run: (options: Options, source: LoraSourceManifest) => Promise<void>) {
+  const { root, paths } = tempStudio('adapter-process-');
+  writeFileSync(
+    path.join(paths.config, 'credentials.json'),
+    JSON.stringify({ civitaiKey: 'fixture-private-token' }),
+  );
+  const sha256 = 'a'.repeat(64),
+    source: LoraSourceManifest = {
+      id: 'a',
+      name: 'Fixture',
+      revision: sha256,
+      sha256,
+      route: 'image',
+      path: `loras/seed-${sha256}.safetensors`,
+      url: 'https://civitai.com/api/download/models/2?fileId=3',
+      size_bytes: 100,
+      source: {
+        provider: 'civitai',
+        model_id: 1,
+        version_id: 2,
+        file_id: 3,
+        url: 'https://civitai.com/api/download/models/2',
+        sha256,
+        size_bytes: 100,
+      },
+    };
+  try {
+    const workspace = path.join(root, 'workspace');
+    const options = { python: process.execPath, packageRoot: root, workspace, paths };
+    await run({ ...options, sources: [source] }, source);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+const processFixture =
+  (code: string) => (python: string, _args: string[], options: SpawnOptionsWithoutStdio) =>
+    spawn(
+      python,
+      [
+        '-e',
+        `
+  let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
+    const body=JSON.parse(input);const emit=x=>process.stdout.write(JSON.stringify(x)+'\\n');${code}
+  });`,
+      ],
+      options,
+    );
+it('passes credentials only through stdin, reports progress and verifies every selected adapter', () =>
+  fixture(async (options) => {
+    const progress = vi.fn<(progress: AdapterProgress) => void>();
+    const result = await prepareLocalAdapters(
+      { ...options, onProgress: progress },
+      processFixture(`
+    if(body.credentials.civitaiApiToken!=='fixture-private-token'||JSON.stringify(process.env).includes('fixture-private-token'))process.exit(2);
+    if(!body.merge_adapters)process.exit(3);
+    const item=body.entries[0];emit({path:item.path,state:'downloading',bytes_done:50});
+    emit({path:item.path,state:'ready',ready:true});
+    emit({complete:true,installed_loras:[{filename:item.path.slice(6),sha256:item.sha256,routes:['image']}]});`),
+    );
+    expect(result).toHaveLength(1);
+    expect(progress.mock.calls.map((call) => call[0].bytes_done)).toContain(50);
+    expect(progress.mock.lastCall![0].bytes_done).toBe(100);
+  }));
+it('prepares one file for both video routes', () =>
+  fixture(async (options, source) => {
+    const fl = { ...source, route: 'fl' as const },
+      ref = { ...fl, id: 'b', route: 'ref' as const };
+    const inventory = await prepareLocalAdapters(
+      { ...options, sources: [fl, ref] },
+      processFixture(`
+    const item=body.entries[0];if(body.entries.length!==1||item.routes.join()!=='fl,ref')process.exit(4);
+    emit({path:item.path,state:'ready',ready:true});
+    emit({complete:true,installed_loras:[{filename:item.path.slice(6),sha256:item.sha256,routes:item.routes}]});`),
+    );
+    expect(inventory[0]!.routes).toEqual(['fl', 'ref']);
+  }));
+it('reports download failures without leaking provider diagnostics or accepting partial inventories', () =>
+  fixture(async (options) => {
+    await expect(
+      prepareLocalAdapters(
+        options,
+        processFixture(
+          `emit({path:body.entries[0].path,state:'needs_source',http_status:401,diagnostic_error:'fixture-private-token'});`,
+        ),
+      ),
+    ).rejects.toThrow('HTTP 401');
+    await expect(
+      prepareLocalAdapters(options, processFixture(`emit({complete:true,installed_loras:[]});`)),
+    ).rejects.toThrow('every selected LoRA');
+  }));
+it('cancels the CPU download and waits for process exit', () =>
+  fixture(async (options) => {
+    const controller = new AbortController();
+    let child: ChildProcessWithoutNullStreams | undefined;
+    const pending = prepareLocalAdapters(
+      { ...options, signal: controller.signal },
+      (python, args, opts) => {
+        const started = processFixture('setInterval(()=>{},1000);')(python, args, opts);
+        child = started;
+        controller.abort();
+        return started;
+      },
+    );
+    await expect(pending).rejects.toThrow('cancelled');
+    expect(child?.exitCode !== null || child?.signalCode !== null).toBe(true);
+  }));
+it('does not launch a downloader when credentials are unreadable or sources are unpinned', () =>
+  fixture(async (options, source) => {
+    const launch = vi.fn<Spawn>();
+    writeFileSync(path.join(options.paths.config, 'credentials.json'), 'invalid');
+    await expect(prepareLocalAdapters(options, launch)).rejects.toThrow('credentials');
+    expect(launch).not.toHaveBeenCalled();
+    source.path = '../adapter';
+    await expect(prepareLocalAdapters(options, launch)).rejects.toThrow('pinned');
+    expect(launch).not.toHaveBeenCalled();
+  }));

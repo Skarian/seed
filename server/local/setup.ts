@@ -1,18 +1,38 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import type { LocalSetupStatus } from '../../shared/contracts/pool.js';
+import { LocalSetupStatus } from '../../shared/contracts/pool.js';
 import { promisify } from 'node:util';
 import * as fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { Type, type Static, type TSchema } from 'typebox';
+import { Value } from 'typebox/value';
 import type { StudioPaths } from '../core/storage.js';
-import { packageRoot } from '../core/runtime.js';
-import { localLease } from '../../scripts/local-lock.mjs';
-import { engineSpec, hardwareProfile, hardwareProfiles } from '../core/hardware.js';
+import {
+  LocalInstallation,
+  localLease,
+  modelFiles,
+  setupScript,
+} from '../../scripts/setup-local-worker.js';
+import { engineSpec } from '../core/hardware.js';
 import { childEnvironment } from './adapters.js';
-import { localRoot } from './runtime.js';
+import { localRoot, outside } from './runtime.js';
 
-type Model = { path: string; size: number; sha256: string };
-const readJson = async (file: string) => JSON.parse(await fs.readFile(file, 'utf8'));
+const Progress = Type.Pick(LocalSetupStatus, ['state', 'phase', 'error']);
+const Model = Type.Object({ path: Type.String(), size: Type.Number(), sha256: Type.String() });
+const Verified = Type.Object({ files: Type.Array(Model) });
+/** Status needs only the probed GPU and engine revision of a runtime, even a partial one. */
+const Runtime = Type.Partial(Type.Pick(LocalInstallation, ['revision', 'gpu']));
+/** A JSON file of `schema`, or undefined when it is missing or unreadable. */
+async function readJson<T extends TSchema>(file: string, schema: T) {
+  try {
+    const value: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
+    return Value.Check(schema, value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const missing = (error: unknown) =>
+  error instanceof Error && 'code' in error && error.code === 'ENOENT';
 /** Explicit installation only; observing setup never starts a download or GPU. */
 export class LocalSetup {
   readonly root: string;
@@ -20,15 +40,16 @@ export class LocalSetup {
   private task?: Promise<void>;
   private starting = false;
   private closing = false;
-  private progress: Pick<LocalSetupStatus, 'state' | 'phase' | 'error'> = {
-    state: 'idle',
-    phase: 'Not set up',
-  };
+  private progress: Static<typeof Progress> = { state: 'idle', phase: 'Not set up' };
   constructor(paths: StudioPaths, root?: string) {
     this.root = localRoot(paths, root);
+    let saved: unknown;
     try {
-      this.progress = JSON.parse(readFileSync(path.join(this.root, 'setup-status.json'), 'utf8'));
-    } catch {}
+      saved = JSON.parse(readFileSync(path.join(this.root, 'setup-status.json'), 'utf8'));
+    } catch {
+      /* Setup has not run yet. */
+    }
+    if (Value.Check(Progress, saved)) this.progress = saved;
     if (this.progress.state === 'running')
       this.progress = {
         state: 'failed',
@@ -36,28 +57,15 @@ export class LocalSetup {
         error: 'Resume setup to verify existing files and continue downloads.',
       };
   }
-  private async models(): Promise<Model[]> {
-    const read = (name: string) => readJson(path.join(packageRoot, 'worker', name));
-    // The detected GPU picks the profile once the runtime exists; until then show the first estimate.
-    let gpu: string | undefined;
-    try {
-      gpu = (await readJson(path.join(this.root, 'runtime-ready.json'))).gpu;
-    } catch {}
-    const profile = gpu === undefined ? hardwareProfiles()[0] : hardwareProfile(gpu);
-    const files: Model[] = [
-      ...(await read('models-image.json')),
-      ...(profile ? await read(profile.manifest) : []),
-      ...(await read('qwen-model.json')).files,
-    ];
-    return [...new Map(files.map((file) => [file.path, file])).values()];
-  }
   private async persist() {
     const file = path.join(this.root, 'setup-status.json');
     await fs.writeFile(file + '.tmp', JSON.stringify(this.progress));
     await fs.rename(file + '.tmp', file);
   }
   async status(): Promise<LocalSetupStatus> {
-    const models = await this.models();
+    const ready = await readJson(path.join(this.root, 'runtime-ready.json'), Runtime);
+    // The detected GPU picks the profile once the runtime exists; until then show the first estimate.
+    const models = modelFiles(ready?.gpu);
     let bytes = 0,
       complete = 0;
     for (const model of models) {
@@ -68,23 +76,18 @@ export class LocalSetup {
           if (!suffix && size === model.size) complete++;
           break;
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          if (!missing(error)) throw error;
         }
       }
     }
-    let runtime = false,
-      verified = false;
-    try {
-      const ready = path.join(this.root, 'runtime-ready.json');
-      runtime = (await readJson(ready)).revision === engineSpec().revision;
-      const saved = await readJson(path.join(this.root, 'models-verified.json'));
-      verified = models.every((model) =>
-        saved.files?.some(
-          (entry: Model) =>
-            entry.path === model.path && entry.sha256 === model.sha256 && entry.size === model.size,
-        ),
-      );
-    } catch {}
+    const runtime = ready?.revision === engineSpec().revision;
+    const saved = await readJson(path.join(this.root, 'models-verified.json'), Verified);
+    const verified = models.every((model) =>
+      saved?.files.some(
+        (entry) =>
+          entry.path === model.path && entry.sha256 === model.sha256 && entry.size === model.size,
+      ),
+    );
     let disk: number | undefined;
     // The nearest existing ancestor holds the free space a new installation would use.
     for (let candidate = this.root; disk === undefined; candidate = path.dirname(candidate)) {
@@ -132,9 +135,8 @@ export class LocalSetup {
             mode === 'runtime' ? 'Installing native runtime' : 'Downloading and verifying models';
           await this.persist();
           await new Promise<void>((resolve, reject) => {
-            const script = path.join(packageRoot, 'scripts/setup-local-worker.mjs'),
-              parent = String(process.pid);
-            const child = spawn(process.execPath, [script, mode], {
+            const parent = String(process.pid);
+            const child = spawn(process.execPath, [setupScript, mode], {
               windowsHide: true,
               stdio: ['pipe', 'pipe', 'pipe'],
               env: { ...childEnvironment(), SEED_LOCAL_ROOT: this.root, SEED_SETUP_PARENT: parent },
@@ -198,9 +200,7 @@ export class LocalSetup {
       // diagnostic logs. Refuse redirected targets.
       for (const name of names) {
         const target = path.resolve(root, name);
-        const relative = path.relative(root, target);
-        if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
-          throw Error('Cleanup target leaves the managed installation.');
+        if (outside(root, target)) throw Error('Cleanup target leaves the managed installation.');
         try {
           if (
             (await fs.lstat(target)).isSymbolicLink() ||
@@ -208,7 +208,7 @@ export class LocalSetup {
           )
             throw Error('Cleanup refuses a redirected path: ' + name);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          if (missing(error)) continue;
           throw error;
         }
       }

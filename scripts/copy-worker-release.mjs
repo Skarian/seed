@@ -15,7 +15,3 @@ for (const name of ['comfy_seed', 'static'])
     recursive: true,
     filter: (source) => !source.includes('__pycache__'),
   });
-const scripts = path.join(path.dirname(destination), 'scripts');
-await mkdir(scripts, { recursive: true });
-for (const name of ['setup-local-worker.mjs', 'local-lock.mjs'])
-  await copyFile('scripts/' + name, path.join(scripts, name));

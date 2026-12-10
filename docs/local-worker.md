@@ -104,8 +104,8 @@ Run from the repository after `npm run build`, with `SEED_LOCAL_ROOT` pointing a
 an installed runtime:
 
 ```powershell
-node scripts/setup-local-worker.mjs runtime
-node scripts/setup-local-worker.mjs models
+node scripts/setup-local-worker.ts runtime
+node scripts/setup-local-worker.ts models
 ```
 
 To check a real engine, turn on This PC in GPU workers and run one image and one

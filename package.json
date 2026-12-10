@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "node scripts/clean-build.mjs && tsc -p tsconfig.server.json && node scripts/copy-worker-release.mjs && vite build && node scripts/compress-web.mjs",
+    "build": "node scripts/clean-build.mjs && tsc -p tsconfig.server.json && node scripts/copy-worker-release.mjs && vite build && node scripts/compress-web.ts",
     "typecheck": "tsc --noEmit",
     "start": "node dist/server/main.js",
     "dev": "npm run build && npm start",
@@ -17,10 +17,10 @@
     "prepack": "npm run build",
     "format": "prettier --write . && uvx ruff format worker scripts",
     "format:check": "prettier --check . && uvx ruff format --check worker scripts",
-    "lint": "node scripts/lint.mjs",
+    "lint": "node scripts/lint.ts",
     "lint:py": "uvx ruff check worker scripts",
     "knip": "knip",
-    "budget": "node scripts/budget.mjs",
+    "budget": "node scripts/budget.ts",
     "check": "npm run format:check && npm run lint && npm run lint:py && npm run typecheck && npm run knip && npm run budget && npm test && npm run check:publication",
     "test:e2e": "playwright test",
     "demo": "node scripts/demo.mjs"
@@ -82,8 +82,7 @@
     "dist/server/",
     "dist/shared/",
     "dist/worker/",
-    "dist/scripts/setup-local-worker.mjs",
-    "dist/scripts/local-lock.mjs",
+    "dist/scripts/setup-local-worker.js",
     "dist/web/"
   ]
 }

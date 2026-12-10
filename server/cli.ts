@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { prepareStorage, resolvePaths } from './core/storage.js';
 import { settings, saveSettings } from './core/settings.js';
-import { control } from './app/lifecycle.js';
-import { ensureCredentials, webServerEnvironment } from './app/credentials.js';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
+import { storedCredentials } from './core/credential-store.js';
+import { control, readRunning, webServerEnvironment } from './app/lifecycle.js';
 import { initializeChatPrompts } from './chat/prompts.js';
 
 const paths = resolvePaths(process.env.STUDIO_DEV_ROOT);
@@ -94,7 +96,7 @@ async function setup() {
   current.port = Number(value('--port') ?? current.port);
   const { validateAddress } = await import('./app/address.js');
   validateAddress(current.host, current.port);
-  await ensureCredentials(paths, { interactive: Boolean(process.stdin.isTTY) && !quiet });
+  storedCredentials(paths); // Setup is keyless; this only checks that saved keys are readable.
   saveSettings(paths, current);
   say('Data: ' + paths.data + '\nRun seed start, then add your keys in Admin → Credentials.');
 }
@@ -127,15 +129,35 @@ const commands: Record<string, () => unknown> = {
   async start() {
     say(`seed: ${(await start()).url}`);
   },
+  /** Foreground entry points for the Windows service; see scripts/windows-service.mjs. */
+  async service() {
+    if (!process.env.STUDIO_DEV_ROOT)
+      throw Error('The service requires an explicit STUDIO_DEV_ROOT.');
+    if (args[0] === 'run') {
+      process.env.SEED_MANAGED = '1';
+      await import('./main.js');
+      return;
+    }
+    if (args[0] !== 'stop') throw Error('Use seed service run or seed service stop.');
+    const before = readRunning(paths);
+    if (!before) return;
+    if (!(await control(paths, 'stop'))) throw Error('Seed did not acknowledge graceful shutdown.');
+    for (const deadline = Date.now() + 150_000; readRunning(paths)?.token === before.token;) {
+      if (Date.now() >= deadline) throw Error('Seed is still stopping; inspect the service logs.');
+      await delay(250);
+    }
+  },
 };
+const Manifest = Type.Object({ name: Type.String(), version: Type.String() });
 
 async function run() {
   if (Number(process.versions.node.split('.')[0]) < 24)
     throw new Error('seed requires Node 24 or newer. Install it from nodejs.org.');
   if (command === 'version') {
-    const manifest = JSON.parse(
+    const manifest: unknown = JSON.parse(
       readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
     );
+    if (!Value.Check(Manifest, manifest)) throw Error('The seed package manifest is unreadable.');
     return json({
       package: manifest.name,
       version: manifest.version,
@@ -146,7 +168,7 @@ async function run() {
   if (!Object.hasOwn(commands, command))
     throw new Error(`Unknown command: ${command}. Use seed help.`);
   const known = ['--quiet', '--chat-only', ...valued.slice(0, command === 'diagnostics' ? 7 : 2)];
-  if (command !== 'loras')
+  if (command !== 'loras' && command !== 'service')
     for (let i = 0; i < args.length; i++) {
       const arg = args[i] ?? '';
       if (!known.includes(arg)) throw Error('Unknown option: ' + arg);

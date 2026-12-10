@@ -3,7 +3,6 @@ import { resolvePaths } from './core/storage.js';
 import { settings } from './core/settings.js';
 import { validateAddress } from './app/address.js';
 import { startControl } from './app/lifecycle.js';
-import type { WorkerPool } from './pool/pool.js';
 
 const paths = resolvePaths(process.env.STUDIO_DEV_ROOT);
 const config = settings(paths);
@@ -39,12 +38,9 @@ try {
   console.log(`seed: http://${host}:${port}`);
 } catch (error) {
   process.exitCode = 1;
-  (app as typeof app & { seedPool: WorkerPool }).seedPool.diagnostics?.error(
-    'server.listen',
-    error,
-  );
+  app.seedDiagnostics.error('server.listen', error);
   await stop();
-  if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
+  if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')
     console.error(
       `Port ${port} is already in use. Use the existing seed instance or choose another port.`,
     );

@@ -3,13 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import spec from '../worker/engine.json' with { type: 'json' };
+const repo = path.resolve(import.meta.dirname, '..');
 const root = path.resolve(process.env.SEED_LOCAL_ROOT || path.join(repo, '.local/local-worker'));
-const spec = JSON.parse(await readFile(path.join(repo, 'worker/engine.json'), 'utf8'));
 const uv = path.join(root, 'tools/uv.exe');
 if (!existsSync(uv))
-  throw Error('Run node scripts/setup-local-worker.mjs runtime first; it installs uv.');
+  throw Error('Run node scripts/setup-local-worker.ts runtime first; it installs uv.');
 const comfy = await fetch(
   'https://raw.githubusercontent.com/Comfy-Org/ComfyUI/' +
     spec.comfyui.revision +
@@ -34,7 +33,7 @@ try {
   for (const [name, platform] of [
     ['windows', 'x86_64-pc-windows-msvc'],
     ['linux', 'x86_64-manylinux_2_28'],
-  ]) {
+  ] as const) {
     const result = spawnSync(
       uv,
       [
