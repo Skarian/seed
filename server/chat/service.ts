@@ -3,7 +3,16 @@ import { errorMessage } from '../core/http.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
 import { bindChatMentions, agentMentionContext } from './mentions.js';
 import { loraRoute, isVideoWorkflow } from '../../shared/workflows.js';
-import type { MentionBinding } from '../../shared/chat-mentions.js';
+import type {
+  ChatAccounting,
+  ChatMessageBody,
+  ChatSettings,
+  ChatView,
+  ChatGroup,
+  ChatCard,
+  ChatRevision,
+  TurnStep,
+} from '../../shared/contracts/chat.js';
 import {
   inputLabels,
   promptBindings,
@@ -23,19 +32,12 @@ import { recordTurnEvent, finishTurn } from './transcript.js';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { Agent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
-import type {
-  ChatView,
-  ChatMode,
-  ChatWorkflow,
-  ChatGroup,
-  ChatCard,
-  ChatRevision,
-  TurnStep,
-} from '../../shared/chat.js';
+import type { Mode } from '../../shared/contracts/common.js';
+import type { WorkflowId } from '../../shared/studio.js';
 import type { StudioPaths } from '../core/storage.js';
 import { imageRequest, seeds, type GenerationRequest } from '../requests/workflows.js';
 import type { Jobs } from '../jobs/jobs.js';
-import { createChatAgent, textOf, type ChatAccounting } from './provider.js';
+import { createChatAgent, textOf } from './provider.js';
 import { chatCredential } from './credentials.js';
 import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
 import { compactConversation, settingsOnlyMessage, type ConversationSummary } from './context.js';
@@ -104,7 +106,7 @@ interface StoredChat extends ChatView {
   summary?: ConversationSummary;
   runs: Array<{
     id: string;
-    workflow?: ChatWorkflow | null;
+    workflow?: WorkflowId | null;
     source_assets?: string[];
     target_request_id?: string;
     prompt: ReturnType<typeof chatPromptSnapshot>;
@@ -350,7 +352,7 @@ export class Chats {
       accounting: [...runs.flatMap((run) => run.accounting), ...(chat.title_accounting ?? [])],
     };
   }
-  list(mode: ChatMode) {
+  list(mode: Mode) {
     return (this.db.prepare('SELECT id FROM chats WHERE mode=?').all(mode) as { id: string }[])
       .map((row) => {
         const c = this.view(row.id);
@@ -373,7 +375,7 @@ export class Chats {
       })
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
-  create(mode: ChatMode) {
+  create(mode: Mode) {
     const id = randomUUID();
     this.save({
       id,
@@ -394,11 +396,7 @@ export class Chats {
     });
     return this.view(id);
   }
-  settings(
-    id: string,
-    version: number,
-    values: { title?: string; workflow?: ChatWorkflow | null; reasoning?: boolean },
-  ) {
+  settings(id: string, version: number, values: Omit<ChatSettings, 'version'>) {
     const chat = this.get(id);
     this.checkVersion(chat, version);
     if (this.busy(chat)) throw Error('Stop this chat before changing its settings.');
@@ -476,7 +474,7 @@ export class Chats {
       };
     });
   }
-  private eligibleLoras(mode: ChatMode, workflow: ChatWorkflow | null) {
+  private eligibleLoras(mode: Mode, workflow: WorkflowId | null) {
     return this.jobs.loras
       .list(mode)
       .filter(
@@ -491,7 +489,7 @@ export class Chats {
   }
   private request(
     chat: StoredChat,
-    workflow: ChatWorkflow,
+    workflow: WorkflowId,
     raw: unknown,
     previous: GenerationRequest,
   ): GenerationRequest {
@@ -541,7 +539,7 @@ export class Chats {
   private workflowTools(
     id: string,
     epoch: number,
-    workflow: ChatWorkflow,
+    workflow: WorkflowId,
     runId: string,
     assets: ToolAsset[],
     target?: string,
@@ -626,18 +624,7 @@ export class Chats {
       },
     }));
   }
-  send(
-    id: string,
-    input: {
-      version: number;
-      text: string;
-      assets: string[];
-      mention_bindings?: MentionBinding[];
-      card_id?: string;
-      revision?: number;
-      attach_request?: boolean;
-    },
-  ) {
+  send(id: string, input: ChatMessageBody) {
     const chat = this.get(id);
     this.checkVersion(chat, input.version);
     if (this.busy(chat)) throw Error('This chat is busy. Stop it before sending another message.');
@@ -1105,7 +1092,7 @@ export class Chats {
     }
   }
   /** Opens a review group holding one new card. */
-  private propose(chat: StoredChat, workflow: ChatWorkflow, card: Omit<ChatCard, 'id'>) {
+  private propose(chat: StoredChat, workflow: WorkflowId, card: Omit<ChatCard, 'id'>) {
     chat.groups.push({
       id: randomUUID(),
       after_message_id: chat.messages.at(-1)?.id ?? null,
@@ -1139,7 +1126,7 @@ export class Chats {
         resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
       };
       chat.assets = [...new Set([...chat.assets, ...assetIds(request)])];
-      const workflow = request.workflow as ChatWorkflow;
+      const workflow = request.workflow as WorkflowId;
       chat.workflow = workflow;
       return this.propose(chat, workflow, {
         workflow,

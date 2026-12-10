@@ -5,7 +5,8 @@ import { imageRequest, type GenerationRequest } from '../requests/workflows.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
 import { errorMessage } from '../core/http.js';
 import type { InputReference } from '../library/media.js';
-import type { ChatMode, ChatWorkflow } from '../../shared/chat.js';
+import type { Mode } from '../../shared/contracts/common.js';
+import type { WorkflowId } from '../../shared/studio.js';
 import {
   inputLabels,
   promptBindings,
@@ -27,8 +28,8 @@ export interface ToolAsset {
   duration_seconds?: number;
 }
 export interface RequestToolContext {
-  workflow: ChatWorkflow;
-  mode: ChatMode;
+  workflow: WorkflowId;
+  mode: Mode;
   assets: ToolAsset[];
   previous?: GenerationRequest;
   referenceMode?: ReferenceMode;
@@ -49,7 +50,7 @@ const enumOf = (values: string[], description = '') =>
 const closed = { additionalProperties: false };
 const optionalText = (description: string) => Type.Optional(Type.String({ description }));
 /** Flat schemas intentionally avoid requiring unchanged settings during edits. */
-export function requestToolSchemas(workflow: ChatWorkflow, mode: ChatMode, hasLoras = true) {
+export function requestToolSchemas(workflow: WorkflowId, mode: Mode, hasLoras = true) {
   const video = isVideoWorkflow(workflow),
     editingImage = workflow === 'image-to-image';
   hasLoras = hasLoras && !editingImage;

@@ -1,23 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { LaunchRequest, PoolAction } from '../../shared/pool.js';
+import type { IdParams, Saved } from '../../shared/contracts/common.js';
+import * as api from '../../shared/contracts/pool.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { bodySchema, object, querySchema, type IdParams } from '../core/http.js';
 import type { LocalSetup } from '../local/setup.js';
 import { PoolError } from '../worker/errors.js';
 import type { WorkerPool } from './pool.js';
 
-type HistoryQuery = { from?: string; to?: string; provider?: string; worker_class?: string };
 type Body<T> = FastifyRequest<{ Body: T }>;
-type Annotation = { campaign?: string; manual_intervention?: boolean; note?: string };
-const workerActions = [
-  'reconnect',
-  'retry_preparation',
-  'omit_loras',
-  'local_fallback',
-  'finish',
-  'quit',
-  'dismiss_launch_failure',
-];
+type Id = { Params: IdParams };
 
 export function registerPool(
   app: FastifyInstance,
@@ -54,22 +44,17 @@ export function registerPool(
     await pool.local?.enable(false);
   };
 
-  app.get<{ Querystring: HistoryQuery }>(
+  app.get<{ Querystring: api.HistoryQuery }>(
     '/api/v1/pool/history',
-    querySchema({
-      from: { type: 'string', format: 'date-time' },
-      to: { type: 'string', format: 'date-time' },
-      provider: { enum: ['vast', 'runpod'] },
-      worker_class: { enum: ['image', 'video'] },
-    }),
+    { schema: { querystring: api.HistoryQuery } },
     (request) => diagnostics.history(request.query),
   );
-  app.get<IdParams & { Querystring: { after?: number } }>(
+  app.get<Id & { Querystring: api.WorkerHistoryQuery }>(
     '/api/v1/pool/workers/:id/history',
-    querySchema({ after: { type: 'integer', minimum: 0 } }),
+    { schema: { querystring: api.WorkerHistoryQuery } },
     (request) => diagnostics.details(request.params.id, request.query.after),
   );
-  app.get<IdParams>(
+  app.get<Id>(
     '/api/v1/pool/workers/:id/startup-logs',
     (request, reply) =>
       pool.startupLogs.read(request.params.id) ??
@@ -77,21 +62,14 @@ export function registerPool(
   );
   app.post(
     '/api/v1/pool/workers/:id/history',
-    bodySchema(
-      {
-        campaign: { type: 'string', maxLength: 100 },
-        manual_intervention: { type: 'boolean' },
-        note: { type: 'string', maxLength: 2000 },
-      },
-      [],
-    ),
-    poolResult((request: FastifyRequest<IdParams & { Body: Annotation }>) => {
+    { schema: { body: api.Annotation } },
+    poolResult((request: FastifyRequest<Id & { Body: api.Annotation }>): Saved => {
       diagnostics.annotate(request.params.id, request.body);
       return { saved: true };
     }),
   );
   app.get('/api/v1/pool', () => pool.snapshot());
-  app.get('/api/v1/pool/local', async () => ({
+  app.get('/api/v1/pool/local', async (): Promise<api.LocalPoolStatus> => ({
     setup: await localSetup.status(),
     worker: pool.local?.get() ?? null,
   }));
@@ -104,16 +82,16 @@ export function registerPool(
   );
   app.post(
     '/api/v1/pool/local/cleanup',
-    bodySchema({ kind: { enum: ['models', 'runtime', 'all'] } }),
-    poolResult(async (request: Body<{ kind: 'models' | 'runtime' | 'all' }>) => {
+    { schema: { body: api.LocalCleanupBody } },
+    poolResult(async (request: Body<api.LocalCleanupBody>) => {
       await idle('Finish or cancel the current local output before removing local files.');
       return localSetup.cleanup(request.body.kind);
     }),
   );
   app.post(
     '/api/v1/pool/local/actions',
-    bodySchema({ action: { enum: ['enable', 'disable', 'pause', 'cancel', 'recover', 'unload'] } }),
-    poolResult(async (request: Body<{ action: Parameters<WorkerPool['localAction']>[0] }>) => {
+    { schema: { body: api.LocalActionBody } },
+    poolResult(async (request: Body<api.LocalActionBody>) => {
       if (request.body.action === 'enable' && !(await localSetup.status()).installed)
         throw Error('Finish setup before enabling This PC.');
       return pool.localAction(request.body.action);
@@ -121,48 +99,28 @@ export function registerPool(
   );
   app.get(
     '/api/v1/pool/offers',
-    querySchema({ worker_class: { enum: ['image', 'video'] } }, ['worker_class']),
-    poolResult((request: FastifyRequest<{ Querystring: { worker_class: 'image' | 'video' } }>) =>
+    { schema: { querystring: api.OffersQuery } },
+    poolResult((request: FastifyRequest<{ Querystring: api.OffersQuery }>) =>
       pool.offers(request.query.worker_class),
     ),
   );
   app.post(
     '/api/v1/pool/launch',
-    bodySchema({
-      max_hourly: { type: 'number', minimum: 0 },
-      selections: {
-        type: 'array',
-        minItems: 1,
-        maxItems: 16,
-        items: object({
-          offer_id: { type: 'string' },
-          quantity: { type: 'integer', minimum: 1, maximum: 16 },
-        }),
-      },
-    }),
-    poolResult((request: Body<LaunchRequest>) =>
+    { schema: { body: api.LaunchRequest } },
+    poolResult((request: Body<api.LaunchRequest>) =>
       pool.launch(request.body, String(request.headers['idempotency-key'] ?? '')),
     ),
   );
   app.post(
     '/api/v1/pool/workers/:id/actions',
-    bodySchema(
-      {
-        action: { enum: workerActions },
-        paths: { type: 'array', maxItems: 256, items: { type: 'string' } },
-      },
-      ['action'],
-    ),
-    poolResult(
-      (request: FastifyRequest<IdParams & { Body: { action: PoolAction; paths?: string[] } }>) =>
-        pool.action(request.params.id, request.body.action, request.body.paths),
+    { schema: { body: api.WorkerActionBody } },
+    poolResult((request: FastifyRequest<Id & { Body: api.WorkerActionBody }>) =>
+      pool.action(request.params.id, request.body.action, request.body.paths),
     ),
   );
   app.post(
     '/api/v1/pool/actions',
-    bodySchema({ action: { enum: ['finish', 'quit'] } }),
-    poolResult((request: Body<{ action: 'finish' | 'quit' }>) =>
-      pool.actionAll(request.body.action),
-    ),
+    { schema: { body: api.PoolActionBody } },
+    poolResult((request: Body<api.PoolActionBody>) => pool.actionAll(request.body.action)),
   );
 }

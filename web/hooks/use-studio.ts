@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { StudioSnapshot } from '../../shared/studio.js';
-import type { JobRecord } from '../../shared/jobs.js';
+import type { StudioSnapshot, JobRecord } from '../../shared/contracts/jobs.js';
 
 type State = { studio: StudioSnapshot | null; jobs: JobRecord[]; error?: string };
 export function useStudio() {

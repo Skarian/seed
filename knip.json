@@ -4,6 +4,7 @@
     "server/main.ts",
     "server/cli.ts",
     "web/main.tsx",
+    "shared/contracts/*.ts",
     "scripts/*.{mjs,cjs}",
     "scripts/local-lock.d.mts"
   ],

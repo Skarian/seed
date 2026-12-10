@@ -1,10 +1,6 @@
 import React from 'react';
-import {
-  familyRoutes,
-  loraWorkflowLabels,
-  type LoraFamily,
-  type LoraRoute,
-} from '../shared/loras.js';
+import type { LoraFamily, LoraRoute } from '../shared/contracts/loras.js';
+import { familyRoutes, loraWorkflowLabels } from '../shared/loras.js';
 import './lora-file-mappings.css';
 import { formatBytes } from './format.js';
 export type FileMapping = Record<string, LoraRoute | ''>;

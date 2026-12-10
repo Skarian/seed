@@ -5,11 +5,11 @@ import type { StudioPaths } from '../core/storage.js';
 import type { Jobs } from './jobs.js';
 import type { LoraImports } from '../loras/imports.js';
 import type { WorkerPool } from '../pool/pool.js';
+import type { ClearedActivity } from '../../shared/contracts/jobs.js';
 import {
   emptyClearedActivity,
   finishedActivityJob,
   workerActivityRevision,
-  type ClearedActivity,
 } from '../../shared/activity.js';
 
 export class Activity {

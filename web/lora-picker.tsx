@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { LoraSelection } from '../shared/generation.js';
+import type { LoraSelection } from '../shared/contracts/generation.js';
 import { useSpicy } from './spicy-mode.js';
 import './lora-picker.css';
 import { useWorkerPool } from './hooks/use-worker-pool.js';

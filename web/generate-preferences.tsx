@@ -1,10 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  defaultPreferences,
-  type GeneratePreferences,
-  type ResolutionFamily,
-  type ResolutionSize,
-} from '../shared/resolution.js';
+import type { GeneratePreferences, ResolutionSize } from '../shared/contracts/generation.js';
+import { defaultPreferences, type ResolutionFamily } from '../shared/resolution.js';
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 type PreferencesContext = {

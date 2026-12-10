@@ -4,7 +4,7 @@ import {
   isRejectedLaunch,
   workerStatusLabel,
 } from '../shared/worker-outcome.js';
-import type { PoolWorker } from '../shared/pool.js';
+import type { PoolWorker } from '../shared/contracts/pool.js';
 
 it('requires confirmed rejection and keeps dismissed failure labels in history', () => {
   const failed = { state: 'released', create_rejected: true } as PoolWorker;

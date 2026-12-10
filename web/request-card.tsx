@@ -1,5 +1,5 @@
 import React from 'react';
-import type { GenerationRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { EditableItem } from './revision-controls.js';
 import { JobButton } from './job-ui.js';
 import { SelectedLoras } from './lora-picker.js';

@@ -1,4 +1,5 @@
-import { failureAsset, failureClasses, type ClientFailure } from '../shared/client-failure.js';
+import type { ClientFailure } from '../shared/contracts/admin.js';
+import { failureAsset, failureClasses } from '../shared/client-failure.js';
 
 export function clientFailure(
   error: unknown,

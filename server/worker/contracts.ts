@@ -1,12 +1,12 @@
 import type { WorkerStatus } from './connection.js';
-import type { EnginePhase } from '../../shared/generation-progress.js';
 import type {
+  EnginePhase,
   PoolWorker,
   WorkerClass,
   WorkerOffer,
   InstalledLora,
   Provider,
-} from '../../shared/pool.js';
+} from '../../shared/contracts/pool.js';
 export type ModelSource = {
   path: string;
   url: string;
@@ -44,12 +44,18 @@ export type RentalRecord = Omit<PoolWorker, 'estimated_spend' | 'elapsed_seconds
   access_prepared?: boolean;
 };
 export type OfferResult = { offer: WorkerOffer; data: Record<string, unknown> };
+export type ProviderStartupLog = {
+  source: string;
+  text: string;
+  truncated: boolean;
+  cursor?: string;
+};
 export interface ProviderDriver {
   collectStartupLogs?(
     worker: RentalRecord,
     signal: AbortSignal,
     cursor?: string,
-  ): Promise<import('../../shared/startup-logs.js').ProviderStartupLog>;
+  ): Promise<ProviderStartupLog>;
   configured(): boolean;
   offers(
     role: WorkerClass,

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { AssetCollection, AssetOrganization } from '../../shared/studio.js';
+import type { AssetCollection, AssetOrganization } from '../../shared/contracts/library.js';
 
 type Mode = AssetOrganization['mode'];
 export class OrganizationError extends Error {

@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { StudioPaths } from '../core/storage.js';
-import type { LocalWorkerState, LocalWorkerView } from '../../shared/local-worker.js';
+import type { LocalWorkerState, LocalWorkerView } from '../../shared/contracts/pool.js';
 import { transition, type Transitions } from '../core/states.js';
 import { LOCAL_MODEL_IDLE_MINUTES } from '../../shared/local-worker.js';
 import { enginePhase, workerPhaseLabel } from '../../shared/generation-progress.js';

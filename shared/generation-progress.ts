@@ -1,17 +1,13 @@
+import type { GenerationProgress } from './contracts/jobs.js';
+import type { EnginePhase } from './contracts/pool.js';
+
 /**
  * What the user sees while one output runs. Engines report many technical steps;
  * Seed shows four: Starting, Loading models, Generating with a percent, and
  * Finishing (decoding and saving). Only the phase and a number cross from the
  * engine. Prompt text and media never do.
  */
-export type GenerationPhase = 'starting' | 'loading' | 'generating' | 'finishing';
-export type EnginePhase = { phase: Exclude<GenerationPhase, 'starting'>; percent?: number };
-export type GenerationProgress = {
-  phase: GenerationPhase;
-  percent?: number;
-  since: string;
-  preparing_loras?: true;
-};
+type GenerationPhase = GenerationProgress['phase'];
 
 const engineNames: Record<string, EnginePhase['phase']> = {
   loading: 'loading',

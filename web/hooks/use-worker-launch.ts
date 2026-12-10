@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { LaunchRequest, PoolSnapshot } from '../../shared/pool.js';
+import type { LaunchRequest, PoolSnapshot } from '../../shared/contracts/pool.js';
 import { poolApi, useWorkerPool } from './use-worker-pool.js';
 
 export function useWorkerLaunch() {

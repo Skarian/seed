@@ -3,15 +3,15 @@ import path from 'node:path';
 import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { credential } from '../core/credential-store.js';
 import { Loras, civitaiHost, loraGroupId, sourceReady } from './loras.js';
-import {
-  familyRoutes,
-  type LoraFamily,
-  type LoraRoute,
-  type LoraGuidance,
-  type LoraPreview,
-  type LoraImportActivity,
-  type LoraSource,
-} from '../../shared/loras.js';
+import type {
+  LoraFamily,
+  LoraRoute,
+  LoraGuidance,
+  LoraPreview,
+  LoraImportActivity,
+  LoraSource,
+} from '../../shared/contracts/loras.js';
+import { familyRoutes } from '../../shared/loras.js';
 
 type ImportJob = LoraImportActivity & {
   group_id: string;

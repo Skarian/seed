@@ -1,7 +1,8 @@
 import { isVideoWorkflow } from '../shared/workflows.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { toast } from 'react-hot-toast/headless';
-import { jobActive, jobNeedsAttention, jobState, type JobRecord } from '../shared/jobs.js';
+import type { JobRecord } from '../shared/contracts/jobs.js';
+import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import type { WorkflowId } from '../shared/studio.js';
 import './generate-feedback.css';
 

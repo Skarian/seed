@@ -1,29 +1,23 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import {
-  adminAction,
-  bodySchema,
-  conflict,
-  modeSchema,
-  querySchema,
-  type IdParams,
-  type Mode,
-} from '../core/http.js';
+import { ModeQuery, type IdParams, type Saved } from '../../shared/contracts/common.js';
+import { AvailabilityBody, InspectBody } from '../../shared/contracts/loras.js';
+import { adminAction, conflict } from '../core/http.js';
 import type { LoraImports } from './imports.js';
 import type { Loras } from './loras.js';
 
-type ModeQuery = FastifyRequest<{ Querystring: { mode?: Mode } }>;
-type Edit = FastifyRequest<IdParams & { Body: unknown }>;
-const modeQuery = querySchema({ mode: modeSchema });
+type ByMode = FastifyRequest<{ Querystring: ModeQuery }>;
+type Edit = FastifyRequest<{ Params: IdParams; Body: unknown }>;
+const modeQuery = { schema: { querystring: ModeQuery } };
 
 export function registerLoras(app: FastifyInstance, loras: Loras, imports: LoraImports) {
-  app.get('/api/v1/loras', modeQuery, (request: ModeQuery) => ({
+  app.get('/api/v1/loras', modeQuery, (request: ByMode) => ({
     items: loras.list(request.query.mode ?? 'sfw'),
   }));
-  app.patch<IdParams & { Body: { availability: string } }>(
+  app.patch<{ Params: IdParams; Body: AvailabilityBody }>(
     '/api/v1/loras/:id',
-    bodySchema({ availability: { enum: ['all', 'spicy'] } }),
+    { schema: { body: AvailabilityBody } },
     (request, reply) =>
-      conflict(reply, 'lora_update_failed', () => {
+      conflict(reply, 'lora_update_failed', (): Saved => {
         loras.setAvailability(request.params.id, request.body.availability);
         return { saved: true };
       }),
@@ -31,7 +25,7 @@ export function registerLoras(app: FastifyInstance, loras: Loras, imports: LoraI
   app.get(
     '/api/v1/admin/loras',
     modeQuery,
-    adminAction((request: ModeQuery) => ({ items: loras.groups(request.query.mode ?? 'sfw') })),
+    adminAction((request: ByMode) => ({ items: loras.groups(request.query.mode ?? 'sfw') })),
   );
   app.patch(
     '/api/v1/admin/loras/:id',
@@ -46,8 +40,8 @@ export function registerLoras(app: FastifyInstance, loras: Loras, imports: LoraI
   );
   app.post(
     '/api/v1/admin/loras/inspect',
-    bodySchema({ url: { type: 'string', maxLength: 2048 } }),
-    adminAction((request: FastifyRequest<{ Body: { url: string } }>) =>
+    { schema: { body: InspectBody } },
+    adminAction((request: FastifyRequest<{ Body: InspectBody }>) =>
       imports.inspect(request.body.url),
     ),
   );
@@ -58,6 +52,6 @@ export function registerLoras(app: FastifyInstance, loras: Loras, imports: LoraI
   app.get(
     '/api/v1/lora-imports',
     modeQuery,
-    adminAction((request: ModeQuery) => ({ items: imports.list(request.query.mode ?? 'sfw') })),
+    adminAction((request: ByMode) => ({ items: imports.list(request.query.mode ?? 'sfw') })),
   );
 }

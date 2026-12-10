@@ -1,7 +1,7 @@
 import { invalidSeed, videoRequest, within } from './video.js';
 import { editRequest } from './image-edit.js';
-import type { GenerationRequest } from '../../shared/generation.js';
-export type { GenerationRequest } from '../../shared/generation.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
+export type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { randomBytes } from 'node:crypto';
 import { isResolutionSize } from '../../shared/resolution.js';
 

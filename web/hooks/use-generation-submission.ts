@@ -1,7 +1,7 @@
 import { usesInputs } from '../../shared/workflows.js';
 import { useRef, useState } from 'react';
-import type { GenerationRequest } from '../../shared/generation.js';
-import type { JobRecord } from '../../shared/jobs.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
 import type { Reference } from '../references.js';
 import { uploadReferences } from '../uploads.js';
 

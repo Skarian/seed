@@ -8,7 +8,7 @@ import type {
   RentalRecord,
   RentalResource,
 } from '../worker/contracts.js';
-import type { Provider, WorkerClass } from '../../shared/pool.js';
+import type { Provider, WorkerClass } from '../../shared/contracts/pool.js';
 import { PoolError, poolError, providerFailure, retryAfter } from '../worker/errors.js';
 import { Diagnostics, boundedText, diagnosticId } from '../core/diagnostics.js';
 import { ProviderLogs } from './provider-logs.js';

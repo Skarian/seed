@@ -17,7 +17,7 @@ import type {
   WorkerClass,
   Provider,
   WorkerState,
-} from '../../shared/pool.js';
+} from '../../shared/contracts/pool.js';
 import { transition, type Transitions } from '../core/states.js';
 import type {
   PoolDependencies,

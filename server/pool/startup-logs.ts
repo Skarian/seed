@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import type { StartupLogSnapshot } from '../../shared/startup-logs.js';
+import type { StartupLogSnapshot } from '../../shared/contracts/pool.js';
 import type { RentalRecord, ProviderDriver } from '../worker/contracts.js';
 import { Diagnostics, sanitize } from '../core/diagnostics.js';
 import { LogCollectionError, lastLines } from './provider-logs.js';

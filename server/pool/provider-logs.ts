@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { StudioPaths } from '../core/storage.js';
 import type { RentalRecord } from '../worker/contracts.js';
-import type { ProviderStartupLog } from '../../shared/startup-logs.js';
+import type { ProviderStartupLog } from '../worker/contracts.js';
 import { credential } from '../core/credential-store.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { retryAfter } from '../worker/errors.js';

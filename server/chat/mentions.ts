@@ -1,4 +1,5 @@
-import { chatMentions, type MentionBinding } from '../../shared/chat-mentions.js';
+import type { MentionBinding } from '../../shared/contracts/chat.js';
+import { chatMentions } from '../../shared/chat-mentions.js';
 import { inputLabels } from '../../shared/reference-labels.js';
 import type { InputReference } from '../library/media.js';
 type Asset = { id: string; kind?: string };

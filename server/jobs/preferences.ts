@@ -2,11 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import {
-  defaultPreferences,
-  isResolutionSize,
-  type GeneratePreferences,
-} from '../../shared/resolution.js';
+import type { GeneratePreferences } from '../../shared/contracts/generation.js';
+import { defaultPreferences, isResolutionSize } from '../../shared/resolution.js';
 import { fail } from '../core/http.js';
 import type { StudioPaths } from '../core/storage.js';
 

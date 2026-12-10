@@ -11,13 +11,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Modal } from './modal.js';
 import { JobMedia } from './job-media.js';
 export { JobMedia } from './job-media.js';
+import type { JobRecord } from '../shared/contracts/jobs.js';
 import {
   jobState,
   jobStateLabels,
   jobActive,
   jobNeedsAttention,
   groupJobs,
-  type JobRecord,
 } from '../shared/jobs.js';
 import { ProgressText, TileProgress } from './generation-progress.js';
 

@@ -1,12 +1,7 @@
 import React, { useState } from 'react';
 import { toast } from 'react-hot-toast/headless';
-import {
-  loraFamilyLabels,
-  loraWorkflowLabels,
-  type LoraGuidance,
-  type LoraGroup,
-  type LoraVersionPreview,
-} from '../shared/loras.js';
+import type { LoraGuidance, LoraGroup, LoraVersionPreview } from '../shared/contracts/loras.js';
+import { loraFamilyLabels, loraWorkflowLabels } from '../shared/loras.js';
 import { adminApi } from './admin-api.js';
 import { useLoraCatalog } from './hooks/use-lora-catalog.js';
 import { useCivitaiPreview } from './hooks/use-civitai-preview.js';

@@ -1,18 +1,3 @@
-export interface MentionBinding {
-  token: string;
-  asset_id: string;
-  input_id?: string;
-  channel?: 'audio';
-  card_id?: string;
-  revision?: number;
-  input_settings?: {
-    role: string;
-    start_seconds?: number;
-    duration_seconds?: number;
-    include_audio?: boolean;
-    framing?: string;
-  };
-}
 const chatMentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/g;
 export function chatMentions(text: string) {
   return [...text.matchAll(chatMentionPattern)].map((match) => ({

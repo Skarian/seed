@@ -1,5 +1,6 @@
 import React from 'react';
-import { loraWorkflowLabels, type ImportState, type LoraImportActivity } from '../shared/loras.js';
+import type { ImportState, LoraImportActivity } from '../shared/contracts/loras.js';
+import { loraWorkflowLabels } from '../shared/loras.js';
 import './import-activity.css';
 
 const labels: Record<ImportState, string> = {

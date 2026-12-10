@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { LocalWorkerView } from '../shared/local-worker.js';
+import type { LocalWorkerView } from '../shared/contracts/pool.js';
 import { LOCAL_MODEL_IDLE_MINUTES } from '../shared/local-worker.js';
 import { poolApi, useWorkerPool } from './hooks/use-worker-pool.js';
 import { ConfirmDialog } from './confirm-dialog.js';

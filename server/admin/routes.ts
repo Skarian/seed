@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import * as api from '../../shared/contracts/admin.js';
+import type { AdminSettings } from '../../shared/credentials.js';
 import type { StudioPaths } from '../core/storage.js';
-import { adminAction, bodySchema } from '../core/http.js';
+import { adminAction } from '../core/http.js';
 import type { HttpAccess } from './access.js';
 import {
   credential,
@@ -23,7 +25,7 @@ export type AdminOptions = {
     commit: () => void,
   ) => Promise<void>;
 };
-type FieldRequest = FastifyRequest<{ Params: { field: string } }>;
+type FieldRequest<Body = unknown> = FastifyRequest<{ Params: api.CredentialParams; Body: Body }>;
 const checkUrls: Record<CredentialField, string> = {
   vastApiKey: 'https://console.vast.ai/api/v0/users/current/',
   runpodApiKey: 'https://api.runpod.io/v2/pods',
@@ -48,7 +50,7 @@ export function registerAdmin(
     changes = next.catch(() => undefined).then(() => undefined);
     return next;
   };
-  app.get('/api/v1/admin', () => ({
+  app.get('/api/v1/admin', (): AdminSettings => ({
     credentials: credentialStatus(paths),
     storage: { config: paths.config, data: paths.data },
   }));
@@ -57,36 +59,33 @@ export function registerAdmin(
     app.get('/api/v1/admin/access', () => access.snapshot());
     app.patch(
       '/api/v1/admin/access',
-      bodySchema({ publicOrigin: { type: ['string', 'null'], minLength: 1, maxLength: 2048 } }),
-      adminAction((request: FastifyRequest<{ Body: { publicOrigin: string | null } }>) =>
+      { schema: { body: api.AccessBody } },
+      adminAction((request: FastifyRequest<{ Body: api.AccessBody }>) =>
         access.update(request.body.publicOrigin),
       ),
     );
   }
   app.patch(
     '/api/v1/admin/credentials/:field',
-    bodySchema({
-      value: { anyOf: [{ type: 'string', minLength: 1, maxLength: 4096 }, { type: 'null' }] },
-    }),
-    adminAction(
-      (request: FastifyRequest<{ Params: { field: string }; Body: { value: unknown } }>) =>
-        serialized(async () => {
-          const field = fieldOf(request.params.field),
-            next = credentialValue(request.body.value),
-            previous = credential(paths, field);
-          if (next !== previous) {
-            const commit = () => saveCredential(paths, field, next);
-            if (options.changeCredential)
-              await options.changeCredential(field, next, previous, commit);
-            else commit();
-          }
-          return { credentials: credentialStatus(paths) };
-        }),
+    { schema: { params: api.CredentialParams, body: api.CredentialBody } },
+    adminAction((request: FieldRequest<api.CredentialBody>) =>
+      serialized(async (): Promise<api.CredentialsResponse> => {
+        const field = fieldOf(request.params.field),
+          next = credentialValue(request.body.value),
+          previous = credential(paths, field);
+        if (next !== previous) {
+          const commit = () => saveCredential(paths, field, next);
+          if (options.changeCredential)
+            await options.changeCredential(field, next, previous, commit);
+          else commit();
+        }
+        return { credentials: credentialStatus(paths) };
+      }),
     ),
   );
   app.post(
     '/api/v1/admin/credentials/:field/check',
-    adminAction(async (request: FieldRequest) => {
+    adminAction(async (request: FieldRequest): Promise<api.CredentialCheck> => {
       const field = fieldOf(request.params.field),
         key = credential(paths, field);
       if (!key) throw Error('Save a key first.');

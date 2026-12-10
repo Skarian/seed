@@ -1,4 +1,4 @@
-import type { InputReference } from '../shared/generation.js';
+import type { InputReference } from '../shared/contracts/generation.js';
 
 /** Source media retrieval stays asset-based; navigation follows request instances. */
 export interface RequestPreviewContext {

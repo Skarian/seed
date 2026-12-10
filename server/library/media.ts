@@ -1,5 +1,10 @@
-import type { InputReference } from '../../shared/generation.js';
-export type { InputReference } from '../../shared/generation.js';
+import type {
+  InputReference,
+  ImageSize,
+  ResolutionSize,
+} from '../../shared/contracts/generation.js';
+export type { InputReference } from '../../shared/contracts/generation.js';
+import type { IdParams } from '../../shared/contracts/common.js';
 export type PreparedReference = InputReference & {
   file: string;
   filename: string;
@@ -14,9 +19,7 @@ import {
   editDimensions,
   isResolutionSize,
   resolveDimensions,
-  type ImageSize,
   editAuxiliarySize,
-  type ResolutionSize,
 } from '../../shared/resolution.js';
 import { assetOrganization } from './organization.js';
 
@@ -192,8 +195,8 @@ export class Media {
     };
     app.all('/api/v1/uploads', handle);
     app.all('/api/v1/uploads/*', handle);
-    app.get('/api/v1/assets/:id', async (req, reply) => {
-      const item = await this.describe((req.params as any).id);
+    app.get<{ Params: IdParams }>('/api/v1/assets/:id', async (req, reply) => {
+      const item = await this.describe(req.params.id);
       return item
         ? {
             kind: item.kind,

@@ -16,7 +16,7 @@ import type {
   WorkerReceipt,
 } from '../../../server/worker/contracts.js';
 import { PoolError } from '../../../server/worker/errors.js';
-import type { Provider, WorkerClass } from '../../../shared/pool.js';
+import type { Provider, WorkerClass } from '../../../shared/contracts/pool.js';
 
 /** What the fake cloud does next. Tests change these fields mid-journey. */
 type Scenario = {

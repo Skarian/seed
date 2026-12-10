@@ -12,8 +12,7 @@ import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
 import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import { fakePool } from './fake-pool.js';
-import type { InputReference } from '../shared/generation.js';
-import type { ImageSize, VideoSize } from '../shared/resolution.js';
+import type { InputReference, ImageSize, VideoSize } from '../shared/contracts/generation.js';
 
 afterEach(() => vi.unstubAllEnvs());
 const source: InputReference = { id: 'source', asset_id: 'photo', kind: 'image', role: 'source' };

@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, realpathSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import type { JobRecord } from '../../shared/jobs.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
 import type { StudioPaths } from '../core/storage.js';
 
 type Paths = Pick<StudioPaths, 'data' | 'cache'>;

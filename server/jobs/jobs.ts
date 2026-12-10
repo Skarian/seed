@@ -19,7 +19,8 @@ import { cancelIntent } from '../local/worker.js';
 import { hardwareProfile } from '../core/hardware.js';
 import { resolveDimensions } from '../../shared/resolution.js';
 import { nextProgress } from '../../shared/generation-progress.js';
-import { jobState, type JobState } from '../../shared/jobs.js';
+import type { JobState } from '../../shared/contracts/jobs.js';
+import { jobState } from '../../shared/jobs.js';
 import { transition, type Transitions } from '../core/states.js';
 import { WorkerHttpError, TransferIntegrityError, actionableTransfer } from '../worker/transfer.js';
 import sharp from 'sharp';
@@ -29,7 +30,7 @@ import { existsSync, statSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { StudioPaths } from '../core/storage.js';
 import { imageRequest, seeds } from '../requests/workflows.js';
-export type Job = import('../../shared/jobs.js').JobRecord & {
+export type Job = import('../../shared/contracts/jobs.js').JobRecord & {
   worker?: {
     id?: string;
     execution_id?: string;

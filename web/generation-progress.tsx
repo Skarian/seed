@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { progressLabel, progressParts } from '../shared/generation-progress.js';
-import type { JobRecord } from '../shared/jobs.js';
+import type { JobRecord } from '../shared/contracts/jobs.js';
 
 /** Re-renders once a second while a timed phase is showing, so elapsed time counts up between polls. */
 function useClock(running: boolean) {

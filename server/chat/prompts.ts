@@ -4,10 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { StudioPaths } from '../core/storage.js';
 import { defaultPreferences } from '../../shared/resolution.js';
-import type { ChatWorkflow } from '../../shared/chat.js';
+import type { WorkflowId } from '../../shared/studio.js';
 
 /** The editable guide file for each Chat workflow. */
-const chatWorkflows: Record<ChatWorkflow, string> = {
+const chatWorkflows: Record<WorkflowId, string> = {
   'text-to-image': '06-text-to-image.md',
   'image-to-image': 'image-to-image.md',
   'text-to-video': 'create-a-video.md',
@@ -77,7 +77,7 @@ export function initializeChatPrompts(paths: StudioPaths) {
 export function chatPromptSnapshot(
   paths: StudioPaths,
   mode: 'sfw' | 'nsfw',
-  workflow: ChatWorkflow | null,
+  workflow: WorkflowId | null,
   toolRules?: string,
 ) {
   initializeChatPrompts(paths);

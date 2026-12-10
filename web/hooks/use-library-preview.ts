@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { LibraryAsset } from '../../shared/studio.js';
+import type { LibraryAsset } from '../../shared/contracts/library.js';
 import type { useLibrary } from './use-library.js';
 import type { PreviewNavigation } from '../preview-navigation.js';
 

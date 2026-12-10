@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { Provider, WorkerClass, WorkerOffer } from '../../shared/pool.js';
+import type { Provider, WorkerClass, WorkerOffer } from '../../shared/contracts/pool.js';
 import { compareOffers, type OfferSort } from '../../shared/worker-offers.js';
 
 type Filters = { region: string; ceiling: string; sort: OfferSort; gpuTypes: string[] };

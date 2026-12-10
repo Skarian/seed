@@ -1,20 +1,11 @@
 import type Database from 'better-sqlite3';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import type { LibraryAsset } from '../../shared/studio.js';
-import {
-  bodySchema,
-  conflict,
-  errorMessage,
-  fail,
-  modeSchema,
-  object,
-  querySchema,
-  type IdParams,
-  type Mode,
-} from '../core/http.js';
+import { IdParams, Mode, ModeQuery } from '../../shared/contracts/common.js';
+import * as api from '../../shared/contracts/library.js';
+import { conflict, errorMessage, fail } from '../core/http.js';
 import type { StudioPaths } from '../core/storage.js';
 import { removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
 import { pickFrame } from './frames.js';
@@ -35,13 +26,7 @@ export type LibraryJobs = CacheJobs & {
   save(job: CachedJob): void;
 };
 type AssetRow = { relative_path: string; metadata_json: string };
-type AssetQuery = {
-  cursor?: string;
-  kind?: string;
-  mode?: Mode;
-  favorites?: boolean;
-  collection_id?: string;
-};
+type Id = { Params: IdParams };
 
 export function listAssets(
   db: Database.Database,
@@ -50,9 +35,9 @@ export function listAssets(
   mode?: Mode,
   kind?: string,
   filters: { favorites?: boolean; collection_id?: string } = {},
-): LibraryAsset[] {
+): api.LibraryAsset[] {
   const rows = db
-    .prepare<[Record<string, unknown>], Omit<LibraryAsset, 'favorite'> & { favorite: number }>(
+    .prepare<[Record<string, unknown>], Omit<api.LibraryAsset, 'favorite'> & { favorite: number }>(
       `WITH items AS (
     SELECT a.id, a.kind, a.name, a.created_at,
       json_extract(a.metadata_json, '$.executor') AS executor,
@@ -97,30 +82,18 @@ export async function registerLibrary(
     db
       .prepare<[string], AssetRow>('SELECT relative_path, metadata_json FROM assets WHERE id=?')
       .get(id);
-  app.get<{ Querystring: AssetQuery }>(
+  app.get<{ Querystring: api.LibraryQuery }>(
     '/api/v1/assets',
-    {
-      schema: {
-        querystring: {
-          type: 'object',
-          properties: {
-            cursor: { type: 'string' },
-            kind: { enum: ['image', 'video', 'audio'] },
-            mode: modeSchema,
-            favorites: { type: 'boolean' },
-            collection_id: { type: 'string', minLength: 1 },
-          },
-        },
-      },
-    },
-    (request) => {
+    { schema: { querystring: api.LibraryQuery } },
+    (request): api.LibraryPage => {
       const query = request.query;
       const items = listAssets(db, query.cursor ?? '', 51, query.mode, query.kind, query);
-      return { items: items.slice(0, 50), next_cursor: items[50] ? items[49]?.id : null };
+      return { items: items.slice(0, 50), next_cursor: items[50] ? (items[49]?.id ?? null) : null };
     },
   );
-  app.get<IdParams & { Querystring: { size?: string } }>(
+  app.get<Id & { Querystring: api.PreviewQuery }>(
     '/api/v1/assets/:id/preview',
+    { schema: { params: IdParams, querystring: api.PreviewQuery } },
     async (request, reply) => {
       const id = request.params.id;
       const row = db
@@ -138,9 +111,9 @@ export async function registerLibrary(
       }
     },
   );
-  app.post<IdParams & { Body: { time_seconds: number } }>(
+  app.post<Id & { Body: api.FrameBody }>(
     '/api/v1/assets/:id/frames',
-    bodySchema({ time_seconds: { type: 'number', minimum: 0 } }),
+    { schema: { params: IdParams, body: api.FrameBody } },
     (request, reply) =>
       jobs.serialize(() =>
         conflict(reply, 'frame_save_failed', () =>
@@ -148,7 +121,7 @@ export async function registerLibrary(
         ),
       ),
   );
-  app.delete<IdParams>('/api/v1/assets/:id', (request, reply) =>
+  app.delete<Id>('/api/v1/assets/:id', (request, reply) =>
     jobs.serialize(() => deleteAsset(request.params.id, reply)),
   );
   function deleteAsset(id: string, reply: FastifyReply) {
@@ -191,7 +164,7 @@ export async function registerLibrary(
       return reply.code(204).send();
     });
   }
-  app.get<IdParams>('/api/v1/assets/:id/content', (request, reply) => {
+  app.get<Id>('/api/v1/assets/:id/content', (request, reply) => {
     const row = asset(request.params.id);
     if (!row) return fail(reply, 404, 'not_found', 'Image not found.');
     const metadata: unknown = JSON.parse(row.metadata_json);
@@ -233,24 +206,17 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
   const assetExists = (id: string) =>
     Boolean(db.prepare('SELECT id FROM assets WHERE id=?').get(id));
   const readNote = (id: string) =>
-    db
-      .prepare<[string], { note: string; revision: number }>(
-        'SELECT note,revision FROM asset_notes WHERE id=?',
-      )
-      .get(id);
+    db.prepare<[string], api.AssetNote>('SELECT note,revision FROM asset_notes WHERE id=?').get(id);
   const missing = (reply: FastifyReply) =>
     reply.code(404).send({ error: { message: 'Media not found.' } });
-  app.get<IdParams>('/api/v1/notes/:id', (request, reply) =>
+  app.get<Id>('/api/v1/notes/:id', (request, reply) =>
     assetExists(request.params.id)
       ? (readNote(request.params.id) ?? { note: '', revision: 0 })
       : missing(reply),
   );
-  app.put<IdParams & { Body: { note: string; revision: number } }>(
+  app.put<Id & { Body: api.NoteBody }>(
     '/api/v1/notes/:id',
-    bodySchema({
-      note: { type: 'string', maxLength: 4000 },
-      revision: { type: 'integer', minimum: 0 },
-    }),
+    { schema: { params: IdParams, body: api.NoteBody } },
     (request, reply) => {
       const { id } = request.params,
         body = request.body;
@@ -260,7 +226,7 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
           return reply
             .code(409)
             .send({ error: { message: 'This note changed elsewhere. Reopen it before editing.' } });
-        const result = { note: body.note.trim(), revision: body.revision + 1 };
+        const result: api.AssetNote = { note: body.note.trim(), revision: body.revision + 1 };
         db.prepare(
           'INSERT INTO asset_notes VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET note=excluded.note,revision=excluded.revision',
         ).run(id, result.note, result.revision);
@@ -279,15 +245,14 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
         return fail(reply, error.status, error.code, errorMessage(error));
       }
     };
-  const name = { type: 'string', maxLength: 1000 };
-  app.get<{ Querystring: { mode?: Mode } }>(
+  app.get<{ Querystring: ModeQuery }>(
     '/api/v1/collections',
-    querySchema({ mode: modeSchema }),
+    { schema: { querystring: ModeQuery } },
     organized((request) => ({ items: collections(db, request.query.mode ?? 'sfw') })),
   );
-  app.post<{ Body: { name: string; mode: Mode } }>(
+  app.post<{ Body: api.NewCollection }>(
     '/api/v1/collections',
-    bodySchema({ name, mode: modeSchema }),
+    { schema: { body: api.NewCollection } },
     organized((request, reply) => {
       const { mode } = request.body,
         id = randomUUID();
@@ -300,9 +265,9 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
       return reply.code(201).send(collection(db, id));
     }),
   );
-  app.patch<IdParams & { Body: { name: string } }>(
+  app.patch<Id & { Body: api.CollectionRename }>(
     '/api/v1/collections/:id',
-    bodySchema({ name }),
+    { schema: { params: IdParams, body: api.CollectionRename } },
     organized((request) => {
       const id = request.params.id,
         current = collection(db, id);
@@ -313,17 +278,17 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
       return collection(db, id);
     }),
   );
-  app.delete<IdParams>('/api/v1/collections/:id', (request, reply) => {
+  app.delete<Id>('/api/v1/collections/:id', (request, reply) => {
     db.prepare('DELETE FROM collections WHERE id=?').run(request.params.id);
     return reply.code(204).send();
   });
-  app.get<IdParams>(
+  app.get<Id>(
     '/api/v1/assets/:id/organization',
-    organized((request: FastifyRequest<IdParams>) => assetOrganization(db, request.params.id)),
+    organized((request) => assetOrganization(db, request.params.id)),
   );
-  app.put<IdParams & { Body: { favorite: boolean } }>(
+  app.put<Id & { Body: api.FavoriteBody }>(
     '/api/v1/assets/:id/favorite',
-    bodySchema({ favorite: { type: 'boolean' } }),
+    { schema: { params: IdParams, body: api.FavoriteBody } },
     organized((request) => {
       const { id } = request.params,
         { favorite } = request.body;
@@ -333,9 +298,9 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
       return { id, favorite };
     }),
   );
-  app.put<{ Params: { id: string; collectionId: string }; Body: { included: boolean } }>(
+  app.put<{ Params: api.MembershipParams; Body: api.MembershipBody }>(
     '/api/v1/assets/:id/collections/:collectionId',
-    { schema: { body: object({ included: { type: 'boolean' } }) } },
+    { schema: { params: api.MembershipParams, body: api.MembershipBody } },
     organized((request) => {
       const { id, collectionId } = request.params,
         item = assetOrganization(db, id),

@@ -103,11 +103,9 @@
   },
   "server/chat/routes.ts": {
     "consistent-return": 1,
-    "max-lines-per-function": 1,
     "no-explicit-any": 3,
-    "no-unsafe-argument": 13,
     "no-unsafe-call": 2,
-    "no-unsafe-member-access": 19,
+    "no-unsafe-member-access": 4,
     "no-unsafe-return": 1,
     "require-await": 2
   },
@@ -208,15 +206,15 @@
   "server/library/media.ts": {
     "complexity": 2,
     "max-lines": 1,
-    "no-explicit-any": 9,
+    "no-explicit-any": 8,
     "no-non-null-assertion": 3,
     "no-unnecessary-type-conversion": 3,
-    "no-unsafe-argument": 13,
+    "no-unsafe-argument": 12,
     "no-unsafe-assignment": 20,
     "no-unsafe-call": 4,
-    "no-unsafe-member-access": 54,
+    "no-unsafe-member-access": 53,
     "no-unsafe-return": 3,
-    "no-unsafe-type-assertion": 4,
+    "no-unsafe-type-assertion": 3,
     "only-throw-error": 2,
     "require-await": 3
   },
@@ -402,11 +400,6 @@
   },
   "shared/chat-mentions.ts": {
     "no-non-null-assertion": 2
-  },
-  "shared/client-failure.ts": {
-    "no-explicit-any": 2,
-    "no-unsafe-argument": 2,
-    "no-unsafe-type-assertion": 5
   },
   "shared/generation.ts": {
     "no-unsafe-type-assertion": 1

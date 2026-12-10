@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useState } from 'react';
 import type { WorkflowId } from '../../shared/studio.js';
-import type { GenerationRequest } from '../../shared/generation.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import {
   generationDraftReducer,
   restoreGenerationDrafts,

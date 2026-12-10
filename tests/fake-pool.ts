@@ -14,7 +14,7 @@ import type {
   WorkerReceipt,
   WorkerOutput,
 } from '../server/worker/contracts.js';
-import type { Provider, WorkerClass } from '../shared/pool.js';
+import type { Provider, WorkerClass } from '../shared/contracts/pool.js';
 export function fakePool(db: Database.Database, paths: StudioPaths) {
   let clock = Date.now();
   const resources = new Map<string, RentalResource>(),

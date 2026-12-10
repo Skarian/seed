@@ -4,7 +4,7 @@ import { RequestSettings } from './request-settings.js';
 import type { ComposerHandle } from './inline-composer.js';
 import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
 import React, { useRef } from 'react';
-import type { GenerationRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import type { PreviewRequestInput } from './request-preview.js';
 import { RequestInputs } from './request-inputs.js';

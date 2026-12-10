@@ -1,5 +1,5 @@
 import React from 'react';
-import type { PoolWorker } from '../shared/pool.js';
+import type { PoolWorker } from '../shared/contracts/pool.js';
 import { formatBytes } from './format.js';
 import { downloadTime } from './worker-status.js';
 

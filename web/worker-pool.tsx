@@ -1,12 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { toast } from 'react-hot-toast/headless';
-import {
-  workerClassLabels,
-  workerStateLabels,
-  type PoolAction,
-  type PoolWorker,
-  type Provider,
-} from '../shared/pool.js';
+import type { PoolAction, PoolWorker, Provider } from '../shared/contracts/pool.js';
+import { workerClassLabels, workerStateLabels } from '../shared/pool.js';
 import { useWorkerPool } from './hooks/use-worker-pool.js';
 import { LocalWorkerCard } from './local-worker.js';
 import { useWorkerOffers } from './hooks/use-worker-offers.js';

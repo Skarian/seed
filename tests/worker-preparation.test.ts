@@ -1,7 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import type { PoolWorker } from '../shared/pool.js';
+import type { PoolWorker } from '../shared/contracts/pool.js';
 import { WorkerPreparation } from '../web/worker-preparation.js';
 
 const serverTime = '2026-09-25T12:00:00.000Z';

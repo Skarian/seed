@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { JobRecord } from '../shared/jobs.js';
+import type { JobRecord } from '../shared/contracts/jobs.js';
 import { MediaPreview, type PreviewMedia } from './media-preview.js';
 import type { PreviewNavigation } from './preview-navigation.js';
 import { usePreviewHistory } from './hooks/use-preview-history.js';

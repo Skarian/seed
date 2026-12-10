@@ -1,4 +1,4 @@
-import type { AccessSettings } from '../../shared/access.js';
+import type { AccessSettings } from '../../shared/contracts/admin.js';
 import type { StudioPaths } from '../core/storage.js';
 import { settings, saveSettings } from '../core/settings.js';
 

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useToaster, resolveValue } from 'react-hot-toast/headless';
-import type { LibraryAsset } from '../shared/studio.js';
+import type { LibraryAsset } from '../shared/contracts/library.js';
 
 export function presentAsset(asset: LibraryAsset): LibraryAsset {
   return {

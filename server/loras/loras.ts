@@ -1,37 +1,19 @@
-import type { LoraSelection } from '../../shared/generation.js';
-export type { LoraSelection } from '../../shared/generation.js';
-import { existsSync, statSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-import path from 'node:path';
+import type { LoraSelection } from '../../shared/contracts/generation.js';
 import type {
+  Lora,
+  LoraEntry,
   LoraGroup,
   LoraGuidance,
   LoraSource,
-  LoraSourceManifest,
   LoraRoute,
-} from '../../shared/loras.js';
+} from '../../shared/contracts/loras.js';
+export type { LoraSelection } from '../../shared/contracts/generation.js';
+import { existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import type { LoraSourceManifest } from '../../shared/loras.js';
 import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
 
-export type Lora = {
-  group_id?: string;
-  filename?: string;
-  staged?: boolean;
-  archived?: boolean;
-  id: string;
-  name: string;
-  version?: string;
-  description?: string;
-  source_url?: string;
-  availability?: 'all' | 'spicy';
-  enabled?: boolean;
-  default_scale?: number;
-  trigger_words?: string[];
-  route: 'image' | 'fl' | 'ref';
-  revision: string;
-  source?: LoraSource;
-  compatibility: 'untested' | 'verified';
-  verification?: { request_id: string; endpoint: string; at: string };
-};
 /** An HTTPS URL on a Civitai host, without a login or port. */
 export const civitaiHost = (url: URL, hosts = ['civitai.com']) =>
   url.protocol === 'https:' &&
@@ -94,7 +76,7 @@ export class Loras {
   private save(entries: Lora[]) {
     writeJson(this.file, entries);
   }
-  list(mode?: 'sfw' | 'nsfw') {
+  list(mode?: 'sfw' | 'nsfw'): LoraEntry[] {
     return this.all()
       .filter((entry) => active(entry) && (mode !== 'sfw' || entry.availability !== 'spicy'))
       .map((entry) => ({
@@ -246,9 +228,7 @@ export class Loras {
       ...selected,
     ]);
   }
-  setAvailability(id: string, availability: unknown) {
-    if (availability !== 'all' && availability !== 'spicy')
-      throw Error('Choose a supported availability setting.');
+  setAvailability(id: string, availability: LoraEntry['availability']) {
     const entries = this.all();
     if (!entries.some((entry) => entry.id === id)) throw Error('LoRA not found.');
     this.save(entries.map((entry) => (entry.id === id ? { ...entry, availability } : entry)));

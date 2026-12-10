@@ -1,25 +1,21 @@
 import type { FastifyInstance } from 'fastify';
-import { validClientFailure } from '../../shared/client-failure.js';
+import { Value } from 'typebox/value';
+import { ClientFailure, DiagnosticsQuery } from '../../shared/contracts/admin.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { querySchema } from '../core/http.js';
 
 export const clientFailurePath = '/api/v1/diagnostics/client-failure';
-type EventQuery = { Querystring: { after?: number; level?: string } };
 const invalid = { error: { code: 'invalid_diagnostic', message: 'Invalid diagnostic event.' } };
 
 export function registerDiagnostics(app: FastifyInstance, diagnostics: Diagnostics) {
-  app.get<EventQuery>(
+  app.get<{ Querystring: DiagnosticsQuery }>(
     '/api/v1/diagnostics',
-    querySchema({
-      after: { type: 'integer', minimum: 0 },
-      level: { enum: ['info', 'warn', 'error'] },
-    }),
+    { schema: { querystring: DiagnosticsQuery } },
     (request) => diagnostics.events(request.query.after, request.query.level),
   );
   let windowStart = 0,
     received = 0;
   const seen = new Set<string>();
-  app.post(
+  app.post<{ Body: ClientFailure }>(
     clientFailurePath,
     {
       bodyLimit: 1024,
@@ -37,7 +33,8 @@ export function registerDiagnostics(app: FastifyInstance, diagnostics: Diagnosti
         return reply
           .code(429)
           .send({ error: { code: 'diagnostic_limit', message: 'Diagnostic limit reached.' } });
-      if (!validClientFailure(request.body)) return reply.code(400).send(invalid);
+      // Checked here, independent of the app's validator options, so that extra fields are refused.
+      if (!Value.Check(ClientFailure, request.body)) return reply.code(400).send(invalid);
       const value = request.body;
       // Reconstruct in fixed order for deduplication; never retain the request object.
       const data = {

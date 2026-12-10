@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast/headless';
-import type { PoolSnapshot } from '../../shared/pool.js';
+import type { PoolSnapshot } from '../../shared/contracts/pool.js';
 import { hasUndismissedLaunchFailure } from '../../shared/worker-outcome.js';
 
 /** Opening the app establishes a baseline; later failures and readiness notify once. */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { StartupLogSnapshot } from '../../shared/startup-logs.js';
+import type { StartupLogSnapshot } from '../../shared/contracts/pool.js';
 
 export function useWorkerStartupLogs(workerId: string, enabled: boolean, state: string) {
   const [saved, setSaved] = useState<StartupLogSnapshot | null>(null);

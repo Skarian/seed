@@ -3,7 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
 import { clientFailure } from '../web/client-failure.js';
-import { validClientFailure } from '../shared/client-failure.js';
+import { Value } from 'typebox/value';
+import { ClientFailure } from '../shared/contracts/admin.js';
 import { registerDiagnostics, clientFailurePath } from '../server/admin/diagnostics.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
 import { openDatabase } from '../server/core/db.js';
@@ -25,7 +26,7 @@ it('allows only first-party frame coordinates, whitelisted classes and route enu
     build: 'index-build.js',
     frame: { asset: 'chat-abc123.js', line: 27, column: 91 },
   });
-  expect(validClientFailure(value)).toBe(true);
+  expect(Value.Check(ClientFailure, value)).toBe(true);
   expect(JSON.stringify(value)).not.toMatch(/private|prompt|https:/);
   const multiline = new Error(
     'private\n    at https://seed.test/assets/PRIVATE_FIXTURE_TEXT.js:10:20',
@@ -62,7 +63,7 @@ it('rejects messages, IDs, arbitrary class names, invalid assets and coordinates
     { frame: { asset: 'chat-a.js', line: -1, column: 2 } },
     { frame: { asset: 'chat-a.js', line: 2, column: 1, prompt: 'secret' } },
   ])
-    expect(validClientFailure({ ...good, ...extra })).toBe(false);
+    expect(Value.Check(ClientFailure, { ...good, ...extra })).toBe(false);
 });
 
 it('persists only bounded evidence, deduplicates and limits events', async () => {

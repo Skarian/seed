@@ -1,22 +1,12 @@
-import { workflowIds } from '../../shared/studio.js';
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance } from 'fastify';
+import * as api from '../../shared/contracts/chat.js';
+import { EmptyBody, ModeBody, type Deleted, type IdParams } from '../../shared/contracts/common.js';
 import type { Chats } from './service.js';
-import {
-  bodySchema,
-  conflict,
-  errorMessage,
-  modeSchema,
-  object,
-  type IdParams,
-} from '../core/http.js';
-const version = { type: 'integer', minimum: 0 };
-const boolean = { type: 'boolean' };
-const string = { type: 'string' };
-const cardRequest = {
-  bodyLimit: 64 * 1024,
-  ...bodySchema({ revision: version, request: { type: 'object' } }),
-};
+import { conflict, errorMessage } from '../core/http.js';
+type Body<T> = { body: T };
+const cardSchema = <T>(body: T) => ({ schema: { params: api.CardParams, body } });
+const cardRequest = { bodyLimit: 64 * 1024, ...cardSchema(api.CardRequestBody) };
 export function registerChats(app: FastifyInstance, chats: Chats, configured: () => boolean) {
   const streams = new Set<ServerResponse>();
   app.addHook('preClose', async () => {
@@ -32,17 +22,10 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
         return reply.code(409).send({ error: { message: errorMessage(e) } });
       }
     };
-  app.get('/api/v1/chat-config', () => ({ configured: configured() }));
-  app.post<IdParams & { Body: { fresh: boolean; draft?: boolean; job_ids?: string[] } }>(
+  app.get('/api/v1/chat-config', (): api.ChatConfig => ({ configured: configured() }));
+  app.post<{ Params: IdParams; Body: api.BranchBody }>(
     '/api/v1/jobs/:id/branch-chat',
-    bodySchema(
-      {
-        draft: boolean,
-        fresh: boolean,
-        job_ids: { type: 'array', minItems: 1, maxItems: 16, items: string },
-      },
-      ['fresh'],
-    ),
+    { schema: { body: api.BranchBody } },
     (request, reply) =>
       conflict(reply, 'branch_failed', () => {
         const { id } = request.params,
@@ -54,15 +37,15 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   );
   app.get(
     '/api/v1/chats',
-    { schema: { querystring: object({ mode: modeSchema }) } },
-    perform((r) => ({ items: chats.list(r.query.mode) })),
+    { schema: { querystring: ModeBody } },
+    perform((r: { query: ModeBody }) => ({ items: chats.list(r.query.mode) })),
   );
   app.post(
     '/api/v1/chats',
-    bodySchema({ mode: modeSchema }),
-    perform((r) => chats.create(r.body.mode)),
+    { schema: { body: ModeBody } },
+    perform((r: Body<ModeBody>) => chats.create(r.body.mode)),
   );
-  app.get<IdParams>('/api/v1/chats/:id/events', async (request, reply) => {
+  app.get<{ Params: IdParams }>('/api/v1/chats/:id/events', async (request, reply) => {
     let unsubscribe: () => void;
     try {
       unsubscribe = chats.subscribe(request.params.id, (value) => {
@@ -92,78 +75,52 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   );
   app.patch(
     '/api/v1/chats/:id',
-    bodySchema(
-      {
-        version,
-        title: { type: 'string', minLength: 1, maxLength: 120 },
-        workflow: { enum: [null, ...workflowIds] },
-        reasoning: boolean,
-      },
-      ['version'],
-    ),
-    perform((r, id) => chats.settings(id, r.body.version, r.body)),
+    { schema: { body: api.ChatSettings } },
+    perform((r: Body<api.ChatSettings>, id) => chats.settings(id, r.body.version, r.body)),
   );
   app.delete(
     '/api/v1/chats/:id',
-    perform((_, id) => {
+    perform((_, id): Deleted => {
       chats.delete(id);
       return { deleted: true };
     }),
   );
   app.post(
     '/api/v1/chats/:id/stop',
-    bodySchema({}),
+    { schema: { body: EmptyBody } },
     perform((_, id) => chats.stop(id)),
   );
   app.post(
     '/api/v1/chats/:id/messages',
-    {
-      bodyLimit: 256 * 1024,
-      ...bodySchema(
-        {
-          version,
-          text: { type: 'string', minLength: 1, maxLength: 16000 },
-          assets: { type: 'array', maxItems: 24, items: string },
-          mention_bindings: {
-            type: 'array',
-            maxItems: 100,
-            items: object(
-              { token: string, asset_id: string, input_id: string, channel: { enum: ['audio'] } },
-              ['token', 'asset_id'],
-            ),
-          },
-          card_id: string,
-          revision: version,
-          attach_request: boolean,
-        },
-        ['version', 'text', 'assets'],
-      ),
-    },
-    perform((r, id) => chats.send(id, r.body)),
+    { bodyLimit: 256 * 1024, schema: { body: api.ChatMessageBody } },
+    perform((r: Body<api.ChatMessageBody>, id) => chats.send(id, r.body)),
   );
   const cards = '/api/v1/chats/:id/cards/:card/';
   app.post(
     cards + 'decision',
-    bodySchema({ revision: version, decision: { enum: ['approved', 'denied'] } }),
-    perform((r, id, card) => chats.decide(id, card, r.body.revision, r.body.decision)),
+    cardSchema(api.DecisionBody),
+    perform((r: Body<api.DecisionBody>, id, card) =>
+      chats.decide(id, card, r.body.revision, r.body.decision),
+    ),
   );
   app.post(
     cards + 'revise',
     cardRequest,
-    perform((r, id, card) => chats.revise(id, card, r.body.revision, r.body.request)),
+    perform((r: Body<api.CardRequestBody>, id, card) =>
+      chats.revise(id, card, r.body.revision, r.body.request),
+    ),
   );
   app.post(
     cards + 'restore',
     cardRequest,
-    perform((r, id, card) => chats.restore(id, card, r.body.revision, r.body.request)),
+    perform((r: Body<api.CardRequestBody>, id, card) =>
+      chats.restore(id, card, r.body.revision, r.body.request),
+    ),
   );
   app.post(
     cards + 'repeat',
-    bodySchema({ revision: version, fresh: boolean, failed_only: boolean, job_id: string }, [
-      'revision',
-      'fresh',
-    ]),
-    perform((r, id, card) =>
+    cardSchema(api.CardRepeatBody),
+    perform((r: Body<api.CardRepeatBody>, id, card) =>
       chats.repeat(id, card, r.body.revision, r.body.fresh, r.body.failed_only, r.body.job_id),
     ),
   );

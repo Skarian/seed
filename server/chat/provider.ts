@@ -1,15 +1,9 @@
 import { Agent, type AgentTool, type AgentMessage } from '@earendil-works/pi-agent-core';
 import type { Model } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
+import type { ChatAccounting } from '../../shared/contracts/chat.js';
 
 export const CHAT_MODEL = 'google/gemma-4-31b-it';
-export interface ChatAccounting {
-  id: string | null;
-  provider: string | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cost: number | null;
-}
 
 // Static prices are deliberately not used for charged-cost reporting.
 const model: Model<'openai-completions'> = {

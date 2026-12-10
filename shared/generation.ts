@@ -1,43 +1,5 @@
-import type { ImageSize, ResolutionSize } from './resolution.js';
-/** Provider-independent generation requests shared by the UI and coordinator. */
-export type LoraSelection = { id: string; revision: string; scale: number };
-export type InputReference = {
-  id: string;
-  asset_id: string;
-  kind: 'image' | 'video' | 'audio';
-  role: 'source' | 'reference' | 'first_frame' | 'last_frame';
-  framing?: 'fit' | 'fill';
-  range?: { start_seconds: number; duration_seconds: number };
-  include_audio?: boolean;
-};
-type GenerationFields = {
-  steps?: import('./video-settings.js').VideoSteps;
-  detail?: import('./video-settings.js').VideoDetail;
-  target?: import('./local-worker.js').ExecutionTarget;
-  loras?: LoraSelection[];
-  note?: string;
-  resolved_seeds?: string[];
-  prompt: string;
-  mode: 'sfw' | 'nsfw';
-  references?: InputReference[];
-  audio?: { output: 'generated' | 'silent' };
-  seed: string;
-  count: number;
-};
-type Output = {
-  aspect: '16:9' | '9:16' | 'source';
-  size: ResolutionSize;
-  duration_seconds?: number;
-  format?: 'video';
-};
-export type GenerationRequest = GenerationFields &
-  (
-    | { workflow: 'image-to-image'; output: Output & { aspect: 'source'; size: ImageSize } }
-    | {
-        workflow: 'text-to-image' | 'text-to-video' | 'reference-to-video';
-        output: Output & { aspect: '16:9' | '9:16' };
-      }
-  );
+import type { GenerationRequest } from './contracts/generation.js';
+import type { ImageSize } from './contracts/generation.js';
 
 /** Form edits stay in their workflow; workflow changes create/restore a separate draft. */
 export function patchGeneration(

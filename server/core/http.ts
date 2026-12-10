@@ -1,26 +1,5 @@
 import type { FastifyReply } from 'fastify';
 
-export type Mode = 'sfw' | 'nsfw';
-export type IdParams = { Params: { id: string } };
-export const modeSchema = { enum: ['sfw', 'nsfw'] };
-
-/** A closed JSON-schema object. Every property is required unless `required` names fewer. */
-export const object = (
-  properties: Record<string, unknown>,
-  required = Object.keys(properties),
-) => ({
-  type: 'object',
-  additionalProperties: false,
-  properties,
-  required,
-});
-export const bodySchema = (properties: Record<string, unknown>, required?: string[]) => ({
-  schema: { body: object(properties, required) },
-});
-export const querySchema = (properties: Record<string, unknown>, required: string[] = []) => ({
-  schema: { querystring: object(properties, required) },
-});
-
 export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 

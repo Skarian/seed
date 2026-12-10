@@ -1,4 +1,4 @@
-import type { WorkerOffer } from '../shared/pool.js';
+import type { WorkerOffer } from '../shared/contracts/pool.js';
 import { modelDownloadCost } from '../shared/worker-offers.js';
 
 const money = (n: number) =>

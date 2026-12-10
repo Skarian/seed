@@ -4,8 +4,8 @@ import path from 'node:path';
 import { Activity } from '../server/jobs/activity.js';
 import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import type { Job } from '../server/jobs/jobs.js';
-import type { LoraImportActivity } from '../shared/loras.js';
-import type { PoolSnapshot, PoolWorker } from '../shared/pool.js';
+import type { LoraImportActivity } from '../shared/contracts/loras.js';
+import type { PoolSnapshot, PoolWorker } from '../shared/contracts/pool.js';
 import {
   visibleActivityJob,
   visibleActivityImport,

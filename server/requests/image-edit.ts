@@ -1,4 +1,4 @@
-import type { GenerationRequest, InputReference } from '../../shared/generation.js';
+import type { GenerationRequest, InputReference } from '../../shared/contracts/generation.js';
 import { MAX_EDIT_IMAGES } from '../../shared/workflows.js';
 import { VideoRequestError, invalidSeed, within } from './video.js';
 import { isResolutionSize } from '../../shared/resolution.js';

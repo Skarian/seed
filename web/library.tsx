@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { LibraryAsset } from '../shared/studio.js';
+import type { LibraryAsset } from '../shared/contracts/library.js';
 import { useLibrary, type LibraryFilter } from './hooks/use-library.js';
 import { useLibraryPreview } from './hooks/use-library-preview.js';
 import { MediaCard, LoadingIndicator } from './media-card.js';

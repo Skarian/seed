@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { readJson, writeJson as write, type StudioPaths } from '../core/storage.js';
 import { loraGroupId, sourceReady } from '../loras/loras.js';
-import type { LoraSource } from '../../shared/loras.js';
+import type { LoraSource } from '../../shared/contracts/loras.js';
 
 /**
  * One-time rewrite of config files saved by older releases. It runs once per

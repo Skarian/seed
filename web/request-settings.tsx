@@ -1,16 +1,11 @@
 import { isVideoWorkflow } from '../shared/workflows.js';
 import React from 'react';
-import type { GenerationRequest } from '../shared/generation.js';
+import type { GenerationRequest, ResolutionSize } from '../shared/contracts/generation.js';
 import { loraRoute } from '../shared/workflows.js';
 import { LoraPicker } from './lora-picker.js';
 import { AspectPicker, BatchPicker, LengthPicker, SeedControl } from './request-controls.js';
 import './request-settings.css';
-import {
-  resolutionOptions,
-  isResolutionSize,
-  type Dimensions,
-  type ResolutionSize,
-} from '../shared/resolution.js';
+import { resolutionOptions, isResolutionSize, type Dimensions } from '../shared/resolution.js';
 import { useGeneratePreferences } from './generate-preferences.js';
 import {
   VIDEO_DETAILS,

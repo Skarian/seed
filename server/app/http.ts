@@ -3,6 +3,7 @@ import fastifyStatic from '@fastify/static';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import type { Health } from '../../shared/contracts/admin.js';
 import { HttpAccess } from '../admin/access.js';
 import { clientFailurePath, registerDiagnostics } from '../admin/diagnostics.js';
 import { registerAdmin } from '../admin/routes.js';
@@ -158,7 +159,7 @@ export async function createApp(options: {
         pool.withCredentialChange(field, next, previous, commit),
     });
     registerChats(app, chats, () => Boolean(chatCredential(paths)));
-    app.get('/api/v1/health', () => ({
+    app.get('/api/v1/health', (): Health => ({
       application: 'seed',
       version: '0.1.0',
       instance_id: instanceId,

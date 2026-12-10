@@ -2,17 +2,9 @@ import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { visibleActivityImport, visibleActivityJob } from '../../shared/activity.js';
 import { jobNeedsAttention } from '../../shared/jobs.js';
-import type { StudioSnapshot } from '../../shared/studio.js';
-import {
-  bodySchema,
-  conflict,
-  errorMessage,
-  fail,
-  modeSchema,
-  object,
-  type IdParams,
-  type Mode,
-} from '../core/http.js';
+import { EmptyBody, ModeBody, type IdParams } from '../../shared/contracts/common.js';
+import * as api from '../../shared/contracts/jobs.js';
+import { conflict, errorMessage, fail } from '../core/http.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { LoraImports } from '../loras/imports.js';
 import type { WorkerPool } from '../pool/pool.js';
@@ -21,7 +13,8 @@ import type { Job, Jobs } from './jobs.js';
 import { registerGeneratePreferences } from './preferences.js';
 
 const busy = ['uploading', 'submitting', 'running', 'copying', 'cancel_requested'];
-const emptyBody = { schema: { body: object({}) } };
+const emptyBody = { schema: { body: EmptyBody } };
+type Id = { Params: IdParams };
 const key = (headers: Partial<Record<string, string | string[]>>) =>
   String(headers['idempotency-key'] ?? '');
 
@@ -35,28 +28,32 @@ export function registerJobs(
   const { activity, imports, pool } = services;
   registerGeneratePreferences(app, paths);
 
-  app.get('/api/v1/studio', (): StudioSnapshot => {
-    const cleared = activity.snapshot();
-    const importJobs = imports.list('nsfw').filter((job) => visibleActivityImport(job, cleared));
-    const all = jobs.all(),
-      activityJobs = all.filter((job) => visibleActivityJob(job, cleared));
-    return {
-      loras_revision: jobs.loras.revision(),
-      pool: pool.snapshot().summary,
-      activity: {
-        waiting: activityJobs.filter((j) => j.state === 'queued').length,
-        active: activityJobs.filter((j) => busy.includes(j.state) && !j.recovery_blocked).length,
-        needs_attention:
-          importJobs.filter((j) => j.state === 'failed').length +
-          activityJobs.filter((j) => jobNeedsAttention(j)).length,
-      },
-      outputs: { pending: all.filter((j) => j.state === 'copying').length },
-    };
-  });
+  app.get(
+    '/api/v1/studio',
+    { schema: { response: { 200: api.StudioSnapshot } } },
+    (): api.StudioSnapshot => {
+      const cleared = activity.snapshot();
+      const importJobs = imports.list('nsfw').filter((job) => visibleActivityImport(job, cleared));
+      const all = jobs.all(),
+        activityJobs = all.filter((job) => visibleActivityJob(job, cleared));
+      return {
+        loras_revision: jobs.loras.revision(),
+        pool: pool.snapshot().summary,
+        activity: {
+          waiting: activityJobs.filter((j) => j.state === 'queued').length,
+          active: activityJobs.filter((j) => busy.includes(j.state) && !j.recovery_blocked).length,
+          needs_attention:
+            importJobs.filter((j) => j.state === 'failed').length +
+            activityJobs.filter((j) => jobNeedsAttention(j)).length,
+        },
+        outputs: { pending: all.filter((j) => j.state === 'copying').length },
+      };
+    },
+  );
   app.get('/api/v1/activity/cleared', () => activity.snapshot());
-  app.post<{ Body: { mode: Mode } }>(
+  app.post<{ Body: ModeBody }>(
     '/api/v1/activity/clear',
-    bodySchema({ mode: modeSchema }),
+    { schema: { body: ModeBody } },
     (request, reply) => {
       try {
         return activity.clear(request.body.mode, jobs, imports, pool);
@@ -75,44 +72,55 @@ export function registerJobs(
       return fail(reply, 409, 'submission_failed', errorMessage(error));
     }
   });
-  app.get<{ Querystring: { cursor?: string; mode?: string } }>('/api/v1/jobs', (request) => {
-    const { cursor, mode } = request.query;
-    const show = (items: Job[]) => items.map((j) => jobs.publicJob(j));
-    if (mode) {
-      const own = jobs.all().filter((j) => j.request.mode === mode);
-      return { items: show(own.reverse()), next_cursor: null };
-    }
-    const items = jobs.list(51, cursor ?? '');
-    return { items: show(items.slice(0, 50)), next_cursor: items[50] ? items[49]?.id : null };
-  });
-  app.get<IdParams>('/api/v1/jobs/:id', (request, reply) => {
+  app.get<{ Querystring: api.JobsQuery }>(
+    '/api/v1/jobs',
+    { schema: { querystring: api.JobsQuery } },
+    (request): api.JobsPage => {
+      const { cursor, mode } = request.query;
+      const show = (items: Job[]) => items.map((j) => jobs.publicJob(j));
+      if (mode) {
+        const own = jobs.all().filter((j) => j.request.mode === mode);
+        return { items: show(own.reverse()), next_cursor: null };
+      }
+      const items = jobs.list(51, cursor ?? '');
+      return {
+        items: show(items.slice(0, 50)),
+        next_cursor: items[50] ? (items[49]?.id ?? null) : null,
+      };
+    },
+  );
+  app.get<Id>('/api/v1/jobs/:id', (request, reply) => {
     const job = jobs.get(request.params.id);
     return job ? jobs.publicJob(job) : fail(reply, 404, 'not_found', 'Job not found.');
   });
-  app.get<IdParams>('/api/v1/jobs/:id/status', (request, reply) => {
-    const job = jobs.get(request.params.id);
-    if (!job) return fail(reply, 404, 'not_found', 'Job not found.');
-    // Explicit allowlist for diagnostics. Never expose prompts, graphs, image
-    // URLs, reference filenames or freeform errors through this endpoint.
-    return {
-      id: job.id,
-      state: job.state,
-      workflow: job.request.workflow,
-      created_at: job.created_at,
-      updated_at: job.updated_at,
-      output_count: job.outputs.length,
-      has_error: Boolean(job.error),
-      executor: job.worker?.executor ?? null,
-      execution_id: job.worker?.execution_id ?? null,
-      selected_lora_count: job.worker?.loras.length ?? 0,
-    };
-  });
-  app.post<IdParams>('/api/v1/jobs/:id/recover', emptyBody, (request, reply) =>
+  app.get<Id>(
+    '/api/v1/jobs/:id/status',
+    { schema: { response: { 200: api.JobStatus } } },
+    (request, reply) => {
+      const job = jobs.get(request.params.id);
+      if (!job) return fail(reply, 404, 'not_found', 'Job not found.');
+      // Explicit allowlist for diagnostics. Never expose prompts, graphs, image
+      // URLs, reference filenames or freeform errors through this endpoint.
+      return {
+        id: job.id,
+        state: job.state,
+        workflow: job.request.workflow,
+        created_at: job.created_at,
+        updated_at: job.updated_at,
+        output_count: job.outputs.length,
+        has_error: Boolean(job.error),
+        executor: job.worker?.executor ?? null,
+        execution_id: job.worker?.execution_id ?? null,
+        selected_lora_count: job.worker?.loras.length ?? 0,
+      } satisfies api.JobStatus;
+    },
+  );
+  app.post<Id>('/api/v1/jobs/:id/recover', emptyBody, (request, reply) =>
     conflict(reply, 'recovery_failed', () => reply.code(202).send(jobs.recover(request.params.id))),
   );
-  app.post<IdParams & { Body: { request: unknown } }>('/api/v1/jobs/:id/repeat', (request, reply) =>
+  app.post<Id & { Body: { request: unknown } }>('/api/v1/jobs/:id/repeat', (request, reply) =>
     conflict(reply, 'repeat_failed', () =>
-      jobs.serialize(async () => {
+      jobs.serialize(async (): Promise<api.Submission> => {
         const original = jobs.get(request.params.id);
         if (!original) throw Error('Job not found.');
         const staged = await jobs.prepareSubmission(request.body.request, key(request.headers), {
@@ -123,17 +131,17 @@ export function registerJobs(
       }),
     ),
   );
-  app.post<IdParams>('/api/v1/jobs/:id/cancel', (request, reply) => {
+  app.post<Id>('/api/v1/jobs/:id/cancel', (request, reply) => {
     const id = request.params.id;
     jobs.stopJobs([id]);
     return conflict(reply, 'cancel_failed', () => jobs.serialize(() => jobs.cancel(id)));
   });
-  app.post<IdParams>('/api/v1/jobs/:id/continue', emptyBody, (request, reply) =>
+  app.post<Id>('/api/v1/jobs/:id/continue', emptyBody, (request, reply) =>
     conflict(reply, 'recovery_failed', () =>
       jobs.serialize(() => jobs.continueRequest(request.params.id)),
     ),
   );
-  app.post<IdParams>('/api/v1/jobs/:id/retry-save', emptyBody, (request, reply) =>
+  app.post<Id>('/api/v1/jobs/:id/retry-save', emptyBody, (request, reply) =>
     conflict(reply, 'recovery_failed', () =>
       jobs.serialize(() => jobs.retrySave(request.params.id)),
     ),

@@ -1,11 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Type } from '@earendil-works/pi-ai';
-import {
-  createChatAgent,
-  explainToolValidation,
-  CHAT_MODEL,
-  type ChatAccounting,
-} from '../server/chat/provider.js';
+import type { ChatAccounting } from '../shared/contracts/chat.js';
+import { createChatAgent, explainToolValidation, CHAT_MODEL } from '../server/chat/provider.js';
 
 function response(chunks: unknown[]) {
   return new Response(

@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import type { LocalSetupStatus } from '../../shared/contracts/pool.js';
 import { promisify } from 'node:util';
 import * as fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -19,11 +20,10 @@ export class LocalSetup {
   private task?: Promise<void>;
   private starting = false;
   private closing = false;
-  private progress: {
-    state: 'idle' | 'running' | 'failed' | 'complete';
-    phase: string;
-    error?: string;
-  } = { state: 'idle', phase: 'Not set up' };
+  private progress: Pick<LocalSetupStatus, 'state' | 'phase' | 'error'> = {
+    state: 'idle',
+    phase: 'Not set up',
+  };
   constructor(paths: StudioPaths, root?: string) {
     this.root = localRoot(paths, root);
     try {
@@ -56,7 +56,7 @@ export class LocalSetup {
     await fs.writeFile(file + '.tmp', JSON.stringify(this.progress));
     await fs.rename(file + '.tmp', file);
   }
-  async status() {
+  async status(): Promise<LocalSetupStatus> {
     const models = await this.models();
     let bytes = 0,
       complete = 0;
@@ -183,8 +183,6 @@ export class LocalSetup {
   async cleanup(kind: 'models' | 'runtime' | 'all') {
     if (this.task || this.starting || this.closing)
       throw Error('Wait for setup to stop before removing local files.');
-    if (!['models', 'runtime', 'all'].includes(kind))
-      throw Error('Choose models, runtime, or all.');
     await fs.mkdir(this.root, { recursive: true });
     const release = await localLease(this.root);
     try {

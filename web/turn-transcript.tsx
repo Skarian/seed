@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { TurnTranscript as Transcript, TurnStep } from '../shared/chat.js';
+import type { TurnTranscript as Transcript, TurnStep } from '../shared/contracts/chat.js';
 import { ChatMarkdown } from './chat-markdown.js';
 import './turn-transcript.css';
 const toolNames: Record<string, string> = {

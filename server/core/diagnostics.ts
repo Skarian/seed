@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { StudioPaths } from './storage.js';
 import { credentialFields, storedCredentials } from './credential-store.js';
 import type { RentalRecord } from '../worker/contracts.js';
+import type { Annotation } from '../../shared/contracts/pool.js';
 
 type Context = { worker_id?: string; provider?: string; request_id?: string; job_id?: string };
 type Event = Context & {
@@ -287,10 +288,7 @@ export class Diagnostics {
           .run(worker_id),
       );
   }
-  annotate(
-    worker_id: string,
-    values: { campaign?: string; manual_intervention?: boolean; note?: string },
-  ) {
+  annotate(worker_id: string, values: Annotation) {
     const record = this.snapshot(worker_id);
     if (!record) throw Error('Worker history not found.');
     const clean = this.clean(values);
