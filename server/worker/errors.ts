@@ -1,3 +1,5 @@
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
 import type { PoolIssue, Provider } from '../../shared/contracts/pool.js';
 /** A bounded initial transport wait; retain evidence without declaring a fault. */
 export class WorkerStarting extends Error {}
@@ -52,11 +54,14 @@ const failures: Partial<Record<number, readonly [string, string, string, boolean
   422: rejected,
   429: ['rate_limited', 'The provider is receiving too many requests.', 'Retry', true],
 };
+const Fields = Type.Record(Type.String(), Type.Unknown());
+const field = (value: unknown, key: string) =>
+  Value.Check(Fields, value) ? value[key] : undefined;
 export function providerFailure(status: number, provider: Provider, detail?: unknown): PoolError {
-  const data = detail as { [key: string]: { code?: unknown } | undefined } | undefined;
+  const error = field(detail, 'error');
   const reason = [
-    data?.error?.code ?? data?.error ?? data?.code,
-    data?.detail ?? data?.msg ?? data?.message,
+    field(error, 'code') ?? error ?? field(detail, 'code'),
+    field(detail, 'detail') ?? field(detail, 'msg') ?? field(detail, 'message'),
   ]
     .map((part) => (typeof part === 'string' || typeof part === 'number' ? String(part) : ''))
     .join(' ')

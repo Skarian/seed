@@ -71,8 +71,7 @@ it('persists only bounded evidence, deduplicates and limits events', async () =>
     app = Fastify(),
     diagnostics = new Diagnostics(db, paths);
   registerDiagnostics(app, diagnostics);
-  const send = (payload: unknown) =>
-    app.inject({ method: 'POST', url: clientFailurePath, payload: payload as any });
+  const send = (payload: object) => app.inject({ method: 'POST', url: clientFailurePath, payload });
   const good = { kind: 'render', error_class: 'TypeError', route: 'chat' };
   try {
     expect((await send(good)).statusCode).toBe(204);
@@ -94,11 +93,15 @@ it('persists only bounded evidence, deduplicates and limits events', async () =>
     for (let i = 0; i < 40; i++)
       await send({ ...good, frame: { asset: 'chat-x.js', line: i + 1, column: 1 } });
     expect((await send(good)).statusCode).toBe(429);
-    const rows = db.prepare('SELECT data_json FROM diagnostic_events').all() as {
-      data_json: string;
-    }[];
+    const rows = db
+      .prepare<[], { data_json: string }>('SELECT data_json FROM diagnostic_events')
+      .all();
     expect(rows.length).toBeLessThanOrEqual(30);
-    expect(rows.filter((r) => !JSON.parse(r.data_json).frame)).toHaveLength(1);
+    const framed = (row: { data_json: string }) => {
+      const data: unknown = JSON.parse(row.data_json);
+      return typeof data === 'object' && data !== null && 'frame' in data && Boolean(data.frame);
+    };
+    expect(rows.filter((r) => !framed(r))).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toMatch(/secret|sentinel|message|stack/);
   } finally {
     await app.close();

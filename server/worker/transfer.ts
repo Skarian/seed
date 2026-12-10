@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs';
+import { Upload } from 'tus-js-client';
 /** A bounded attempt, not a retry loop. The preparation/job owner decides retries. */
 export class WorkerHttpError extends Error {
   readonly status: number;
@@ -12,13 +14,16 @@ export class WorkerHttpError extends Error {
   }
 }
 export class TransferIntegrityError extends Error {}
+/** The system error code, such as ENOENT, of a failed file or network operation. */
+export const errorCode = (error: unknown) =>
+  error instanceof Error && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : undefined;
 export function actionableTransfer(error: unknown) {
   return (
     error instanceof TransferIntegrityError ||
     (error instanceof WorkerHttpError && error.permanent) ||
-    ['ENOSPC', 'EACCES', 'EPERM', 'ENOENT', 'EDQUOT'].includes(
-      (error as NodeJS.ErrnoException)?.code ?? '',
-    )
+    ['ENOSPC', 'EACCES', 'EPERM', 'ENOENT', 'EDQUOT'].includes(errorCode(error) ?? '')
   );
 }
 
@@ -98,5 +103,100 @@ export async function transferFetch(
   } catch (error) {
     clear();
     throw error;
+  }
+}
+
+/**
+ * One resumable tus attempt of a pinned-size file to its upload address. The node
+ * tus implementation recognizes ReadStream.path as a seekable source, so its
+ * authoritative HEAD offset does not require buffering.
+ */
+export async function tusUpload(
+  file: string,
+  url: string,
+  size: number,
+  credential: string,
+  signal?: AbortSignal,
+) {
+  const input = createReadStream(file);
+  let upload: Upload | undefined,
+    stopping: Promise<void> | undefined,
+    stop: (error: unknown) => void = () => {};
+  const idle = idleTimer(() => stop(new Error('Model upload stopped making progress.')));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false,
+        verifying = false;
+      const finish = (error?: unknown) => {
+        if (settled) return;
+        settled = true;
+        idle.clear();
+        signal?.removeEventListener('abort', cancel);
+        if (error) reject(error);
+        else resolve();
+      };
+      stop = (error: unknown) => {
+        if (settled || stopping) return;
+        idle.clear();
+        stopping = Promise.resolve(upload?.abort(false)).then(
+          () => finish(error),
+          () => finish(error),
+        );
+      };
+      const cancel = () =>
+        stop(signal?.reason ?? new DOMException('Model transfer cancelled', 'AbortError'));
+      const progress = () => idle.touch(verifying ? 300000 : 30000);
+      input.on('error', () => stop(new Error('Cannot read the cached model file.')));
+      upload = new Upload(input, {
+        uploadUrl: url,
+        uploadSize: size,
+        chunkSize: 8 * 1024 * 1024,
+        retryDelays: null,
+        storeFingerprintForResuming: false,
+        headers: { Authorization: 'Bearer ' + credential },
+        onBeforeRequest: (request) => {
+          if (request.getURL() !== url)
+            throw new TransferIntegrityError('Model upload left the paired worker.');
+        },
+        onProgress: (sent, total) => {
+          verifying = sent === total;
+          progress();
+        },
+        onAfterResponse: (_request, response) => {
+          progress();
+          const length = response.getHeader('Upload-Length'),
+            offset = response.getHeader('Upload-Offset');
+          if (
+            (length != null && Number(length) !== size) ||
+            (offset != null && (!/^\d+$/.test(offset) || Number(offset) > size))
+          )
+            stop(new TransferIntegrityError('Worker returned an invalid model upload offset.'));
+        },
+        onSuccess: () => finish(),
+        onError: (error) => {
+          const status = 'originalResponse' in error ? error.originalResponse?.getStatus() : 0;
+          finish(
+            status
+              ? new WorkerHttpError(status)
+              : new Error('Model upload was interrupted. Retry to resume it.'),
+          );
+        },
+      });
+      signal?.addEventListener('abort', cancel, { once: true });
+      if (signal?.aborted) {
+        cancel();
+        return;
+      }
+      progress();
+      try {
+        upload.start();
+      } catch {
+        stop(new Error('Cannot start the model upload.'));
+      }
+    });
+  } finally {
+    idle.clear();
+    await stopping;
+    input.destroy();
   }
 }

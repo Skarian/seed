@@ -8,8 +8,9 @@ export const localExecutor = (worker: ExecutionWorker): worker is LocalWorkerRec
   'executor' in worker && worker.executor === 'local';
 type JobMethods = 'probe' | 'upload' | 'submit' | 'receipt' | 'cancel' | 'download' | 'acknowledge';
 export function bindExecutor<W>(driver: Pick<WorkerDriver<W>, JobMethods>, worker: W) {
+  const probe = driver.probe?.bind(driver);
   return {
-    probe: driver.probe ? () => driver.probe!(worker) : undefined,
+    probe: probe ? () => probe(worker) : undefined,
     upload: (job: string, file: string, name: string) => driver.upload(worker, job, file, name),
     submit: (body: Record<string, unknown>, options?: { beforePost?: () => void }) =>
       driver.submit(worker, body, options),
@@ -26,8 +27,8 @@ export class LocalTransport extends WorkerTransport<LocalWorkerRecord> {
     super();
     this.runtime = runtime;
   }
-  protected async connection(_worker: LocalWorkerRecord) {
-    return this.runtime.connection();
+  protected connection(_worker: LocalWorkerRecord) {
+    return Promise.resolve().then(() => this.runtime.connection());
   }
   async probe(worker: LocalWorkerRecord): Promise<WorkerProbe> {
     const connection = await this.connection(worker),
