@@ -17,6 +17,7 @@ import type { StudioPaths } from '../core/storage.js';
 import { imageRequest, parseSavedRequests } from '../requests/workflows.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { Jobs } from '../jobs/jobs.js';
+import { metadataSql } from '../library/organization.js';
 import { finishTurn } from './provider.js';
 
 const Summary = Type.Object({ through: Type.Number(), text: Type.String() });
@@ -274,7 +275,7 @@ export class ChatStore {
         throw Error('An attached asset is missing or still uploading.');
       const row = this.db
         .prepare<[string], { mode: string }>(
-          `SELECT COALESCE(json_extract(metadata_json,'$.mode'),'sfw') mode FROM assets WHERE id=?`,
+          `SELECT COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw') mode FROM assets WHERE id=?`,
         )
         .get(id);
       if (!chat.assets.includes(id) && row?.mode !== chat.mode)

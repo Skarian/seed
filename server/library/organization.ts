@@ -1,6 +1,15 @@
 import type Database from 'better-sqlite3';
 import type { AssetCollection, AssetOrganization } from '../../shared/contracts/library.js';
 
+const damaged = '{"state":"damaged"}';
+/**
+ * `metadata_json` for SQL reads. Text that is not a JSON object reads as state `damaged`,
+ * so one damaged asset drops out of Library queries instead of failing them. CASE checks
+ * its branches in order, so json_type never sees text that is not JSON.
+ */
+export const metadataSql = (column = 'metadata_json') =>
+  `(CASE WHEN NOT json_valid(${column}) THEN '${damaged}' WHEN json_type(${column})<>'object' THEN '${damaged}' ELSE ${column} END)`;
+
 type Mode = AssetOrganization['mode'];
 export class OrganizationError extends Error {
   readonly status: number;
@@ -21,8 +30,8 @@ export function assetOrganization(
 ): AssetOrganization {
   const asset = db
     .prepare<[string], { mode: unknown; state: unknown }>(
-      `SELECT COALESCE(json_extract(metadata_json,'$.mode'),'sfw') AS mode,
-    COALESCE(json_extract(metadata_json,'$.state'),'ready') AS state FROM assets WHERE id=?`,
+      `SELECT COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw') AS mode,
+    COALESCE(json_extract(${metadataSql()},'$.state'),'ready') AS state FROM assets WHERE id=?`,
     )
     .get(id);
   if (!asset) throw problem(404, 'asset_not_found', 'This file is no longer available.');
@@ -47,8 +56,8 @@ export function collections(db: Database.Database, mode: Mode) {
   return db
     .prepare<[Mode], AssetCollection>(
       `SELECT c.id,c.name,c.mode,(SELECT COUNT(*) FROM collection_assets ca JOIN assets a ON a.id=ca.asset_id
-    WHERE ca.collection_id=c.id AND COALESCE(json_extract(a.metadata_json,'$.state'),'ready')='ready'
-    AND COALESCE(json_extract(a.metadata_json,'$.mode'),'sfw')=c.mode) AS count
+    WHERE ca.collection_id=c.id AND COALESCE(json_extract(${metadataSql('a.metadata_json')},'$.state'),'ready')='ready'
+    AND COALESCE(json_extract(${metadataSql('a.metadata_json')},'$.mode'),'sfw')=c.mode) AS count
     FROM collections c WHERE c.mode=? ORDER BY c.name COLLATE NOCASE,c.id`,
     )
     .all(mode);

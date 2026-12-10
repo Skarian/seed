@@ -70,6 +70,10 @@ test('browse previews with the keyboard and keep a note', async ({ page, seed })
   );
   await page.keyboard.press('Escape');
   await expect(preview).toBeHidden();
+  // Focus goes back to the file that opened the preview.
+  await expect(
+    page.getByRole('button', { name: 'Generated image', exact: true }).first(),
+  ).toBeFocused();
 });
 
 test('Back closes the preview and stays in the Library', async ({ page, seed }) => {

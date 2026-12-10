@@ -1,5 +1,5 @@
 import { Type, type Static } from 'typebox';
-import { Nullable, Page, optional } from './common.js';
+import { Closed, Nullable, Page, optional } from './common.js';
 import { GenerationRequest } from './generation.js';
 import { PoolSummary } from './pool.js';
 
@@ -97,6 +97,9 @@ export const JobsQuery = Type.Object({ cursor: optional.string, mode: optional.s
 export type JobsQuery = Static<typeof JobsQuery>;
 export const JobsPage = Page(JobRecord);
 export type JobsPage = Static<typeof JobsPage>;
+/** POST `/jobs/:id/repeat`. Submission checks the request itself, as for POST `/jobs`. */
+export const RepeatBody = Closed({ request: Type.Unknown() });
+export type RepeatBody = Static<typeof RepeatBody>;
 /** POST `/jobs` and `/jobs/:id/repeat`. `/jobs/:id/continue` returns only `jobs`. */
 export const Submission = Type.Object({
   submission_id: Type.String(),

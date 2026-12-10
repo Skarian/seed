@@ -41,17 +41,19 @@ const freePort = () =>
   });
 
 export type Backend = Awaited<ReturnType<typeof launch>>;
-/** `liveChat` sends chat to OpenRouter with this key instead of the scripted model. */
-export async function launch(options: { keys?: Keys; liveChat?: string; port?: number } = {}) {
+/**
+ * `liveChat` sends chat to OpenRouter with the OPENROUTER_API_KEY from the environment
+ * instead of the scripted model. The key stays out of the profile: a killed demo leaves
+ * its profile behind, so a saved key would outlive the process.
+ */
+export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: number } = {}) {
   mkdirSync('.local/e2e', { recursive: true });
   const root = mkdtempSync(path.resolve('.local/e2e/profile-'));
   const paths: StudioPaths = resolvePaths(root);
   prepareStorage(paths);
-  const keys = { ...fakeKeys, ...options.keys };
-  if (options.liveChat) {
-    keys.openrouterApiKey = options.liveChat;
-    allowed.add('openrouter.ai');
-  }
+  const { openrouterApiKey, ...otherKeys } = { ...fakeKeys, ...options.keys };
+  const keys = options.liveChat ? otherKeys : { ...otherKeys, openrouterApiKey };
+  if (options.liveChat) allowed.add('openrouter.ai');
   writeFileSync(path.join(paths.config, 'credentials.json'), JSON.stringify(keys));
   const gpu = await fakeGpu();
   const chat = fakeChat();

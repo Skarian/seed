@@ -54,6 +54,13 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
       { request: { prompt: 'replacement' } },
     ])
       expect((await app.inject({ method: 'POST', url, payload, headers })).statusCode).toBe(400);
+    // Repeat requires its request; a missing body is a validation error, not an internal one.
+    const repeat = url.replace(/recover$/, 'repeat');
+    for (const payload of [undefined, {}, { request: {}, seed: '43' }]) {
+      const refused = await app.inject({ method: 'POST', url: repeat, payload, headers });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.body).not.toContain('Cannot read');
+    }
     const probe = fake.worker.probe.getMockImplementation()!;
     const held = new Promise<void>((resolve) => (release = resolve));
     fake.worker.probe.mockImplementationOnce(async (worker) => {

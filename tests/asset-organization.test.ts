@@ -278,4 +278,52 @@ describe('asset favorites and collections', () => {
     asset('pending', 'image', { state: 'verifying' });
     expect((await favorite('pending')).statusCode).toBe(409);
   });
+
+  it('keeps the Library working around assets with damaged details, reporting each once by id', async () => {
+    asset('good');
+    asset('truncated');
+    asset('array');
+    const unreadable = '{"prompt":"Private words';
+    db.prepare("UPDATE assets SET metadata_json=? WHERE id='truncated'").run(unreadable);
+    db.prepare("UPDATE assets SET metadata_json='[1]' WHERE id='array'").run();
+    const collection = await createCollection();
+    db.prepare('INSERT INTO collection_assets VALUES (?,?)').run(collection.id, 'truncated');
+    db.prepare('INSERT INTO asset_favorites VALUES (?)').run('truncated');
+
+    for (const query of ['', '?favorites=true', `?collection_id=${collection.id}`]) {
+      const page = await listing(query);
+      expect(page.statusCode, page.body).toBe(200);
+      expect(page.json<LibraryPage>().items.every((item) => item.id === 'good')).toBe(true);
+    }
+    const counts = await app.inject({ url: '/api/v1/collections?mode=sfw', headers: { host } });
+    expect(counts.json<CollectionList>().items).toMatchObject([{ id: collection.id, count: 0 }]);
+    for (const id of ['truncated', 'array']) {
+      expect((await organization(id)).statusCode).toBe(409);
+      expect((await favorite(id)).statusCode).toBe(409);
+      for (let i = 0; i < 2; i++)
+        for (const url of [`/api/v1/assets/${id}`, `/api/v1/assets/${id}/content`]) {
+          const read = await app.inject({ url, headers: { host } });
+          expect(read.statusCode, url).toBe(409);
+          expect(read.json()).toMatchObject({
+            error: {
+              code: 'asset_damaged',
+              message: 'The details of this saved file are damaged.',
+            },
+          });
+        }
+    }
+    expect((await app.inject({ url: '/api/v1/assets/good', headers: { host } })).statusCode).toBe(
+      200,
+    );
+    const events = db
+      .prepare<[], { data_json: string }>(
+        "SELECT data_json FROM diagnostic_events WHERE operation='asset.damaged' ORDER BY id",
+      )
+      .all();
+    expect(events.map((e) => JSON.parse(e.data_json) as unknown)).toEqual([
+      { asset_id: 'truncated', error: 'The details of a saved file are damaged.' },
+      { asset_id: 'array', error: 'The details of a saved file are damaged.' },
+    ]);
+    expect(JSON.stringify(events)).not.toContain('Private words');
+  });
 });

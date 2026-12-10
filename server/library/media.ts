@@ -1,6 +1,6 @@
 import { optional, type IdParams } from '../../shared/contracts/common.js';
 import { StoredMetadata } from '../../shared/contracts/library.js';
-import { assetOrganization } from './organization.js';
+import { assetOrganization, metadataSql } from './organization.js';
 
 import type Database from 'better-sqlite3';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -15,13 +15,14 @@ import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
 import type { Diagnostics } from '../core/diagnostics.js';
+import { conflict } from '../core/http.js';
 import { parseJson, type StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
 export type AssetMetadata = Static<typeof StoredMetadata>;
 /** Only Seed writes asset metadata, so metadata that does not match is damaged. */
 const parseMetadata = (json: string) =>
-  parseJson(json, StoredMetadata, 'Saved file details are damaged.');
+  parseJson(json, StoredMetadata, 'The details of this saved file are damaged.');
 type AssetRow = {
   id: string;
   kind: 'image' | 'video' | 'audio';
@@ -140,6 +141,7 @@ export class Media {
   private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   private activeUploads = new Set<string>();
+  private reported = new Set<string>();
   private store?: FileStore;
   private db: Database.Database;
   private diagnostics?: Diagnostics;
@@ -151,8 +153,23 @@ export class Media {
     this.directory = path.join(paths.data, 'media/originals');
     mkdirSync(this.directory, { recursive: true });
   }
+  /** The asset, or null. Damaged details throw, reported once by id because they can quote saved text. */
   get(id: string) {
-    return readAsset(this.db, id);
+    try {
+      return readAsset(this.db, id);
+    } catch (error) {
+      if (!this.reported.has(id)) {
+        this.reported.add(id);
+        const data = { asset_id: id, error: 'The details of a saved file are damaged.' };
+        this.diagnostics?.event({
+          category: 'library',
+          operation: 'asset.damaged',
+          level: 'warn',
+          data,
+        });
+      }
+      throw error;
+    }
   }
 
   async describe(id: string) {
@@ -196,7 +213,7 @@ export class Media {
         const available = disk.bavail * disk.bsize;
         const reservations = this.db
           .prepare<[], { id: string; size: number | null }>(
-            "SELECT id,json_extract(metadata_json,'$.size') AS size FROM assets WHERE json_extract(metadata_json,'$.state')='uploading'",
+            `SELECT id,json_extract(${metadataSql()},'$.size') AS size FROM assets WHERE json_extract(${metadataSql()},'$.state')='uploading'`,
           )
           .all()
           .reduce((n, row) => {
@@ -246,17 +263,19 @@ export class Media {
     };
     app.all('/api/v1/uploads', handle);
     app.all('/api/v1/uploads/*', handle);
-    app.get<{ Params: IdParams }>('/api/v1/assets/:id', async (req, reply) => {
-      const item = await this.describe(req.params.id);
-      return item
-        ? {
-            kind: item.kind,
-            ...item.metadata,
-            name: item.name,
-            ...assetOrganization(this.db, item.id, false),
-          }
-        : reply.code(404).send({ error: { message: 'File not found.' } });
-    });
+    app.get<{ Params: IdParams }>('/api/v1/assets/:id', (req, reply) =>
+      conflict(reply, 'asset_damaged', async () => {
+        const item = await this.describe(req.params.id);
+        return item
+          ? {
+              kind: item.kind,
+              ...item.metadata,
+              name: item.name,
+              ...assetOrganization(this.db, item.id, false),
+            }
+          : reply.code(404).send({ error: { message: 'File not found.' } });
+      }),
+    );
     this.timer = setInterval(() => void this.scan(), 2000);
     void this.scan();
   }
@@ -275,12 +294,12 @@ export class Media {
     const task = this.chain.then(async () => {
       for (const row of this.db
         .prepare<[], { id: string }>(
-          "SELECT id FROM assets WHERE json_extract(metadata_json,'$.state') IN ('uploading','verifying')",
+          `SELECT id FROM assets WHERE json_extract(${metadataSql()},'$.state') IN ('uploading','verifying')`,
         )
         .all()) {
         let item;
         try {
-          item = this.get(row.id);
+          item = readAsset(this.db, row.id);
         } catch {
           this.damagedUpload(row.id);
           continue;

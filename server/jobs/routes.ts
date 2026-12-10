@@ -117,18 +117,21 @@ export function registerJobs(
   app.post<Id>('/api/v1/jobs/:id/recover', emptyBody, (request, reply) =>
     conflict(reply, 'recovery_failed', () => reply.code(202).send(jobs.recover(request.params.id))),
   );
-  app.post<Id & { Body: { request: unknown } }>('/api/v1/jobs/:id/repeat', (request, reply) =>
-    conflict(reply, 'repeat_failed', () =>
-      jobs.serialize(async (): Promise<api.Submission> => {
-        const original = jobs.open(request.params.id);
-        if (!original) throw Error('Job not found.');
-        const staged = await jobs.prepareSubmission(request.body.request, key(request.headers), {
-          ...original.source,
-          job_id: original.id,
-        });
-        return db.transaction(staged.commit)();
-      }),
-    ),
+  app.post<Id & { Body: api.RepeatBody }>(
+    '/api/v1/jobs/:id/repeat',
+    { schema: { body: api.RepeatBody } },
+    (request, reply) =>
+      conflict(reply, 'repeat_failed', () =>
+        jobs.serialize(async (): Promise<api.Submission> => {
+          const original = jobs.open(request.params.id);
+          if (!original) throw Error('Job not found.');
+          const staged = await jobs.prepareSubmission(request.body.request, key(request.headers), {
+            ...original.source,
+            job_id: original.id,
+          });
+          return db.transaction(staged.commit)();
+        }),
+      ),
   );
   app.post<Id>('/api/v1/jobs/:id/cancel', (request, reply) => {
     const id = request.params.id;
