@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { WorkerConnection } from '../server/worker/connection.js';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
@@ -69,6 +70,7 @@ async function setup() {
     postStatus: 200,
     postBody: '{}',
     statusGate: undefined as Promise<void> | undefined,
+    uploaded: {} as Record<string, unknown>,
   };
   const server = createServer((req, res) => {
     requests.push({ method: req.method!, url: req.url! });
@@ -90,6 +92,14 @@ async function setup() {
             ...state.identity,
           }),
         );
+      });
+      return;
+    }
+    if (req.url === '/comfy/upload' && req.method === 'POST') {
+      req.resume();
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(state.uploaded));
       });
       return;
     }
@@ -144,7 +154,7 @@ async function setup() {
     db.close();
     rmSync(root, { recursive: true, force: true });
   };
-  return { connection, driver, state, requests, posts, events, close };
+  return { root, connection, driver, state, requests, posts, events, close };
 }
 async function fixture(run: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
   const f = await setup();
@@ -211,6 +221,47 @@ it.each(['workspace_id', 'worker_instance_id'])(
       });
     }),
 );
+
+it('rejects a status from another worker protocol and submits nothing', () =>
+  fixture(async (f) => {
+    f.state.identity.protocol_version = 1;
+    expect(await f.connection.status({ fresh: true })).toBeNull();
+    await expect(f.driver.probe(worker)).rejects.toMatchObject({
+      issue: { code: 'connection_failed' },
+    });
+    await expect(f.driver.submit(worker, envelope)).rejects.toThrow('Unexpected worker identity.');
+    expect(f.posts).toEqual([]);
+    expect(f.events().at(-1)).toMatchObject({
+      stage: 'identity_verification',
+      post_invoked: false,
+    });
+  }));
+
+it('accepts an uploaded reference only when the worker reports the same file', () =>
+  fixture(async (f) => {
+    const file = path.join(f.root, 'reference.png'),
+      bytes = Buffer.from('synthetic reference');
+    writeFileSync(file, bytes);
+    const stored = {
+      name: 'reference.png',
+      subfolder: 'seed/job-fixture',
+      type: 'input',
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+    f.state.uploaded = stored;
+    await f.connection.upload('job-fixture', file, 'reference.png');
+    for (const change of [
+      { sha256: 'a'.repeat(64) },
+      { size: String(bytes.length) },
+      { type: 1 },
+    ]) {
+      f.state.uploaded = { ...stored, ...change };
+      await expect(f.connection.upload('job-fixture', file, 'reference.png')).rejects.toThrow(
+        'Worker could not verify the uploaded reference.',
+      );
+    }
+  }));
 
 it('records an invoked POST rejection without retaining its private response body', () =>
   fixture(async (f) => {

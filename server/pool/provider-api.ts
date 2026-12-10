@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Type, type Static, type TSchema } from 'typebox';
-import { Value } from 'typebox/value';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { type Diagnostics, boundedText, diagnosticId } from '../core/diagnostics.js';
+import { matches } from '../core/storage.js';
 import type { PinnedImage, RentalRecord, RentalResource } from '../worker/contracts.js';
 import type { Provider, WorkerClass } from '../../shared/contracts/pool.js';
 import { PoolError, poolError, providerFailure, retryAfter } from '../worker/errors.js';
@@ -19,11 +19,15 @@ export type ProviderApi = <T extends TSchema>(
 ) => Promise<Static<T>>;
 
 export const Rejected = Type.Object({ success: Type.Literal(false) });
+/** A number that a provider may send as a numeric string. Seed reads it with `Number()`. */
+export const Numeric = Type.Union([Type.Number(), Type.String()]);
+/** A field Seed reads only when it has the expected type, so an odd value never drops an entry. */
+export const Loose = Type.Optional(Type.Unknown());
 const StartupMessage = Type.Object({ instances: Type.Object({ status_msg: Type.String() }) });
 
 /** Entries that match the schema. A malformed entry is skipped like an unavailable one. */
 export const matching = <T extends TSchema>(schema: T, items: unknown[]) =>
-  items.filter((item): item is Static<T> => Value.Check(schema, item));
+  items.filter((item): item is Static<T> => matches(schema, item));
 
 function decode(text: string): { payload: unknown; malformed: boolean } {
   try {
@@ -69,7 +73,7 @@ export function providerApi(
         retry = response.headers.get('retry-after');
       const { payload, malformed } = decode(text);
       if (
-        Value.Check(StartupMessage, payload) &&
+        matches(StartupMessage, payload) &&
         /retrying|error|failed|denied|timeout|timed out/i.test(payload.instances.status_msg)
       )
         diagnostics?.event({
@@ -83,7 +87,7 @@ export function providerApi(
         category: 'provider',
         provider,
         operation,
-        level: response.ok && !Value.Check(Rejected, payload) ? 'info' : 'warn',
+        level: response.ok && !matches(Rejected, payload) ? 'info' : 'warn',
         data: {
           exchange_id,
           status,
@@ -114,7 +118,7 @@ export function providerApi(
   };
   return async (route, schema, { method = 'GET', body, key = stored(), invalid } = {}) => {
     const reply = await exchange(route, method, body, key);
-    if (!Value.Check(schema, reply))
+    if (!matches(schema, reply))
       throw Error(invalid ?? 'The provider returned an unexpected response.');
     return reply;
   };
@@ -180,19 +184,21 @@ export async function requote(
       { provider, action: 'Refresh offers' },
     );
   }
-  const [capacity, noun] =
-    provider === 'vast' ? ['Vast offer', 'Vast offer'] : ['GPU capacity', 'GPU'];
   if (!current.available)
     throw poolError(
       'capacity_unavailable',
-      `This ${capacity} is no longer available. Refresh available GPUs and choose another offer.`,
+      provider === 'vast'
+        ? 'This Vast offer is no longer available. Refresh available GPUs and choose another offer.'
+        : 'This GPU capacity is no longer available. Refresh available GPUs and choose another offer.',
       true,
       { provider },
     );
   if (current.raised)
     throw poolError(
       'quote_changed',
-      `This ${noun} price increased. Refresh available GPUs and review a new quote.`,
+      provider === 'vast'
+        ? 'This Vast offer price increased. Refresh available GPUs and review a new quote.'
+        : 'This GPU price increased. Refresh available GPUs and review a new quote.',
       false,
       { provider },
     );

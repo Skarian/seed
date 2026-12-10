@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
 import { packageRoot } from '../core/runtime.js';
-import { parseJson } from '../core/storage.js';
+import { matches, parseJson } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import type { LoraSourceManifest } from '../../shared/loras.js';
@@ -46,7 +45,7 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
       false,
     );
   }
-  if (!Value.Check(PinnedImage, entry))
+  if (!matches(PinnedImage, entry))
     throw poolError(
       'release_unavailable',
       'Worker images must have a published, pinned release before renting a GPU.',

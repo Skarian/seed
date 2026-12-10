@@ -4,7 +4,6 @@ import { existsSync, statSync, renameSync } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
 import type { WorkerConnection, WorkerStatus } from './connection.js';
 import { Type } from 'typebox';
-import { Value } from 'typebox/value';
 import {
   JobRecord,
   OutputManifest,
@@ -15,6 +14,7 @@ import {
 import { WorkerHttpError, TransferIntegrityError } from './transfer.js';
 import { PoolError } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
+import { matches } from '../core/storage.js';
 
 const Cleaned = Type.Object({ cleanup_complete: Type.Literal(true) });
 const plainErrors = ['Error', 'TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'];
@@ -121,7 +121,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     if (createHash('sha256').update(manifest_bytes).digest('hex') !== manifest_digest)
       throw new TransferIntegrityError('Output manifest integrity failed.');
     const manifest: unknown = JSON.parse(manifest_bytes);
-    if (!Value.Check(OutputManifest, manifest))
+    if (!matches(OutputManifest, manifest))
       throw new TransferIntegrityError('Invalid output manifest.');
     if (
       manifest.job_id !== job ||
@@ -183,6 +183,6 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
       method: 'POST',
       body: { manifest_digest: digest },
     });
-    if (!Value.Check(Cleaned, reply)) throw Error('Worker cleanup is pending.');
+    if (!matches(Cleaned, reply)) throw Error('Worker cleanup is pending.');
   }
 }

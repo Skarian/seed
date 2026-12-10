@@ -38,6 +38,11 @@ import { RentalSupervisor } from './supervisor.js';
 
 const credentialProvider = (field: CredentialField) =>
   field === 'vastApiKey' ? 'vast' : field === 'runpodApiKey' ? 'runpod' : null;
+/**
+ * Actions after which the pool checks its workers at once. Quit releases the worker
+ * directly, and the local fallback checks when its transfer ends.
+ */
+const checkedAfter: PoolAction[] = ['finish', 'reconnect', 'retry_preparation', 'omit_loras'];
 type JobHooks = {
   pending: (w: RentalRecord) => boolean;
   cancel: (id?: string) => void;
@@ -54,6 +59,7 @@ export class WorkerPool {
   private store: RentalStore;
   private supervisor: RentalSupervisor;
   private launches: Launches;
+  private pendingJobs: JobHooks['pending'] = () => false;
   private cancelJobs: JobHooks['cancel'] = () => {};
   private assignedJob: NonNullable<JobHooks['assigned']> = () => ({
     unknown: false,
@@ -72,7 +78,13 @@ export class WorkerPool {
     this.startupLogs = new StartupLogs(db, diagnostics, this.now);
     this.store = new RentalStore(db, this.startupLogs, diagnostics);
     this.launches = new Launches(db, loras, dependencies, this.now, diagnostics);
-    this.supervisor = new RentalSupervisor(this.store, dependencies, this.now, diagnostics);
+    this.supervisor = new RentalSupervisor(
+      this.store,
+      dependencies,
+      this.now,
+      (w) => this.pendingJobs(w),
+      diagnostics,
+    );
   }
   async localAction(action: 'enable' | 'disable' | 'pause' | 'cancel' | 'recover' | 'unload') {
     const local = this.local;
@@ -110,7 +122,7 @@ export class WorkerPool {
     return request.target === 'cloud' ? null : (this.local?.claim(job, request) ?? null);
   }
   bindJobs(hooks: JobHooks) {
-    this.supervisor.pending = hooks.pending;
+    this.pendingJobs = hooks.pending;
     this.cancelJobs = hooks.cancel;
     if (hooks.assigned) this.assignedJob = hooks.assigned;
   }
@@ -168,6 +180,8 @@ export class WorkerPool {
     void this.tick();
   }
   async close(options: { skipLocal?: boolean } = {}) {
+    // Stop ticks first: none may start while This PC shuts down.
+    this.supervisor.stop();
     this.startupLogs.close();
     clearInterval(this.timer);
     if (!options.skipLocal)
@@ -197,7 +211,7 @@ export class WorkerPool {
       else if (action === 'reconnect') await this.reconnect(w);
       else if (action === 'local_fallback') this.fallback(w);
       else await this.prepareAgain(w, action, paths);
-      if (action !== 'quit' && action !== 'local_fallback') void this.tick();
+      if (checkedAfter.includes(action)) void this.tick();
     }
     return this.snapshot();
   }

@@ -7,8 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Type, type Static } from 'typebox';
-import { Value } from 'typebox/value';
-import { parseJson, type StudioPaths } from '../core/storage.js';
+import { matches, parseJson, type StudioPaths } from '../core/storage.js';
 import {
   Capabilities,
   Preparation,
@@ -54,16 +53,19 @@ const Ssh = Type.Object({
 });
 /** One private SSH key, trusted-host file, loopback port and pairing per rental. */
 export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements WorkerDriver {
-  protected readonly sessions = new Map<string, Session>();
+  private readonly sessions = new Map<string, Session>();
   private connectionStarted = new Map<string, number>();
   private connecting = new Map<string, Promise<WorkerConnection>>();
   private transfers = new Map<string, AbortController>();
-  protected readonly retired = new Set<string>();
+  private readonly retired = new Set<string>();
   private closing = false;
   private paths: StudioPaths;
-  constructor(paths: StudioPaths, diagnostics?: Diagnostics) {
+  private start: typeof startSession;
+  /** `start` opens a rental's SSH tunnel session. */
+  constructor(paths: StudioPaths, diagnostics?: Diagnostics, start = startSession) {
     super(diagnostics);
     this.paths = paths;
+    this.start = start;
   }
   async preflight() {
     try {
@@ -123,13 +125,13 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     if (session && running(session.child)) return session;
     const startedAt = this.connectionStarted.get(w.id) ?? Date.now();
     this.connectionStarted.set(w.id, startedAt);
-    const started = startSession(w, ssh, this.paths, startedAt, this.diagnostics);
+    const started = this.start(w, ssh, this.paths, startedAt, this.diagnostics);
     this.sessions.set(w.id, started);
     return started;
   }
   private async connect(w: RentalRecord) {
     const ssh = w.resource?.ssh;
-    if (!Value.Check(Ssh, ssh)) throw Error('Worker SSH is not ready.');
+    if (!matches(Ssh, ssh)) throw Error('Worker SSH is not ready.');
     const session = this.session(w, ssh);
     if (session.error) throw poolError('ssh_failed', session.error, false);
     if (!session.ready) {
@@ -298,20 +300,30 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     }
     await this.connecting.get(w.id)?.catch(() => {});
   }
+  /** Stops this rental's transfers and tunnel. A failure to stop rejects. */
   disconnect(w: RentalRecord) {
-    this.connectionStarted.delete(w.id);
-    this.retired.add(w.id);
-    this.transfers.get(w.id)?.abort();
-    this.sessions.get(w.id)?.child.kill();
-    this.sessions.delete(w.id);
-    return Promise.resolve();
+    try {
+      this.connectionStarted.delete(w.id);
+      this.retired.add(w.id);
+      this.transfers.get(w.id)?.abort();
+      this.sessions.get(w.id)?.child.kill();
+      this.sessions.delete(w.id);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
+  /** Stops every transfer and tunnel. A failure to stop rejects. */
   close() {
-    this.closing = true;
-    for (const transfer of this.transfers.values()) transfer.abort();
-    for (const session of this.sessions.values()) session.child.kill();
-    this.sessions.clear();
-    this.connectionStarted.clear();
-    return Promise.resolve();
+    try {
+      this.closing = true;
+      for (const transfer of this.transfers.values()) transfer.abort();
+      for (const session of this.sessions.values()) session.child.kill();
+      this.sessions.clear();
+      this.connectionStarted.clear();
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
 }

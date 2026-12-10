@@ -1,11 +1,10 @@
 import type Database from 'better-sqlite3';
-import { Value } from 'typebox/value';
 import { transition, type Transitions } from '../core/states.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { PoolWorker, type PoolAction, type WorkerState } from '../../shared/contracts/pool.js';
+import type { PoolAction, PoolWorker, WorkerState } from '../../shared/contracts/pool.js';
 import { isRejectedLaunch } from '../../shared/worker-outcome.js';
 import { RentalRecord, type WorkerHealth } from '../worker/contracts.js';
-import { isRecord } from '../core/storage.js';
+import { isRecord, matches } from '../core/storage.js';
 import type { StartupLogs } from './startup-logs.js';
 
 export const stopped = (w: RentalRecord) => w.state === 'released';
@@ -118,15 +117,40 @@ export function publicWorker(
   const end = Date.parse(w.released_at ?? now),
     start = Date.parse(w.allocated_at ?? w.created_at),
     elapsed = w.create_sent ? Math.max(0, (end - start) / 1000) : 0;
-  const view = Value.Clean(PoolWorker, {
-    ...w,
-    startup_stage: w.resource?.startup_stage,
+  // The public fields are listed so that internal and newer record fields stay private.
+  return {
+    id: w.id,
+    launch_id: w.launch_id,
+    provider: w.provider,
+    worker_class: w.worker_class,
+    gpu: w.gpu,
+    vram_gb: w.vram_gb,
+    region: w.region,
+    state: w.state,
+    hourly: w.hourly,
+    compute_hourly: w.compute_hourly,
+    storage_hourly: w.storage_hourly,
+    // An unreadable date gives NaN, which the reply sends as null.
     estimated_spend: (elapsed * w.hourly) / 3600,
     elapsed_seconds: elapsed,
+    created_at: w.created_at,
+    allocated_at: w.allocated_at,
+    ready_at: w.ready_at,
+    released_at: w.released_at,
+    create_rejected: w.create_rejected,
+    launch_failure_dismissed_at: w.launch_failure_dismissed_at,
+    startup_stage: w.resource?.startup_stage,
+    provider_id: w.provider_id,
+    current_job_id: w.current_job_id,
+    current_activity: w.current_activity,
+    quit_mode: w.quit_mode,
+    issue: w.issue,
+    preparation: w.preparation,
+    installed_loras: w.installed_loras,
+    workflows: w.workflows,
     actions: actions(w, fallback),
-  });
-  if (!Value.Check(PoolWorker, view)) throw Error('Cannot show this worker.');
-  return view;
+    console_url: w.console_url,
+  };
 }
 
 /** Drops nulls that early releases copied from provider replies into optional fields. */
@@ -142,7 +166,7 @@ export function readRental(json: string): RentalRecord | null {
   }
   if (isRecord(value) && isRecord(value.offer)) value.offer = withoutNulls(value.offer);
   if (isRecord(value) && isRecord(value.resource)) value.resource = withoutNulls(value.resource);
-  return Value.Check(RentalRecord, value) ? value : null;
+  return matches(RentalRecord, value) ? value : null;
 }
 /** Rental snapshots. The local worker shares the table but is not a rental. */
 export class RentalStore {
@@ -157,7 +181,8 @@ export class RentalStore {
   private rows(where: string, ...args: string[]) {
     return this.db
       .prepare<string[], { id: string; snapshot_json: string }>(
-        `SELECT id, snapshot_json FROM pool_workers WHERE json_extract(snapshot_json,'$.executor') IS NOT 'local' ${where}`,
+        // A row that is not JSON is a damaged rental: readRental skips and reports it.
+        `SELECT id, snapshot_json FROM pool_workers WHERE CASE WHEN json_valid(snapshot_json) THEN json_extract(snapshot_json,'$.executor') END IS NOT 'local' ${where}`,
       )
       .all(...args);
   }

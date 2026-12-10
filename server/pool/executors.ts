@@ -27,8 +27,13 @@ export class LocalTransport extends WorkerTransport<LocalWorkerRecord> {
     super();
     this.runtime = runtime;
   }
+  /** The runtime's connection. A sleeping or failed runtime rejects. */
   protected connection() {
-    return Promise.resolve().then(() => this.runtime.connection());
+    try {
+      return Promise.resolve(this.runtime.connection());
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
   async probe(): Promise<WorkerProbe> {
     const connection = await this.connection(),
