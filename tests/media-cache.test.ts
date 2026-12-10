@@ -13,13 +13,13 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { openDatabase } from '../server/db.js';
-import { Media, type PreparedReference } from '../server/media.js';
-import { removeAssetCaches, sweepMediaCaches } from '../server/media-cache.js';
-import { Previews } from '../server/previews.js';
-import { Jobs, type Job } from '../server/jobs.js';
-import { createApp } from '../server/http.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
+import { openDatabase } from '../server/core/db.js';
+import { Media, type PreparedReference } from '../server/library/media.js';
+import { removeAssetCaches, sweepMediaCaches } from '../server/library/cache.js';
+import { Previews } from '../server/library/previews.js';
+import { Jobs, type Job } from '../server/jobs/jobs.js';
+import { createApp } from '../server/app/http.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import { fakePool } from './fake-pool.js';
 
 const faults = vi.hoisted(() => ({

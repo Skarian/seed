@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { JobRecord } from '../../shared/jobs.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import type { GenerationDraft } from '../generation-draft.js';
 import type { useReferences } from '../references.js';

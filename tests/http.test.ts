@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { openDatabase } from '../server/db.js';
+import { openDatabase } from '../server/core/db.js';
 import path from 'node:path';
-import { createApp } from '../server/http.js';
-import { resolvePaths } from '../server/storage.js';
+import { createApp } from '../server/app/http.js';
+import { resolvePaths } from '../server/core/storage.js';
 import sharp from 'sharp';
 import { gunzipSync } from 'node:zlib';
 import { workflowIds } from '../shared/studio.js';

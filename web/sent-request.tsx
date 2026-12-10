@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { ChatMessage } from '../shared/chat.js';
+import type { ChatMessage } from '../shared/contracts/chat.js';
 import { RequestCardHeader } from './request-card-header.js';
 import { jobName } from './job-ui.js';
 import { RequestDetails } from './request-details.js';

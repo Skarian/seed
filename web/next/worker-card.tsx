@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { workerClassLabels, workerStateLabels, type PoolWorker } from '../../shared/pool.js';
-import type { StartupLogSnapshot } from '../../shared/startup-logs.js';
+import type { PoolWorker, StartupLogSnapshot } from '../../shared/contracts/pool.js';
+import { workerClassLabels, workerStateLabels } from '../../shared/pool.js';
 import { workerStatusLabel } from '../../shared/worker-outcome.js';
 import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';

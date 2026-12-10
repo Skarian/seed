@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { transcode } from '../server/media.js';
+import { transcode } from '../server/library/media.js';
 import { createReadInputTool } from '../server/chat/read-input.js';
 import { createChatAgent } from '../server/chat/provider.js';
 
@@ -119,7 +119,7 @@ it('passes read_input image results and timestamp metadata to the next actual pr
   const agent = createChatAgent({
     apiKey: 'fake',
     systemPrompt: 'Inspect only when needed.',
-    tool: tool(),
+    tools: [tool()],
     fetch: async (_url, init) => {
       requests.push(JSON.parse(String(init?.body)));
       const delta =

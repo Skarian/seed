@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
-import type { JobRecord } from '../../shared/jobs.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
 import { useAsset } from './library-api.js';
 import { content } from './jobs.js';
 import { AssetCollections } from './collections.js';

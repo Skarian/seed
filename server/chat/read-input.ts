@@ -1,21 +1,14 @@
 import { Type } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { ToolAsset } from './request-tools.js';
-import { visualContext } from './visual-context.js';
+import { clipFits, visualContext } from './visual-context.js';
 
-type MediaAsset = {
-  id: string;
-  kind: string;
-  relative_path: string;
-  metadata?: { duration?: number };
-};
-export interface ReadInputOptions {
+/** Construct once per agent run so the inspection budget cannot reset between calls. */
+export function createReadInputTool(options: {
   data: string;
   assets: Array<ToolAsset & { aliases?: string[] }>;
-  getAsset: (id: string) => MediaAsset | undefined;
-}
-/** Construct once per agent run so the inspection budget cannot reset between calls. */
-export function createReadInputTool(options: ReadInputOptions): AgentTool {
+  getAsset: (id: string) => Parameters<typeof visualContext>[1][number] | undefined;
+}): AgentTool {
   let inspections = 0,
     returnedFrames = 0;
   return {
@@ -48,21 +41,13 @@ export function createReadInputTool(options: ReadInputOptions): AgentTool {
           'Inspection budget reached. Use the frames already returned; at most three inspections and twelve frames are allowed per turn.',
         );
       inspections++;
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-        throw Error('Provide an asset handle and optional video clip times.');
-      const input = raw as Record<string, unknown>;
-      if (
-        Object.keys(input).some(
-          (key) => !['asset', 'start_seconds', 'duration_seconds'].includes(key),
-        )
-      )
-        throw Error('Use only asset, start_seconds and duration_seconds.');
-      if (typeof input.asset !== 'string') throw Error('Copy a supplied asset handle.');
+      // The tool schema has already checked the argument keys and types.
+      const input = raw as { asset: string; start_seconds?: unknown; duration_seconds?: unknown };
       const candidates = options.assets.filter(
         (asset) =>
           asset.handle === input.asset ||
           asset.asset_id === input.asset ||
-          asset.aliases?.includes(input.asset as string),
+          asset.aliases?.includes(input.asset),
       );
       const ids = [...new Set(candidates.map((asset) => asset.asset_id))];
       if (ids.length !== 1)
@@ -74,33 +59,23 @@ export function createReadInputTool(options: ReadInputOptions): AgentTool {
           'This tool can inspect images and video frames only. It cannot listen to audio.',
         );
       const ranges = new Map<string, { start_seconds: number; duration_seconds: number }>();
-      if (asset.kind === 'image') {
-        if (input.start_seconds !== undefined || input.duration_seconds !== undefined)
-          throw Error('Clip times apply only to video. Omit both for an image.');
-      } else if (input.start_seconds !== undefined || input.duration_seconds !== undefined) {
+      const clip = input.start_seconds !== undefined || input.duration_seconds !== undefined;
+      if (clip && asset.kind === 'image')
+        throw Error('Clip times apply only to video. Omit both for an image.');
+      if (clip) {
         const start = input.start_seconds ?? 0;
         const duration =
           input.duration_seconds ??
           (asset.metadata?.duration === undefined
             ? undefined
             : asset.metadata.duration - Number(start));
-        if (
-          typeof start !== 'number' ||
-          !Number.isFinite(start) ||
-          start < 0 ||
-          typeof duration !== 'number' ||
-          !Number.isFinite(duration) ||
-          duration <= 0
-        )
+        if (typeof start !== 'number' || typeof duration !== 'number' || !clipFits(start, duration))
           throw Error(
             'Provide a nonnegative numeric start_seconds and positive numeric duration_seconds.',
           );
-        if (
-          asset.metadata?.duration !== undefined &&
-          start + duration > asset.metadata.duration + 0.001
-        )
+        if (!clipFits(start, duration, asset.metadata?.duration))
           throw Error(
-            `The clip exceeds this source's ${asset.metadata.duration} second duration. Choose a range within the source.`,
+            `The clip exceeds this source's ${asset.metadata?.duration} second duration. Choose a range within the source.`,
           );
         ranges.set(asset.id, { start_seconds: start, duration_seconds: duration });
       }

@@ -6,11 +6,14 @@ import {
   visibleActivityJob,
   visibleActivityWorker,
 } from '../../shared/activity.js';
-import { groupJobs, jobActive, jobNeedsAttention, type JobRecord } from '../../shared/jobs.js';
-import { loraWorkflowLabels, type LoraImportActivity } from '../../shared/loras.js';
-import { workerClassLabels, type PoolWorker } from '../../shared/pool.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
+import type { LoraImportActivity } from '../../shared/contracts/loras.js';
+import type { PoolWorker } from '../../shared/contracts/pool.js';
+import { groupJobs, jobActive, jobNeedsAttention } from '../../shared/jobs.js';
+import { loraWorkflowLabels } from '../../shared/loras.js';
+import { workerClassLabels } from '../../shared/pool.js';
 import { isRejectedLaunch, workerStatusLabel } from '../../shared/worker-outcome.js';
-import type { ChatMode } from '../../shared/chat.js';
+import type { Mode } from '../../shared/contracts/common.js';
 import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
 import { dateTime, money, providerName, spend, workflowNames } from './format.js';
 import { JobDetails } from './job-details.js';
@@ -29,7 +32,7 @@ type Entry =
 /** Generations, LoRA imports and workers, newest first. Workers are global; the rest follow
  *  the current mode. Finished entries stay hidden after Clear until they change again. */
 /** The visible entries: everything except finished ones cleared at their current revision. */
-function useEntries(mode: ChatMode) {
+function useEntries(mode: Mode) {
   const activity = useActivity(mode);
   const pool = usePool();
   const cleared = activity.cleared.data ?? emptyClearedActivity();

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { HttpAccess, normalizePublicOrigin } from '../server/http-access.js';
-import { createApp } from '../server/http.js';
-import { resolvePaths, type StudioPaths } from '../server/storage.js';
-import { saveSettings, settings } from '../server/settings.js';
+import { HttpAccess, normalizePublicOrigin } from '../server/admin/access.js';
+import { createApp } from '../server/app/http.js';
+import { resolvePaths, type StudioPaths } from '../server/core/storage.js';
+import { saveSettings, settings } from '../server/core/settings.js';
 
 const host = '127.0.0.1:4311',
   localUrl = `http://${host}`,

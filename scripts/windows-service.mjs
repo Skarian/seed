@@ -1,8 +1,8 @@
 // WinSW runs this entry point in the foreground under NT SERVICE\Seed.
 // It deliberately uses Seed's authenticated stop API, never process.kill().
 import { setTimeout as delay } from 'node:timers/promises';
-import { resolvePaths } from '../dist/server/storage.js';
-import { control, readRunning } from '../dist/server/lifecycle.js';
+import { resolvePaths } from '../dist/server/core/storage.js';
+import { control, readRunning } from '../dist/server/app/lifecycle.js';
 
 if (!process.env.STUDIO_DEV_ROOT) throw Error('The service requires an explicit STUDIO_DEV_ROOT.');
 const paths = resolvePaths(process.env.STUDIO_DEV_ROOT);

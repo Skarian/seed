@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { AssetCollection } from '../../shared/studio.js';
+import type { AssetCollection } from '../../shared/contracts/library.js';
 import { plural } from './format.js';
 import {
   useAsset,

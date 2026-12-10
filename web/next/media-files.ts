@@ -1,8 +1,8 @@
 import { Upload } from 'tus-js-client';
-import type { ChatMode } from '../../shared/chat.js';
+import type { Mode } from '../../shared/contracts/common.js';
 import { api } from './api.js';
 import type { InputItem, InputSource } from './inputs.js';
-import type { AssetDetails } from './library-api.js';
+import type { AssetDetails } from '../../shared/contracts/library.js';
 
 // Reading a chosen file the way the browser will show it, and uploading it with tus.
 
@@ -92,7 +92,7 @@ export async function inspect(source: InputSource): Promise<InputItem> {
 }
 
 /** tus upload, resumable across reloads by fingerprint, then waits for the server's checks. */
-export async function upload(item: InputItem, mode: ChatMode, progress: (value: number) => void) {
+export async function upload(item: InputItem, mode: Mode, progress: (value: number) => void) {
   const file = item.file;
   if (!file) throw new Error(`${item.name}: choose the file again.`);
   const id = await new Promise<string>((resolve, reject) => {

@@ -1,9 +1,9 @@
 import { it, expect, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { createProviders } from '../server/pool-providers.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import type { RentalRecord, OfferResult } from '../server/pool-contracts.js';
+import { createProviders } from '../server/pool/providers.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import type { RentalRecord, OfferResult } from '../server/worker/contracts.js';
 const release = {
   image: 'example/worker@sha256:' + 'a'.repeat(64),
   disk_gb: 180,

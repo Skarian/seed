@@ -1,11 +1,9 @@
 import catalog from '../worker/resolutions.json' with { type: 'json' };
+import type { GeneratePreferences, ImageSize, ResolutionSize } from './contracts/generation.js';
 
-export type ImageSize = 'image-480' | 'image-768' | '2mp' | 'image-1440';
 /** Internal target for Qwen edit auxiliary inputs. Never a user size choice. */
 export const editAuxiliarySize = '1mp';
 type EditSize = ImageSize | typeof editAuxiliarySize;
-export type VideoSize = '480p' | '768p';
-export type ResolutionSize = ImageSize | VideoSize;
 export type ResolutionFamily = 'image' | 'video';
 export type Dimensions = { width: number; height: number };
 type ResolutionPreset = Dimensions & {
@@ -14,7 +12,6 @@ type ResolutionPreset = Dimensions & {
   released: boolean;
   internal?: boolean;
 };
-export type GeneratePreferences = { image: ImageSize; video: VideoSize };
 export const defaultPreferences: GeneratePreferences = { image: 'image-768', video: '768p' };
 
 /** Accepts a workflow id or a family name; callers preparing inputs pass the family. */

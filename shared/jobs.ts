@@ -1,84 +1,14 @@
-import type { GenerationProgress } from './generation-progress.js';
-import type { GenerationRequest } from './generation.js';
-export type JobRecord = {
-  output_dimensions?: { width: number; height: number };
-  worker?: {
-    id?: string;
-    executor?: 'local' | 'cloud';
-    profile?: string;
-    runtime_revision?: string;
-  };
-  recovery?: {
-    pending: boolean;
-    action?: 'retry' | 'retry_local';
-    reason:
-      | 'submission_unknown'
-      | 'worker_unavailable'
-      | 'submission_unavailable'
-      | 'engine_interrupted'
-      | 'local_preparation_failed'
-      | 'local_stop_pending'
-      | 'cancelled';
-    worker_id?: string;
-  };
-  progress?: GenerationProgress;
-  waiting_reason?: string;
-  source?: {
-    chat_id?: string;
-    card_id?: string;
-    revision?: number;
-    job_id?: string;
-  };
-  input_snapshot?: Array<{
-    id: string;
-    name: string;
-    kind: string;
-    note: string;
-    metadata: Record<string, unknown>;
-  }>;
-  deleted_outputs?: string[];
-  metrics?: {
-    inputs: {
-      total: number;
-      image: number;
-      video: number;
-      audio: number;
-      prepared_bytes: number;
-      video_soundtracks: number;
-    };
-    submitted_at?: string;
-    saved_at?: string;
-    terminal_at?: string;
-    elapsed_to_terminal_seconds?: number;
-    elapsed_to_saved_seconds?: number;
-  };
-  id: string;
-  state: string;
-  submission_id: string;
-  submission_index: number;
-  request: GenerationRequest;
-  seed: string;
-  outputs: string[];
-  error: string | null;
-  created_at: string;
-  updated_at: string;
-  submission_pending?: boolean;
-  recovery_blocked?: boolean;
+import type { JobRecord, JobState } from './contracts/jobs.js';
+const shownStates: Partial<Record<JobState, string>> = {
+  needs_attention: 'unknown',
+  uploading: 'starting',
+  submitting: 'starting',
+  copying: 'saving',
+  cancel_requested: 'cancelling',
 };
 export function jobState(job: JobRecord) {
   if (job.state === 'completed') return 'completed';
-  if (job.recovery_blocked) return 'failed';
-  return (
-    (
-      {
-        needs_attention: 'unknown',
-        uploading: 'starting',
-        submitting: 'starting',
-        copying: 'saving',
-        cancel_requested: 'cancelling',
-      } as Record<string, string>
-    )[job.state] ?? job.state
-  );
+  return job.recovery_blocked ? 'failed' : (shownStates[job.state] ?? job.state);
 }
 export const jobStateLabels: Record<string, string> = {
   queued: 'Queued',

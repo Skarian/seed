@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import type { PoolIssue, Provider, WorkerClass, WorkerOffer } from '../../shared/pool.js';
+import type { PoolIssue, Provider, WorkerClass, WorkerOffer } from '../../shared/contracts/pool.js';
 import { compareOffers, type OfferSort } from '../../shared/worker-offers.js';
 import { useOffers } from './api.js';
 import { plural, providerName, providers } from './format.js';

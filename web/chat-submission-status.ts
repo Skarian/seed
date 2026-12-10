@@ -1,4 +1,4 @@
-import type { ChatCard, ChatGroup, ChatRevision, ChatView } from '../shared/chat.js';
+import type { ChatCard, ChatGroup, ChatRevision, ChatView } from '../shared/contracts/chat.js';
 
 export type SubmissionStatus = {
   kind:

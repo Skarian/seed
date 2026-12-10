@@ -7,7 +7,7 @@ import {
   initializeChatPrompts,
   CHAT_PROMPT_VERSION,
 } from '../server/chat/prompts.js';
-import { resolvePaths } from '../server/storage.js';
+import { resolvePaths } from '../server/core/storage.js';
 
 const roots: string[] = [];
 function fixture() {

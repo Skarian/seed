@@ -1,4 +1,4 @@
-import type { Provider } from '../../shared/pool.js';
+import type { Provider } from '../../shared/contracts/pool.js';
 import type { WorkflowId } from '../../shared/studio.js';
 
 const currencies = new Map<number, Intl.NumberFormat>();

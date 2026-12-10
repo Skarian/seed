@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { workerClassLabels, type PoolSnapshot, type PoolWorker } from '../../shared/pool.js';
+import type { PoolSnapshot, PoolWorker } from '../../shared/contracts/pool.js';
+import { workerClassLabels } from '../../shared/pool.js';
 import { hasUndismissedLaunchFailure, isRejectedLaunch } from '../../shared/worker-outcome.js';
 import { usePool, usePoolAction, usePoolBusy } from './api.js';
 import { AddWorkers } from './add-workers.js';

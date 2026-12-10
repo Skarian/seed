@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import type { LaunchRequest, WorkerOffer } from '../../shared/pool.js';
+import type { LaunchRequest, WorkerOffer } from '../../shared/contracts/pool.js';
 import { modelDownloadCost } from '../../shared/worker-offers.js';
 import { ApiError, useLaunch, usePool } from './api.js';
 import { money, plural, providerName, providers } from './format.js';

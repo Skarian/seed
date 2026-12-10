@@ -4,9 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
-import { createApp } from '../../../server/http.js';
-import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/storage.js';
-import type { OffersResponse } from '../../../shared/pool.js';
+import { createApp } from '../../../server/app/http.js';
+import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
+import type { OffersResponse } from '../../../shared/contracts/pool.js';
 import { fakeGpu } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { LibraryAsset } from '../../shared/studio.js';
+import type { LibraryAsset } from '../../shared/contracts/library.js';
 import { presentAsset } from '../spicy-mode.js';
 import {
   ORGANIZATION_CHANGED,

@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { GenerationRequest } from '../../shared/generation.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { usePool } from './api.js';

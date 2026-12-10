@@ -40,16 +40,10 @@ export function settingsOnlyMessage(text: string): boolean {
     .toLowerCase()
     .replace(/[.!?]+$/, '')
     .replace(/^please\s+/, '');
-  return (
-    /^(?:(?:set|change|use|make)\s+)?(?:the\s+)?seed\s+(?:(?:to|is)\s+)?(?:random|\d+)$/.test(
-      value,
-    ) ||
-    /^(?:(?:set|change)\s+)?(?:the\s+)?(?:count|output count|number of outputs)\s+(?:to\s+)?\d+$/.test(
-      value,
-    ) ||
-    /^(?:make|generate|create)\s+\d+\s+(?:outputs?|copies|variations)$/.test(value) ||
-    /^(?:(?:set|change)\s+)?(?:the\s+)?(?:aspect ratio|aspect)\s+(?:to\s+)?(?:16:9|9:16)$/.test(
-      value,
-    )
-  );
+  return [
+    /^(?:(?:set|change|use|make)\s+)?(?:the\s+)?seed\s+(?:(?:to|is)\s+)?(?:random|\d+)$/,
+    /^(?:(?:set|change)\s+)?(?:the\s+)?(?:count|output count|number of outputs)\s+(?:to\s+)?\d+$/,
+    /^(?:make|generate|create)\s+\d+\s+(?:outputs?|copies|variations)$/,
+    /^(?:(?:set|change)\s+)?(?:the\s+)?(?:aspect ratio|aspect)\s+(?:to\s+)?(?:16:9|9:16)$/,
+  ].some((pattern) => pattern.test(value));
 }

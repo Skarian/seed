@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { ChatMode } from '../../shared/chat.js';
-import { jobActive, jobNeedsAttention, jobState, type JobRecord } from '../../shared/jobs.js';
+import type { Mode } from '../../shared/contracts/common.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
+import { jobActive, jobNeedsAttention, jobState } from '../../shared/jobs.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { useJobs } from './api.js';
@@ -14,7 +15,7 @@ import { Button, Empty, Spinner, cx, icons, toast } from './ui.js';
 
 // The latest generation on Generate: progress, saved outputs and completion toasts.
 
-type Submission = { ids: string[]; workflow: WorkflowId; mode: ChatMode };
+type Submission = { ids: string[]; workflow: WorkflowId; mode: Mode };
 const media = (workflow: WorkflowId, count: number) =>
   plural(count, isVideoWorkflow(workflow) ? 'video' : 'image');
 const saved = (job: JobRecord) => job.state === 'completed' && job.outputs.length > 0;
@@ -46,7 +47,7 @@ function notify(records: JobRecord[], workflow: WorkflowId, id: string) {
 /** Follows only submissions made in this page session, so loading history never replays a
  *  toast. Each finished state toasts once, in the mode the request was made in; Generate stays
  *  mounted, so these appear on every page. */
-export function useFeedback(mode: ChatMode) {
+export function useFeedback(mode: Mode) {
   const jobs = useJobs().data;
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   useEffect(() => {
@@ -62,7 +63,7 @@ export function useFeedback(mode: ChatMode) {
   }, [jobs, submissions, mode]);
   return {
     jobs: jobs ?? [],
-    submitted: (records: JobRecord[], workflow: WorkflowId, made: ChatMode) => {
+    submitted: (records: JobRecord[], workflow: WorkflowId, made: Mode) => {
       const ids = records.map((job) => job.id);
       setSubmissions((list) => [...list, { ids, workflow, mode: made }]);
       const id = `generation-${ids[0]}`;

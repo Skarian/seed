@@ -2,11 +2,12 @@ import { it, expect, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { openDatabase, listAssets } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { upgradeConfig } from '../server/config-upgrade.js';
-import { Loras } from '../server/loras.js';
-import { LoraImports } from '../server/lora-imports.js';
+import { openDatabase } from '../server/core/db.js';
+import { listAssets } from '../server/library/routes.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { upgradeConfig } from '../server/app/config-upgrade.js';
+import { Loras } from '../server/loras/loras.js';
+import { LoraImports } from '../server/loras/imports.js';
 
 const roots: string[] = [];
 afterEach(() => {

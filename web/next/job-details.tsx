@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { jobActive, jobState, jobStateLabels, type JobRecord } from '../../shared/jobs.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
+import { jobActive, jobState, jobStateLabels } from '../../shared/jobs.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { useJobAction, useRecoverJob } from './api.js';
 import { dateTime, workflowNames } from './format.js';

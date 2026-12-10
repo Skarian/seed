@@ -1,6 +1,6 @@
 import { clientId } from './identity.js';
 import React, { useState, useRef, useEffect } from 'react';
-import type { GenerationRequest } from '../shared/generation.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { RequestAsset } from './request-fields.js';
 import type { PreviewRequestInput } from './request-preview.js';
 import { AssetThumbnail } from './asset-thumbnail.js';

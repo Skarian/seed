@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { ChatMode } from '../../shared/chat.js';
-import type { InputReference } from '../../shared/generation.js';
+import type { Mode } from '../../shared/contracts/common.js';
+import type { InputReference } from '../../shared/contracts/generation.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
 import { api } from './api.js';
-import type { AssetNote } from './library-api.js';
+import type { AssetNote } from '../../shared/contracts/library.js';
 import { content, inspect, upload } from './media-files.js';
 import { useMode } from './store.js';
 
@@ -107,11 +107,11 @@ const uploadStep = (event: UploadEvent): Partial<InputItem> =>
 
 /** Left out of the remembered set: they describe this page session only. */
 const transient = ['file', 'url', 'upload', 'progress', 'error'];
-const storageKey = (workflow: InputWorkflow, mode: ChatMode) => `seed.inputs.${workflow}.${mode}`;
+const storageKey = (workflow: InputWorkflow, mode: Mode) => `seed.inputs.${workflow}.${mode}`;
 type Saved = Omit<InputItem, 'url' | 'upload'> & { asset_id: string };
 const isSaved = (value: unknown): value is Saved =>
   !!value && typeof value === 'object' && 'asset_id' in value && typeof value.asset_id === 'string';
-function restore(workflow: InputWorkflow, mode: ChatMode): InputItem[] {
+function restore(workflow: InputWorkflow, mode: Mode): InputItem[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(storageKey(workflow, mode)) ?? '[]');
     const list = Array.isArray(saved) ? (saved as unknown[]) : [];
@@ -126,9 +126,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const forget = (item: InputItem) => item.url.startsWith('blob:') && URL.revokeObjectURL(item.url);
 
 /** Messages and note requests belong to the mode they were made in. */
-type Scoped = { mode?: ChatMode; list: string[] };
+type Scoped = { mode?: Mode; list: string[] };
 type State = {
-  sets: Partial<Record<ChatMode, InputItem[]>>;
+  sets: Partial<Record<Mode, InputItem[]>>;
   busy: boolean;
   errors: Scoped;
   notes: Scoped;
@@ -152,10 +152,10 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
     state = { ...state, ...patch };
     listeners.forEach((listener) => listener());
   };
-  const items = (mode: ChatMode) =>
+  const items = (mode: Mode) =>
     state.sets[mode] ?? (first[mode] ??= defer ? [] : restore(workflow, mode));
   /** When editing an image, the Source always comes first, and there always is one. */
-  const write = (mode: ChatMode, list: InputItem[]) => {
+  const write = (mode: Mode, list: InputItem[]) => {
     let next = list;
     if (editing && next.length && !next.some((item) => item.role === 'source'))
       next = next.map((item, index) => ({ ...item, role: index ? 'reference' : 'source' }));
@@ -175,7 +175,7 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       set({ unsaved: true });
     }
   };
-  const change = (mode: ChatMode, id: string, patch: Partial<InputItem>) =>
+  const change = (mode: Mode, id: string, patch: Partial<InputItem>) =>
     write(
       mode,
       items(mode).map((item) =>
@@ -186,7 +186,7 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
             : item,
       ),
     );
-  async function send(mode: ChatMode, item: InputItem) {
+  async function send(mode: Mode, item: InputItem) {
     const step = (event: UploadEvent) => change(mode, item.id, uploadStep(event));
     try {
       const asset_id = await upload(item, mode, (progress) => step({ type: 'progress', progress }));
@@ -198,7 +198,7 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
     }
   }
   /** Adds files one at a time within the limits, and asks for notes on files without one. */
-  async function add(mode: ChatMode, sources: InputSource[], ask: boolean) {
+  async function add(mode: Mode, sources: InputSource[], ask: boolean) {
     if (state.busy) return;
     set({ busy: true });
     const started = ++epoch;
@@ -231,7 +231,7 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
     set({ busy: false, ...current });
   }
   /** Uploads what is still local and saves its notes, then returns the request's inputs. */
-  async function commit(mode: ChatMode) {
+  async function commit(mode: Mode) {
     const references: InputReference[] = [];
     for (const item of items(mode)) {
       const asset = item.asset_id ?? (await send(mode, item));
@@ -255,7 +255,7 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    remove: (mode: ChatMode, id: string) => {
+    remove: (mode: Mode, id: string) => {
       items(mode)
         .filter((item) => item.id === id)
         .forEach(forget);
@@ -265,7 +265,7 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       );
     },
     /** Replaces the inputs (clears them by default) and drops an add still reading files. */
-    replace: (mode: ChatMode, list: InputItem[] = []) => {
+    replace: (mode: Mode, list: InputItem[] = []) => {
       epoch++;
       items(mode).forEach(forget);
       write(mode, list);

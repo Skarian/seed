@@ -3,11 +3,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import Fastify from 'fastify';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Jobs } from '../server/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Jobs } from '../server/jobs/jobs.js';
 import { Chats } from '../server/chat/service.js';
-import { registerChats } from '../server/chat/http.js';
+import { registerChats } from '../server/chat/routes.js';
 import { fakePool } from './fake-pool.js';
 
 it('accepts UI mention bindings over HTTP, retains history and resolves source tokens in the real provider context', async () => {

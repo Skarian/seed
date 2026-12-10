@@ -6,19 +6,25 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
-import type { ClearedActivity } from '../../shared/activity.js';
-import type { ChatMode } from '../../shared/chat.js';
-import type { JobRecord } from '../../shared/jobs.js';
-import type { LoraImportActivity } from '../../shared/loras.js';
+import type {
+  ClearedActivity,
+  JobRecord,
+  JobsPage,
+  StudioSnapshot,
+} from '../../shared/contracts/jobs.js';
+import type { Mode } from '../../shared/contracts/common.js';
+
+type Items<T> = { items: T[] };
+import type { LoraImportActivity } from '../../shared/contracts/loras.js';
 import type {
   LaunchRequest,
+  LocalPoolStatus,
   OffersResponse,
   PoolAction,
   PoolSnapshot,
+  StartupLogSnapshot,
   WorkerClass,
-} from '../../shared/pool.js';
-import type { StartupLogSnapshot } from '../../shared/startup-logs.js';
-import type { StudioSnapshot } from '../../shared/studio.js';
+} from '../../shared/contracts/pool.js';
 
 /** A failed API call. `message` is the server's user-facing text when it sent one. */
 export class ApiError extends Error {
@@ -146,7 +152,7 @@ export const usePool = () =>
 export const useJobs = () =>
   useQuery({
     queryKey: keys.jobs,
-    queryFn: ({ signal }) => api<{ items: JobRecord[] }>('/jobs', ['items'], { signal }),
+    queryFn: ({ signal }) => api<JobsPage>('/jobs', ['items'], { signal }),
     select: (page) => page.items,
     refetchInterval: 3000,
   });
@@ -208,19 +214,10 @@ export function useLaunch() {
 }
 
 /** This PC's installation. The worker itself comes with the pool; only setup needs this. */
-export type LocalSetup = {
-  supported: boolean;
-  installed: boolean;
-  state: string;
-  phase: string;
-  error?: string;
-  bytes_done: number;
-  bytes_total: number;
-};
 export const useLocalSetup = () =>
   useQuery({
     queryKey: keys.localSetup,
-    queryFn: ({ signal }) => api<{ setup: LocalSetup }>('/pool/local', ['setup'], { signal }),
+    queryFn: ({ signal }) => api<LocalPoolStatus>('/pool/local', ['setup'], { signal }),
     select: (data) => data.setup,
     refetchInterval: (query) => (query.state.data?.setup.state === 'running' ? 2000 : false),
   });
@@ -261,18 +258,17 @@ export const useStartupLogs = (workerId: string, enabled: boolean, state: string
   });
 
 /** Activity's lists poll only while it is open. Workers come from the pool. */
-export function useActivity(mode: ChatMode) {
+export function useActivity(mode: Mode) {
   const poll = { refetchInterval: 2000 } as const;
   const jobs = useQuery({
     queryKey: [...keys.activity, 'jobs', mode],
-    queryFn: ({ signal }) =>
-      api<{ items: JobRecord[] }>(`/jobs?mode=${mode}`, ['items'], { signal }),
+    queryFn: ({ signal }) => api<JobsPage>(`/jobs?mode=${mode}`, ['items'], { signal }),
     ...poll,
   });
   const imports = useQuery({
     queryKey: [...keys.activity, 'imports', mode],
     queryFn: ({ signal }) =>
-      api<{ items: LoraImportActivity[] }>(`/lora-imports?mode=${mode}`, ['items'], { signal }),
+      api<Items<LoraImportActivity>>(`/lora-imports?mode=${mode}`, ['items'], { signal }),
     ...poll,
   });
   const cleared = useQuery({
@@ -287,7 +283,7 @@ export function useActivity(mode: ChatMode) {
 export function useClearActivity() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (mode: ChatMode) =>
+    mutationFn: (mode: Mode) =>
       api<ClearedActivity>('/activity/clear', ['jobs', 'imports', 'workers'], { body: { mode } }),
     onSuccess: async (cleared) => {
       await writeResponse(client, [...keys.activity, 'cleared'], cleared);

@@ -4,10 +4,10 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as files from 'node:fs/promises';
 import path from 'node:path';
-import { downloadAndRelayBaseModel } from '../server/base-model-transfer.js';
-import { WorkerConnection } from '../server/worker.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import type { ModelSource } from '../server/pool-contracts.js';
+import { downloadAndRelayBaseModel } from '../server/worker/base-model.js';
+import { WorkerConnection } from '../server/worker/connection.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import type { ModelSource } from '../server/worker/contracts.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();

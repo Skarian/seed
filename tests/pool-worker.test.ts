@@ -3,10 +3,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync }
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { PoolWorkerDriver } from '../server/pool-worker.js';
-import { WorkerHttpError } from '../server/worker-transfer.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import type { RentalRecord, WorkerOutput } from '../server/pool-contracts.js';
+import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
+import { WorkerHttpError } from '../server/worker/transfer.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
+import type { RentalRecord, WorkerOutput } from '../server/worker/contracts.js';
 const worker = {
   id: 'worker',
   worker_class: 'video',

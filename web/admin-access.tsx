@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AccessSettings } from '../shared/access.js';
+import type { AccessSettings } from '../shared/contracts/admin.js';
 import { adminApi as api } from './admin-api.js';
 
 export function AdminAccess() {

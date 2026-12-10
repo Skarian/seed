@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { PoolWorker } from '../shared/pool.js';
+import type { PoolWorker } from '../shared/contracts/pool.js';
 import { poolStatusText, downloadTime } from '../web/worker-status.js';
 it('distinguishes preparation, available capacity, busy jobs and shutdown', () => {
   const workers = [

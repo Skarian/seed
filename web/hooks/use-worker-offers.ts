@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { OffersResponse, WorkerClass } from '../../shared/pool.js';
+import type { OffersResponse, WorkerClass } from '../../shared/contracts/pool.js';
 
 export function useWorkerOffers(workerClass: WorkerClass, enabled: boolean) {
   const [state, setState] = useState<{

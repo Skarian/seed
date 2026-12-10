@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useSaveFrame, type AssetDetails } from './library-api.js';
+import type { AssetDetails } from '../../shared/contracts/library.js';
+import { useSaveFrame } from './library-api.js';
 import { bytes } from './format.js';
 import { marks } from './organize.js';
 import { Popover } from './overlays.js';

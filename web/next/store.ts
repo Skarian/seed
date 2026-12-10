@@ -1,12 +1,13 @@
 import { create } from 'zustand';
-import type { ChatMode } from '../../shared/chat.js';
-import {
-  patchGeneration,
-  type GenerationRequest,
-  type LoraSelection,
-} from '../../shared/generation.js';
-import type { WorkerClass } from '../../shared/pool.js';
-import { defaultPreferences, type ResolutionSize } from '../../shared/resolution.js';
+import type { Mode } from '../../shared/contracts/common.js';
+import type {
+  GenerationRequest,
+  LoraSelection,
+  ResolutionSize,
+} from '../../shared/contracts/generation.js';
+import type { WorkerClass } from '../../shared/contracts/pool.js';
+import { patchGeneration } from '../../shared/generation.js';
+import { defaultPreferences } from '../../shared/resolution.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import {
   DEFAULT_VIDEO_DETAIL,
@@ -129,7 +130,7 @@ type WorkersDialog = {
 type LibraryView = {
   kind: LibraryKind;
   favorites: boolean;
-  collection: Partial<Record<ChatMode, string>>;
+  collection: Partial<Record<Mode, string>>;
 };
 type Asset = { id: string; name: string };
 
@@ -235,4 +236,4 @@ useStore.subscribe((state, previous) => {
   if (unsaved !== state.draftsUnsaved) useStore.setState({ draftsUnsaved: unsaved });
 });
 
-export const useMode = (): ChatMode => useStore((state) => (state.spicy ? 'nsfw' : 'sfw'));
+export const useMode = (): Mode => useStore((state) => (state.spicy ? 'nsfw' : 'sfw'));

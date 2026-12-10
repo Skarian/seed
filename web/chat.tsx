@@ -23,7 +23,15 @@ import {
   jobName,
   jobApi,
 } from './job-ui.js';
-import { jobActive, jobState, type JobRecord } from '../shared/jobs.js';
+import type { JobRecord } from '../shared/contracts/jobs.js';
+import type {
+  ChatView,
+  ChatCard,
+  ChatRevision,
+  ChatMessage,
+  ChatGroup,
+} from '../shared/contracts/chat.js';
+import { jobActive, jobState } from '../shared/jobs.js';
 import { uploadReferences } from './uploads.js';
 import { ChatMarkdown } from './chat-markdown.js';
 import { AssetThumbnail } from './asset-thumbnail.js';
@@ -35,15 +43,8 @@ import { toast } from 'react-hot-toast/headless';
 import { Modal } from './modal.js';
 import { createPortal, flushSync } from 'react-dom';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type {
-  ChatView,
-  ChatWorkflow,
-  ChatCard,
-  ChatRevision,
-  ChatMessage,
-  ChatGroup,
-} from '../shared/chat.js';
 import type { RequestPreviewContext } from './request-preview.js';
+import type { WorkflowId } from '../shared/studio.js';
 import { useSpicy } from './spicy-mode.js';
 import { GalleryPicker } from './gallery-picker.js';
 import { useReferences, NoteModal } from './references.js';
@@ -53,7 +54,7 @@ import { ConfirmDialog } from './confirm-dialog.js';
 import { useWorkerPool } from './hooks/use-worker-pool.js';
 import { submissionStatus } from './chat-submission-status.js';
 
-const workflows: Record<ChatWorkflow, { label: string; command: string }> = {
+const workflows: Record<WorkflowId, { label: string; command: string }> = {
   'image-to-image': { label: workflowLabels['image-to-image'], command: '/image-to-image' },
   'text-to-image': { label: workflowLabels['text-to-image'], command: '/text-to-image' },
   'text-to-video': { label: workflowLabels['text-to-video'], command: '/text-to-video' },
@@ -845,7 +846,7 @@ export function Chat({
     }
     return act(() => api('chats/' + chat.id, 'PATCH', { version: chat.version, ...values }));
   }
-  async function chooseWorkflow(workflow: ChatWorkflow | 'reasoning') {
+  async function chooseWorkflow(workflow: WorkflowId | 'reasoning') {
     if (busy) return;
     const original = text,
       position = caret,
@@ -878,7 +879,7 @@ export function Chat({
     if (!card && commandOpen && message === text) {
       if (commandResults.length)
         await chooseWorkflow(
-          commandResults[commandIndex % commandResults.length]![0] as ChatWorkflow | 'reasoning',
+          commandResults[commandIndex % commandResults.length]![0] as WorkflowId | 'reasoning',
         );
       else setError('No matching command. Edit the command or press Escape to dismiss it.');
       return;
@@ -894,7 +895,7 @@ export function Chat({
     let workflow = chat.workflow,
       reasoning = chat.reasoning;
 
-    if (entry) workflow = entry[0] as ChatWorkflow;
+    if (entry) workflow = entry[0] as WorkflowId;
     if (branchDraft) workflow = branchDraft.jobs[0]!.request.workflow;
     if (card) workflow = card.workflow;
     if (!message.trim()) {
@@ -1534,7 +1535,7 @@ export function Chat({
                       aria-selected={index === commandIndex % commandResults.length}
                       key={id}
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => void chooseWorkflow(id as ChatWorkflow | 'reasoning')}
+                      onClick={() => void chooseWorkflow(id as WorkflowId | 'reasoning')}
                     >
                       <span className="workflow-symbol">
                         {id === 'text-to-image'
@@ -1624,7 +1625,7 @@ export function Chat({
                       e.preventDefault();
                       void chooseWorkflow(
                         commandResults[commandIndex % commandResults.length]![0] as
-                          ChatWorkflow | 'reasoning',
+                          WorkflowId | 'reasoning',
                       );
                       return;
                     }

@@ -1,6 +1,6 @@
 import { SelectedLoras } from './lora-picker.js';
 import React from 'react';
-import type { JobRecord } from '../shared/jobs.js';
+import type { JobRecord } from '../shared/contracts/jobs.js';
 import { AssetThumbnail } from './asset-thumbnail.js';
 import { jobName, JobButton } from './job-ui.js';
 import type { PreviewRequestInput } from './request-preview.js';

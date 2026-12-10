@@ -1,0 +1,223 @@
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { Health } from '../../shared/contracts/admin.js';
+import { HttpAccess } from '../admin/access.js';
+import { clientFailurePath, registerDiagnostics } from '../admin/diagnostics.js';
+import { registerAdmin } from '../admin/routes.js';
+import { chatCredential } from '../chat/credentials.js';
+import { registerChats } from '../chat/routes.js';
+import { Chats } from '../chat/service.js';
+import { openDatabase } from '../core/db.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { fail } from '../core/http.js';
+import { packageRoot } from '../core/runtime.js';
+import { prepareStorage, type StudioPaths } from '../core/storage.js';
+import { Activity } from '../jobs/activity.js';
+import { Jobs } from '../jobs/jobs.js';
+import { registerJobs } from '../jobs/routes.js';
+import { sweepMediaCaches } from '../library/cache.js';
+import { Previews } from '../library/previews.js';
+import { registerLibrary } from '../library/routes.js';
+import { LocalSetup } from '../local/setup.js';
+import { LocalWorker } from '../local/worker.js';
+import { LoraImports } from '../loras/imports.js';
+import { Loras } from '../loras/loras.js';
+import { registerLoras } from '../loras/routes.js';
+import { WorkerPool } from '../pool/pool.js';
+import { createProviders } from '../pool/providers.js';
+import { registerPool } from '../pool/routes.js';
+import { PoolWorkerDriver } from '../pool/worker-driver.js';
+import type { PoolDependencies } from '../worker/contracts.js';
+import { upgradeConfig } from './config-upgrade.js';
+import { acquireCoordinator } from './coordinator-lock.js';
+
+const pages = ['/library', '/chat', '/admin'];
+const contentSecurityPolicy =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+export async function createApp(options: {
+  paths: StudioPaths;
+  port: number;
+  webRoot?: string;
+  host?: string;
+  poolDependencies?: PoolDependencies;
+  providerFetch?: typeof fetch;
+  chatFetch?: typeof fetch;
+}) {
+  const { paths } = options;
+  const access = new HttpAccess(paths, options.host ?? '127.0.0.1', options.port);
+  prepareStorage(paths);
+  const releaseCoordinator = acquireCoordinator(paths);
+  let db: ReturnType<typeof openDatabase>;
+  try {
+    upgradeConfig(paths);
+    db = openDatabase(paths.data);
+  } catch (error) {
+    releaseCoordinator();
+    throw error;
+  }
+  const diagnostics = new Diagnostics(db, paths, options.poolDependencies?.now);
+  const record = (operation: string, data?: object, level?: 'warn' | 'error') =>
+    diagnostics.event({ category: 'server', operation, data, level });
+  try {
+    const dependencies = options.poolDependencies ?? {
+      providers: createProviders(paths, options.providerFetch, diagnostics),
+      worker: new PoolWorkerDriver(paths, diagnostics),
+    };
+    const pool = new WorkerPool(db, paths, new Loras(paths), dependencies, diagnostics);
+    const localSetup = new LocalSetup(paths);
+    if (!options.poolDependencies) pool.local = new LocalWorker(db, paths);
+    const jobs = new Jobs(db, paths, pool);
+    const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
+    const activity = new Activity(paths);
+    const chats = new Chats(db, paths, jobs, options.chatFetch);
+    const previews = new Previews(paths.data, paths.cache);
+    const sweepCaches = () =>
+      sweepMediaCaches(db, paths, jobs, (failure) =>
+        record('media.cache_cleanup', failure, 'warn'),
+      );
+    await jobs.serialize(sweepCaches);
+    // pluginTimeout also bounds preClose, which waits for the local engine to exit.
+    const app = Fastify({
+      logger: false,
+      pluginTimeout: 150_000,
+      genReqId: () => randomUUID(),
+      bodyLimit: 16 * 1024,
+      trustProxy: false,
+      ajv: { customOptions: { removeAdditional: false } },
+    });
+    app.decorate('seedPool', pool);
+    const instanceId = randomUUID();
+
+    app.addHook('onRequest', async (request, reply) => {
+      // A loopback bind alone does not protect against DNS rebinding or hostile websites.
+      const origin = access.originFor(request.headers.host);
+      const untrusted = 'Open Seed using its local address or configured remote URL.';
+      if (!origin) return fail(reply, 403, 'untrusted_host', untrusted);
+      const site = request.headers['sec-fetch-site'];
+      const read = ['GET', 'HEAD'].includes(request.method);
+      // Identity-provider redirects retain cross-site metadata on the return navigation.
+      // Allow only the HTML entry pages; API/media reads and all writes remain isolated.
+      const pageNavigation =
+        read &&
+        ['/', '/index.html', ...pages].includes(request.url.split('?')[0] ?? '') &&
+        request.headers['sec-fetch-mode'] === 'navigate' &&
+        request.headers['sec-fetch-dest'] === 'document';
+      if (
+        (site && site !== 'same-origin' && site !== 'none' && !pageNavigation) ||
+        (request.headers.origin && request.headers.origin !== origin)
+      )
+        return fail(reply, 403, 'untrusted_origin', 'Cross-site access is not allowed.');
+      if (!read && request.headers.origin !== origin)
+        return fail(reply, 403, 'origin_required', 'A same-origin request is required.');
+    });
+    app.addHook('onSend', async (request, reply, payload) => {
+      if (reply.statusCode >= 400 && request.routeOptions.url !== clientFailurePath) {
+        let detail: unknown;
+        try {
+          if (typeof payload === 'string')
+            detail = (JSON.parse(payload) as { error?: unknown }).error;
+        } catch {
+          /* Not a JSON error body. */
+        }
+        const { method, routeOptions, id } = request,
+          status = reply.statusCode;
+        diagnostics.event({
+          category: 'server',
+          operation: 'http.response',
+          level: status >= 500 ? 'error' : 'warn',
+          request_id: id,
+          data: { method, path: routeOptions.url, status, error: detail },
+        });
+      }
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Referrer-Policy', 'no-referrer');
+      reply.header('Content-Security-Policy', contentSecurityPolicy);
+      if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+      return payload;
+    });
+    app.setErrorHandler((error, request, reply) => {
+      diagnostics.error('http.exception', error, { request_id: request.id });
+      const statusCode =
+        error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
+      return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500
+        ? fail(reply, statusCode, 'invalid_request', 'Check the request and try again.')
+        : fail(reply, 500, 'internal_error', 'seed could not complete this request.');
+    });
+    await registerLibrary(app, db, paths, jobs.media, previews, jobs, sweepCaches);
+    registerDiagnostics(app, diagnostics);
+    registerJobs(app, db, paths, jobs, { activity, imports, pool });
+    registerLoras(app, jobs.loras, imports);
+    registerPool(app, pool, localSetup, diagnostics);
+    registerAdmin(app, paths, {
+      access,
+      fetcher: options.providerFetch,
+      changeCredential: (field, next, previous, commit) =>
+        pool.withCredentialChange(field, next, previous, commit),
+    });
+    registerChats(app, chats, () => Boolean(chatCredential(paths)));
+    app.get('/api/v1/health', (): Health => ({
+      application: 'seed',
+      version: '0.1.0',
+      instance_id: instanceId,
+    }));
+    app.addHook('onReady', async () => {
+      record('started', { instance_id: instanceId });
+      pool.start();
+      jobs.start();
+    });
+    app.addHook('preClose', async () => {
+      // Every shutdown stage runs even if another fails. Diagnostics never throw.
+      const attempt = (stage: string, close: () => Promise<unknown>) =>
+        close().catch(() => record('close.incomplete', { stage }));
+      await Promise.all([
+        attempt('local', async () => pool.local?.close()),
+        attempt('background_0', () => localSetup.close()),
+        attempt('background_1', () => imports.close()),
+        attempt('background_2', () => chats.close()),
+      ]);
+      await attempt('cloud', () => pool.close({ skipLocal: true }));
+      await attempt('jobs', () => jobs.close());
+    });
+    app.addHook('onClose', async () => {
+      await jobs.media.close();
+      record('stopped');
+      db.close();
+      releaseCoordinator();
+    });
+
+    const webRoot = options.webRoot ?? path.join(packageRoot, 'web');
+    if (existsSync(path.join(webRoot, 'index.html'))) {
+      await app.register(fastifyStatic, {
+        root: webRoot,
+        dotfiles: 'deny',
+        index: ['index.html'],
+        preCompressed: true,
+        cacheControl: false,
+        setHeaders(response, file) {
+          response.header(
+            'Cache-Control',
+            path.relative(webRoot, file).startsWith('assets' + path.sep)
+              ? 'public, max-age=31536000, immutable'
+              : 'no-cache',
+          );
+        },
+      });
+      for (const page of pages) app.get(page, (_request, reply) => reply.sendFile('index.html'));
+      // The rebuilt web app: every address under /next/ opens its page.
+      app.get('/next/*', (_request, reply) => reply.sendFile('next/index.html'));
+    }
+    app.setNotFoundHandler((_request, reply) =>
+      fail(reply, 404, 'not_found', 'This page or operation is not available.'),
+    );
+    return app;
+  } catch (error) {
+    diagnostics.error('server.initialize', error);
+    db.close();
+    releaseCoordinator();
+    throw error;
+  }
+}

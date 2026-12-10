@@ -3,17 +3,16 @@ import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import sharp from 'sharp';
-import { imageRequest } from '../server/workflows.js';
-import { graphFor } from '../server/worker-graphs.js';
-import { hardwareProfile } from '../server/hardware.js';
-import { editDimensions } from '../server/image-edit.js';
-import { Media, probe, transcode, type PreparedReference } from '../server/media.js';
-import { Jobs } from '../server/jobs.js';
-import { openDatabase } from '../server/db.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
+import { imageRequest } from '../server/requests/workflows.js';
+import { graphFor } from '../server/jobs/graphs.js';
+import { hardwareProfile } from '../server/core/hardware.js';
+import { editDimensions } from '../shared/resolution.js';
+import { Media, probe, transcode, type PreparedReference } from '../server/library/media.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { prepareStorage, resolvePaths } from '../server/core/storage.js';
 import { fakePool } from './fake-pool.js';
-import type { InputReference } from '../shared/generation.js';
-import type { ImageSize, VideoSize } from '../shared/resolution.js';
+import type { InputReference, ImageSize, VideoSize } from '../shared/contracts/generation.js';
 
 afterEach(() => vi.unstubAllEnvs());
 const source: InputReference = { id: 'source', asset_id: 'photo', kind: 'image', role: 'source' };

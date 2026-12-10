@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { Diagnostics, sanitize, boundedText } from '../server/diagnostics.js';
+import { Diagnostics, sanitize, boundedText } from '../server/core/diagnostics.js';
 it('redacts nested JSON strings in the observed Vast SSH response shape', () => {
   const response = {
     key: JSON.stringify({
@@ -16,13 +16,13 @@ it('redacts nested JSON strings in the observed Vast SSH response shape', () => 
     private_key: '[REDACTED]',
   });
 });
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { createProviders } from '../server/pool-providers.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { createProviders } from '../server/pool/providers.js';
 import { fakePool } from './fake-pool.js';
-import { WorkerPool } from '../server/pool.js';
-import { Loras } from '../server/loras.js';
-import { PoolError } from '../server/pool-errors.js';
+import { WorkerPool } from '../server/pool/pool.js';
+import { Loras } from '../server/loras/loras.js';
+import { PoolError } from '../server/worker/errors.js';
 
 async function fixture(fn: (f: any) => Promise<void>) {
   mkdirSync('.local/tests', { recursive: true });

@@ -8,7 +8,16 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
-import type { AssetCollection, AssetOrganization, LibraryAsset } from '../../shared/studio.js';
+import type {
+  AssetCollection,
+  AssetDetails,
+  AssetNote,
+  AssetOrganization,
+  CollectionList,
+  LibraryAsset,
+  LibraryPage,
+  SavedFrame,
+} from '../../shared/contracts/library.js';
 import { api, jobsChanged } from './api.js';
 import { useMode } from './store.js';
 
@@ -16,27 +25,9 @@ const keys = { library: ['library'], collections: ['collections'] } as const;
 
 // Library. The query cache is the one store for files, favorites and collections: every
 // confirmed change is written into each cached list, and pending changes win over reads.
-type LibraryPage = { items: LibraryAsset[]; next_cursor: string | null };
 type Pages = InfiniteData<LibraryPage>;
 export type LibraryKind = 'all' | LibraryAsset['kind'];
 export type LibraryFilter = { kind: LibraryKind; favorites: boolean; collection: string };
-/** `GET /assets/:id`: the file's metadata and organization. Not declared in shared/. */
-export type AssetDetails = Partial<AssetOrganization> & {
-  kind: LibraryAsset['kind'];
-  name: string;
-  mime_type?: string;
-  width?: number;
-  height?: number;
-  duration?: number;
-  size?: number;
-  has_audio?: boolean;
-  fps?: number;
-  executor?: 'local' | 'cloud';
-  execution_profile?: string;
-  state?: 'uploading' | 'verifying' | 'ready' | 'error';
-  error?: string;
-};
-export type AssetNote = { note: string; revision: number };
 const asset = (id: string, rest = '') => `/assets/${encodeURIComponent(id)}${rest}`;
 
 const unique = (data: Pages) => {
@@ -162,7 +153,7 @@ export const useCollections = () => {
   return useQuery({
     queryKey: [...keys.collections, mode],
     queryFn: ({ signal }) =>
-      api<{ items: AssetCollection[] }>(`/collections?mode=${mode}`, ['items'], { signal }),
+      api<CollectionList>(`/collections?mode=${mode}`, ['items'], { signal }),
     select: (data) => data.items,
     refetchOnWindowFocus: 'always',
   });
@@ -214,7 +205,7 @@ export function useSaveFrame(id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (seconds: number) =>
-      api<{ id: string; url: string }>(asset(id, '/frames'), ['id', 'url'], {
+      api<SavedFrame>(asset(id, '/frames'), ['id', 'url'], {
         body: { time_seconds: seconds },
       }),
     onSuccess: () => void client.invalidateQueries({ queryKey: keys.library }),

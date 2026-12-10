@@ -1,13 +1,7 @@
 import React, { useState } from 'react';
-import { LOCAL_MODEL_IDLE_MINUTES, type LocalWorkerView } from '../../shared/local-worker.js';
-import type { PoolWorker } from '../../shared/pool.js';
-import {
-  useLocalAction,
-  useLocalSetup,
-  usePool,
-  type LocalAction,
-  type LocalSetup,
-} from './api.js';
+import type { LocalSetupStatus, LocalWorkerView, PoolWorker } from '../../shared/contracts/pool.js';
+import { LOCAL_MODEL_IDLE_MINUTES } from '../../shared/local-worker.js';
+import { useLocalAction, useLocalSetup, usePool, type LocalAction } from './api.js';
 import { bytes } from './format.js';
 import { Confirm } from './overlays.js';
 import { Badge, Button, Disclosure, Progress, cx } from './ui.js';
@@ -208,7 +202,7 @@ type LocalButton = {
   tone?: 'primary' | 'danger';
   blocked?: boolean;
 };
-function localButtons(worker: LocalWorkerView | null, setup?: LocalSetup) {
+function localButtons(worker: LocalWorkerView | null, setup?: LocalSetupStatus) {
   const running = setup?.state === 'running';
   const buttons: LocalButton[] = [];
   if (worker?.issue)
@@ -243,7 +237,7 @@ function localButtons(worker: LocalWorkerView | null, setup?: LocalSetup) {
     buttons.push({ label: 'Cancel current and stop', input: { action: 'cancel' }, tone: 'danger' });
   return buttons;
 }
-function localNote(worker: LocalWorkerView | null, setup?: LocalSetup) {
+function localNote(worker: LocalWorkerView | null, setup?: LocalSetupStatus) {
   const idle = `Models load when needed and unload ${LOCAL_MODEL_IDLE_MINUTES} minutes after the last output is saved.`;
   if (!setup) return `${idle} Checking local setup…`;
   if (!setup.installed)
@@ -327,7 +321,13 @@ export function ThisPc() {
   );
 }
 
-function LocalProgress({ worker, setup }: { worker: LocalWorkerView | null; setup?: LocalSetup }) {
+function LocalProgress({
+  worker,
+  setup,
+}: {
+  worker: LocalWorkerView | null;
+  setup?: LocalSetupStatus;
+}) {
   const download = worker?.adapter_download;
   return (
     <>
@@ -365,7 +365,7 @@ function LocalProgress({ worker, setup }: { worker: LocalWorkerView | null; setu
 }
 
 function LocalStorage(props: {
-  setup?: LocalSetup;
+  setup?: LocalSetupStatus;
   disabled: boolean;
   onRemove: (kind: keyof typeof cleanupText) => void;
 }) {

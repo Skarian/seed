@@ -1,27 +1,14 @@
 import React, { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ChatMode } from '../../shared/chat.js';
-import type { LoraSelection } from '../../shared/generation.js';
-import type { LoraRoute } from '../../shared/loras.js';
+import type { Mode } from '../../shared/contracts/common.js';
+import type { LoraSelection } from '../../shared/contracts/generation.js';
+import type { LoraEntry as Lora, LoraRoute } from '../../shared/contracts/loras.js';
 import { api, keys, usePool } from './api.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
 import { Checkbox, Disclosure, TextInput, cx } from './ui.js';
 
 // The LoRA picker of the request form.
-
-/** `GET /loras`: the LoRAs offered in a mode. Not declared in shared/. */
-type Lora = LoraSelection & {
-  name: string;
-  version?: string;
-  description?: string;
-  source_url?: string;
-  route: LoraRoute;
-  compatibility: 'untested' | 'verified';
-  source_status: 'ready' | 'needs_source';
-  default_scale: number;
-  trigger_words?: string[];
-};
 
 const link = 'font-medium text-accent-ink hover:underline';
 const AdminLink = ({ children }: { children: string }) => (
@@ -127,7 +114,7 @@ function LoraOption(props: {
 /** Up to three LoRAs for the request's route. Choices that no longer fit the route, or whose
  *  revision changed, are dropped without asking. */
 export function LoraPicker(props: {
-  mode: ChatMode;
+  mode: Mode;
   route: LoraRoute;
   value: LoraSelection[];
   onChange: (loras: LoraSelection[]) => void;

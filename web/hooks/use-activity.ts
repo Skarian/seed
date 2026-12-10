@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { JobRecord } from '../../shared/jobs.js';
-import type { LoraImportActivity } from '../../shared/loras.js';
+import type { JobRecord, ClearedActivity } from '../../shared/contracts/jobs.js';
+import type { LoraImportActivity } from '../../shared/contracts/loras.js';
 import {
   emptyClearedActivity,
   visibleActivityJob,
   visibleActivityImport,
-  type ClearedActivity,
 } from '../../shared/activity.js';
 
 export function useActivity(mode: string) {

@@ -1,11 +1,11 @@
 import { it, expect, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { Diagnostics } from '../server/diagnostics.js';
-import { ProviderLogs } from '../server/provider-logs.js';
-import type { RentalRecord } from '../server/pool-contracts.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
+import { ProviderLogs } from '../server/pool/provider-logs.js';
+import type { RentalRecord } from '../server/worker/contracts.js';
 async function fixture(fn: (f: any) => Promise<void>) {
   mkdirSync('.local/tests', { recursive: true });
   const root = mkdtempSync(path.resolve('.local/tests/provider-logs-')),

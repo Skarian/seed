@@ -1,4 +1,4 @@
-import type { PoolWorker } from '../shared/pool.js';
+import type { PoolWorker } from '../shared/contracts/pool.js';
 
 export function poolStatusText(workers: PoolWorker[]) {
   const groups = { preparing: 0, ready: 0, busy: 0, attention: 0, quitting: 0 };

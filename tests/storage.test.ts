@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
-import { listAssets, openDatabase } from '../server/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
+import { openDatabase } from '../server/core/db.js';
+import { listAssets } from '../server/library/routes.js';
 
 const roots: string[] = [];
 function fixture() {

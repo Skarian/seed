@@ -1,7 +1,7 @@
 import { Modal } from './modal.js';
 import { useSpicy } from './spicy-mode.js';
 import React, { useEffect, useRef, useState } from 'react';
-import type { LibraryAsset } from '../shared/studio.js';
+import type { LibraryAsset } from '../shared/contracts/library.js';
 import type { Reference } from './references.js';
 import { LoadingIndicator } from './media-card.js';
 import { LibraryFilters, useCollections } from './collections.js';

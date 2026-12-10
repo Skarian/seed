@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { PoolWorker } from '../shared/pool.js';
+import type { PoolWorker } from '../shared/contracts/pool.js';
 import { useWorkerStartupLogs } from './hooks/use-worker-startup-logs.js';
 
 const time = (value?: string) =>

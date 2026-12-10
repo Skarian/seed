@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { PoolAction, PoolSnapshot, WorkerClass } from '../../shared/pool.js';
+import type { PoolAction, PoolSnapshot, WorkerClass } from '../../shared/contracts/pool.js';
 import { useWorkerNotifications } from './use-worker-notifications.js';
 
 export async function poolApi<T>(path = '', body?: unknown, key?: string): Promise<T> {

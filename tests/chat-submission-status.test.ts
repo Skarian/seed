@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { ChatCard, ChatGroup, ChatRevision } from '../shared/chat.js';
+import type { ChatCard, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import { submissionStatus } from '../web/chat-submission-status.js';
 
 function card(id: string, decision: ChatRevision['decision'] = 'approved'): ChatCard {

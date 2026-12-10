@@ -8,6 +8,7 @@
     "web/next/api.ts",
     "web/next/overlays.tsx",
     "web/next/input-panel.tsx",
+    "shared/contracts/*.ts",
     "scripts/*.{mjs,cjs}",
     "scripts/local-lock.d.mts"
   ],
@@ -20,7 +21,7 @@
     "tests/**/*.ts"
   ],
   "ignoreBinaries": ["uvx"],
-  "ignoreDependencies": ["oxlint", "oxlint-tsgolint", "ffmpeg-static"],
+  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
   "playwright": {
     "config": ["playwright.config.ts"]
   }

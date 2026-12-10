@@ -35,50 +35,34 @@
     "no-unsafe-assignment": 1,
     "no-unsafe-member-access": 2
   },
-  "server/activity.ts": {
-    "no-unsafe-argument": 1,
-    "no-unsafe-assignment": 2,
-    "no-unsafe-member-access": 4,
-    "no-unsafe-type-assertion": 2,
-    "preserve-caught-error": 1,
-    "require-await": 2
-  },
-  "server/address.ts": {
-    "no-non-null-assertion": 2
-  },
-  "server/admin.ts": {
-    "max-lines-per-function": 1,
-    "no-explicit-any": 3,
-    "no-non-null-assertion": 2,
-    "no-unsafe-argument": 6,
-    "no-unsafe-call": 4,
-    "no-unsafe-member-access": 15,
-    "no-unsafe-return": 2,
-    "no-unsafe-type-assertion": 2,
-    "require-await": 2
-  },
-  "server/asset-organization.ts": {
-    "no-non-null-assertion": 1,
-    "no-unsafe-type-assertion": 14,
+  "server/admin/diagnostics.ts": {
+    "no-misused-promises": 1,
     "require-await": 1
   },
-  "server/base-model-transfer.ts": {
-    "complexity": 1,
-    "max-lines-per-function": 1,
-    "no-non-null-assertion": 3,
-    "no-unsafe-argument": 1,
-    "no-unsafe-type-assertion": 2
+  "server/admin/routes.ts": {
+    "no-unsafe-type-assertion": 1
   },
-  "server/chat/http.ts": {
+  "server/app/address.ts": {
+    "no-non-null-assertion": 2
+  },
+  "server/app/coordinator-lock.ts": {
+    "no-unsafe-assignment": 1,
+    "no-unsafe-member-access": 1,
+    "no-unsafe-type-assertion": 2,
+    "preserve-caught-error": 2
+  },
+  "server/app/credentials.ts": {
+    "require-await": 1
+  },
+  "server/app/http.ts": {
     "consistent-return": 1,
     "max-lines-per-function": 1,
-    "no-explicit-any": 4,
-    "no-unsafe-argument": 15,
-    "no-unsafe-call": 2,
-    "no-unsafe-member-access": 22,
+    "no-unsafe-type-assertion": 1,
+    "require-await": 4
+  },
+  "server/app/lifecycle.ts": {
     "no-unsafe-return": 1,
-    "no-unsafe-type-assertion": 3,
-    "require-await": 2
+    "no-unsafe-type-assertion": 2
   },
   "server/chat/mentions.ts": {
     "complexity": 1,
@@ -86,7 +70,7 @@
     "no-useless-fallback-in-spread": 1
   },
   "server/chat/prompts.ts": {
-    "no-non-null-assertion": 5,
+    "no-non-null-assertion": 4,
     "no-unsafe-assignment": 2,
     "no-unsafe-member-access": 3
   },
@@ -101,40 +85,44 @@
   "server/chat/read-input.ts": {
     "complexity": 1,
     "no-non-null-assertion": 1,
-    "no-unsafe-type-assertion": 2
+    "no-unsafe-type-assertion": 1
   },
   "server/chat/request-tools.ts": {
     "complexity": 2,
     "max-lines": 1,
-    "max-lines-per-function": 3,
-    "no-explicit-any": 4,
-    "no-non-null-assertion": 9,
+    "max-lines-per-function": 1,
+    "no-explicit-any": 3,
+    "no-non-null-assertion": 3,
     "no-param-reassign": 2,
-    "no-unsafe-argument": 16,
-    "no-unsafe-assignment": 18,
+    "no-unsafe-argument": 8,
+    "no-unsafe-assignment": 17,
     "no-unsafe-call": 4,
-    "no-unsafe-member-access": 68,
-    "no-unsafe-return": 1,
+    "no-unsafe-member-access": 28,
     "no-useless-escape": 6,
     "no-useless-fallback-in-spread": 2
   },
-  "server/chat/service.ts": {
-    "complexity": 3,
-    "max-depth": 4,
-    "max-lines": 1,
-    "max-lines-per-function": 2,
+  "server/chat/routes.ts": {
+    "consistent-return": 1,
     "no-explicit-any": 3,
-    "no-non-null-assertion": 18,
+    "no-unsafe-call": 2,
+    "no-unsafe-member-access": 4,
+    "no-unsafe-return": 1,
+    "require-await": 2
+  },
+  "server/chat/service.ts": {
+    "complexity": 2,
+    "max-depth": 1,
+    "max-lines": 1,
+    "max-lines-per-function": 1,
+    "no-non-null-assertion": 6,
     "no-param-reassign": 1,
-    "no-shadow": 6,
-    "no-unnecessary-type-assertion": 3,
-    "no-unsafe-argument": 2,
-    "no-unsafe-assignment": 8,
-    "no-unsafe-call": 4,
-    "no-unsafe-member-access": 13,
-    "no-unsafe-return": 4,
-    "no-unsafe-type-assertion": 14,
-    "no-useless-fallback-in-spread": 1,
+    "no-shadow": 2,
+    "no-unnecessary-type-assertion": 1,
+    "no-unsafe-argument": 1,
+    "no-unsafe-assignment": 6,
+    "no-unsafe-member-access": 6,
+    "no-unsafe-return": 3,
+    "no-unsafe-type-assertion": 9,
     "no-useless-spread": 1,
     "preserve-caught-error": 1,
     "require-await": 1
@@ -145,270 +133,193 @@
   },
   "server/chat/visual-context.ts": {
     "complexity": 1,
-    "max-depth": 2,
-    "no-unsafe-type-assertion": 1
+    "max-depth": 2
   },
   "server/cli.ts": {
-    "max-depth": 16,
-    "no-non-null-assertion": 4,
     "no-unnecessary-type-conversion": 1,
     "no-unsafe-assignment": 3,
-    "no-unsafe-member-access": 2,
-    "no-unsafe-type-assertion": 1
+    "no-unsafe-member-access": 2
   },
-  "server/client-failure.ts": {
-    "no-misused-promises": 1,
-    "require-await": 1
+  "server/core/credential-store.ts": {
+    "no-unsafe-type-assertion": 3
   },
-  "server/coordinator-lock.ts": {
-    "no-unsafe-assignment": 1,
-    "no-unsafe-member-access": 1,
-    "no-unsafe-type-assertion": 2,
-    "preserve-caught-error": 2
-  },
-  "server/credential-store.ts": {
-    "no-unsafe-assignment": 1,
-    "no-unsafe-type-assertion": 3,
-    "preserve-caught-error": 1
-  },
-  "server/credentials.ts": {
-    "require-await": 1
-  },
-  "server/db.ts": {
-    "no-unsafe-type-assertion": 1
-  },
-  "server/diagnostics.ts": {
+  "server/core/diagnostics.ts": {
     "max-lines": 1,
     "no-empty": 2,
     "no-explicit-any": 6,
-    "no-unsafe-argument": 6,
+    "no-unsafe-argument": 5,
     "no-unsafe-assignment": 29,
     "no-unsafe-call": 3,
-    "no-unsafe-member-access": 55,
+    "no-unsafe-member-access": 47,
     "no-unsafe-return": 8,
-    "no-unsafe-type-assertion": 6
+    "no-unsafe-type-assertion": 4
   },
-  "server/executors.ts": {
-    "no-non-null-assertion": 1,
+  "server/core/hardware.ts": {
+    "no-unsafe-return": 3
+  },
+  "server/core/settings.ts": {
+    "no-unsafe-type-assertion": 1
+  },
+  "server/core/storage.ts": {
+    "no-unsafe-argument": 1,
+    "no-unsafe-type-assertion": 1
+  },
+  "server/jobs/activity.ts": {
+    "no-unsafe-assignment": 2,
+    "no-unsafe-member-access": 1,
+    "no-unsafe-type-assertion": 1,
+    "preserve-caught-error": 1
+  },
+  "server/jobs/graphs.ts": {
+    "no-explicit-any": 1,
+    "no-non-null-assertion": 7
+  },
+  "server/jobs/jobs.ts": {
+    "complexity": 6,
+    "max-lines": 1,
+    "no-floating-promises": 1,
+    "no-non-null-assertion": 32,
+    "no-param-reassign": 1,
+    "no-shadow": 1,
+    "no-unsafe-assignment": 5,
+    "no-unsafe-member-access": 1,
+    "no-unsafe-type-assertion": 4,
     "require-await": 1
   },
-  "server/frames.ts": {
+  "server/jobs/preferences.ts": {
+    "no-unnecessary-type-assertion": 1,
+    "no-unsafe-type-assertion": 4,
+    "require-await": 2
+  },
+  "server/library/cache.ts": {
+    "complexity": 1,
+    "max-depth": 1,
+    "no-non-null-assertion": 3,
+    "no-unsafe-type-assertion": 5
+  },
+  "server/library/frames.ts": {
     "no-unsafe-assignment": 2,
     "no-unsafe-member-access": 4,
     "no-unsafe-return": 1,
     "no-unsafe-type-assertion": 3
   },
-  "server/generate-preferences.ts": {
-    "no-unnecessary-type-assertion": 1,
-    "no-unsafe-type-assertion": 4,
-    "require-await": 2
-  },
-  "server/hardware.ts": {
-    "no-unsafe-return": 3
-  },
-  "server/http.ts": {
-    "consistent-return": 1,
+  "server/library/media.ts": {
+    "complexity": 2,
     "max-lines": 1,
-    "max-lines-per-function": 1,
-    "no-empty": 1,
-    "no-explicit-any": 11,
+    "no-explicit-any": 8,
     "no-non-null-assertion": 3,
-    "no-redundant-type-constituents": 1,
-    "no-unnecessary-type-conversion": 1,
-    "no-unsafe-argument": 17,
-    "no-unsafe-assignment": 5,
-    "no-unsafe-call": 2,
-    "no-unsafe-member-access": 26,
+    "no-unnecessary-type-conversion": 3,
+    "no-unsafe-argument": 12,
+    "no-unsafe-assignment": 20,
+    "no-unsafe-call": 4,
+    "no-unsafe-member-access": 53,
     "no-unsafe-return": 3,
-    "no-unsafe-type-assertion": 41,
-    "require-await": 30
+    "no-unsafe-type-assertion": 3,
+    "only-throw-error": 2,
+    "require-await": 3
   },
-  "server/image-edit.ts": {
+  "server/library/organization.ts": {
+    "no-non-null-assertion": 1,
+    "no-unsafe-type-assertion": 4
+  },
+  "server/local/adapters.ts": {
     "complexity": 1,
     "no-explicit-any": 1,
-    "no-unsafe-argument": 3,
-    "no-unsafe-assignment": 8,
-    "no-unsafe-call": 2,
-    "no-unsafe-member-access": 15
-  },
-  "server/jobs.ts": {
-    "complexity": 6,
-    "max-lines": 1,
-    "max-lines-per-function": 1,
-    "no-floating-promises": 1,
-    "no-non-null-assertion": 36,
-    "no-param-reassign": 1,
-    "no-shadow": 2,
-    "no-unsafe-assignment": 5,
-    "no-unsafe-member-access": 4,
-    "no-unsafe-return": 5,
-    "no-unsafe-type-assertion": 5,
-    "require-await": 1
-  },
-  "server/lifecycle.ts": {
-    "no-unsafe-return": 1,
-    "no-unsafe-type-assertion": 2
-  },
-  "server/local-adapters.ts": {
-    "complexity": 1,
-    "max-lines-per-function": 1,
-    "no-explicit-any": 1,
-    "no-non-null-assertion": 2,
+    "no-non-null-assertion": 1,
     "no-unsafe-argument": 2,
     "no-unsafe-assignment": 3,
     "no-unsafe-member-access": 16,
     "no-unsafe-type-assertion": 1
   },
-  "server/local-runtime.ts": {
+  "server/local/runtime.ts": {
     "complexity": 1,
-    "max-depth": 2,
-    "max-lines": 1,
+    "max-depth": 1,
     "max-lines-per-function": 1,
     "no-empty": 1,
     "no-non-null-assertion": 2,
     "no-unsafe-assignment": 1,
     "no-unsafe-member-access": 2,
-    "no-unsafe-type-assertion": 5,
+    "no-unsafe-type-assertion": 4,
     "require-await": 2
   },
-  "server/local-setup.ts": {
+  "server/local/setup.ts": {
     "no-empty": 3,
     "no-misused-promises": 1,
     "no-unsafe-assignment": 7,
     "no-unsafe-call": 1,
     "no-unsafe-member-access": 4,
     "no-unsafe-return": 1,
-    "no-unsafe-type-assertion": 2,
-    "no-unused-expressions": 1
+    "no-unsafe-type-assertion": 2
   },
-  "server/local-worker.ts": {
+  "server/local/worker.ts": {
     "complexity": 1,
-    "consistent-return": 4,
+    "consistent-return": 3,
     "max-lines": 1,
-    "max-lines-per-function": 1,
-    "no-non-null-assertion": 5,
+    "no-non-null-assertion": 2,
     "no-unsafe-argument": 1,
-    "no-unsafe-assignment": 2,
+    "no-unsafe-assignment": 1,
     "no-unsafe-member-access": 4,
     "no-unsafe-type-assertion": 2
   },
-  "server/lora-imports.ts": {
+  "server/loras/imports.ts": {
     "no-explicit-any": 10,
     "no-non-null-assertion": 4,
     "no-unsafe-argument": 13,
-    "no-unsafe-assignment": 24,
+    "no-unsafe-assignment": 23,
     "no-unsafe-call": 10,
-    "no-unsafe-member-access": 82,
+    "no-unsafe-member-access": 81,
     "no-unsafe-return": 2,
     "no-useless-spread": 1,
     "require-await": 1
   },
-  "server/loras.ts": {
+  "server/loras/loras.ts": {
     "no-non-null-assertion": 2,
-    "no-unsafe-argument": 1,
-    "no-unsafe-assignment": 1,
-    "no-unsafe-return": 1,
-    "no-unsafe-type-assertion": 3,
-    "preserve-caught-error": 1
+    "no-unsafe-return": 1
   },
   "server/main.ts": {
     "no-unsafe-type-assertion": 2
   },
-  "server/media-cache.ts": {
-    "complexity": 1,
-    "max-depth": 1,
-    "no-non-null-assertion": 3,
-    "no-unsafe-type-assertion": 6
-  },
-  "server/media.ts": {
-    "complexity": 2,
-    "max-lines": 1,
-    "max-lines-per-function": 1,
-    "no-explicit-any": 9,
-    "no-non-null-assertion": 12,
-    "no-unnecessary-type-assertion": 8,
-    "no-unnecessary-type-conversion": 3,
-    "no-unsafe-argument": 16,
-    "no-unsafe-assignment": 20,
-    "no-unsafe-call": 10,
-    "no-unsafe-member-access": 61,
-    "no-unsafe-return": 3,
-    "no-unsafe-type-assertion": 5,
-    "only-throw-error": 2,
-    "require-await": 3
-  },
-  "server/notes.ts": {
-    "no-unsafe-type-assertion": 4,
-    "require-await": 2
-  },
-  "server/pool-errors.ts": {
-    "complexity": 1,
-    "no-explicit-any": 1,
-    "no-param-reassign": 2,
-    "no-unnecessary-type-conversion": 4,
-    "no-unsafe-assignment": 1,
-    "no-unsafe-member-access": 6,
-    "no-unsafe-type-assertion": 1
-  },
-  "server/pool-providers.ts": {
-    "complexity": 1,
-    "max-lines": 1,
-    "max-lines-per-function": 1,
-    "no-explicit-any": 18,
-    "no-non-null-assertion": 2,
-    "no-shadow": 1,
-    "no-unsafe-argument": 6,
-    "no-unsafe-assignment": 36,
-    "no-unsafe-call": 6,
-    "no-unsafe-member-access": 123,
-    "no-unsafe-return": 5,
-    "no-unsafe-type-assertion": 6
-  },
-  "server/pool-worker.ts": {
-    "complexity": 2,
-    "max-lines": 1,
-    "max-lines-per-function": 2,
-    "no-explicit-any": 4,
+  "server/pool/executors.ts": {
     "no-non-null-assertion": 1,
-    "no-shadow": 1,
-    "no-unsafe-argument": 1,
-    "no-unsafe-assignment": 27,
-    "no-unsafe-call": 5,
-    "no-unsafe-member-access": 55,
-    "no-unsafe-return": 2,
-    "no-unsafe-type-assertion": 4,
-    "require-await": 3
+    "require-await": 1
   },
-  "server/pool.ts": {
-    "complexity": 5,
+  "server/pool/pool.ts": {
+    "complexity": 3,
     "consistent-return": 1,
     "max-lines": 1,
-    "max-lines-per-function": 1,
     "no-non-null-assertion": 11,
     "no-param-reassign": 1,
     "no-shadow": 2,
     "no-unsafe-argument": 4,
-    "no-unsafe-assignment": 13,
-    "no-unsafe-member-access": 21,
-    "no-unsafe-return": 3,
-    "no-unsafe-type-assertion": 6,
-    "unbound-method": 2
+    "no-unsafe-assignment": 12,
+    "no-unsafe-member-access": 20,
+    "no-unsafe-return": 2,
+    "no-unsafe-type-assertion": 4,
+    "unbound-method": 1
   },
-  "server/provider-logs.ts": {
+  "server/pool/provider-logs.ts": {
     "no-control-regex": 3,
     "no-empty": 1,
     "no-non-null-assertion": 2,
-    "no-unsafe-argument": 2,
+    "no-unsafe-argument": 1,
     "no-unsafe-assignment": 2,
-    "no-unsafe-member-access": 10,
+    "no-unsafe-member-access": 9,
     "no-unsafe-type-assertion": 1
   },
-  "server/settings.ts": {
-    "no-unsafe-return": 1,
-    "no-unsafe-type-assertion": 1,
-    "preserve-caught-error": 1
+  "server/pool/providers.ts": {
+    "complexity": 1,
+    "max-lines": 1,
+    "max-lines-per-function": 1,
+    "no-explicit-any": 18,
+    "no-shadow": 1,
+    "no-unsafe-argument": 5,
+    "no-unsafe-assignment": 36,
+    "no-unsafe-call": 6,
+    "no-unsafe-member-access": 122,
+    "no-unsafe-return": 5,
+    "no-unsafe-type-assertion": 6
   },
-  "server/startup-logs.ts": {
+  "server/pool/startup-logs.ts": {
     "complexity": 1,
     "max-depth": 2,
     "no-control-regex": 1,
@@ -419,65 +330,76 @@
     "no-unsafe-type-assertion": 2,
     "no-unused-vars": 5
   },
-  "server/storage.ts": {
-    "no-unsafe-argument": 1,
-    "no-unsafe-type-assertion": 1
+  "server/pool/worker-driver.ts": {
+    "complexity": 2,
+    "max-lines": 1,
+    "max-lines-per-function": 1,
+    "no-explicit-any": 4,
+    "no-non-null-assertion": 1,
+    "no-shadow": 1,
+    "no-unsafe-assignment": 25,
+    "no-unsafe-call": 5,
+    "no-unsafe-member-access": 44,
+    "no-unsafe-return": 1,
+    "no-unsafe-type-assertion": 3,
+    "require-await": 3
   },
-  "server/video.ts": {
+  "server/requests/image-edit.ts": {
+    "no-explicit-any": 1,
+    "no-unsafe-argument": 3,
+    "no-unsafe-assignment": 8,
+    "no-unsafe-call": 2,
+    "no-unsafe-member-access": 15
+  },
+  "server/requests/video.ts": {
     "complexity": 2,
     "max-lines-per-function": 1,
-    "no-explicit-any": 18,
+    "no-explicit-any": 8,
     "no-non-null-assertion": 1,
-    "no-unsafe-argument": 14,
+    "no-unsafe-argument": 12,
     "no-unsafe-assignment": 9,
     "no-unsafe-call": 4,
-    "no-unsafe-member-access": 75,
-    "no-unsafe-return": 4
+    "no-unsafe-member-access": 63,
+    "no-unsafe-return": 3
   },
-  "server/worker-graphs.ts": {
-    "max-lines-per-function": 1,
-    "no-explicit-any": 3,
-    "no-non-null-assertion": 11,
-    "no-unsafe-assignment": 2
+  "server/requests/workflows.ts": {
+    "complexity": 1,
+    "no-unsafe-type-assertion": 4
   },
-  "server/worker-transfer.ts": {
-    "no-unnecessary-type-assertion": 1,
+  "server/worker/base-model.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 3,
     "no-unsafe-type-assertion": 1
   },
-  "server/worker-transport.ts": {
-    "complexity": 1,
-    "no-explicit-any": 1,
-    "no-unsafe-argument": 4,
-    "no-unsafe-assignment": 4,
-    "no-unsafe-member-access": 15,
-    "no-unsafe-return": 1
-  },
-  "server/worker.ts": {
-    "complexity": 1,
+  "server/worker/connection.ts": {
     "max-lines": 1,
     "no-empty": 1,
     "no-explicit-any": 1,
-    "no-non-null-assertion": 1,
-    "no-unsafe-argument": 5,
-    "no-unsafe-assignment": 26,
-    "no-unsafe-call": 4,
-    "no-unsafe-member-access": 52,
+    "no-unsafe-argument": 4,
+    "no-unsafe-assignment": 24,
+    "no-unsafe-call": 2,
+    "no-unsafe-member-access": 45,
     "no-unsafe-return": 2,
     "no-unsafe-type-assertion": 4,
     "no-unused-expressions": 1,
     "preserve-caught-error": 1
   },
-  "server/workflows.ts": {
-    "complexity": 1,
-    "no-unsafe-type-assertion": 4
+  "server/worker/errors.ts": {
+    "no-unsafe-type-assertion": 1
+  },
+  "server/worker/transfer.ts": {
+    "no-unnecessary-type-assertion": 1,
+    "no-unsafe-type-assertion": 1
+  },
+  "server/worker/transport.ts": {
+    "no-explicit-any": 1,
+    "no-unsafe-argument": 3,
+    "no-unsafe-assignment": 4,
+    "no-unsafe-member-access": 15,
+    "no-unsafe-return": 1
   },
   "shared/chat-mentions.ts": {
     "no-non-null-assertion": 2
-  },
-  "shared/client-failure.ts": {
-    "no-explicit-any": 2,
-    "no-unsafe-argument": 2,
-    "no-unsafe-type-assertion": 5
   },
   "shared/generation.ts": {
     "no-unsafe-type-assertion": 1
@@ -660,8 +582,8 @@
     "max-lines": 1,
     "no-conditional-expect": 8,
     "no-explicit-any": 1,
-    "no-unsafe-assignment": 3,
-    "no-unsafe-type-assertion": 2,
+    "no-unsafe-assignment": 2,
+    "no-unsafe-type-assertion": 1,
     "require-await": 36
   },
   "tests/local-adapters.test.ts": {
@@ -686,15 +608,15 @@
   "tests/local-worker.test.ts": {
     "max-lines": 1,
     "no-conditional-expect": 4,
-    "no-explicit-any": 54,
+    "no-explicit-any": 34,
     "no-unsafe-argument": 36,
     "no-unsafe-assignment": 82,
-    "no-unsafe-call": 364,
-    "no-unsafe-member-access": 547,
+    "no-unsafe-call": 354,
+    "no-unsafe-member-access": 511,
     "no-unsafe-return": 4,
     "no-unsafe-type-assertion": 2,
     "no-unused-vars": 1,
-    "require-await": 20,
+    "require-await": 11,
     "require-to-throw-message": 1
   },
   "tests/lora-imports.test.ts": {
@@ -748,7 +670,7 @@
     "no-unsafe-argument": 1,
     "no-unsafe-assignment": 1,
     "no-unsafe-member-access": 4,
-    "require-await": 3
+    "require-await": 2
   },
   "tests/provider-logs.test.ts": {
     "no-control-regex": 1,

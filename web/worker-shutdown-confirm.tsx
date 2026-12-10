@@ -1,5 +1,5 @@
 import React from 'react';
-import type { PoolWorker } from '../shared/pool.js';
+import type { PoolWorker } from '../shared/contracts/pool.js';
 import { ConfirmDialog } from './confirm-dialog.js';
 import { useWorkerPool } from './hooks/use-worker-pool.js';
 

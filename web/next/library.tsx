@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { LibraryAsset } from '../../shared/studio.js';
+import type { LibraryAsset } from '../../shared/contracts/library.js';
 import { useDeleteAsset, useLibrary, type LibraryFilter, type LibraryKind } from './library-api.js';
 import { content } from './jobs.js';
 import { AssetCollections, CollectionManager, Filters } from './collections.js';

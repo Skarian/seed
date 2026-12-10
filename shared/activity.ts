@@ -1,12 +1,7 @@
-import type { JobRecord } from './jobs.js';
-import type { LoraImportActivity } from './loras.js';
-import type { PoolWorker } from './pool.js';
+import type { ClearedActivity, JobRecord } from './contracts/jobs.js';
+import type { LoraImportActivity } from './contracts/loras.js';
+import type { PoolWorker } from './contracts/pool.js';
 
-export type ClearedActivity = {
-  jobs: Record<string, string>;
-  imports: Record<string, string>;
-  workers: Record<string, string>;
-};
 export const emptyClearedActivity = (): ClearedActivity => ({ jobs: {}, imports: {}, workers: {} });
 export const finishedActivityJob = (job: JobRecord) =>
   ['completed', 'failed', 'cancelled'].includes(job.state) &&

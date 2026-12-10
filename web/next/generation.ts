@@ -1,21 +1,24 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ChatMode } from '../../shared/chat.js';
-import { patchGeneration, type GenerationRequest } from '../../shared/generation.js';
-import type { JobRecord } from '../../shared/jobs.js';
-import type { PoolSnapshot } from '../../shared/pool.js';
+import type { Mode } from '../../shared/contracts/common.js';
+import type {
+  GeneratePreferences,
+  GenerationRequest,
+  ResolutionSize,
+} from '../../shared/contracts/generation.js';
+import type { JobRecord, JobsPage, Submission } from '../../shared/contracts/jobs.js';
+import type { PoolSnapshot } from '../../shared/contracts/pool.js';
+import { patchGeneration } from '../../shared/generation.js';
 import {
   isResolutionSize,
   resolutionFamily,
-  type GeneratePreferences,
   type ResolutionFamily,
-  type ResolutionSize,
 } from '../../shared/resolution.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { ApiError, api, keys } from './api.js';
 import type { InputItem, Inputs } from './inputs.js';
-import type { AssetDetails } from './library-api.js';
+import type { AssetDetails } from '../../shared/contracts/library.js';
 import { content } from './media-files.js';
 import { outputPatch, preferencesKey, usePreferences, type Preferences } from './request-form.js';
 import { navigate, useSearch } from './router.js';
@@ -104,14 +107,15 @@ export function useSubmission() {
         };
         attempts.current.set(scope, attempt);
       }
-      const { jobs } = await api<{ jobs: JobRecord[] }>(attempt.path, ['jobs'], {
+      const { jobs } = await api<Pick<Submission, 'jobs'>>(attempt.path, ['jobs'], {
         body: attempt.body,
         idempotencyKey: attempt.key,
       });
       attempts.current.delete(scope);
       setState(undefined);
       await client.cancelQueries({ queryKey: keys.jobs });
-      client.setQueryData<{ items: JobRecord[] }>(keys.jobs, (page) => ({
+      client.setQueryData<JobsPage>(keys.jobs, (page) => ({
+        next_cursor: page?.next_cursor ?? null,
         items: [
           ...jobs,
           ...(page?.items.filter((job) => !jobs.some((item) => item.id === job.id)) ?? []),
@@ -243,7 +247,7 @@ export function useResolution(scope: string, draft: GenerationDraft, pending?: G
 
 /** Loads `?fromJob=&seed=new|same&outputs=` as a draft and its inputs, checking that the
  *  request belongs to this mode and every output comes from the same submission. */
-async function loadBranch(search: string, mode: ChatMode) {
+async function loadBranch(search: string, mode: Mode) {
   const query = new URLSearchParams(search);
   const id = query.get('fromJob') ?? '';
   const read = (job: string, message: string) =>
@@ -285,10 +289,10 @@ async function loadBranch(search: string, mode: ChatMode) {
   };
 }
 
-type Problem = { mode: ChatMode; workflow?: WorkflowId; message: string };
+type Problem = { mode: Mode; workflow?: WorkflowId; message: string };
 export type Branch = Awaited<ReturnType<typeof loadBranch>>;
 /** Loads a branch from `?fromJob=` while Generate shows, then rewrites the address. */
-export function useBranch(active: boolean, mode: ChatMode, onLoad: (branch: Branch) => void) {
+export function useBranch(active: boolean, mode: Mode, onLoad: (branch: Branch) => void) {
   const search = useSearch();
   const [problem, setProblem] = useState<Problem>();
   const from = active && new URLSearchParams(search).has('fromJob') ? search : '';

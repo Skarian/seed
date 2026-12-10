@@ -1,11 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Type } from '@earendil-works/pi-ai';
-import {
-  createChatAgent,
-  explainToolValidation,
-  CHAT_MODEL,
-  type ChatAccounting,
-} from '../server/chat/provider.js';
+import type { ChatAccounting } from '../shared/contracts/chat.js';
+import { createChatAgent, explainToolValidation, CHAT_MODEL } from '../server/chat/provider.js';
 
 function response(chunks: unknown[]) {
   return new Response(
@@ -62,16 +58,18 @@ describe('Seed Pi/OpenRouter integration', () => {
     const agent = createChatAgent({
       apiKey: 'fake',
       systemPrompt: 'Workflow guide',
-      tool: {
-        name: 'prepare_video',
-        label: 'Video',
-        description: 'Prepare a review card',
-        parameters: Type.Object({ prompt: Type.String() }),
-        execute: async () => {
-          executions++;
-          return { content: [{ type: 'text', text: 'revision-1' }], details: {} };
+      tools: [
+        {
+          name: 'prepare_video',
+          label: 'Video',
+          description: 'Prepare a review card',
+          parameters: Type.Object({ prompt: Type.String() }),
+          execute: async () => {
+            executions++;
+            return { content: [{ type: 'text', text: 'revision-1' }], details: {} };
+          },
         },
-      },
+      ],
       fetch: async (_url, init) => {
         requests.push(JSON.parse(String(init?.body)));
         return requests.length === 1

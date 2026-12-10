@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { progressLabel, progressParts } from '../../shared/generation-progress.js';
-import { jobState, jobStateLabels, type JobRecord } from '../../shared/jobs.js';
+import type { JobRecord } from '../../shared/contracts/jobs.js';
+import { jobState, jobStateLabels } from '../../shared/jobs.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../../shared/video-settings.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { dimensionLabel } from '../../shared/resolution.js';

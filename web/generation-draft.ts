@@ -1,8 +1,8 @@
 import { isVideoWorkflow } from '../shared/workflows.js';
-import type { GenerationRequest } from '../shared/generation.js';
+import type { GenerationRequest, ResolutionSize } from '../shared/contracts/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import { workflowIds, type WorkflowId } from '../shared/studio.js';
-import { defaultPreferences, type ResolutionSize } from '../shared/resolution.js';
+import { defaultPreferences } from '../shared/resolution.js';
 import {
   DEFAULT_VIDEO_STEPS,
   isVideoSteps,

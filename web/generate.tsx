@@ -1,7 +1,8 @@
 import { isVideoWorkflow } from '../shared/workflows.js';
 import React, { useEffect, useRef, useState } from 'react';
-import type { WorkflowId, StudioSnapshot } from '../shared/studio.js';
-import type { JobRecord } from '../shared/jobs.js';
+import type { StudioSnapshot, JobRecord } from '../shared/contracts/jobs.js';
+import type { ResolutionSize } from '../shared/contracts/generation.js';
+import type { WorkflowId } from '../shared/studio.js';
 import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
 import { loraRoute, usesInputs } from '../shared/workflows.js';
 import { RequestDialog } from './request-dialog.js';
@@ -24,12 +25,7 @@ import { JobDetails, JobMedia } from './job-ui.js';
 import { workflowLabels } from './workflow-labels.js';
 import type { ComposerHandle } from './inline-composer.js';
 import { useGeneratePreferences } from './generate-preferences.js';
-import {
-  isResolutionSize,
-  resolutionFamily,
-  resolveDimensions,
-  type ResolutionSize,
-} from '../shared/resolution.js';
+import { isResolutionSize, resolutionFamily, resolveDimensions } from '../shared/resolution.js';
 
 type Props = {
   active: boolean;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { LoraGroup } from '../../shared/loras.js';
+import type { LoraGroup } from '../../shared/contracts/loras.js';
 import { adminApi } from '../admin-api.js';
 
 export function useLoraCatalog(mode: 'sfw' | 'nsfw') {

@@ -1,18 +1,23 @@
-import { it, expect } from 'vitest';
+import { it, expect, type Mock } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { Jobs } from '../server/jobs.js';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths, prepareStorage } from '../server/storage.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { fakePool } from './fake-pool.js';
-import { WorkerHttpError } from '../server/worker-transfer.js';
+import { WorkerHttpError } from '../server/worker/transfer.js';
 type JobsFixture = ReturnType<typeof fakePool> & {
   jobs: Jobs;
   db: ReturnType<typeof openDatabase>;
   paths: ReturnType<typeof resolvePaths>;
   request: any;
   settle: () => Promise<void>;
+  one: (key: string, request?: unknown) => Promise<Submitted | undefined>;
+  video: Record<string, unknown>;
+  attempts: (id: string) => number;
+  restart: (check: (restarted: Jobs) => Promise<void>) => Promise<void>;
 };
+type Submitted = Awaited<ReturnType<Jobs['submit']>>['jobs'][number];
 async function fixture(run: (f: JobsFixture) => Promise<void>) {
   mkdirSync('.local/tests', { recursive: true });
   const root = mkdtempSync(path.resolve('.local/tests/pool-jobs-')),
@@ -35,8 +40,29 @@ async function fixture(run: (f: JobsFixture) => Promise<void>) {
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
   };
+  const one = async (key: string, body: unknown = request) =>
+    (await jobs.submit(body, key)).jobs[0];
+  const video = {
+    ...request,
+    workflow: 'text-to-video',
+    output: { aspect: '16:9', size: '768p', duration_seconds: 5 },
+    audio: { output: 'generated' },
+  };
+  const attempts = (id: string) =>
+    (db.prepare('SELECT COUNT(*) AS n FROM job_attempts WHERE job_id=?').get(id) as { n: number })
+      .n;
+  const restart = async (check: (restarted: Jobs) => Promise<void>) => {
+    await jobs.close();
+    const restarted = new Jobs(db, paths, fake.pool);
+    try {
+      await check(restarted);
+    } finally {
+      await restarted.close();
+      await restarted.media.close();
+    }
+  };
   try {
-    await run({ ...fake, jobs, db, paths, request, settle });
+    await run({ ...fake, jobs, db, paths, request, settle, one, video, attempts, restart });
   } finally {
     await jobs.close();
     await fake.pool.close();
@@ -45,11 +71,60 @@ async function fixture(run: (f: JobsFixture) => Promise<void>) {
     rmSync(root, { recursive: true, force: true });
   }
 }
+async function eventually(check: () => boolean) {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  throw Error('Fixture operation did not settle.');
+}
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  return { promise, release };
+}
+function hold(mock: Mock<(...args: never[]) => Promise<unknown>>) {
+  const held = gate(),
+    original = mock.getMockImplementation()!;
+  mock.mockImplementation(async (...args) => {
+    await held.promise;
+    const result: unknown = await original(...args);
+    return result;
+  });
+  return held;
+}
+function addLora(f: JobsFixture, availability: 'all' | 'spicy') {
+  f.jobs.loras.applySources(
+    'synthetic-style-' + availability,
+    [
+      {
+        name: 'style.safetensors',
+        route: 'image',
+        source: {
+          provider: 'civitai',
+          model_id: 5,
+          version_id: 10,
+          file_id: 20,
+          url: 'https://civitai.com/api/download/models/10',
+          sha256: 'a'.repeat(64),
+          size_bytes: 1000,
+        },
+      },
+    ],
+    {
+      name: 'Synthetic style',
+      description: 'Synthetic test adapter',
+      default_scale: 1,
+      trigger_words: [],
+      availability,
+      enabled: true,
+    },
+  );
+  return f.jobs.loras.all()[0]!;
+}
 it('accepts requests without workers or generation-price approval and waits without acquiring resources', async () =>
   fixture(async (f) => {
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'waiting-request-fixture');
+    const job = await f.one('waiting-request-fixture');
     await f.settle();
     expect(f.jobs.get(job!.id)!.state).toBe('queued');
     expect(f.worker.submit).not.toHaveBeenCalled();
@@ -122,9 +197,7 @@ it('retries local saving without generating a second output', async () =>
   fixture(async (f) => {
     await f.ready();
     f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'save-retry-fixture');
+    const job = await f.one('save-retry-fixture');
     await f.settle();
     expect(f.jobs.get(job!.id)!.recovery_blocked).toBe(true);
     expect(f.worker.acknowledge).not.toHaveBeenCalled();
@@ -145,41 +218,12 @@ it('cancels unsent work without contacting the worker or changing other requests
   }));
 it('rejects hidden adapters at admission and waits for the exact installed LoRA revision', async () =>
   fixture(async (f) => {
-    const sha = 'a'.repeat(64);
-    f.jobs.loras.applySources(
-      'private-group',
-      [
-        {
-          name: 'adapter.safetensors',
-          route: 'image',
-          source: {
-            provider: 'civitai',
-            model_id: 5,
-            version_id: 10,
-            file_id: 20,
-            url: 'https://civitai.com/api/download/models/10',
-            sha256: sha,
-            size_bytes: 1000,
-          },
-        },
-      ],
-      {
-        name: 'Private',
-        description: 'Style',
-        default_scale: 1,
-        trigger_words: [],
-        availability: 'spicy',
-        enabled: true,
-      },
-    );
-    const entry = f.jobs.loras.all()[0]!,
+    const entry = addLora(f, 'spicy'),
       request = { ...f.request, loras: [{ id: entry.id, revision: entry.revision, scale: 1 }] };
     await expect(f.jobs.submit(request, 'private-rejected-fixture')).rejects.toThrow('unavailable');
     f.jobs.loras.setAvailability(entry.id, 'all');
     await f.ready();
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(request, 'installed-adapter-fixture');
+    const job = await f.one('installed-adapter-fixture', request);
     await f.settle();
     expect(f.jobs.get(job!.id)!.state).toBe('completed');
     expect(f.worker.upload).not.toHaveBeenCalled();
@@ -192,22 +236,15 @@ it('recovers an accepted submission after restart using its durable receipt with
       await submit(...args);
       throw Error('response lost after worker accepted');
     });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'restart-receipt-fixture');
+    const job = await f.one('restart-receipt-fixture');
     await f.jobs.reconcile();
     expect(f.jobs.get(job!.id)!.submission_pending).toBe(true);
-    await f.jobs.close();
-    const restarted = new Jobs(f.db, f.paths, f.pool);
-    try {
+    await f.restart(async (restarted) => {
       for (let i = 0; i < 4; i++) await restarted.reconcile();
       expect(restarted.get(job!.id)!.state).toBe('completed');
       expect(f.worker.submit).toHaveBeenCalledTimes(1);
       expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
-    } finally {
-      await restarted.close();
-      await restarted.media.close();
-    }
+    });
   }));
 it('cancels only its running request and acknowledges the terminal receipt before reusing the worker', async () =>
   fixture(async (f) => {
@@ -215,9 +252,7 @@ it('cancels only its running request and acknowledges the terminal receipt befor
     f.worker.submit.mockImplementation(async (_worker, body) => {
       f.receipts.set(String(body.prompt_id), { submission: { graph_digest: 'fixture' } });
     });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'running-cancel-fixture');
+    const job = await f.one('running-cancel-fixture');
     await f.jobs.reconcile();
     expect(f.jobs.get(job!.id)!.state).toBe('running');
     f.jobs.stopJobs([job!.id]);
@@ -238,15 +273,7 @@ it('executes image and video work concurrently in separate worker classes', asyn
       else await submit(worker, body);
     });
     await f.jobs.submit(f.request, 'parallel-image-fixture');
-    await f.jobs.submit(
-      {
-        ...f.request,
-        workflow: 'text-to-video',
-        output: { aspect: '16:9', size: '768p', duration_seconds: 5 },
-        audio: { output: 'generated' },
-      },
-      'parallel-video-fixture',
-    );
+    await f.jobs.submit(f.video, 'parallel-video-fixture');
     await f.jobs.reconcile(true);
     await f.settle();
     expect(new Set(f.worker.submit.mock.calls.map(([worker]) => worker.worker_class))).toEqual(
@@ -260,37 +287,17 @@ it('executes image and video work concurrently in separate worker classes', asyn
     );
   }));
 
-async function eventually(check: () => boolean) {
-  for (let i = 0; i < 200; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 2));
-  }
-  throw Error('Fixture operation did not settle.');
-}
-function gate() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => (release = resolve));
-  return { promise, release };
-}
 it('recovers a durable claim when the process stopped before the job snapshot recorded its worker', async () =>
   fixture(async (f) => {
     await f.ready('image', 2);
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'claim-crash-fixture');
+    const job = await f.one('claim-crash-fixture');
     const claimed = f.pool.claim(job!.id, 'image', [], job!.created_at)!;
     expect(f.jobs.get(job!.id)!.worker!.id).toBeUndefined();
     await f.settle();
     expect(f.jobs.get(job!.id)!.state).toBe('completed');
     expect(f.worker.submit).toHaveBeenCalledTimes(1);
     expect(f.worker.submit.mock.calls[0]![0].id).toBe(claimed.id);
-    expect(
-      (
-        f.db.prepare('SELECT COUNT(*) AS n FROM job_attempts WHERE job_id=?').get(job!.id) as {
-          n: number;
-        }
-      ).n,
-    ).toBe(1);
+    expect(f.attempts(job!.id)).toBe(1);
   }));
 it('Finish jobs retains its rental until local saving and worker acknowledgement both finish', async () =>
   fixture(async (f) => {
@@ -305,9 +312,7 @@ it('Finish jobs retains its rental until local saving and worker acknowledgement
     f.worker.acknowledge.mockImplementation(async () => {
       await ack.promise;
     });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'finish-save-ack-fixture');
+    const job = await f.one('finish-save-ack-fixture');
     const worker = f.pool.all()[0]!;
     try {
       await f.jobs.reconcile(true);
@@ -336,15 +341,8 @@ it('Finish jobs retains its rental until local saving and worker acknowledgement
 it('Quit now during submission releases immediately and a late response cannot revive the request', async () =>
   fixture(async (f) => {
     await f.ready();
-    const held = gate(),
-      submit = f.worker.submit.getMockImplementation()!;
-    f.worker.submit.mockImplementation(async (...args) => {
-      await held.promise;
-      return submit(...args);
-    });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'quit-late-submit-fixture');
+    const held = hold(f.worker.submit);
+    const job = await f.one('quit-late-submit-fixture');
     const worker = f.pool.all()[0]!;
     try {
       await f.jobs.reconcile(true);
@@ -369,15 +367,8 @@ it('Quit now during submission releases immediately and a late response cannot r
 it('Quit now during saving preserves cancellation when a late download arrives', async () =>
   fixture(async (f) => {
     await f.ready();
-    const held = gate(),
-      download = f.worker.download.getMockImplementation()!;
-    f.worker.download.mockImplementation(async (...args) => {
-      await held.promise;
-      return download(...args);
-    });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'quit-late-save-fixture');
+    const held = hold(f.worker.download);
+    const job = await f.one('quit-late-save-fixture');
     const worker = f.pool.all()[0]!;
     try {
       await f.jobs.reconcile(true);
@@ -401,15 +392,8 @@ it('Quit now during saving preserves cancellation when a late download arrives',
 it('accepted cancellation during saving never publishes the late output', async () =>
   fixture(async (f) => {
     await f.ready();
-    const held = gate(),
-      download = f.worker.download.getMockImplementation()!;
-    f.worker.download.mockImplementation(async (...args) => {
-      await held.promise;
-      return download(...args);
-    });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'cancel-late-save-fixture');
+    const held = hold(f.worker.download);
+    const job = await f.one('cancel-late-save-fixture');
     try {
       await f.jobs.reconcile(true);
       await eventually(() => f.worker.download.mock.calls.length === 1);
@@ -436,9 +420,7 @@ it('cancellation wins when the worker already completed but its receipt arrives 
       await held.promise;
       return result;
     });
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'cancel-late-receipt-fixture');
+    const job = await f.one('cancel-late-receipt-fixture');
     try {
       await f.jobs.reconcile(true);
       await eventually(() => f.worker.receipt.mock.calls.length === 1);
@@ -457,9 +439,7 @@ it('cancellation releases a save-blocked request without requiring Retry saving'
   fixture(async (f) => {
     await f.ready();
     f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'cancel-blocked-save-fixture');
+    const job = await f.one('cancel-blocked-save-fixture');
     await f.settle();
     expect(f.jobs.get(job!.id)!.recovery_blocked).toBe(true);
     await f.jobs.cancel(job!.id);
@@ -477,27 +457,18 @@ it('cancellation releases a save-blocked request without requiring Retry saving'
 it('retains accepted cancellation across restart when terminal acknowledgement was lost', async () =>
   fixture(async (f) => {
     await f.ready();
-    const held = gate(),
-      download = f.worker.download.getMockImplementation()!;
-    f.worker.download.mockImplementation(async (...args) => {
-      await held.promise;
-      return download(...args);
-    });
+    const held = hold(f.worker.download);
     f.worker.acknowledge.mockRejectedValue(Error('acknowledgement response lost'));
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(f.request, 'cancel-ack-restart-fixture');
+    const job = await f.one('cancel-ack-restart-fixture');
     try {
       await f.jobs.reconcile(true);
       await eventually(() => f.worker.download.mock.calls.length === 1);
       await f.jobs.cancel(job!.id);
       held.release();
       await f.settle();
-      await f.jobs.close();
-      expect(f.jobs.get(job!.id)).toMatchObject({ state: 'cancelled', outputs: [] });
-      f.worker.acknowledge.mockResolvedValue(undefined);
-      const restarted = new Jobs(f.db, f.paths, f.pool);
-      try {
+      await f.restart(async (restarted) => {
+        expect(f.jobs.get(job!.id)).toMatchObject({ state: 'cancelled', outputs: [] });
+        f.worker.acknowledge.mockResolvedValue(undefined);
         await restarted.reconcile();
         expect(restarted.get(job!.id)).toMatchObject({
           state: 'cancelled',
@@ -507,10 +478,7 @@ it('retains accepted cancellation across restart when terminal acknowledgement w
         expect(f.worker.submit).toHaveBeenCalledTimes(1);
         expect(f.worker.download).toHaveBeenCalledTimes(1);
         expect(f.pool.all()[0]!.current_job_id).toBeUndefined();
-      } finally {
-        await restarted.close();
-        await restarted.media.close();
-      }
+      });
     } finally {
       held.release();
     }
@@ -521,9 +489,7 @@ async function unknownSubmission(f: JobsFixture, request = f.request) {
   f.worker.submit.mockRejectedValueOnce(
     new DOMException('Synthetic response timeout', 'TimeoutError'),
   );
-  const {
-    jobs: [created],
-  } = await f.jobs.submit(request, 'unknown-recovery-fixture');
+  const created = await f.one('unknown-recovery-fixture', request);
   await f.jobs.reconcile();
   const job = f.jobs.get(created!.id)!;
   expect(job).toMatchObject({ state: 'needs_attention', submission_pending: true });
@@ -541,16 +507,10 @@ it.each(['image', 'video'] as const)(
   async (role) =>
     fixture(async (f) => {
       await f.ready(role);
-      const request =
-        role === 'image'
-          ? f.request
-          : {
-              ...f.request,
-              workflow: 'text-to-video',
-              output: { aspect: '16:9', size: '768p', duration_seconds: 5 },
-              audio: { output: 'generated' },
-            };
-      const { job, worker, body } = await unknownSubmission(f, request),
+      const { job, worker, body } = await unknownSubmission(
+          f,
+          role === 'image' ? f.request : f.video,
+        ),
         prepareCalls = f.worker.prepare.mock.calls.length;
       // Nonterminal acceptance avoids fabricating a video output with the image fixture.
       f.worker.submit.mockImplementation(async (record, replayed) => {
@@ -579,13 +539,7 @@ it.each(['image', 'video'] as const)(
         submission_pending: false,
       });
       expect(f.jobs.all()).toHaveLength(1);
-      expect(
-        (
-          f.db.prepare('SELECT COUNT(*) AS n FROM job_attempts WHERE job_id=?').get(job.id) as {
-            n: number;
-          }
-        ).n,
-      ).toBe(1);
+      expect(f.attempts(job.id)).toBe(1);
       expect(f.providers.vast.create).toHaveBeenCalledTimes(1);
     }),
 );
@@ -609,12 +563,7 @@ it('recovers a newly visible receipt without submitting the request again', asyn
 it('coalesces duplicate recovery clicks with background reconciliation while the probe is pending', async () =>
   fixture(async (f) => {
     const { job } = await unknownSubmission(f),
-      held = gate(),
-      probe = f.worker.probe.getMockImplementation()!;
-    f.worker.probe.mockImplementation(async (record) => {
-      await held.promise;
-      return probe(record);
-    });
+      held = hold(f.worker.probe);
     try {
       expect(f.jobs.recover(job.id).recovery?.pending).toBe(true);
       expect(f.jobs.recover(job.id).recovery?.pending).toBe(true);
@@ -636,12 +585,7 @@ it.each(['cancel', 'quit'] as const)(
   async (action) =>
     fixture(async (f) => {
       const { job, worker } = await unknownSubmission(f),
-        held = gate(),
-        probe = f.worker.probe.getMockImplementation()!;
-      f.worker.probe.mockImplementation(async (record) => {
-        await held.promise;
-        return probe(record);
-      });
+        held = hold(f.worker.probe);
       try {
         f.jobs.recover(job.id);
         await eventually(() => f.worker.probe.mock.calls.length === 1);
@@ -773,33 +717,7 @@ it.each(['saved envelope', 'missing envelope'] as const)(
   'preserves the exact selected LoRA and original graph for a %s',
   async (format) =>
     fixture(async (f) => {
-      f.jobs.loras.applySources(
-        'synthetic-recovery-style',
-        [
-          {
-            name: 'style.safetensors',
-            route: 'image',
-            source: {
-              provider: 'civitai',
-              model_id: 5,
-              version_id: 10,
-              file_id: 20,
-              url: 'https://civitai.com/api/download/models/10',
-              sha256: 'a'.repeat(64),
-              size_bytes: 1000,
-            },
-          },
-        ],
-        {
-          name: 'Synthetic style',
-          description: 'Synthetic test adapter',
-          default_scale: 1,
-          trigger_words: [],
-          availability: 'all',
-          enabled: true,
-        },
-      );
-      const lora = f.jobs.loras.all()[0]!;
+      const lora = addLora(f, 'all');
       await f.ready();
       const { job, body } = await unknownSubmission(f, {
         ...f.request,
@@ -850,9 +768,7 @@ it.each(['cancelled', 'released', 'unassigned', 'missing graph', 'closed app'] a
 it('keeps unknown work available for explicit recovery across restart without automatic replay', async () =>
   fixture(async (f) => {
     const { job, worker } = await unknownSubmission(f);
-    await f.jobs.close();
-    const restarted = new Jobs(f.db, f.paths, f.pool);
-    try {
+    await f.restart(async (restarted) => {
       for (let i = 0; i < 3; i++) await restarted.reconcile();
       expect(restarted.publicJob(restarted.get(job.id)!)).toMatchObject({
         state: 'needs_attention',
@@ -861,10 +777,7 @@ it('keeps unknown work available for explicit recovery across restart without au
       expect(f.worker.submit).toHaveBeenCalledTimes(1);
       expect(f.worker.probe).not.toHaveBeenCalled();
       expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);
-    } finally {
-      await restarted.close();
-      await restarted.media.close();
-    }
+    });
   }));
 
 it('preserves durable cancellation when a pending recovery probe fails afterward', async () =>

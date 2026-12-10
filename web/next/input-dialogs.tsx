@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import type { LibraryAsset } from '../../shared/studio.js';
+import type { LibraryAsset } from '../../shared/contracts/library.js';
 import { Filters } from './collections.js';
 import type { InputItem, Inputs } from './inputs.js';
 import { LoadMore, Tile, grid } from './library.js';

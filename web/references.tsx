@@ -4,7 +4,7 @@ import { AssetThumbnail } from './asset-thumbnail.js';
 import { Modal } from './modal.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { GalleryPicker } from './gallery-picker.js';
-import type { LibraryAsset } from '../shared/studio.js';
+import type { LibraryAsset } from '../shared/contracts/library.js';
 import { MediaPreview, Glyph } from './media-preview.js';
 import { useSpicy } from './spicy-mode.js';
 import { uploadReferences } from './uploads.js';

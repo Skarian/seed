@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { LoraPreview } from '../../shared/loras.js';
+import type { LoraPreview } from '../../shared/contracts/loras.js';
 import { adminApi } from '../admin-api.js';
 
 type State =

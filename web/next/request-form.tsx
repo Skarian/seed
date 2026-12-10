@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { GenerationRequest } from '../../shared/generation.js';
-import {
-  isResolutionSize,
-  resolutionOptions,
-  type GeneratePreferences,
-  type ImageSize,
-  type ResolutionSize,
-} from '../../shared/resolution.js';
+import type {
+  GeneratePreferences,
+  GenerationRequest,
+  ImageSize,
+  ResolutionSize,
+} from '../../shared/contracts/generation.js';
+import { isResolutionSize, resolutionOptions } from '../../shared/resolution.js';
 import {
   VIDEO_DETAILS,
   VIDEO_DETAIL_LABELS,

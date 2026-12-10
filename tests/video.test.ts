@@ -1,9 +1,9 @@
 import { it, expect } from 'vitest';
-import { imageRequest } from '../server/workflows.js';
-import { graphFor } from '../server/worker-graphs.js';
-import type { PreparedReference } from '../server/media.js';
+import { imageRequest } from '../server/requests/workflows.js';
+import { graphFor } from '../server/jobs/graphs.js';
+import type { PreparedReference } from '../server/library/media.js';
 import { videoProfile } from '../shared/video-settings.js';
-import { hardwareProfile, hardwareProfiles } from '../server/hardware.js';
+import { hardwareProfile, hardwareProfiles } from '../server/core/hardware.js';
 const hardware = hardwareProfile('NVIDIA GeForce RTX 5090')!;
 const base = {
   workflow: 'text-to-video',
