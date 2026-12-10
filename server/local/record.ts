@@ -11,7 +11,7 @@ import { engineSpec, hardwareProfile } from '../../shared/hardware.js';
 import { parseJson } from '../core/storage.js';
 import { transition, type Transitions } from '../core/states.js';
 import type { WorkerStatus } from '../worker/connection.js';
-import type { LocalInstallation } from '../../scripts/setup-local-worker.js';
+import type { LocalInstallation } from './installation.js';
 
 type Db = Database.Database;
 /** This PC's durable reservation: the public view plus the job attempt it holds. */

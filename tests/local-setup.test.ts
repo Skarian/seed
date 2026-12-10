@@ -15,14 +15,14 @@ import { LocalRuntime } from '../server/local/runtime.js';
 import type { LoraSourceManifest } from '../shared/loras.js';
 import { tempStudio } from './fake-pool.js';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
-import { localLease, modelFiles } from '../scripts/setup-local-worker.js';
+import { localLease, modelFiles } from '../server/local/installation.js';
 import { engineSpec, type HardwareProfile } from '../shared/hardware.js';
 import { LocalWorker } from '../server/local/worker.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { fixture as workerFixture, installation } from './local-fixture.js';
 
-vi.mock('../scripts/setup-local-worker.js', async (original) => {
-  const actual = await original<typeof import('../scripts/setup-local-worker.js')>();
+vi.mock('../server/local/installation.js', async (original) => {
+  const actual = await original<typeof import('../server/local/installation.js')>();
   return { ...actual, modelFiles: vi.fn(actual.modelFiles) };
 });
 // One more profile whose manifest is not models-video.json, as a new GPU profile would add.

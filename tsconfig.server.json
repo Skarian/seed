@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "outDir": "dist", "rootDir": ".", "sourceMap": true },
-  "include": ["server", "shared"]
+  "include": ["server", "shared", "scripts/setup-local-worker.ts"]
 }

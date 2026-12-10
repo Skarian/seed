@@ -7,12 +7,7 @@ import path from 'node:path';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { errorCode, type StudioPaths } from '../core/storage.js';
-import {
-  LocalInstallation,
-  localLease,
-  modelFiles,
-  setupScript,
-} from '../../scripts/setup-local-worker.js';
+import { LocalInstallation, localLease, modelFiles, setupScript } from './installation.js';
 import { engineSpec } from '../../shared/hardware.js';
 import { childEnvironment } from './adapters.js';
 import { localRoot } from './runtime.js';

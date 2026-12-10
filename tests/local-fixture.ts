@@ -9,7 +9,7 @@ import type { StopOutcome } from '../server/local/runtime.js';
 import type { AdapterInventory } from '../server/local/adapters.js';
 import { WorkerConnection, type WorkerStatus } from '../server/worker/connection.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
-import type { LocalInstallation } from '../scripts/setup-local-worker.js';
+import type { LocalInstallation } from '../server/local/installation.js';
 import { tempStudio } from './fake-pool.js';
 import { Loras } from '../server/loras/loras.js';
 

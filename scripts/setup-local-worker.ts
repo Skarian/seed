@@ -1,99 +1,13 @@
-/** Explicit native Windows setup and the installation lease. Never run at application startup. */
-import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs';
-import { mkdir, readFile, writeFile, rename, stat, realpath } from 'node:fs/promises';
+/** Explicit native Windows setup of the local engine. Never run at application startup. */
+import { createReadStream, existsSync, realpathSync } from 'node:fs';
+import { mkdir, readFile, writeFile, rename, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { createServer } from 'node:net';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
-import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import spec from '../worker/engine.json' with { type: 'json' };
-import hardware from '../worker/hardware.json' with { type: 'json' };
-import imageModels from '../worker/models-image.json' with { type: 'json' };
-import qwen from '../worker/qwen-model.json' with { type: 'json' };
-
-/** This file, which the server runs as the setup process. */
-export const setupScript = import.meta.filename;
-const Probe = Type.Object({
-  base_python: Type.String(),
-  torch: Type.String(),
-  gpu: Type.String(),
-  vram_bytes: Type.Number(),
-  gpu_uuid: Type.String(),
-  device_count: Type.Number(),
-  kitchen: Type.String(),
-  aimdo: Type.String(),
-});
-/** `runtime-ready.json`: the installed engine and the GPU it was probed on. */
-export const LocalInstallation = Type.Object({
-  revision: Type.String(),
-  source: Type.String(),
-  python: Type.String(),
-  ...Probe.properties,
-});
-export type LocalInstallation = Static<typeof LocalInstallation>;
-
-const ModelManifest = Type.Array(
-  Type.Object({
-    path: Type.String(),
-    url: Type.String(),
-    size: Type.Number(),
-    sha256: Type.String(),
-  }),
-);
-/** The model manifest a hardware profile names, from the worker directory beside this script. */
-function profileModels(name: string) {
-  const file = path.join(import.meta.dirname, '../worker', name);
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw Error(`The model manifest ${name} is missing or unreadable.`, { cause: error });
-  }
-  if (!Value.Check(ModelManifest, value)) throw Error(`The model manifest ${name} is damaged.`);
-  return value;
-}
-/** Every model file for `gpu`, or for the first hardware profile when no GPU is known yet. */
-export function modelFiles(gpu?: string) {
-  const profile =
-    gpu === undefined ? hardware[0] : hardware.find((item) => new RegExp(item.gpu, 'i').test(gpu));
-  const video = profile ? profileModels(profile.manifest) : [];
-  const base = `https://huggingface.co/${qwen.repository}/resolve/${qwen.revision}/`;
-  const edit = qwen.files.map((file) => ({ ...file, url: base + file.path }));
-  const files = [...imageModels, ...video, ...edit];
-  return [...new Map(files.map((file) => [file.path, file])).values()];
-}
-
-/** An OS-owned lease: crashes release it without stale-file reclamation. */
-export async function localLease(root: string) {
-  const canonical = (await realpath(root)).toLowerCase();
-  const key = createHash('sha256').update(canonical).digest('hex');
-  const address =
-    process.platform === 'win32'
-      ? '\\\\.\\pipe\\seed-local-' + key
-      : path.join(root, '.lease.sock');
-  const server = createServer((socket) => socket.destroy());
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen({ path: address, exclusive: true }, resolve);
-    });
-  } catch (error) {
-    const code = error instanceof Error && 'code' in error ? error.code : undefined;
-    if (code === 'EADDRINUSE' || code === 'EACCES')
-      throw Error(
-        'This local installation is in use by another setup or worker. Stop it before continuing.',
-        { cause: error },
-      );
-    throw error;
-  }
-  server.unref();
-  return () =>
-    new Promise<void>((resolve, reject) =>
-      server.close((error) => (error ? reject(error) : resolve())),
-    );
-}
+import { LocalInstallation, Probe, localLease, modelFiles } from '../server/local/installation.ts';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const root = path.resolve(process.env.SEED_LOCAL_ROOT || path.join(repo, '.local/local-worker'));

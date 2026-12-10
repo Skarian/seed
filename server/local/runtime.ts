@@ -12,7 +12,7 @@ import { errorCode, isRecord, parseJson, type StudioPaths } from '../core/storag
 import { WorkerConnection } from '../worker/connection.js';
 import { engineSpec } from '../../shared/hardware.js';
 import { ffmpegPath as ffmpeg, packageRoot } from '../core/runtime.js';
-import { LocalInstallation, localLease } from '../../scripts/setup-local-worker.js';
+import { LocalInstallation, localLease } from './installation.js';
 import {
   childEnvironment,
   prepareLocalAdapters,
