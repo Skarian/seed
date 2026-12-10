@@ -7,7 +7,7 @@ test('favorite, collect and delete saved media', async ({ page, seed }) => {
   const cards = page.getByRole('button', { name: 'Generated image', exact: true });
   await expect(cards).toHaveCount(2);
 
-  await page.getByRole('button', { name: 'Add to favorites' }).first().click();
+  await page.getByRole('button', { name: 'Add Generated image to favorites' }).first().click();
   await page.getByRole('button', { name: 'Favorites', exact: true }).click();
   await expect(cards).toHaveCount(1);
   await page.getByRole('button', { name: 'Favorites', exact: true }).click();
@@ -74,7 +74,7 @@ test('browse previews with the keyboard and keep a note', async ({ page, seed })
 
 test('Back closes the preview and stays in the Library', async ({ page, seed }) => {
   await seed.create('text-to-image');
-  await page.goto('/library');
+  await Promise.all([page.waitForRequest(/\/preview$/), page.goto('/library')]); // Small tiles.
   const preview = await openPreview(page, 'Generated image');
   await page.goBack();
   await expect(preview).toBeHidden();

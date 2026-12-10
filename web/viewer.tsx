@@ -5,6 +5,7 @@ import { bytes } from './format.js';
 import { marks } from './organize.js';
 import { Popover } from './overlays.js';
 import { Spinner, cx } from './ui.js';
+import { ZoomImage } from './zoom.js';
 
 // The parts of the media viewer: its buttons, gestures, zoom, file information and frame picker.
 
@@ -97,45 +98,6 @@ export function useSwipe(onSwipe?: (by: -1 | 1) => void) {
   };
 }
 
-/** Double-click or double-tap zooms to 2.5× around that point, then scroll to pan. Pinch is
- *  the browser's own. */
-function ZoomImage(props: { media: PreviewMedia; zoomed: boolean; onZoom: (on: boolean) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [focus, setFocus] = useState({ x: 0.5, y: 0.5 });
-  useEffect(() => {
-    const element = box.current;
-    if (!element || !props.zoomed) return;
-    element.scrollLeft = focus.x * element.scrollWidth - element.clientWidth / 2;
-    element.scrollTop = focus.y * element.scrollHeight - element.clientHeight / 2;
-  }, [focus, props.zoomed]);
-  return (
-    <div
-      ref={box}
-      className={cx('size-full', props.zoomed ? 'overflow-auto' : 'grid place-items-center')}
-    >
-      <img
-        src={props.media.url}
-        alt={props.media.name}
-        draggable={false}
-        onDoubleClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          setFocus({
-            x: (event.clientX - rect.left) / rect.width,
-            y: (event.clientY - rect.top) / rect.height,
-          });
-          props.onZoom(!props.zoomed);
-        }}
-        className={cx(
-          'select-none',
-          props.zoomed
-            ? 'w-[250%] max-w-none cursor-zoom-out'
-            : 'max-h-full max-w-full cursor-zoom-in object-contain',
-        )}
-      />
-    </div>
-  );
-}
-
 export type Size = { url: string; width: number; height: number; duration: number };
 export function Info({ media, size }: { media: PreviewMedia; size?: Size }) {
   const width = media.width ?? size?.width;
@@ -154,6 +116,7 @@ export function Info({ media, size }: { media: PreviewMedia; size?: Size }) {
     <Popover
       label="File information"
       align="end"
+      hover
       trigger={<Tool label="File information">{marks.info}</Tool>}
     >
       <p className="break-words font-medium">{media.name}</p>
@@ -309,7 +272,6 @@ type StageProps = {
   media?: PreviewMedia;
   error?: string;
   onRetry?: () => void;
-  zoomed: boolean;
   onZoom: (zoomed: boolean) => void;
   video: (element: HTMLVideoElement | null) => void;
   onPlay: () => void;
@@ -325,7 +287,7 @@ export function Stage({ media, error, onRetry, ...props }: StageProps) {
       </div>
     );
   if (media.kind === 'image')
-    return <ZoomImage key={media.url} media={media} zoomed={props.zoomed} onZoom={props.onZoom} />;
+    return <ZoomImage key={media.url} url={media.url} name={media.name} onZoom={props.onZoom} />;
   if (media.kind === 'audio')
     return (
       <div className="grid w-full max-w-md justify-items-center gap-6 text-white/60">

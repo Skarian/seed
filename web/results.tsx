@@ -24,7 +24,7 @@ const saved = (job: JobRecord) => job.state === 'completed' && job.outputs.lengt
 const shown = new Set<string>();
 const notified = new Map<string, string>();
 useStore.subscribe((state, previous) => {
-  if (state.spicy === previous.spicy) return;
+  if (state.alternate === previous.alternate) return;
   shown.forEach((id) => toast.dismiss(id));
   shown.clear();
 });

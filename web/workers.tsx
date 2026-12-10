@@ -87,6 +87,9 @@ export function WorkersStatus({ className, onOpen }: { className: string; onOpen
           </span>
         )}
       </span>
+      <span aria-hidden="true" className="text-subtle">
+        ↗
+      </span>
     </button>
   );
 }
@@ -162,6 +165,7 @@ export function WorkersDialog() {
       title="GPU workers"
       description="Dedicated workers for your images and videos."
       size="lg"
+      touch
       onClose={() => setWorkers({ open: false })}
     >
       <div ref={top} className="mb-5 grid grid-cols-3 gap-2">
@@ -267,7 +271,7 @@ function WorkersTab() {
           title={pool.data.local?.enabled ? 'Cloud workers' : 'Your next idea starts here'}
           action={
             <Button variant="primary" onClick={() => setWorkers({ tab: 'add' })}>
-              Find workers
+              Find workers ↗
             </Button>
           }
         >

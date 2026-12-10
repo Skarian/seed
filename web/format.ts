@@ -50,3 +50,9 @@ export const workflowNames: Record<WorkflowId, string> = {
   'text-to-video': 'Text to video',
   'reference-to-video': 'Reference to video',
 };
+
+/** 32 hex characters. Unlike crypto.randomUUID, works when Seed is opened over plain HTTP. */
+export const newId = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');

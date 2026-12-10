@@ -16,6 +16,7 @@ import { isVideoWorkflow } from '../shared/workflows.js';
 import { ApiError, api, keys } from './api.js';
 import type { InputItem, Inputs } from './inputs.js';
 import type { AssetDetails } from '../shared/contracts/library.js';
+import { newId } from './format.js';
 import { content } from './media-files.js';
 import { outputPatch, preferencesKey, usePreferences, type Preferences } from './request-form.js';
 import { navigate, useSearch } from './router.js';
@@ -101,7 +102,7 @@ export function useSubmission() {
           draft: frozen,
           path: sourceJob ? `/jobs/${encode(sourceJob)}/repeat` : '/jobs',
           body: sourceJob ? { request: body } : body,
-          key: crypto.randomUUID().replaceAll('-', ''),
+          key: newId(),
         };
         attempts.current.set(scope, attempt);
       }

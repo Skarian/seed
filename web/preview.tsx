@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { useAsset } from './library-api.js';
-import { content } from './jobs.js';
+import { content } from './media-files.js';
 import { AssetCollections } from './collections.js';
 import { AssetNote, FavoriteButton, marks, useHistoryEntry } from './organize.js';
 import { useStore } from './store.js';
@@ -63,7 +63,7 @@ function Toolbar({ media, panels, change, close, size, noteId, children }: Toolb
   const { id } = media;
   const edit = () => close(() => useStore.getState().editImage({ id: id ?? '', name: media.name }));
   return (
-    <div className="col-span-2 row-start-2 flex items-center gap-1 overflow-x-auto pb-1 sm:col-span-1 sm:row-start-1 sm:pb-0">
+    <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-1 pb-1 sm:col-span-1 sm:row-start-1 sm:pb-0">
       {id && (
         <>
           <FavoriteButton id={id} saved={media.favorite} className={tool} />
@@ -243,7 +243,6 @@ export function MediaPreview(props: PreviewProps) {
                 media={media}
                 error={props.error}
                 onRetry={props.onRetry}
-                zoomed={!!panels.zoomed}
                 onZoom={(zoomed) => change({ zoomed })}
                 video={viewer.setVideo}
                 onPlay={() => change({ picking: false })}

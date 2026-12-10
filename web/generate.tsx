@@ -2,7 +2,7 @@ import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { workflowIds, type WorkflowId } from '../shared/studio.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { usePool } from './api.js';
+import { usePool, useStudio } from './api.js';
 import { workflowNames } from './format.js';
 import { hasCapacity, useBranch, useResolution, useSubmission } from './generation.js';
 import { InputsPanel, useInputs, usePromptLabels, type Inputs } from './input-panel.js';
@@ -217,7 +217,9 @@ function CreateArea(props: {
       <div className="flex flex-wrap items-center gap-3">
         {props.uploading && (
           <p role="status" className="text-sm tabular-nums text-muted">
-            Uploading {props.uploading.name} · {Math.round((props.uploading.progress ?? 0) * 100)}%
+            {(props.uploading.progress ?? 0) >= 1
+              ? `Checking ${props.uploading.name}…`
+              : `Uploading ${props.uploading.name} · ${Math.round((props.uploading.progress ?? 0) * 100)}%`}
           </p>
         )}
         <Button
@@ -249,6 +251,7 @@ export function Generate({ active }: { active: boolean }) {
   const resolution = useResolution(active ? scope : '', draft, submission.pending(scope));
   const feedback = useFeedback(mode);
   const pool = usePool().data;
+  const offline = useStudio().isError;
   const candidates = usePreferences().data?.candidates === true;
   const edited = (id = workflow) => submission.edited(`${mode}:${id}`);
   const edit = (patch: Partial<GenerationRequest>) => {
@@ -343,7 +346,11 @@ export function Generate({ active }: { active: boolean }) {
         </section>
         <CreateArea
           request={request}
-          notices={[missing, branchNotice && problem.message]}
+          notices={[
+            offline && 'Seed is unavailable. Reconnecting…',
+            missing,
+            branchNotice && problem.message,
+          ]}
           error={submission.error(scope)}
           uploading={inputs?.items.find((item) => item.upload === 'uploading')}
           busy={submission.busy}

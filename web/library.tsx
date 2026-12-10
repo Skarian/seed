@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { LibraryAsset } from '../shared/contracts/library.js';
 import { useDeleteAsset, useLibrary, type LibraryFilter, type LibraryKind } from './library-api.js';
-import { content } from './jobs.js';
+import { content, thumbnail } from './media-files.js';
 import { AssetCollections, CollectionManager, Filters } from './collections.js';
 import { FavoriteButton, marks } from './organize.js';
 import { Confirm } from './overlays.js';
@@ -59,6 +59,7 @@ export function Tile(props: {
         {asset.kind === 'image' ? (
           <img
             {...media}
+            src={thumbnail(asset.id)}
             alt=""
             loading="lazy"
             decoding="async"
@@ -254,6 +255,7 @@ export function Library() {
             <Tile key={item.id} asset={item} label={item.name} onClick={() => browse.open(item)}>
               <FavoriteButton
                 id={item.id}
+                name={item.name}
                 saved={item.favorite}
                 className={cx(
                   overlay,
@@ -290,6 +292,15 @@ export function Library() {
         <MediaPreview
           label={asset.kind === 'image' ? 'Saved image' : 'Saved media'}
           media={{ ...asset, url: content(asset.id) }}
+          controls={
+            query.isError && (
+              <Notice tone="danger">
+                {query.isFetchNextPageError
+                  ? 'Could not load older media. Try again.'
+                  : 'Could not load Library. Retrying…'}
+              </Notice>
+            )
+          }
           nav={{
             noun: 'file',
             index: browse.index,

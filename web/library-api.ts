@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   useInfiniteQuery,
   useIsMutating,
@@ -36,24 +37,66 @@ const unique = (data: Pages) => {
     .flatMap((page) => page.items)
     .filter((item) => !seen.has(item.id) && !!seen.add(item.id));
 };
-/** Newest first, 50 a page, polled every 3 s; a poll refreshes every loaded page. */
-export function useLibrary({ kind, favorites, collection }: LibraryFilter) {
+const pageQuery = (mode: string, { kind, favorites, collection }: LibraryFilter, cursor = '') => {
+  const query = new URLSearchParams({ mode });
+  if (kind !== 'all') query.set('kind', kind);
+  if (favorites) query.set('favorites', 'true');
+  if (collection) query.set('collection_id', collection);
+  if (cursor) query.set('cursor', cursor);
+  return `/assets?${query}`;
+};
+/** A fresh first page replaces the old one. With more pages loaded, the old first page's other
+ *  files stay, since the next page was read from its cursor. */
+function mergeFirst(data: Pages, fresh: LibraryPage): Pages {
+  const [first, ...rest] = data.pages;
+  if (!first || !rest.length) return { ...data, pages: [fresh] };
+  const ids = new Set(fresh.items.map((item) => item.id));
+  const kept = first.items.filter((item) => !ids.has(item.id));
+  return { ...data, pages: [{ ...first, items: [...fresh.items, ...kept] }, ...rest] };
+}
+/** Newest first, 50 a page. Every 3 s only the first page is read again and merged, so a long
+ *  scrolled list costs one request a poll. */
+export function useLibrary(filter: LibraryFilter) {
   const mode = useMode();
-  return useInfiniteQuery({
+  const client = useQueryClient();
+  const { kind, favorites, collection } = filter;
+  const query = useInfiniteQuery({
     queryKey: [...keys.library, mode, kind, favorites, collection],
-    queryFn: ({ signal, pageParam }) => {
-      const query = new URLSearchParams({ mode });
-      if (kind !== 'all') query.set('kind', kind);
-      if (favorites) query.set('favorites', 'true');
-      if (collection) query.set('collection_id', collection);
-      if (pageParam) query.set('cursor', pageParam);
-      return api<LibraryPage>(`/assets?${query}`, ['items', 'next_cursor'], { signal });
-    },
+    queryFn: ({ signal, pageParam }) =>
+      api<LibraryPage>(pageQuery(mode, filter, pageParam), ['items', 'next_cursor'], { signal }),
     initialPageParam: '',
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     select: unique,
-    refetchInterval: 3000,
+    refetchOnWindowFocus: false,
   });
+  useEffect(() => {
+    const queryKey = [...keys.library, mode, kind, favorites, collection];
+    const path = pageQuery(mode, { kind, favorites, collection });
+    const controller = new AbortController();
+    const poll = async () => {
+      if (document.hidden || client.isFetching({ queryKey })) return;
+      // Nothing loaded yet, after a failed first read: read it again in full.
+      if (!client.getQueryData(queryKey)) {
+        void client.refetchQueries({ queryKey });
+        return;
+      }
+      const read = client.getQueryState(queryKey)?.dataUpdatedAt;
+      const fresh = await api<LibraryPage>(path, ['items', 'next_cursor'], {
+        signal: controller.signal,
+      }).catch(() => undefined);
+      // A change written or read meanwhile is newer than this page.
+      const state = client.getQueryState(queryKey);
+      if (!fresh || controller.signal.aborted || state?.dataUpdatedAt !== read) return;
+      if (client.isFetching({ queryKey })) return;
+      client.setQueryData<Pages>(queryKey, (data) => data && mergeFirst(data, fresh));
+    };
+    const timer = setInterval(() => void poll(), 3000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [client, mode, kind, favorites, collection]);
+  return query;
 }
 /** Rewrites one file in every cached list. `keep` says whether the list, by its key
  *  `[library, mode, kind, favorites, collection]`, still includes it. */

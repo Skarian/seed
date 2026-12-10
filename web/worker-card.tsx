@@ -6,7 +6,7 @@ import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';
 import { useStore } from './store.js';
 import { Badge, Button, Disclosure, Notice, cx } from './ui.js';
-import { Preparation, preparing } from './worker-setup.js';
+import { Preparation } from './worker-setup.js';
 
 export type Shutdown = { action: 'finish' | 'quit'; worker?: PoolWorker };
 
@@ -76,11 +76,11 @@ function stateDot(worker: PoolWorker) {
   return ['generating', 'saving'].includes(worker.state) ? 'bg-accent' : 'bg-accent animate-pulse';
 }
 
-/** What the worker is doing. While it prepares, the setup panel says it instead. */
+/** What the worker is doing, also while it prepares. */
 function statusLine(worker: PoolWorker) {
   if (worker.current_activity) return worker.current_activity;
   if (worker.state === 'ready') return 'Ready for your next request';
-  return preparing(worker) ? '' : workerStateLabels[worker.state];
+  return workerStateLabels[worker.state];
 }
 
 export function WorkerCard(props: {

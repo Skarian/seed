@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import type { LaunchRequest, WorkerOffer } from '../shared/contracts/pool.js';
 import { modelDownloadCost } from '../shared/worker-offers.js';
 import { ApiError, useLaunch, usePool } from './api.js';
-import { money, plural, providerName, providers } from './format.js';
+import { money, newId, plural, providerName, providers } from './format.js';
 import { Popover } from './overlays.js';
 import { useStore } from './store.js';
 import { Button, Checkbox, ChevronIcon, Disclosure, Select, cx, toast } from './ui.js';
@@ -239,7 +239,7 @@ function useLaunchKeys() {
       const identity = JSON.stringify(request);
       let key = keys.current.get(identity);
       if (!key) {
-        key = crypto.randomUUID().replaceAll('-', '');
+        key = newId();
         keys.current.set(identity, key);
       }
       return key;

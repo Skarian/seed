@@ -19,7 +19,11 @@ type DialogProps = {
   role?: 'dialog' | 'alertdialog';
   /** The close button's name. Defaults to "Close <title>". */
   closeLabel?: string;
+  /** 44 px buttons and disclosures on phones, for dialogs used on the go. */
+  touch?: boolean;
 };
+const touchTargets =
+  'max-sm:[&_button:not([role=checkbox])]:min-h-11 max-sm:[&_button:not([role=checkbox])]:min-w-11 max-sm:[&_summary]:min-h-11';
 /** Open while mounted; focus returns to whatever was focused when it opened. */
 export function Dialog({ title, description, onClose, children, footer, ...options }: DialogProps) {
   const { sheet = true, size = 'md', role = 'dialog', closeLabel = `Close ${title}` } = options;
@@ -47,6 +51,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
           className={cx(
             'fixed z-50 flex animate-pop flex-col bg-surface text-fg outline-none',
             sizes[size],
+            options.touch && touchTargets,
             'sm:left-1/2 sm:top-1/2 sm:max-h-[min(88dvh,880px)] sm:w-[calc(100vw-48px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg sm:border sm:border-line sm:shadow-float',
             sheet
               ? 'inset-0 h-[var(--viewport-height,100dvh)] sm:inset-auto sm:h-auto'
@@ -264,7 +269,7 @@ export function ContextMenu(props: {
       <Context.Trigger
         asChild
         ref={trigger}
-        className="select-none [-webkit-touch-callout:none]"
+        className="pointer-coarse:select-none [-webkit-touch-callout:none]"
         {...press.handlers}
         onPointerUp={release}
         onPointerCancel={release}
@@ -298,20 +303,54 @@ export function ContextMenu(props: {
   );
 }
 
+/** `hover`: a mouse pointing at the trigger also shows it, and a click then keeps it open. */
 export function Popover(props: {
   trigger: React.ReactElement;
   children: React.ReactNode;
   label?: string;
   align?: 'start' | 'center' | 'end';
+  hover?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const pinned = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const point = (on: boolean) => (event: React.PointerEvent) => {
+    if (!props.hover || event.pointerType !== 'mouse' || pinned.current) return;
+    clearTimeout(timer.current);
+    if (on) setOpen(true);
+    else timer.current = setTimeout(() => setOpen(false), 150);
+  };
+  const change = (next: boolean) => {
+    if (next) pinned.current = true;
+    setOpen(next);
+  };
   return (
-    <RadixPopover.Root>
-      <RadixPopover.Trigger asChild>{props.trigger}</RadixPopover.Trigger>
+    <RadixPopover.Root open={open} onOpenChange={change}>
+      <RadixPopover.Trigger
+        asChild
+        onPointerEnter={point(true)}
+        onPointerLeave={point(false)}
+        onClick={(event) => {
+          if (!open || pinned.current) return;
+          event.preventDefault(); // Shown by hover: the click keeps it.
+          pinned.current = true;
+        }}
+      >
+        {props.trigger}
+      </RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content
           aria-label={props.label}
           align={props.align ?? 'center'}
           sideOffset={6}
+          onPointerEnter={point(true)}
+          onPointerLeave={point(false)}
+          onOpenAutoFocus={(event) => pinned.current || event.preventDefault()}
+          onCloseAutoFocus={(event) => {
+            if (!pinned.current) event.preventDefault(); // Hover never moved focus.
+            pinned.current = false;
+          }}
           className={cx(floating, 'w-72 p-3 text-sm')}
         >
           {props.children}

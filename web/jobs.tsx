@@ -5,6 +5,9 @@ import { jobState, jobStateLabels } from '../shared/jobs.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../shared/video-settings.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { dimensionLabel } from '../shared/resolution.js';
+import { content, thumbnail } from './media-files.js';
+import { SummaryInputs } from './summary-inputs.js';
+import { useLoraNames } from './loras.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
 import { Disclosure, Spinner, cx, useNow } from './ui.js';
@@ -42,7 +45,6 @@ export function branchJobs(jobs: JobRecord[], fresh: boolean, destination: 'chat
   else navigate(`/chat?${chat ? `chat=${encodeURIComponent(chat)}&` : ''}${query}`);
 }
 
-export const content = (asset: string) => `/api/v1/assets/${encodeURIComponent(asset)}/content`;
 const dots: Record<string, string> = {
   completed: 'bg-success',
   failed: 'bg-danger-fill',
@@ -70,8 +72,10 @@ function TileBody({ job, state }: { job: JobRecord; state: string }) {
       </>
     ) : (
       <img
-        src={content(asset)}
+        src={thumbnail(asset)}
         alt="Generated output"
+        loading="lazy"
+        decoding="async"
         onError={() => setMissing(asset)}
         className="size-full object-cover"
       />
@@ -134,7 +138,7 @@ export function OutputTile(props: {
   );
 }
 
-function Clamped({ text }: { text: string }) {
+function Clamped({ text, label }: { text: string; label: string }) {
   const [open, setOpen] = useState(false);
   const long = text.length > 400;
   return (
@@ -147,13 +151,13 @@ function Clamped({ text }: { text: string }) {
           onClick={() => setOpen(!open)}
           className="mt-1 text-sm font-medium text-accent-ink hover:underline"
         >
-          {open ? 'Show less' : 'Show full text'}
+          {open ? 'Show less' : `Show full ${label}`}
         </button>
       )}
     </>
   );
 }
-function settings(job: JobRecord) {
+function settings(job: JobRecord, loras: string[]) {
   const { request } = job;
   const video = isVideoWorkflow(request.workflow);
   const aspect = { source: 'Source image', '9:16': 'Portrait', '16:9': 'Landscape' }[
@@ -172,7 +176,7 @@ function settings(job: JobRecord) {
     ],
     ['Steps', video ? videoSteps(request) : undefined],
     ['Detail', video ? VIDEO_DETAIL_LABELS[videoDetail(request)] : undefined],
-    ['LoRAs', request.loras?.length || undefined],
+    ['LoRAs', loras.join(', ') || undefined],
     ['Seed', job.seed],
     ['Resolution', job.output_dimensions ? dimensionLabel(job.output_dimensions) : 'Not recorded'],
     [
@@ -185,45 +189,29 @@ function settings(job: JobRecord) {
 /** What was asked for: prompt, inputs, note and the saved settings. */
 export function RequestSummary({ job }: { job: JobRecord }) {
   const { request } = job;
+  const loras = useLoraNames(request.mode, request.loras);
   const heading = 'mb-1 text-xs font-medium text-subtle';
   return (
     <div className="grid content-start gap-4">
       <section>
         <h3 className={heading}>Prompt</h3>
-        <Clamped text={request.prompt} />
+        <Clamped text={request.prompt} label="prompt" />
       </section>
       {!!request.references?.length && (
         <section>
           <h3 className={heading}>Inputs</h3>
-          <ul className="grid gap-1.5 text-sm">
-            {request.references.map((input) => {
-              const saved = job.input_snapshot?.find((item) => item.id === input.asset_id);
-              return (
-                <li key={input.id}>
-                  <span className="font-medium">{saved?.name ?? input.kind}</span>{' '}
-                  <span className="text-muted">
-                    {input.role.replaceAll('_', ' ')}
-                    {input.framing && ` · ${input.framing}`}
-                    {input.range &&
-                      ` · ${input.range.start_seconds}–${input.range.start_seconds + input.range.duration_seconds} s`}
-                    {input.include_audio && ' · Audio on'}
-                  </span>
-                  {saved?.note && <span className="block text-muted">{saved.note}</span>}
-                </li>
-              );
-            })}
-          </ul>
+          <SummaryInputs job={job} />
         </section>
       )}
       {request.note && (
         <section>
           <h3 className={heading}>Note</h3>
-          <Clamped text={request.note} />
+          <Clamped text={request.note} label="note" />
         </section>
       )}
       <Disclosure summary="Settings">
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-          {settings(job).map(([label, value]) => (
+          {settings(job, loras).map(([label, value]) => (
             <React.Fragment key={label}>
               <dt
                 className="text-muted"

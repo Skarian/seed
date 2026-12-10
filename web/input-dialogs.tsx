@@ -5,6 +5,7 @@ import { Filters } from './collections.js';
 import type { InputItem, Inputs } from './inputs.js';
 import { LoadMore, Tile, grid } from './library.js';
 import { noteQuery, useLibrary, useSaveNote, type LibraryFilter } from './library-api.js';
+import { inputThumbnail } from './media-files.js';
 import { marks } from './organize.js';
 import { Dialog } from './overlays.js';
 import { MediaPreview } from './preview.js';
@@ -31,7 +32,7 @@ export function Thumb({
       )}
     >
       {item.kind === 'image' ? (
-        <img src={item.url} alt="" className="size-full object-cover" />
+        <img src={inputThumbnail(item)} alt="" loading="lazy" className="size-full object-cover" />
       ) : item.kind === 'video' ? (
         <video
           src={`${item.url}#t=0.1`}

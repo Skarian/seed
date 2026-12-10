@@ -10,6 +10,24 @@ import { Checkbox, Disclosure, TextInput, cx } from './ui.js';
 
 // The LoRA picker of the request form.
 
+/** The LoRAs offered in a mode; the studio poll refreshes them when their revision changes. */
+const useLoras = (mode: Mode, enabled = true) =>
+  useQuery({
+    queryKey: [...keys.loras, mode],
+    queryFn: ({ signal }) => api<{ items: Lora[] }>(`/loras?mode=${mode}`, ['items'], { signal }),
+    select: (data) => data.items,
+    enabled,
+  });
+/** "Name v2 · 0.8" for each selected LoRA. */
+export function useLoraNames(mode: Mode, picks: LoraSelection[] = []) {
+  const entries = useLoras(mode, picks.length > 0).data;
+  return picks.map((pick) => {
+    const entry = entries?.find((lora) => lora.id === pick.id);
+    const name = entry ? [entry.name, entry.version].filter(Boolean).join(' ') : 'LoRA';
+    return `${name} · ${pick.scale}`;
+  });
+}
+
 const link = 'font-medium text-accent-ink hover:underline';
 const AdminLink = ({ children }: { children: string }) => (
   <button type="button" className={link} onClick={() => navigate('/admin?section=loras')}>
@@ -120,12 +138,7 @@ export function LoraPicker(props: {
   onChange: (loras: LoraSelection[]) => void;
 }) {
   const { route, value, onChange } = props;
-  const loras = useQuery({
-    queryKey: [...keys.loras, props.mode],
-    queryFn: ({ signal }) =>
-      api<{ items: Lora[] }>(`/loras?mode=${props.mode}`, ['items'], { signal }),
-    select: (data) => data.items,
-  });
+  const loras = useLoras(props.mode);
   const offered = loras.data?.filter((lora) => lora.route === route);
   const kept =
     offered &&

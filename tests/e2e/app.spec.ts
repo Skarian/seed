@@ -76,11 +76,11 @@ test('opening dialogs logs no console errors', async ({ page }) => {
 test('on a phone the sidebar is a drawer @phone', async ({ page, seed }) => {
   await seed.rent('image');
   const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
-  await expect(toggle).toBeVisible();
   await toggle.click();
   await expect(page.getByRole('button', { name: /^GPU workers/ })).toContainText('1 ready');
   // Workflows are picked on the page, so the drawer closes first.
   await page.getByRole('button', { name: 'Close sidebar' }).click();
+  await page.waitForRequest(/\/api\/v1\/studio$/); // Polled while the drawer is closed.
   await page.getByRole('button', { name: 'Text to video' }).click();
   await expect(toggle).toBeVisible();
   await expect(page.getByRole('region', { name: 'Text to video' })).toBeVisible();

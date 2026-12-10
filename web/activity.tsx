@@ -128,7 +128,9 @@ export function ActivityDialog() {
               ) : (
                 <GenerationRow
                   group={entry.group}
-                  cancelling={cancel.isPending}
+                  cancelling={
+                    cancel.isPending && entry.group.some((job) => job.id === cancel.variables.id)
+                  }
                   onDetails={(job) => setDetail({ group: submission(job), job: job.id })}
                   onView={(job) => setViewing({ group: submission(job), output: job.outputs[0] })}
                   onCancel={() =>

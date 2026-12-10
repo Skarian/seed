@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useId, useRef, useState } 
 import * as RadixTabs from '@radix-ui/react-tabs';
 import * as RadixCheckbox from '@radix-ui/react-checkbox';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { resolveValue, useToaster } from 'react-hot-toast/headless';
+import { Resizable } from './resizable.js';
 
 export { toast } from 'react-hot-toast/headless';
 
@@ -236,11 +236,13 @@ export const TextInput = ({ className, ...props }: React.ComponentProps<'input'>
   <input {...props} {...useField(props)} className={cx(control, 'h-9', className)} />
 );
 export const TextArea = ({ className, ...props }: React.ComponentProps<'textarea'>) => (
-  <textarea
-    {...props}
-    {...useField(props)}
-    className={cx(control, 'min-h-24 resize-y py-2 leading-relaxed', className)}
-  />
+  <Resizable>
+    <textarea
+      {...props}
+      {...useField(props)}
+      className={cx(control, 'min-h-24 py-2 leading-relaxed', className)}
+    />
+  </Resizable>
 );
 export const Select = ({ className, ...props }: React.ComponentProps<'select'>) => (
   <span className={cx('relative block', className)}>
@@ -320,36 +322,6 @@ export function Empty(props: {
       <h2 className="text-lg font-semibold tracking-[-0.01em]">{props.title}</h2>
       {props.children && <p className="mt-1.5 max-w-sm text-muted">{props.children}</p>}
       {props.action && <div className="mt-5">{props.action}</div>}
-    </div>
-  );
-}
-
-/** The single toast host. Inverted chips, bottom right; full width above the home bar on phones. */
-export function Toasts() {
-  const { toasts } = useToaster({ duration: 2000, removeDelay: 200 });
-  return (
-    <div className="pointer-events-none fixed inset-x-4 bottom-[calc(16px+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 sm:left-auto sm:items-end">
-      {toasts.map((item) => (
-        <div
-          key={`${item.id}-${item.createdAt}`}
-          {...item.ariaProps}
-          aria-hidden={!item.visible}
-          className={cx(
-            'pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-md bg-fg py-2.5 pl-3 pr-4 text-canvas shadow-float transition-opacity duration-200',
-            item.visible ? 'animate-pop' : 'opacity-0',
-          )}
-        >
-          {(item.icon != null || item.type === 'success') && (
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
-              {item.icon ?? <CheckIcon />}
-            </span>
-          )}
-          {item.type === 'error' && !item.icon && (
-            <span className="size-2 shrink-0 rounded-full bg-danger-fill" aria-hidden="true" />
-          )}
-          <span>{resolveValue(item.message, item)}</span>
-        </div>
-      ))}
     </div>
   );
 }

@@ -12,11 +12,11 @@ import {
 import type { LibraryKind } from './library-api.js';
 import { navigate } from './router.js';
 
-// Same keys and shapes as the previous app, so a tab's mode and saved drafts carry over.
-const modeKey = 'seed.spicy';
+// Same draft key and shape as the previous app, so saved drafts carry over.
+const modeKey = 'seed.alternate';
 const draftsKey = 'seed.drafts.v3';
 
-function readSpicy() {
+function readAlternate() {
   try {
     return sessionStorage.getItem(modeKey) === 'true';
   } catch {
@@ -48,8 +48,8 @@ type Asset = { id: string; name: string };
 
 type State = {
   /** Per tab: sessionStorage, so a new tab always starts in the standard mode. */
-  spicy: boolean;
-  setSpicy: (spicy: boolean) => void;
+  alternate: boolean;
+  setAlternate: (alternate: boolean) => void;
   activityOpen: boolean;
   setActivityOpen: (open: boolean) => void;
   workers: WorkersDialog;
@@ -80,11 +80,11 @@ export const useStore = create<State>()((set, get) => {
   const replaceDraft = (workflow: WorkflowId, draft: GenerationDraft) =>
     set((state) => ({ drafts: { ...state.drafts, [workflow]: draft } }));
   return {
-    spicy: readSpicy(),
-    setSpicy: (spicy) => {
-      set({ spicy, activityOpen: false });
+    alternate: readAlternate(),
+    setAlternate: (alternate) => {
+      set({ alternate, activityOpen: false });
       try {
-        sessionStorage.setItem(modeKey, String(spicy));
+        sessionStorage.setItem(modeKey, String(alternate));
       } catch {
         /* Keep working in memory. */
       }
@@ -153,4 +153,4 @@ useStore.subscribe((state, previous) => {
   if (unsaved !== state.draftsUnsaved) useStore.setState({ draftsUnsaved: unsaved });
 });
 
-export const useMode = (): Mode => useStore((state) => (state.spicy ? 'nsfw' : 'sfw'));
+export const useMode = (): Mode => useStore((state) => (state.alternate ? 'nsfw' : 'sfw'));

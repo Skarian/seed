@@ -109,16 +109,25 @@ export function useHistoryEntry(onClose: () => void) {
 }
 
 /** The star. `saved` is the last read value; a pending change shows at once everywhere. */
-export function FavoriteButton(props: { id: string; saved?: boolean; className: string }) {
+/** `name` goes into the accessible name where many stars share a page. */
+export function FavoriteButton(props: {
+  id: string;
+  saved?: boolean;
+  className: string;
+  name?: string;
+}) {
   const pending = usePendingFavorite(props.id);
   const favorite = pending ?? props.saved;
   const set = useSetFavorite(props.id);
   const busy = useOrganizing(props.id);
   const label = favorite ? 'Remove from favorites' : 'Add to favorites';
+  const named =
+    props.name &&
+    (favorite ? `Remove ${props.name} from favorites` : `Add ${props.name} to favorites`);
   return (
     <button
       type="button"
-      aria-label={label}
+      aria-label={named || label}
       title={label}
       aria-pressed={!!favorite}
       disabled={busy || favorite === undefined}

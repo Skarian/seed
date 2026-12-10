@@ -3,7 +3,8 @@ import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
 import { useStore } from './store.js';
 import { Menu, useLongPress } from './overlays.js';
-import { Badge, ChevronIcon, IconButton, Toasts, cx, icons } from './ui.js';
+import { resolveValue, useToaster } from 'react-hot-toast/headless';
+import { Badge, CheckIcon, ChevronIcon, IconButton, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
 import { ChatList } from './chat-list.js';
 import { PageContent } from './pages.js';
@@ -55,10 +56,10 @@ const pages = [
 
 /** Click opens the workspace menu; holding it for 800 ms toggles the alternate mode instead. */
 function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
-  const spicy = useStore((state) => state.spicy);
-  const setSpicy = useStore((state) => state.setSpicy);
+  const alternate = useStore((state) => state.alternate);
+  const setAlternate = useStore((state) => state.setAlternate);
   const [open, setOpen] = useState(false);
-  const press = useLongPress(800, () => setSpicy(!useStore.getState().spicy));
+  const press = useLongPress(800, () => setAlternate(!useStore.getState().alternate));
   const toggle = () => !press.held.current && setOpen((value) => !value);
   const holdKey = (event: React.KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
   const trigger = (
@@ -103,8 +104,8 @@ function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
           onSelect: () => go(item.path),
         }))}
       />
-      {spicy && (
-        <IconButton label="Return to Seed" onClick={() => setSpicy(false)}>
+      {alternate && (
+        <IconButton label="Return to Seed" onClick={() => setAlternate(false)}>
           🌶️
         </IconButton>
       )}
@@ -209,6 +210,37 @@ function Sidebar({
   );
 }
 
+/** The single toast host. Inverted chips, bottom right; full width above the home bar on phones. */
+function Toasts() {
+  const { toasts } = useToaster({ duration: 2000, removeDelay: 200 });
+  // On phones an open dialog covers them, as before, so they never hide its sticky action bar.
+  return (
+    <div className="pointer-events-none fixed inset-x-4 bottom-[calc(16px+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 sm:left-auto sm:items-end max-sm:[body:has([role=dialog])_&]:z-40">
+      {toasts.map((item) => (
+        <div
+          key={`${item.id}-${item.createdAt}`}
+          {...item.ariaProps}
+          aria-hidden={!item.visible}
+          className={cx(
+            'pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-md bg-fg py-2.5 pl-3 pr-4 text-canvas shadow-float transition-opacity duration-200',
+            item.visible ? 'animate-pop' : 'opacity-0',
+          )}
+        >
+          {(item.icon != null || item.type === 'success') && (
+            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
+              {item.icon ?? <CheckIcon />}
+            </span>
+          )}
+          {item.type === 'error' && !item.icon && (
+            <span className="size-2 shrink-0 rounded-full bg-danger-fill" aria-hidden="true" />
+          )}
+          <span>{resolveValue(item.message, item)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const titles = { generate: 'Generate', chat: 'Chat', library: 'Library', admin: 'Admin' };
 export function Shell() {
   const route = useRoute();
@@ -221,6 +253,8 @@ export function Shell() {
   const workersOpen = useStore((state) => state.workers.open);
   const activityOpen = useStore((state) => state.activityOpen);
   useViewportHeight();
+  // The studio poll runs here, not in the sidebar, which unmounts in the closed phone drawer.
+  useStudio();
   const close = () => setDrawer(false);
   const go = (path: string) => {
     navigate(path);

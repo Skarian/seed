@@ -100,7 +100,7 @@ function Stages({ step }: { step: number }) {
 }
 
 /** Acquire → Models → Engine, until the worker is first ready. */
-export const preparing = (worker: PoolWorker) =>
+const preparing = (worker: PoolWorker) =>
   !worker.ready_at &&
   !['ready', 'generating', 'saving', 'released', 'releasing'].includes(worker.state);
 export function Preparation({ worker, serverTime }: { worker: PoolWorker; serverTime?: string }) {
@@ -252,13 +252,35 @@ function localNote(worker: LocalWorkerView | null, setup?: LocalSetupStatus) {
 const localTone = (worker: LocalWorkerView | null) =>
   worker?.issue ? 'warn' : worker?.enabled && !worker.paused ? 'success' : 'neutral';
 
+function useSetupRead() {
+  const read = useLocalSetup();
+  return {
+    setup: read.data,
+    readError: read.error ? `Could not check local setup. ${read.error.message}` : '',
+    retry: () => void read.refetch(),
+  };
+}
+function Problem({ text, onRetry }: { text?: string | false; onRetry?: () => void }) {
+  if (!text) return null;
+  return (
+    <p role="alert" className="text-sm text-danger">
+      {text}{' '}
+      {onRetry && (
+        <Button size="sm" variant="ghost" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </p>
+  );
+}
+
 /** This PC: the user's own GPU. Its worker comes with the pool; setup has its own read. */
 export function ThisPc() {
   const worker = usePool().data?.local ?? null;
-  const setup = useLocalSetup().data;
+  const { setup, readError, retry } = useSetupRead();
   const action = useLocalAction();
   const [cleanup, setCleanup] = useState<keyof typeof cleanupText | null>(null);
-  const error = action.error?.message || setup?.error || worker?.issue?.message;
+  const error = action.error?.message || setup?.error || readError || worker?.issue?.message;
   return (
     <section
       aria-label="This PC worker"
@@ -301,11 +323,7 @@ export function ThisPc() {
           />
         </>
       )}
-      {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
-      )}
+      <Problem text={error} onRetry={error === readError ? retry : undefined} />
       {cleanup && (
         <Confirm
           title="Remove local GPU files?"

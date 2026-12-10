@@ -5,10 +5,11 @@ import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobAction, useRecoverJob } from './api.js';
 import { dateTime, workflowNames } from './format.js';
 import { Dialog, Menu } from './overlays.js';
+import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, IconButton, Notice, icons } from './ui.js';
-import { OutputTile, ProgressText, RequestSummary, branchJobs, content } from './jobs.js';
+import { OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
 
 function unknownText(job: JobRecord) {
   const recovery = job.recovery;
@@ -137,8 +138,8 @@ function Technical({ job }: { job: JobRecord }) {
         <Button
           size="sm"
           onClick={() =>
-            void navigator.clipboard
-              .writeText(json)
+            void Promise.resolve()
+              .then(() => navigator.clipboard.writeText(json))
               .catch(() => setError('Could not copy. Use Download instead.'))
           }
         >
@@ -216,7 +217,7 @@ function OutputMedia({ job, jobs }: { job: JobRecord; jobs: JobRecord[] }) {
       ) : (
         <button type="button" aria-label="Open preview" onClick={() => setViewing(true)}>
           <img
-            src={content(asset)}
+            src={thumbnail(asset, 1280)}
             alt="Generated output"
             className="max-h-[50dvh] w-full cursor-zoom-in object-contain"
           />
@@ -240,9 +241,32 @@ function OutputState(props: { job: JobRecord; jobs: JobRecord[]; state: string }
           <pre className="whitespace-pre-wrap rounded-md bg-sunken p-2.5 font-mono text-xs">
             {job.error || 'No additional error details.'}
           </pre>
+          {job.error && <CopyError text={job.error} />}
         </Disclosure>
       )}
     </>
+  );
+}
+
+function CopyError({ text }: { text: string }) {
+  const [status, setStatus] = useState('');
+  const copy = () =>
+    // Clipboard is missing over plain HTTP; the promise turns that into a message.
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(
+        () => setStatus('Copied'),
+        () => setStatus('Could not copy error.'),
+      );
+  return (
+    <p className="mt-2 flex items-center gap-2 text-sm">
+      <Button size="sm" onClick={() => void copy()}>
+        Copy error
+      </Button>
+      <span role="status" className="text-muted">
+        {status}
+      </span>
+    </p>
   );
 }
 

@@ -141,12 +141,14 @@ export function useStudio() {
   return query;
 }
 
-/** The whole pool, including This PC. One app-wide poll replaces the separate local poll. */
+/** The whole pool, including This PC. One app-wide poll replaces the separate local poll. It
+ *  keeps running in hidden tabs, so ready and failure toasts still arrive. */
 export const usePool = () =>
   useQuery({
     queryKey: keys.pool,
     queryFn: ({ signal }) => api<PoolSnapshot>('/pool', ['workers', 'summary'], { signal }),
     refetchInterval: 2000,
+    refetchIntervalInBackground: true,
   });
 
 export const useJobs = () =>
@@ -213,13 +215,13 @@ export function useLaunch() {
   });
 }
 
-/** This PC's installation. The worker itself comes with the pool; only setup needs this. */
+/** This PC's installation, read every 2 s while shown. The worker itself comes with the pool. */
 export const useLocalSetup = () =>
   useQuery({
     queryKey: keys.localSetup,
     queryFn: ({ signal }) => api<LocalPoolStatus>('/pool/local', ['setup'], { signal }),
     select: (data) => data.setup,
-    refetchInterval: (query) => (query.state.data?.setup.state === 'running' ? 2000 : false),
+    refetchInterval: 2000,
   });
 
 export type LocalAction =
