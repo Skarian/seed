@@ -25,6 +25,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - run: npm ci
+      # Some scripts import the compiled server from dist/, so type-aware lint needs a build.
+      - name: Build
+        run: npm run build
       - name: Format
         run: npm run format:check
       - name: Lint (TypeScript, ratcheted)
@@ -43,5 +46,3 @@ jobs:
         run: npm test
       - name: Worker tests
         run: uv run --no-project --with-requirements worker/requirements-test.txt python -m pytest worker -q -p no:cacheprovider
-      - name: Build
-        run: npm run build
