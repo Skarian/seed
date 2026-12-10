@@ -3,7 +3,6 @@ import path from 'node:path';
 import { Type } from 'typebox';
 import { readJson, writeJson, type StudioPaths } from './storage.js';
 import type { CredentialField, CredentialStatuses } from '../../shared/credentials.js';
-export type { CredentialField } from '../../shared/credentials.js';
 export const credentialFields = {
   vastApiKey: 'VAST_API_KEY',
   runpodApiKey: 'RUNPOD_API_KEY',

@@ -1,4 +1,4 @@
-import type { GenerationRequest } from '../requests/workflows.js';
+import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { PreparedReference } from '../library/prepare.js';
 import { loraRoute } from '../../shared/workflows.js';
 import { editAuxiliarySize, resolveDimensions } from '../../shared/resolution.js';

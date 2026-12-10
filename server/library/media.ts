@@ -20,9 +20,9 @@ const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
 export type AssetMetadata = Static<typeof StoredMetadata>;
 /** Only Seed writes asset metadata, so metadata that does not match is damaged. */
-export const parseMetadata = (json: string) =>
+const parseMetadata = (json: string) =>
   parseJson(json, StoredMetadata, 'Saved file details are damaged.');
-type AssetRecord = {
+type AssetRow = {
   id: string;
   kind: 'image' | 'video' | 'audio';
   name: string;
@@ -30,6 +30,11 @@ type AssetRecord = {
   metadata_json: string;
   created_at: string;
 };
+/** A Library file with its parsed metadata, or null when there is none with this id. */
+export function readAsset(db: Database.Database, id: string) {
+  const row = db.prepare<[string], AssetRow>('SELECT * FROM assets WHERE id=?').get(id);
+  return row ? { ...row, metadata: parseMetadata(row.metadata_json) } : null;
+}
 export async function verifyMediaTools(encoder = ffmpeg, inspector = ffprobePath) {
   if (!encoder || !existsSync(encoder) || !existsSync(inspector))
     throw new Error(
@@ -146,9 +151,7 @@ export class Media {
     mkdirSync(this.directory, { recursive: true });
   }
   get(id: string) {
-    const row = this.db.prepare<[string], AssetRecord>('SELECT * FROM assets WHERE id=?').get(id);
-    if (!row) return null;
-    return { ...row, metadata: parseMetadata(row.metadata_json) };
+    return readAsset(this.db, id);
   }
   async describe(id: string) {
     const item = this.get(id);

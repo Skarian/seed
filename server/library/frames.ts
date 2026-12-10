@@ -4,7 +4,7 @@ import { existsSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path';
 import sharp from 'sharp';
 import { fileDigest as digest } from '../core/runtime.js';
-import { assetFile, parseMetadata, probe, transcode } from './media.js';
+import { assetFile, probe, readAsset, transcode } from './media.js';
 import type { StudioPaths } from '../core/storage.js';
 
 // Called through the job mutation queue, so deleting the source cannot race extraction.
@@ -14,14 +14,9 @@ export async function pickFrame(
   sourceId: string,
   seconds: number,
 ) {
-  const source = db
-    .prepare<
-      [string],
-      { kind: string; name: string; relative_path: string; metadata_json: string }
-    >('SELECT * FROM assets WHERE id=?')
-    .get(sourceId);
+  const source = readAsset(db, sourceId);
   if (!source || source.kind !== 'video') throw Error('Choose a saved video.');
-  const metadata = parseMetadata(source.metadata_json);
+  const { metadata } = source;
   if (metadata.state && metadata.state !== 'ready')
     throw Error('Wait for the video to finish saving.');
   const original = assetFile(paths.data, source.relative_path);
@@ -42,10 +37,8 @@ export async function pickFrame(
       .digest('hex')
       .slice(0, 32);
   const url = '/api/v1/assets/' + id + '/content';
-  const existing = db
-    .prepare<[string], { metadata_json: string }>('SELECT metadata_json FROM assets WHERE id=?')
-    .get(id);
-  if (existing) return { id, url, time_seconds: time, ...parseMetadata(existing.metadata_json) };
+  const existing = readAsset(db, id);
+  if (existing) return { id, url, time_seconds: time, ...existing.metadata };
   const file = path.join(paths.data, 'media/outputs', id + '.png'),
     temporary = file + '.tmp';
   try {

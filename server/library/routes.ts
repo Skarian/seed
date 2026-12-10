@@ -6,10 +6,10 @@ import path from 'node:path';
 import { IdParams, Mode, ModeQuery } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/library.js';
 import { conflict, errorMessage, fail } from '../core/http.js';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, type StudioPaths } from '../core/storage.js';
 import { removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
 import { pickFrame } from './frames.js';
-import { assetFile, type Media } from './media.js';
+import { assetFile, readAsset, type Media } from './media.js';
 import {
   assetOrganization,
   collection,
@@ -25,7 +25,6 @@ export type LibraryJobs = CacheJobs & {
   usesAsset(id: string): boolean;
   save(job: CachedJob): void;
 };
-type AssetRow = { relative_path: string; metadata_json: string };
 type Id = { Params: IdParams };
 
 export function listAssets(
@@ -78,10 +77,6 @@ export function registerLibrary(
   sweepCaches: () => void,
 ) {
   media.register(app);
-  const asset = (id: string) =>
-    db
-      .prepare<[string], AssetRow>('SELECT relative_path, metadata_json FROM assets WHERE id=?')
-      .get(id);
   app.get<{ Querystring: api.LibraryQuery }>(
     '/api/v1/assets',
     { schema: { querystring: api.LibraryQuery } },
@@ -130,7 +125,10 @@ export function registerLibrary(
     jobs.serialize(() => deleteAsset(request.params.id, reply)),
   );
   function deleteAsset(id: string, reply: FastifyReply) {
-    const row = asset(id);
+    // Only the path is read, so even a file with damaged details can be deleted.
+    const row = db
+      .prepare<[string], { relative_path: string }>('SELECT relative_path FROM assets WHERE id=?')
+      .get(id);
     if (!row) return reply.code(204).send();
     if (jobs.usesAsset(id))
       return fail(reply, 409, 'asset_busy', 'A job still needs this file. Wait for it to finish.');
@@ -154,7 +152,7 @@ export function registerLibrary(
       try {
         unlinkSync(file);
       } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+        if (errorCode(error) !== 'ENOENT')
           return failed('Could not delete the file. Close any apps using it and try again.');
       }
       db.transaction(() => {
@@ -170,11 +168,9 @@ export function registerLibrary(
     });
   }
   app.get<Id>('/api/v1/assets/:id/content', (request, reply) => {
-    const row = asset(request.params.id);
+    const row = readAsset(db, request.params.id);
     if (!row) return fail(reply, 404, 'not_found', 'Image not found.');
-    const metadata: unknown = JSON.parse(row.metadata_json);
-    const { state, mime_type: mime = 'image/png' }: { state?: string; mime_type?: string } =
-      metadata && typeof metadata === 'object' ? metadata : {};
+    const { state, mime_type: mime = 'image/png' } = row.metadata;
     if (state && state !== 'ready')
       return fail(reply, 409, 'asset_not_ready', 'This file has not finished validation.');
     const file = assetFile(paths.data, row.relative_path);
