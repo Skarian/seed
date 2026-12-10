@@ -1,5 +1,7 @@
 import hashlib
+
 import pytest
+
 from worker.model_files import probe
 from worker.preparation import manifest
 
@@ -8,6 +10,7 @@ from worker.preparation import manifest
 def test_hub_download_uses_explicit_anonymous_auth(tmp_path, monkeypatch, token, expected):
     import sys
     from types import SimpleNamespace
+
     from worker.prepare import hf_fetch
 
     calls = []

@@ -7,8 +7,8 @@ import pytest
 from aiohttp import FormData
 
 from worker import inputs
-from worker.test_spool import paired_client
 from worker.spool import atomic
+from worker.test_spool import paired_client
 
 
 def upload(payload, job, filename="image.png", **fields):
@@ -200,8 +200,9 @@ async def test_half_open_input_does_not_publish_and_recovers_after_abort(tmp_pat
             ).encode()
         )
         writer.write(
-            b'--test-boundary\r\nContent-Disposition: form-data; name="image"; filename="image.png"\r\nContent-Type: application/octet-stream\r\n\r\n'
-            + payload[:70000]
+            b"--test-boundary\r\n"
+            b'Content-Disposition: form-data; name="image"; filename="image.png"\r\n'
+            b"Content-Type: application/octet-stream\r\n\r\n" + payload[:70000]
         )
         await writer.drain()
         for _ in range(100):

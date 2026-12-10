@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 
-
 CATALOG = json.loads(Path(__file__).with_name("resolutions.json").read_text())
 
 

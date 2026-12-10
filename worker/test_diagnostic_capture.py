@@ -1,7 +1,9 @@
 import asyncio
 import json
 import urllib.error
+
 import pytest
+
 from worker.diagnostics import capture_stderr, error_details, write_event
 
 

@@ -233,8 +233,9 @@ async def test_worker_accepts_approved_but_rejects_arbitrary_canvases_before_acc
     tmp_path, monkeypatch, route, kind, width, height, flag
 ):
     import uuid
-    from worker.test_engine_jobs import HEADERS, engine, high_graph, request_for
+
     from worker import spool
+    from worker.test_engine_jobs import HEADERS, engine, high_graph, request_for
 
     monkeypatch.setenv("SEED_WORKER_CLASS", "")
     client, queue, _, _ = await engine(tmp_path, monkeypatch)

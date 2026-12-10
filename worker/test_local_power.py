@@ -1,7 +1,9 @@
 import ctypes
 import types
+
 import pytest
-from worker.local_power import SystemRequired, ReasonContext
+
+from worker.local_power import ReasonContext, SystemRequired
 
 
 def api_fixture(set_ok=True):

@@ -6,11 +6,12 @@ import hashlib
 import json
 import os
 import re
-from pathlib import Path
 from urllib.parse import urlsplit
+
 from aiohttp import ClientSession, ClientTimeout, web
-from worker.model_files import locations, verified, save_receipt, probe, activate
-from worker.processes import child_environment, stop_process, spawn_owned
+
+from worker.model_files import activate, locations, probe, save_receipt, verified
+from worker.processes import child_environment, spawn_owned, stop_process
 
 
 class ModelUploads:

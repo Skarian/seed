@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+
 import worker.spool as spool
 
 TOKEN = "synthetic-engine-token"

@@ -74,7 +74,10 @@ def hardware_capabilities(role=None, cuda=None):
     except (ImportError, AttributeError, RuntimeError, AssertionError):
         return {
             **result,
-            "error": "The worker could not verify its CUDA GPU. Quit it and check the worker image and provider hardware.",
+            "error": (
+                "The worker could not verify its CUDA GPU. "
+                "Quit it and check the worker image and provider hardware."
+            ),
         }
 
 

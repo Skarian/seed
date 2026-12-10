@@ -7,12 +7,11 @@ import logging
 import os
 from collections import namedtuple
 from pathlib import Path
-from aiohttp import web
+
 import execution
 import folder_paths
-from .spool import atomic, job_directory, read_record
-from .telemetry import Measurement
-from .adapters import validate_adapters
+from aiohttp import web
+
 from worker.profile import (
     hardware_capabilities,
     hardware_profile,
@@ -20,6 +19,10 @@ from worker.profile import (
     installed_loras,
     worker_class,
 )
+
+from .adapters import validate_adapters
+from .spool import atomic, job_directory, read_record
+from .telemetry import Measurement
 
 
 def video_capabilities(profile):
@@ -43,9 +46,9 @@ def video_capabilities(profile):
     )
     native = False
     try:
+        import comfy_kitchen as ck
         import nodes
         import torch
-        import comfy_kitchen as ck
         from comfy.ldm.modules import attention
 
         native = (
@@ -247,7 +250,10 @@ def install(server, workspace, workspace_id, engine_id):
             # A missing terminal record is ambiguous, never falsely successful.
             server.seed_terminal_error = {
                 "job_id": job_id,
-                "message": "The engine could not persist the terminal output record. Output recovery needs attention.",
+                "message": (
+                    "The engine could not persist the terminal output record. "
+                    "Output recovery needs attention."
+                ),
             }
             status = namedtuple("ExecutionStatus", "status_str completed messages")(
                 "error", False, [["seed_persistence_error", server.seed_terminal_error]]
@@ -335,7 +341,7 @@ def install(server, workspace, workspace_id, engine_id):
             try:
                 output_spec(graph, job_id)
             except (ValueError, KeyError, TypeError):
-                raise web.HTTPBadRequest()
+                raise web.HTTPBadRequest() from None
             atomic(
                 directory / "submission.json",
                 {

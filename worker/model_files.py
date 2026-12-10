@@ -169,7 +169,7 @@ def probe(workspace, entries):
 def direct_download(workspace, item, token, fetch=None, progress=None):
     """Download one pinned asset; never persist or echo the supplied token."""
     import time
-    from urllib.parse import urlsplit, parse_qs
+    from urllib.parse import parse_qs, urlsplit
 
     target, partial = locations(workspace, item)
     if probe(workspace, [item])[0]["ready"]:
@@ -254,9 +254,9 @@ def direct_download(workspace, item, token, fetch=None, progress=None):
 
 
 def civitai_fetch(item, stage, token, progress=None):
-    import urllib.request
     import urllib.error
-    from urllib.parse import urlsplit, urljoin
+    import urllib.request
+    from urllib.parse import urljoin, urlsplit
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
@@ -287,11 +287,11 @@ def civitai_fetch(item, stage, token, progress=None):
             location = exc.headers.get("Location")
             exc.close()
             if not location:
-                raise ValueError("Missing redirect")
+                raise ValueError("Missing redirect") from exc
             url = urljoin(url, location)
             parsed = urlsplit(url)
             if parsed.scheme != "https" or parsed.username or parsed.password:
-                raise ValueError("Invalid redirect")
+                raise ValueError("Invalid redirect") from exc
     else:
         raise ValueError("Too many redirects")
     with response:

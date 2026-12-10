@@ -1,11 +1,13 @@
 """Read prepared images without dropping their alpha channel."""
 
-from pathlib import Path
 import hashlib
-import numpy as np
-from PIL import Image, ImageOps
-import torch
+from pathlib import Path
+
 import folder_paths
+import numpy as np
+import torch
+from PIL import Image, ImageOps
+
 from worker.resolution import size_choices, validate_edit_dimensions
 
 

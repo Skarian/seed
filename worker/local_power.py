@@ -1,8 +1,8 @@
 """Engine-scoped idle-sleep request. Never requests display or away mode."""
 
 import ctypes
-from ctypes import wintypes as W
 import os
+from ctypes import wintypes as W
 
 
 class DetailedReason(ctypes.Structure):

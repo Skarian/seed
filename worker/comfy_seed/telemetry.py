@@ -1,10 +1,12 @@
 """Persist sampled native Comfy statistics; timing comes from native history."""
 
+import contextlib
 import json
 import math
 import os
 import threading
 from urllib.request import urlopen
+
 from .spool import atomic
 
 
@@ -37,16 +39,16 @@ class Measurement:
             failed_samples=0,
             gpus=[],
             system_ram_peak_used_mib=None,
-            scope="Comfy total minus available memory; reclaimable PyTorch cache counts as available",
+            scope=(
+                "Comfy total minus available memory; reclaimable PyTorch cache counts as available"
+            ),
         )
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
     def persist(self):
-        try:
+        with contextlib.suppress(OSError):
             atomic(self.directory / "telemetry.json", self.data)
-        except OSError:
-            pass
 
     def collect(self):
         try:

@@ -5,6 +5,7 @@ import json
 import pytest
 from aiohttp import CookieJar
 from aiohttp.test_utils import TestClient, TestServer
+
 from worker.app import create_app
 
 SECRET = "test-only-secret-" * 3
@@ -137,6 +138,7 @@ async def test_expiry_origin_and_latest_code(tmp_path):
 @pytest.mark.asyncio
 async def test_engine_restart_during_probe_never_reports_ready(tmp_path):
     import uuid
+
     from aiohttp import web
 
     workspace_id = str(uuid.uuid4())

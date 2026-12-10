@@ -3,19 +3,20 @@
 import asyncio
 import hashlib
 import json
-import os
 import re
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import parse_qs, urlsplit
+
 from aiohttp import web
-from worker.app import atomic_json, PREPARATION
+
+from worker.app import PREPARATION, atomic_json
+from worker.diagnostics import capture_stderr, error_details, write_event
 from worker.model_files import locations
 from worker.prepare import source
-from worker.processes import child_environment, stop_process, spawn_owned
-from worker.profile import validate_role_manifest, installed_loras
-from worker.diagnostics import capture_stderr, error_details, write_event
+from worker.processes import child_environment, spawn_owned, stop_process
+from worker.profile import installed_loras, validate_role_manifest
 
 MANAGER = web.AppKey("preparation_manager", object)
 
@@ -89,7 +90,7 @@ class Preparation:
         files = [self.files.get(x["path"], {}) for x in active]
         done = sum(
             x["size"] if f.get("ready") else min(x["size"], max(0, f.get("bytes_done", 0)))
-            for x, f in zip(active, files)
+            for x, f in zip(active, files, strict=False)
         )
         downloading = [f for f in files if f.get("state") == "downloading"]
         recent = [f for f in downloading if time.time() - f.get("updated_at", 0) < 15]

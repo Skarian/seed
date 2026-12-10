@@ -5,8 +5,15 @@ import math
 import os
 import uuid
 from pathlib import Path
+
 from aiohttp import web
+
 from server import PromptServer
+
+from .image import NODE_CLASS_MAPPINGS as IMAGE_NODES
+from .jobs import install
+from .stop import install as install_stop
+from .video import NODE_CLASS_MAPPINGS
 
 ENGINE_SESSION_ID = str(uuid.uuid4())
 WORKSPACE_ID = json.loads(
@@ -77,7 +84,7 @@ def send_with_progress(event, data, sid=None):
                     )
                 name = node_class(data)
                 if name in SAMPLERS:
-                    # Weights move onto the GPU after the sampler starts; that stays loading until step one.
+                    # Weights reach the GPU after the sampler starts: still loading until step one.
                     phase = (
                         (EXECUTION_ACTIVITY or {}).get("phase")
                         if (EXECUTION_ACTIVITY or {}).get("prompt_id") == prompt_id
@@ -130,14 +137,8 @@ async def studio_session(request):
     )
 
 
-from .video import NODE_CLASS_MAPPINGS
-from .image import NODE_CLASS_MAPPINGS as IMAGE_NODES
-
 NODE_CLASS_MAPPINGS.update(IMAGE_NODES)
 NODE_DISPLAY_NAME_MAPPINGS = {}
-
-from .jobs import install
-from .stop import install as install_stop
 
 install(PromptServer.instance, os.environ["SEED_WORKSPACE"], WORKSPACE_ID, ENGINE_SESSION_ID)
 install_stop(PromptServer.instance, os.environ["SEED_WORKSPACE"], WORKSPACE_ID, ENGINE_SESSION_ID)

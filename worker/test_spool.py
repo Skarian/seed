@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from worker.app import create_app
 from worker.spool import atomic, job_directory, read_record
-from worker.test_app import SECRET, ORIGIN, mint
+from worker.test_app import ORIGIN, SECRET, mint
 
 
 async def paired_client(tmp_path):

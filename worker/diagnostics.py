@@ -62,7 +62,7 @@ def error_details(error, secrets=()):
 
 def write_event(runtime, operation, data, secrets=()):
     event = {
-        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "at": datetime.datetime.now(datetime.UTC).isoformat(),
         "operation": operation,
         "data": sanitize(data, secrets),
     }

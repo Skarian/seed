@@ -1,5 +1,6 @@
 """Small durable job records shared by the engine and authenticated worker."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -51,10 +52,8 @@ def read_record(directory):
         )
     telemetry = directory / "telemetry.json"
     if telemetry.exists():
-        try:
+        with contextlib.suppress(OSError, ValueError):
             result["telemetry"] = json.loads(telemetry.read_text())
-        except (OSError, ValueError):
-            pass
     ack = directory / "receipt.json"
     result["acknowledged"] = ack.exists()
     result["cleanup_complete"] = (directory / "cleaned.json").exists()

@@ -3,6 +3,7 @@
 import json
 import math
 from pathlib import Path
+
 from worker.profile import installed_loras, worker_class
 from worker.resolution import resolution_preset, validate_canvas
 

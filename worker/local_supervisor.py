@@ -8,17 +8,17 @@ exists only while a supervisor lives, so it also keeps one GPU to one engine.
 """
 
 import argparse
+import contextlib
 import ctypes
-from ctypes import wintypes as W
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
 import time
-
+from ctypes import wintypes as W
+from pathlib import Path
 
 if os.name == "nt":
     import _winapi
@@ -170,10 +170,9 @@ def read_coordinator(awake):
     for line in sys.stdin:
         command = line.strip()
         if command in ("keep_awake on", "keep_awake off"):
-            try:
+            # Sleep prevention must never stop a job.
+            with contextlib.suppress(OSError):
                 awake.set(command.endswith("on"))
-            except OSError:
-                pass  # Sleep prevention must never stop a job.
     os._exit(0)  # The Job handle closes with this process and ends every member.
 
 

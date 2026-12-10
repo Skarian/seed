@@ -11,12 +11,14 @@ import os
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
+
 from aiohttp import web
+
 from worker.app import PREPARATION, create_app
-from worker.spool import atomic
 from worker.preparation import MANAGER
-from worker.processes import child_environment, stop_process, spawn_owned
+from worker.processes import child_environment, spawn_owned, stop_process
 from worker.profile import engine_spec, worker_class
+from worker.spool import atomic
 
 
 def loopback(origin):
@@ -122,7 +124,7 @@ def services(config):
         children, handles = [], []
 
         def log(name):
-            handle = open(runtime / name, "ab")
+            handle = open(runtime / name, "ab")  # noqa: SIM115 - closed with the children on exit.
             handles.append(handle)
             return handle
 

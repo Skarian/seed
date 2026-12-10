@@ -4,9 +4,11 @@ import os
 import subprocess
 import wave
 from pathlib import Path
+
+import folder_paths
 import numpy as np
 import torch
-import folder_paths
+
 from worker.resolution import validate_canvas
 
 
@@ -134,7 +136,7 @@ class SeedVideoSave:
                     resized.detach().cpu().clamp(0, 1).mul(255).byte().numpy().tobytes()
                 )
             process.stdin.close()
-            error = process.stderr.read()
+            process.stderr.read()  # Drain stderr so the encoder can exit.
             code = process.wait()
             if code:
                 raise RuntimeError("Video export failed")

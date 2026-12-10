@@ -1,6 +1,7 @@
 """Small process-lifetime helpers shared by preparation and optional services."""
 
 import asyncio
+import contextlib
 import os
 import signal
 import sys
@@ -62,9 +63,7 @@ async def stop_process(process):
             pass
 
     send()
-    try:
+    with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(process.wait(), 5)
-    except asyncio.TimeoutError:
-        pass
     send(True)
     await process.wait()

@@ -1,12 +1,12 @@
 """Authenticated spool streams and a narrow private Comfy adapter."""
 
 import asyncio
-import hashlib
-import json
 from pathlib import Path
+
 from aiohttp import ClientSession, ClientTimeout, web
-from worker.spool import job_directory, read_record, atomic
+
 from worker.inputs import save_input
+from worker.spool import atomic, job_directory, read_record
 
 
 def install(app, workspace, comfy_url, authenticated, preparation=None):
@@ -142,23 +142,25 @@ def install(app, workspace, comfy_url, authenticated, preparation=None):
             "Content-Type": "application/json",
             "X-Studio-Engine-Session": request.headers.get("X-Studio-Engine-Session", ""),
         }
-        async with ClientSession(timeout=ClientTimeout(total=60)) as client:
-            async with client.request(
+        async with (
+            ClientSession(timeout=ClientTimeout(total=60)) as client,
+            client.request(
                 request.method,
                 comfy_url + allowed[route][1],
                 data=payload,
                 headers=headers,
                 allow_redirects=False,
-            ) as result:
-                chunks = []
-                size = 0
-                async for chunk in result.content.iter_chunked(65536):
-                    size += len(chunk)
-                    if size > 1024 * 1024:
-                        raise web.HTTPBadGateway()
-                    chunks.append(chunk)
-                raw = b"".join(chunks)
-                return web.Response(body=raw, status=result.status, content_type="application/json")
+            ) as result,
+        ):
+            chunks = []
+            size = 0
+            async for chunk in result.content.iter_chunked(65536):
+                size += len(chunk)
+                if size > 1024 * 1024:
+                    raise web.HTTPBadGateway()
+                chunks.append(chunk)
+            raw = b"".join(chunks)
+            return web.Response(body=raw, status=result.status, content_type="application/json")
 
     app.router.add_post("/comfy/upload", upload)
     app.router.add_get("/worker/v1/jobs", inventory)

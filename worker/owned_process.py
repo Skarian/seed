@@ -1,5 +1,6 @@
 """Linux parent-death fence for one command and its process group. No retries."""
 
+import contextlib
 import ctypes
 import os
 import signal
@@ -35,10 +36,8 @@ def main():
     finally:
         # Handles a death signal during Popen as well as a leader exiting while
         # its descendants still hold sockets/files. Never scan unrelated PIDs.
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         process.wait()
         while True:
             try:

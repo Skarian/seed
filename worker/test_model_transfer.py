@@ -1,6 +1,8 @@
-import io
 import hashlib
+import io
+
 import pytest
+
 from worker import model_files as receiver
 
 
@@ -68,8 +70,8 @@ def test_direct_download_rejects_corruption_and_sources(tmp_path):
 
 
 def test_civitai_redirect_does_not_forward_token(tmp_path, monkeypatch):
-    import urllib.request
     import urllib.error
+    import urllib.request
     from email.message import Message
 
     headers = Message()

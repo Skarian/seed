@@ -1,12 +1,12 @@
 import importlib.util
 import json
-import sys
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
-from aiohttp import web
-from aiohttp.test_utils import TestClient, TestServer
+
 import pytest
+from aiohttp import web
 
 
 @pytest.mark.asyncio
@@ -126,8 +126,13 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
         "9": {"class_type": "SaveImage"},
     }
     module, sent = load_hook(tmp_path, monkeypatch, [(0, "job", graph, {}, [])])
-    run = lambda node: ("executing", {"node": node, "prompt_id": "job"})
-    step = lambda value: ("progress", {"node": "7", "prompt_id": "job", "value": value, "max": 8})
+
+    def run(node):
+        return ("executing", {"node": node, "prompt_id": "job"})
+
+    def step(value):
+        return ("progress", {"node": "7", "prompt_id": "job", "value": value, "max": 8})
+
     assert phases(
         module,
         [
@@ -167,7 +172,10 @@ def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, m
         "14": {"class_type": "SeedVideoSave"},
     }
     module, _ = load_hook(tmp_path, monkeypatch, [(0, "clip", graph, {}, [])])
-    run = lambda node: ("executing", {"node": node, "prompt_id": "clip"})
+
+    def run(node):
+        return ("executing", {"node": node, "prompt_id": "clip"})
+
     assert phases(
         module,
         [

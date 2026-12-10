@@ -3,8 +3,10 @@
 import asyncio
 import hmac
 import os
-from aiohttp import web
+
 import nodes
+from aiohttp import web
+
 from .spool import atomic, job_directory
 
 

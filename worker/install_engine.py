@@ -2,9 +2,9 @@
 
 import importlib.metadata
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 COMFY = "/ComfyUI"
 

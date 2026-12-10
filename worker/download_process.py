@@ -6,8 +6,9 @@ import sys
 import threading
 import time
 from urllib.parse import urlsplit
-from worker.model_files import direct_download, probe, activate
+
 from worker.download_progress import DownloadProgress
+from worker.model_files import activate, direct_download, probe
 
 
 def prepare(workspace, entries, credentials, report, merge_adapters=False):
@@ -60,8 +61,8 @@ def prepare(workspace, entries, credentials, report, merge_adapters=False):
         else [bases, adapters]
     )
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        for result in pool.map(lane, lanes):
-            pass
+        for _ in pool.map(lane, lanes):
+            pass  # Consume results so lane errors propagate.
     if all(x["ready"] for x in probe(workspace, entries)):
         if merge_adapters:
             activate(workspace, entries, True)
@@ -96,4 +97,4 @@ if __name__ == "__main__":
             ),
             flush=True,
         )
-        raise SystemExit(1)
+        raise SystemExit(1) from exc

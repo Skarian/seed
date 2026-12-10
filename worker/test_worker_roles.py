@@ -1,20 +1,21 @@
-import asyncio
 import hashlib
 import json
 from pathlib import Path
+
 import pytest
 from aiohttp import web
-from worker.preparation import Preparation, manifest
+
+from worker.download_process import prepare
 from worker.model_files import activate, locations
+from worker.preparation import Preparation, manifest
 from worker.profile import (
     engine_spec,
     hardware_capabilities,
     hardware_profile,
     identity,
-    role_models,
     installed_loras,
+    role_models,
 )
-from worker.download_process import prepare
 
 
 def adapter_bytes(data=b"adapter"):
@@ -173,7 +174,7 @@ async def test_omission_is_explicit_failed_optional_only_and_revision_fenced(tmp
 
 def test_boot_inventory_contains_every_verified_adapter_without_strengths(tmp_path):
     entries = [adapter(b"one"), adapter(b"two")]
-    for entry, data in zip(entries, [b"one", b"two"]):
+    for entry, data in zip(entries, [b"one", b"two"], strict=True):
         file, _ = locations(tmp_path, entry)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(adapter_bytes(data))
