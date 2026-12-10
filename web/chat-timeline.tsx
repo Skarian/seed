@@ -1,25 +1,18 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { useState } from 'react';
 import type { ChatDetails, ChatMessage, ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { RequestCard } from './chat-cards.js';
+import { SentRequest } from './chat-request.js';
+import { Reply, Transcript } from './chat-transcript.js';
 import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
-import { content } from './media-files.js';
+import { content, thumbnail } from './media-files.js';
 import { marks } from './organize.js';
 import { MediaPreview } from './preview.js';
-import { Disclosure, Notice, Spinner, useNow } from './ui.js';
+import { Disclosure, Notice, Spinner } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
-
-const Markdown = lazy(() =>
-  import('./markdown.js').then((module) => ({ default: module.Markdown })),
-);
-const Reply = ({ text, streaming = false }: { text: string; streaming?: boolean }) => (
-  <Suspense fallback={<p className="whitespace-pre-wrap">{text}</p>}>
-    <Markdown text={text} streaming={streaming} />
-  </Suspense>
-);
 
 export const mentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/;
 const command = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
@@ -32,7 +25,7 @@ export const commandName = (token: string) => {
   return id && workflowNames[id];
 };
 
-type Card = Omit<React.ComponentProps<typeof RequestCard>, 'chat' | 'onReview'>;
+type Card = Pick<React.ComponentProps<typeof RequestCard>, 'group' | 'card' | 'revision'>;
 type Entry = { key: string; message?: ChatMessage; card?: Card };
 /** Each shown revision goes after the message it answers. One replaced in place shows only
  *  as its successor; one replaced later in the chat stays where it was. */
@@ -96,46 +89,6 @@ function UserText({ text, onOpen }: { text: string; onOpen: (asset: string) => v
   });
 }
 
-const duration = (seconds: number) =>
-  seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-const tools: Record<string, string> = {
-  read_input: 'Inspect input',
-  create_request: 'Create request',
-  edit_request: 'Edit request',
-};
-const suffix = (state?: string) =>
-  state === 'failed' ? ' · Rejected' : state === 'running' ? '…' : '';
-/** What the assistant did in a turn: its reasoning and the tools it called. */
-function Transcript({ transcript }: { transcript: NonNullable<ChatMessage['transcript']> }) {
-  const running = transcript.state === 'running';
-  const now = useNow(1000, running);
-  const end = running ? now : Date.parse(transcript.ended_at ?? transcript.started_at);
-  const seconds = Math.max(0, Math.round((end - Date.parse(transcript.started_at)) / 1000));
-  const verb = running
-    ? 'Working…'
-    : transcript.state === 'stopped'
-      ? 'Stopped after'
-      : 'Worked for';
-  const lastTool = transcript.steps.map((step) => step.kind).lastIndexOf('tool');
-  const steps = transcript.steps.filter((step, index) => step.kind !== 'text' || index < lastTool);
-  return (
-    <Disclosure
-      summary={`${verb} ${duration(seconds)}`}
-      open={running || transcript.state === 'failed' || undefined}
-    >
-      <ol className="grid gap-1.5 border-l border-line pl-3 text-sm text-muted">
-        {steps.map((step) => (
-          <li key={step.id} className="whitespace-pre-wrap">
-            {step.kind === 'tool'
-              ? `${tools[step.name ?? ''] ?? step.name ?? 'Tool'}${suffix(step.state)}`
-              : step.text}
-          </li>
-        ))}
-      </ol>
-    </Disclosure>
-  );
-}
-
 type Open = (assets: string[], initial: string) => void;
 function Message({
   chat,
@@ -164,7 +117,7 @@ function Message({
             className="grid size-16 place-items-center overflow-hidden rounded-md bg-sunken text-subtle"
           >
             {kind === 'image' ? (
-              <img src={content(id)} alt="" className="size-full object-cover" />
+              <img src={thumbnail(id)} alt="" loading="lazy" className="size-full object-cover" />
             ) : (
               marks[kind === 'video' ? 'play' : 'audio']
             )}
@@ -182,6 +135,9 @@ function Message({
           <p className="whitespace-pre-wrap text-sm text-muted">{message.reasoning_text}</p>
         </Disclosure>
       )}
+      {message.request_attachment && (
+        <SentRequest chat={chat} attachment={message.request_attachment} onOpen={onOpen} />
+      )}
       {files}
       {user ? (
         <p className="whitespace-pre-wrap break-words rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
@@ -190,7 +146,6 @@ function Message({
       ) : (
         message.text && <Reply text={message.text} />
       )}
-      {message.transcript?.error && <Notice tone="danger">{message.transcript.error}</Notice>}
     </div>
   );
 }
@@ -224,6 +179,7 @@ export function Timeline(props: {
   chat: ChatDetails;
   onReview: (card: string, revision?: number) => void;
   onOpen: Open;
+  onStop?: () => void;
 }) {
   const { chat } = props;
   const last = chat.messages.at(-1)?.transcript;
@@ -234,7 +190,16 @@ export function Timeline(props: {
         message ? (
           <Message key={key} chat={chat} message={message} onOpen={props.onOpen} />
         ) : (
-          card && <RequestCard key={key} chat={chat} {...card} onReview={props.onReview} />
+          card && (
+            <RequestCard
+              key={key}
+              chat={chat}
+              {...card}
+              onReview={props.onReview}
+              onOpen={props.onOpen}
+              onStop={props.onStop}
+            />
+          )
         ),
       )}
       {chat.partial_reasoning && (
