@@ -142,6 +142,8 @@ function recoverGroups(chat: StoredChat) {
 /** Saved chats, their attachments and request revisions, and the observers of each chat. */
 export class ChatStore {
   private listeners = new Map<string, Set<(update: ChatUpdate) => void>>();
+  /** Chats whose record failed its schema, each reported once. */
+  private damaged = new Set<string>();
   readonly db: Database.Database;
   readonly paths: StudioPaths;
   readonly jobs: Jobs;
@@ -149,14 +151,10 @@ export class ChatStore {
     this.db = db;
     this.paths = paths;
     this.jobs = jobs;
-    for (const { id } of db.prepare<[], { id: string }>('SELECT id FROM chats').all()) {
-      // A damaged record reports itself when opened; it must not stop startup.
-      let chat: StoredChat;
-      try {
-        chat = this.get(id);
-      } catch {
-        continue;
-      }
+  }
+  /** After a restart, ends the turns that were running and settles interrupted reviews. */
+  recover() {
+    for (const chat of this.all()) {
       let changed = recoverGroups(chat);
       if (chat.activity === 'thinking' || chat.activity === 'preparing') {
         if (chat.activity === 'thinking')
@@ -216,15 +214,51 @@ export class ChatStore {
       .prepare<[string], { body_json: string }>('SELECT body_json FROM chats WHERE id=?')
       .get(id);
     if (!row) throw Error('Chat not found.');
-    const chat = parseSavedRequests(row.body_json);
-    if (!storedChat.Check(chat)) throw Error('This chat record is damaged.');
+    const chat = this.parse(id, row.body_json);
+    if (!chat) throw Error('This chat record is damaged.');
     return chat;
+  }
+  /** Every chat, or those of one mode. A damaged chat is left out. */
+  all(mode?: Mode) {
+    return this.db
+      .prepare<[{ mode: Mode | null }], { id: string; body_json: string }>(
+        'SELECT id, body_json FROM chats WHERE @mode IS NULL OR mode=@mode',
+      )
+      .all({ mode: mode ?? null })
+      .flatMap((row) => this.parse(row.id, row.body_json) ?? []);
+  }
+  /** A saved chat, or null when its record does not match the schema. Seed alone writes
+   * chats, so such a record is damaged: it is kept as it is and reported once, by id only. */
+  private parse(id: string, body: string): StoredChat | null {
+    let chat: unknown;
+    try {
+      chat = parseSavedRequests(body);
+    } catch {
+      chat = undefined;
+    }
+    if (storedChat.Check(chat)) return chat;
+    if (!this.damaged.has(id))
+      this.jobs.pool.diagnostics?.event({
+        category: 'server',
+        level: 'error',
+        operation: 'chat.damaged',
+        data: { chat_id: id },
+      });
+    this.damaged.add(id);
+    return null;
   }
   jobIds(chat: ChatView) {
     return [...new Set(allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids)))];
   }
   chatJobs(chat: ChatView) {
-    return this.jobIds(chat).flatMap((id) => this.jobs.get(id) ?? []);
+    return this.jobIds(chat).flatMap((id) => {
+      // A damaged job is reported by the job store and must not hide its chat.
+      try {
+        return this.jobs.get(id) ?? [];
+      } catch {
+        return [];
+      }
+    });
   }
   collectOutputs(chat: StoredChat) {
     for (const job of this.chatJobs(chat))
@@ -247,6 +281,7 @@ export class ChatStore {
         throw Error('Choose assets available in this chat.');
     }
   }
+  /** Checks a candidate request against this chat's attachments and LoRA catalog. */
   checkRequest(chat: StoredChat, request: GenerationRequest, unattached: string) {
     validateChatReferences(request);
     if (request.workflow !== 'image-to-image')
@@ -329,6 +364,7 @@ export class ChatStore {
       after_message_id: chat.messages.at(-1)?.id ?? null,
     };
   }
+  /** Appends the next revision of a card, keeping its source job. */
   amend(chat: StoredChat, card: ChatCard, request: GenerationRequest) {
     const { number, source_job_id } = latest(card);
     card.revisions.push(this.revision(chat, request, number + 1, source_job_id));

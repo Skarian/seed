@@ -4,6 +4,7 @@ import * as api from '../../shared/contracts/chat.js';
 import { EmptyBody, ModeBody, type Deleted, type IdParams } from '../../shared/contracts/common.js';
 import type { Chats } from './service.js';
 import { conflict, errorMessage } from '../core/http.js';
+/** Chat routes take the chat id, and card routes the card, from the path. */
 type Route<Body = unknown, Query = unknown> = {
   Params: { id: string; card?: string };
   Body: Body;

@@ -27,6 +27,7 @@ type Unavailable = (
   sample: Pick<Sample, 'asset' | 'input_id'>,
   reason: UnavailableInput['reason'],
 ) => void;
+/** Whether a clip is a finite, positive range that ends within its known source duration. */
 const clipFits = (start: number, duration: number, source?: number) =>
   Number.isFinite(start) &&
   Number.isFinite(duration) &&

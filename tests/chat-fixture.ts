@@ -11,6 +11,7 @@ import { openDatabase } from '../server/core/db.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { transcode } from '../server/library/media.js';
 import { Chats } from '../server/chat/service.js';
+import { ChatStore } from '../server/chat/store.js';
 import { prepareToolRequest } from '../server/chat/request-tools.js';
 import type { RequestToolContext } from '../server/chat/tool-inputs.js';
 import { fakePool, tempStudio } from './fake-pool.js';
@@ -111,6 +112,8 @@ export type Studio = {
   db: ReturnType<typeof openDatabase>;
   jobs: Jobs;
   chats: Chats;
+  /** The saved chats, read and written below the `Chats` API, as the agent's tools do. */
+  store: ChatStore;
 };
 /** Runs `run` against a fresh studio whose chat provider answers with `respond`. */
 export async function withChats(
@@ -129,7 +132,7 @@ export async function withChats(
     Promise.resolve().then(() => respond(providerBody(init))),
   );
   try {
-    await run({ root, paths, db, jobs, chats });
+    await run({ root, paths, db, jobs, chats, store: new ChatStore(db, paths, jobs) });
   } finally {
     await chats.close();
     db.close();

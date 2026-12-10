@@ -45,6 +45,7 @@ export type InputContext = RequestToolContext & {
   add: (key: string, message: string, fix?: string) => null;
 };
 const name = /^[-\w]{1,100}$/;
+const finite = (value?: number): value is number => Number.isFinite(value);
 
 /** Replaces stable [[input]] tokens with the provider's labels for these inputs. */
 export function compileStablePrompt(
@@ -221,11 +222,9 @@ function clipInput(context: InputContext, ref: Candidate, input: ToolInput, asse
     context.add('start_seconds', 'Provide the input clip start time as a number.');
   if (range.duration_seconds === undefined)
     context.add('duration_seconds', 'Provide the input clip duration, from 2 to 15 seconds.');
-  // A missing time or source duration makes this comparison false.
-  if (
-    (range.start_seconds ?? NaN) + (range.duration_seconds ?? NaN) >
-    (asset.duration_seconds ?? Infinity) + 0.001
-  )
+  const { start_seconds: start, duration_seconds: duration } = range,
+    source = asset.duration_seconds;
+  if (finite(start) && finite(duration) && finite(source) && start + duration > source + 0.001)
     context.add(
       'duration_seconds',
       `The selected clip exceeds this source's ${asset.duration_seconds} second duration.`,

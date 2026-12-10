@@ -38,9 +38,9 @@ function rejectedFirst(requests: ProviderBody[], args: unknown) {
 
 it('reattaches request images on follow-ups, deduplicates them, and retains settings without images', () =>
   scripted(async (studio) => {
-    const { chats, db, requests } = studio;
+    const { chats, db, requests, store } = studio;
     let c = await referenceChat(studio, ['reference']);
-    const stored = chats.get(c.id);
+    const stored = store.get(c.id);
     stored.assets = ['reference'];
     stored.groups = [
       {

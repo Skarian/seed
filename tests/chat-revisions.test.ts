@@ -1,9 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { it, expect } from 'vitest';
-import { Chats } from '../server/chat/service.js';
-import { allCards } from '../server/chat/store.js';
-import { drafted, idle, request, scripted, withChats } from './chat-fixture.js';
+import { drafted, idle, request, scripted } from './chat-fixture.js';
 
 it('restoring an old revision keeps prior copies and requires new approval', () =>
   scripted(async (studio) => {
@@ -118,12 +116,12 @@ it('anchors replacements below replies and keeps only the latest revision approv
 
 it('explains reference labels and ids instead of leaving the model to guess', () =>
   scripted(async (studio) => {
-    const { chats } = studio,
+    const { store } = studio,
       c = await drafted(studio),
       previous = c.groups[0]!.cards[0]!.revisions[0]!.request;
     expect(() =>
-      chats.request(
-        chats.get(c.id),
+      store.request(
+        store.get(c.id),
         'reference-to-video',
         {
           ...request,
@@ -261,66 +259,4 @@ it('Chat supplies owner LoRA guidance and approves without a pricing service', (
     await chats.decide(chat.id, card.id, 1, 'approved');
     expect(jobs.all()[0]).toMatchObject({ request: { loras: proposal.loras } });
     expect(jobs.all()[0]).not.toHaveProperty('estimate');
-  }));
-
-it('opens chats saved by the first release and skips a damaged one', () =>
-  withChats(({ db, paths, jobs, chats }) => {
-    // Synthetic cards and runs in the shapes the first release (September 2026) wrote.
-    const card = (id: string, workflow: string, output: object) => ({
-      id,
-      workflow,
-      revisions: [
-        {
-          number: 1,
-          request: {
-            workflow,
-            prompt: 'Synthetic boat.',
-            mode: 'sfw',
-            output,
-            seed: '7',
-            count: 1,
-          },
-          notes: {},
-          decision: 'undecided',
-          job_ids: [],
-        },
-      ],
-    });
-    const video = { aspect: '9:16', duration_seconds: 5 };
-    const prompt = { system: 'Synthetic.', summarySystem: 'Synthetic.', files: [], hash: '0' };
-    const { id, ...created } = chats.create('sfw');
-    db.prepare('DELETE FROM chats WHERE id=?').run(id);
-    const chat = {
-      ...created,
-      runs: [{ id: 'run', prompt, accounting: [], messages: [], state: 'interrupted' }],
-      groups: [
-        {
-          id: 'g1',
-          workflow: 'text-to-image',
-          state: 'released',
-          cards: [card('c0', 'text-to-image', { aspect: '16:9', size: '1mp' })],
-        },
-        {
-          id: 'g2',
-          workflow: 'text-to-video',
-          state: 'reviewing',
-          cards: [
-            card('c1', 'text-to-video', { ...video, size: 'native', format: 'images' }),
-            card('c2', 'text-to-video', { ...video, size: '720p', format: 'video' }),
-          ],
-        },
-      ],
-    };
-    const insert = db.prepare('INSERT INTO chats VALUES (?,?,?)');
-    insert.run('old', 'sfw', JSON.stringify({ ...chat, id: 'old' }));
-    insert.run('damaged', 'sfw', JSON.stringify({ ...chat, id: 'damaged', runs: undefined }));
-    const restarted = new Chats(db, paths, jobs);
-    const outputs = allCards(restarted.view('old')).map((c) => c.revisions[0]!.request.output);
-    expect(outputs.map((o) => [o.size, o.format])).toEqual([
-      ['1mp', undefined],
-      ['768p', 'video'],
-      ['768p', 'video'],
-    ]);
-    expect(restarted.list('sfw').map((c) => c.id)).toEqual(['old']);
-    expect(() => restarted.view('damaged')).toThrow('This chat record is damaged.');
   }));

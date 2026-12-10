@@ -241,7 +241,7 @@ it('surfaces rejected tool calls even when the model falsely claims success', ()
   }));
 
 it('records rejected and successful attempts separately with exact arguments and timings', () =>
-  scripted(async ({ chats, queue }) => {
+  scripted(async ({ chats, queue, store }) => {
     let c = chats.create('sfw');
     c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
     const invalid = { ...request, seed: 'invalid' };
@@ -259,7 +259,7 @@ it('records rejected and successful attempts separately with exact arguments and
     expect(c.messages.filter((m) => m.role === 'assistant')).toHaveLength(1);
     expect(c.messages.some((m) => m.text.includes('A request tool failed'))).toBe(false);
     expect(c.error).toBeNull();
-    expect(chats.get(c.id).messages.at(-1)?.transcript).toEqual(turn);
+    expect(store.get(c.id).messages.at(-1)?.transcript).toEqual(turn);
   }));
 
 it('keeps a saved proposal reviewable when the model response times out', () =>
@@ -276,15 +276,15 @@ it('keeps a saved proposal reviewable when the model response times out', () =>
   }));
 
 it('a failed stream observer cannot turn a committed request into a failed tool save', () =>
-  withChats(async ({ chats }) => {
+  withChats(async ({ chats, store }) => {
     let chat = chats.create('sfw');
     chat = chats.settings(chat.id, chat.version, {
       workflow: 'text-to-image',
       title: 'Save fixture',
     });
-    const turn = { id: chat.id, epoch: chats.get(chat.id).epoch, runId: 'test-run' };
-    const [create] = requestTools(chats, turn, 'text-to-image', []);
-    const unsubscribe = chats.subscribe(chat.id, () => {
+    const turn = { id: chat.id, epoch: chat.epoch, runId: 'test-run' };
+    const [create] = requestTools(store, turn, 'text-to-image', []);
+    const unsubscribe = store.subscribe(chat.id, () => {
       throw Error('Stream consumer disconnected');
     });
     const result = await create!.execute('save-once', { prompt: 'A red fox in a forest.' });
