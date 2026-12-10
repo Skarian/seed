@@ -37,7 +37,8 @@ const CivitaiFile = Type.Object({
   id: Type.Number(),
   name: loose,
   sizeKB: Type.Number(),
-  downloadUrl: Type.String(),
+  // Files such as a readme may come without a download link; they are listed as unsupported.
+  downloadUrl: Type.Optional(Type.String()),
   hashes: Type.Optional(Type.Object({ SHA256: loose })),
 });
 type CivitaiFile = Static<typeof CivitaiFile>;
@@ -118,7 +119,7 @@ function mappings<F extends { route: LoraRoute }>(files: F[], family: LoraFamily
 function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
   let url: URL;
   try {
-    url = new URL(file.downloadUrl);
+    url = new URL(file.downloadUrl ?? '');
   } catch {
     throw Error('Civitai returned an invalid adapter source.');
   }
