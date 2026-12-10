@@ -17,7 +17,7 @@
     "prepack": "npm run build",
     "format": "prettier --write . && uvx ruff format worker scripts",
     "format:check": "prettier --check . && uvx ruff format --check worker scripts",
-    "lint": "node scripts/lint.ts",
+    "lint": "oxlint --type-aware",
     "lint:py": "uvx ruff check worker scripts",
     "knip": "knip",
     "budget": "node scripts/budget.ts",

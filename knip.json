@@ -15,7 +15,6 @@
     "tests/**/*.ts"
   ],
   "ignoreBinaries": ["uvx"],
-  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
   "playwright": {
     "config": ["playwright.config.ts"]
   }
