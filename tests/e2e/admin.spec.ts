@@ -1,10 +1,11 @@
 import { test, expect } from './support/seed.js';
+import { clickInSidebar } from './support/ui.js';
 
 test.describe('without keys', () => {
   test.use({ keys: { vastApiKey: null, civitaiKey: null } });
 
   test('add, test and remove a provider key', async ({ page }) => {
-    await page.getByRole('button', { name: 'Admin' }).click();
+    await clickInSidebar(page, 'Admin');
     const vast = page
       .locator('form')
       .filter({ hasText: 'Find, rent, and manage GPU workers.' })

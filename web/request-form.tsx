@@ -132,7 +132,7 @@ function Orientation(props: { value: string; onChange: (aspect: '16:9' | '9:16')
   return (
     <div role="group" aria-label="Orientation" className="col-span-2 grid gap-1.5">
       <span className="text-sm font-medium">Orientation</span>
-      <div className="grid h-9 grid-cols-2 rounded-md bg-sunken p-0.5 ring-1 ring-line ring-inset">
+      <div className="grid min-h-9 grid-cols-2 rounded-md bg-sunken p-0.5 ring-1 ring-line ring-inset">
         {(['16:9', '9:16'] as const).map((aspect) => (
           <button
             key={aspect}

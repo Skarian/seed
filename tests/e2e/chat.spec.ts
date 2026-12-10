@@ -1,6 +1,12 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus } from './support/ui.js';
+import {
+  clickInSidebar,
+  expectChat,
+  expectWorkerStatus,
+  openContextMenu,
+  sidebar,
+} from './support/ui.js';
 
 /** Sends a chat message, choosing a workflow with its slash command first. */
 async function send(page: Page, text: string, workflow = '/text-to-image') {
@@ -18,10 +24,10 @@ test('describe an image, approve the request and get the result', async ({ page 
   await expect(page.getByRole('heading', { name: 'What shall we create today?' })).toBeVisible();
   await send(page, 'A mountain lake at dawn please');
   await expect(page.getByText('I prepared the request.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open chat: Mountain lake' })).toBeVisible();
+  await expectChat(page, 'Mountain lake');
 
   await page.getByRole('button', { name: 'Approve' }).click();
-  const workers = page.getByRole('dialog');
+  const workers = page.getByRole('dialog', { name: 'GPU workers' });
   await workers.getByRole('checkbox', { name: /RTX PRO 6000/ }).check();
   await workers.getByRole('button', { name: /Start 1 worker/ }).click();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
@@ -48,33 +54,34 @@ test('revise a request before deciding on it', async ({ page }) => {
 test('rename, switch and delete chats', async ({ page }) => {
   await page.goto('/chat');
   await send(page, 'A mountain lake at dawn please');
-  const first = page.getByRole('button', { name: 'Open chat: Mountain lake' });
-  await expect(first).toBeVisible();
+  const chat = async (title: string) =>
+    (await sidebar(page)).getByRole('button', { name: `Open chat: ${title}` });
 
-  await first.click({ button: 'right' });
+  // A right click on desktop, a long press on a phone.
+  await openContextMenu(page, await chat('Mountain lake'));
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   await page.getByLabel('Chat title').fill('Lakes');
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('button', { name: 'Open chat: Lakes' })).toBeVisible();
+  await expectChat(page, 'Lakes');
 
-  await page.getByRole('button', { name: 'New chat' }).click();
+  await clickInSidebar(page, 'New chat');
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   await composer.pressSequentially('An unsent thought');
-  await page.getByRole('button', { name: 'Open chat: Lakes' }).click();
+  await clickInSidebar(page, 'Open chat: Lakes');
   await expect(page.getByText('A mountain lake at dawn please')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Open chat: Lakes' }).click({ button: 'right' });
+  await openContextMenu(page, await chat('Lakes'));
   await page.getByRole('menuitem', { name: 'Delete' }).click();
   await page.getByRole('button', { name: 'Delete chat' }).click();
-  await expect(page.getByRole('button', { name: 'Open chat: Lakes' })).toBeHidden();
+  await expectChat(page, 'Lakes', false);
   await page.reload();
-  await expect(page.getByRole('button', { name: /^Open chat:/ })).toHaveCount(0);
+  await expect((await sidebar(page)).getByRole('button', { name: /^Open chat:/ })).toHaveCount(0);
 });
 
 test('a chat has its own address that opens it in a new tab', async ({ page, seed }) => {
   await page.goto('/chat');
   await send(page, 'A mountain lake at dawn please');
-  await expect(page.getByRole('button', { name: 'Open chat: Mountain lake' })).toBeVisible();
+  await expectChat(page, 'Mountain lake');
   const id = new URL(page.url()).searchParams.get('chat');
   expect(id).toBeTruthy();
 

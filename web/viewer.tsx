@@ -32,7 +32,7 @@ export const step = (nav: PreviewNav, by: -1 | 1) => {
 const last = (nav: PreviewNav) => nav.index >= nav.total - 1 && (!nav.more || !!nav.loading);
 
 export const tool =
-  'grid size-9 shrink-0 place-items-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40 aria-expanded:bg-white/15 aria-expanded:text-white';
+  'grid size-9 shrink-0 place-items-center rounded-md pointer-coarse:size-11 text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40 aria-expanded:bg-white/15 aria-expanded:text-white';
 type ToolProps = React.ComponentProps<'button'> & { label: string };
 export const Tool = ({ label, className, ...props }: ToolProps) => (
   <button

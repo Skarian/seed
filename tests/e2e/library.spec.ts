@@ -43,7 +43,7 @@ test('favorite, collect and delete saved media', async ({ page, seed }) => {
   await expect(cards).toHaveCount(1);
 });
 
-test('browse previews with the keyboard and keep a note', async ({ page, seed }) => {
+test('browse previews with the keyboard and keep a note @desktop', async ({ page, seed }) => {
   await seed.create('text-to-image', 3);
   await page.goto('/library');
   const preview = await openPreview(page, 'Generated image');

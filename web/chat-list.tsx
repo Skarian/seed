@@ -93,7 +93,7 @@ export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: (
   };
   return (
     <section aria-labelledby="chats-heading" className="mt-6 flex min-h-0 flex-1 flex-col px-2">
-      <div className="flex h-8 items-center justify-between pl-2.5">
+      <div className="flex min-h-8 items-center justify-between pl-2.5">
         <h2 id="chats-heading" className="text-xs font-medium text-subtle">
           Chats
         </h2>
