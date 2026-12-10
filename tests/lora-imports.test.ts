@@ -176,10 +176,12 @@ it('rejects unsupported families, missing hashes, invalid source hosts and wrong
 });
 it('strips token query strings and preserves only immutable download selectors', async () => {
   const f = fixture();
-  f.version.files[0]!.downloadUrl += '&token=private-token&fp=bf16';
+  // Consecutive unsupported keys: deleting while iterating would skip the second.
+  f.version.files[0]!.downloadUrl += '&token=private-token&signature=private-sig&fp=bf16';
   await f.imports.add(f.input);
   const stored = readFileSync(path.join(f.paths.config, 'loras.json'), 'utf8');
   expect(stored).not.toContain('private-token');
+  expect(stored).not.toContain('private-sig');
   expect(f.loras.manifestSources('image')[0]!.url).toBe(
     'https://civitai.com/api/download/models/10?fileId=20',
   );

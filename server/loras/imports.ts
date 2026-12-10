@@ -140,7 +140,8 @@ function pinnedSource(version: CivitaiVersion, file: CivitaiFile): LoraSource {
   // Persist only stable selectors, never signed links or embedded credentials.
   if (!civitaiHost(url) || url.pathname !== `/api/download/models/${version.id}`)
     throw Error('Civitai returned an unsupported adapter source.');
-  for (const key of url.searchParams.keys())
+  // Copy the keys first: deleting while iterating the live list skips the next key.
+  for (const key of Array.from(url.searchParams.keys()))
     if (!['type', 'format', 'size', 'fp'].includes(key)) url.searchParams.delete(key);
   const source: LoraSource = {
     provider: 'civitai',
