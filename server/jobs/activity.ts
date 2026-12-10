@@ -4,10 +4,11 @@ import path from 'node:path';
 import { readJson, type StudioPaths } from '../core/storage.js';
 import type { Jobs } from './jobs.js';
 import type { LoraImports } from '../loras/imports.js';
-import type { WorkerPool } from '../pool/pool.js';
+
 import { ClearedActivity } from '../../shared/contracts/jobs.js';
 import {
   emptyClearedActivity,
+  type ActivityWorker,
   finishedActivityJob,
   workerActivityRevision,
 } from '../../shared/activity.js';
@@ -28,7 +29,7 @@ export class Activity {
     mode: 'sfw' | 'nsfw',
     jobs: Pick<Jobs, 'all'>,
     imports: Pick<LoraImports, 'list'>,
-    pool: Pick<WorkerPool, 'snapshot'>,
+    pool: { snapshot(): { workers: ActivityWorker[] } },
   ) {
     const next: ClearedActivity = {
       jobs: { ...this.cleared.jobs },

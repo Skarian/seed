@@ -218,17 +218,16 @@ describe('asset favorites and collections', () => {
           headers,
           payload: { name: '  Favorites to print  ' },
         })
-      ).json().name,
-    ).toBe('Favorites to print');
+      ).json(),
+    ).toMatchObject({ name: 'Favorites to print' });
     asset('frame', 'image', { mode: 'nsfw' });
     expect((await include('frame', standard.id)).statusCode).toBe(409);
     expect((await include('frame', spicy.id)).json()).toMatchObject({
       mode: 'nsfw',
       collection_ids: [spicy.id],
     });
-    expect((await app.inject({ url: '/api/v1/assets/frame', headers: { host } })).json().mode).toBe(
-      'nsfw',
-    );
+    const frame = await app.inject({ url: '/api/v1/assets/frame', headers: { host } });
+    expect(frame.json()).toMatchObject({ mode: 'nsfw' });
     expect(
       (await listing('?mode=sfw&collection_id=' + spicy.id)).json<LibraryPage>().items,
     ).toEqual([]);

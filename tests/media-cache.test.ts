@@ -12,6 +12,8 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
 import { openDatabase } from '../server/core/db.js';
 import { Media } from '../server/library/media.js';
 import { prepareReference, type PreparedReference } from '../server/library/prepare.js';
@@ -80,19 +82,10 @@ function fixture() {
         .png()
         .toBuffer();
     writeFileSync(file, bytes);
-    db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
-      id,
-      'image',
-      'Fixture image',
-      'media/originals/' + id,
-      JSON.stringify({
-        state: 'ready',
-        width: 256,
-        height: 128,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-      }),
-      new Date().toISOString(),
-    );
+    const sha256 = createHash('sha256').update(bytes).digest('hex'),
+      metadata = JSON.stringify({ state: 'ready', width: 256, height: 128, sha256 }),
+      row = [id, 'image', 'Fixture image', 'media/originals/' + id, metadata];
+    db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(...row, new Date().toISOString());
     return file;
   }
   const ref = (asset_id: string) => ({
@@ -111,11 +104,11 @@ function fixture() {
         prompt: 'Fixture edit',
         count: 1,
         seed: '42',
-        references: prepared.map((ref) => ({
-          id: ref.id,
-          asset_id: ref.asset_id,
-          kind: ref.kind,
-          role: ref.role,
+        references: prepared.map((r) => ({
+          id: r.id,
+          asset_id: r.asset_id,
+          kind: r.kind,
+          role: r.role,
         })),
         output: { aspect: 'source', size: 'image-768' },
       },
@@ -275,7 +268,8 @@ it('keeps the original and record when a derivative unlink fails, then retries s
     faults.locked.add(prepared.file);
     const failed = await app.inject({ method: 'DELETE', url: '/api/v1/assets/photo', headers });
     expect(failed.statusCode).toBe(409);
-    expect(failed.json().error.message).toContain('cached copy');
+    const Failure = Type.Object({ error: Type.Object({ message: Type.String() }) });
+    expect(Value.Parse(Failure, failed.json()).error.message).toContain('cached copy');
     expect(existsSync(original)).toBe(true);
     expect(f.media.get('photo')).not.toBeNull();
     faults.locked.clear();

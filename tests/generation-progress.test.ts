@@ -7,6 +7,7 @@ import {
   progressLabel,
   workerPhaseLabel,
 } from '../shared/generation-progress.js';
+import type { EnginePhase } from '../shared/contracts/pool.js';
 import { openDatabase } from '../server/core/db.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { fakePool, tempStudio } from './fake-pool.js';
@@ -73,8 +74,8 @@ for (const [workflow, role] of [
       // Synthetic request; the engine holds it running so its phase can be observed.
       const workflows = role === 'image' ? ['text-to-image', 'image-to-image'] : ['text-to-video'];
       const prepare = f.worker.prepare.getMockImplementation()!;
-      let phase: any = { phase: 'loading' };
-      f.worker.prepare.mockImplementation(async (w: any) => {
+      let phase: EnginePhase = { phase: 'loading' };
+      f.worker.prepare.mockImplementation(async (w) => {
         const health = await prepare(w);
         return w.current_job_id
           ? {
@@ -87,7 +88,7 @@ for (const [workflow, role] of [
             }
           : { ...health, workflows };
       });
-      f.worker.submit.mockImplementation(async (record: any, body: any, options: any) => {
+      f.worker.submit.mockImplementation((record, body, options) => {
         options?.beforePost?.();
         const id = String(body.prompt_id);
         f.receipts.set(id, {
@@ -97,7 +98,8 @@ for (const [workflow, role] of [
             workspace_id: 'workspace-' + record.id,
             engine_session_id: record.session_id,
           },
-        } as any);
+        });
+        return Promise.resolve();
       });
       await f.ready(role);
       db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
@@ -108,7 +110,7 @@ for (const [workflow, role] of [
         JSON.stringify({ state: 'ready', sha256: 'fixture-photo', mode: 'sfw' }),
         new Date().toISOString(),
       );
-      const request: any =
+      const request =
         workflow === 'text-to-image'
           ? {
               workflow,

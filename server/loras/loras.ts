@@ -15,6 +15,12 @@ import path from 'node:path';
 import type { LoraSourceManifest } from '../../shared/loras.js';
 import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
 
+/** A saved catalog entry; entries written before compatibility tracking count as untested. */
+const StoredLora = Type.Object({
+  ...Lora.properties,
+  compatibility: Type.Optional(Lora.properties.compatibility),
+});
+
 /** An HTTPS URL on a Civitai host, without a login or port. */
 export const civitaiHost = (url: URL, hosts = ['civitai.com']) =>
   url.protocol === 'https:' &&
@@ -70,7 +76,8 @@ export class Loras {
     this.file = path.join(paths.config, 'loras.json');
   }
   all(): Lora[] {
-    return readJson(this.file, 'Cannot read loras.json.', Type.Array(Lora)) ?? [];
+    const stored = readJson(this.file, 'Cannot read loras.json.', Type.Array(StoredLora)) ?? [];
+    return stored.map((entry) => ({ ...entry, compatibility: entry.compatibility ?? 'untested' }));
   }
   private save(entries: Lora[]) {
     writeJson(this.file, entries);
@@ -185,7 +192,7 @@ export class Loras {
         Object.assign(entry, {
           ...previous,
           ...entry,
-          compatibility: previous.compatibility ?? 'untested',
+          compatibility: previous.compatibility,
         });
     }
     this.replaceGroup(entries, groupId, selected);

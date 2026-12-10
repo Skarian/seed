@@ -29,7 +29,6 @@ const EngineSpec = Type.Object({
   packages: Type.Record(Type.String(), text),
   flags: Type.Array(text),
 });
-export type EngineSpec = Static<typeof EngineSpec>;
 
 function worker<T extends TSchema>(name: string, schema: T) {
   const value = readJson(path.join(packageRoot, 'worker', name), `Cannot read ${name}.`, schema);

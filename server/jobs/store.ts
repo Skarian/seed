@@ -15,55 +15,34 @@ import { cancelIntent } from '../local/worker.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { WorkerPool } from '../pool/pool.js';
 
-const text = Type.Optional(Type.String()),
+const str = Type.String(),
+  num = Type.Number(),
+  text = Type.Optional(str),
   flag = Type.Optional(Type.Boolean());
+const Output = Type.Object({ id: str, path: str, size: num, sha256: str, mime_type: str });
+const Accepted = { graph_digest: text, job_id: text, workspace_id: text, engine_session_id: text };
 /** What a worker reports about one attempt: its acceptance and, once done, its outputs. */
 const Receipt = Type.Object({
-  submission: Type.Optional(
-    Type.Object({
-      graph_digest: text,
-      job_id: text,
-      workspace_id: text,
-      engine_session_id: text,
-    }),
-  ),
+  submission: Type.Optional(Type.Object(Accepted)),
   manifest: Type.Optional(
     Type.Object({
       state: Type.Enum(['completed', 'failed', 'cancelled']),
-      outputs: Type.Array(
-        Type.Object({
-          id: Type.String(),
-          path: Type.String(),
-          size: Type.Number(),
-          sha256: Type.String(),
-          mime_type: Type.String(),
-        }),
-      ),
-      error: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+      outputs: Type.Array(Output),
+      error: Type.Optional(Type.Union([str, Type.Null()])),
     }),
   ),
   manifest_digest: text,
 });
+const GraphLora = Type.Object({ filename: str, sha256: str, strength_model: num });
 /** The worker assignment saved with a job: its route, graph, submission and receipt. */
 const Assignment = Type.Object({
   ...JobRecord.properties.worker.properties,
   execution_id: text,
-  local_retry_count: Type.Optional(Type.Number()),
+  local_retry_count: Type.Optional(num),
   local_preparation_blocked: flag,
   loras: Type.Array(LoraSelection),
-  graph: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
-  submission: Type.Optional(
-    Type.Object({
-      route: Type.String(),
-      loras: Type.Array(
-        Type.Object({
-          filename: Type.String(),
-          sha256: Type.String(),
-          strength_model: Type.Number(),
-        }),
-      ),
-    }),
-  ),
+  graph: Type.Optional(Type.Record(str, Type.Unknown())),
+  submission: Type.Optional(Type.Object({ route: str, loras: Type.Array(GraphLora) })),
   interruption: Type.Optional(Type.Literal('engine_interrupted')),
   submitted: flag,
   receipt: Type.Optional(Receipt),

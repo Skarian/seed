@@ -6,6 +6,9 @@ import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
 import { fakePool, tempStudio } from './fake-pool.js';
 import { jobNeedsAttention } from '../shared/jobs.js';
+import { JobRecord, JobsPage, StudioSnapshot } from '../shared/contracts/jobs.js';
+import { PoolSnapshot } from '../shared/contracts/pool.js';
+import { Value } from 'typebox/value';
 
 it('serves recovery immediately, projects its state, and accepts no replacement settings', async () => {
   const { root, paths } = tempStudio('recovery-http-');
@@ -63,17 +66,19 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
       id: original!.id,
       recovery: { pending: true, worker_id: jobs.get(original!.id)!.worker!.id },
     });
+    const get = async (target: string) =>
+      (await app!.inject({ url: target, headers })).json<unknown>();
+    const job = async () => Value.Parse(JobRecord, await get('/api/v1/jobs/' + original!.id));
     const second = await app.inject({ method: 'POST', url, payload: {}, headers });
-    expect(second.json().recovery.pending).toBe(true);
-    const listed = (await app.inject({ url: '/api/v1/jobs?mode=sfw', headers })).json().items[0];
-    const single = (await app.inject({ url: '/api/v1/jobs/' + original!.id, headers })).json();
-    expect(listed.recovery.pending).toBe(true);
-    expect(single.recovery.pending).toBe(true);
+    expect(Value.Parse(JobRecord, second.json()).recovery?.pending).toBe(true);
+    const listed = Value.Parse(JobsPage, await get('/api/v1/jobs?mode=sfw')).items[0];
+    const single = await job();
+    expect(listed?.recovery?.pending).toBe(true);
+    expect(single.recovery?.pending).toBe(true);
     expect(jobNeedsAttention(single)).toBe(true);
-    expect(
-      (await app.inject({ url: '/api/v1/studio', headers })).json().activity.needs_attention,
-    ).toBe(1);
-    expect((await app.inject({ url: '/api/v1/pool', headers })).json().workers[0]).toMatchObject({
+    const studio = Value.Parse(StudioSnapshot, await get('/api/v1/studio'));
+    expect(studio.activity.needs_attention).toBe(1);
+    expect(Value.Parse(PoolSnapshot, await get('/api/v1/pool')).workers[0]).toMatchObject({
       state: 'needs_attention',
       current_activity: 'Checking request…',
     });
@@ -82,7 +87,7 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
     let completed = single;
     for (let i = 0; i < 200 && completed.state !== 'completed'; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
-      completed = (await app.inject({ url: '/api/v1/jobs/' + original!.id, headers })).json();
+      completed = await job();
     }
     expect(completed.state).toBe('completed');
     expect(completed.recovery).toBeUndefined();

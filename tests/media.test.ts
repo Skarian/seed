@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { Media, transcode, verifyMediaTools } from '../server/library/media.js';
 import { prepareReference } from '../server/library/prepare.js';
 import { openDatabase } from '../server/core/db.js';
-import { prepareStorage } from '../server/core/storage.js';
+import { isRecord, prepareStorage } from '../server/core/storage.js';
 import path from 'node:path';
 import { createApp } from '../server/app/http.js';
 import { resolvePaths } from '../server/core/storage.js';
@@ -59,14 +59,14 @@ it('resumes a real tus upload and makes a verified original available', async ()
       const head = await fetch(location, { method: 'HEAD', headers });
       expect(head.headers.get('upload-offset')).toBe(String(offset + chunk.length));
     }
-    let asset: any;
+    let asset: unknown;
     for (let i = 0; i < 30; i++) {
       asset = await (await fetch(origin + '/api/v1/assets/' + location.split('/').pop())).json();
-      if (asset.state === 'ready') break;
+      if (isRecord(asset) && asset.state === 'ready') break;
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(asset).toMatchObject({ state: 'ready', kind: 'image', width: 1, height: 1 });
-    expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(isRecord(asset) ? asset.sha256 : undefined).toMatch(/^[a-f0-9]{64}$/);
     expect((await fetch(content)).headers.get('content-type')).toBe('image/png');
     const cancelled = await fetch(origin + '/api/v1/uploads', {
       method: 'POST',

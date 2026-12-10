@@ -22,18 +22,20 @@ const request = {
 };
 it('requires exactly one image source and rejects unsupported controls', () => {
   expect(imageRequest(request).workflow).toBe('image-to-image');
-  for (const change of [
-    { references: [] },
-    { references: [{ ...request.references[0], kind: 'video' }] },
-    { references: [{ ...request.references[0], role: 'reference' }] },
-    { audio: { output: 'silent' } },
-    { output: { aspect: '16:9', size: 'image-768' } },
-    { loras: [{ id: 'krea', revision: 'v1', scale: 1 }] },
-    { references: [{ ...request.references[0], framing: 'fill' }] },
-    { count: 0 },
-    { seed: '9007199254740991', count: 2 },
-  ])
-    expect(() => imageRequest({ ...request, ...change })).toThrow();
+  const invalidInput = 'Choose a valid, distinct image input.',
+    oneSource = 'Choose exactly one source image to edit.';
+  for (const [change, message] of [
+    [{ references: [] }, oneSource],
+    [{ references: [{ ...request.references[0], kind: 'video' }] }, invalidInput],
+    [{ references: [{ ...request.references[0], role: 'reference' }] }, oneSource],
+    [{ audio: { output: 'silent' } }, 'Unsupported image editing setting.'],
+    [{ output: { aspect: '16:9', size: 'image-768' } }, 'editing follows the source shape'],
+    [{ loras: [{ id: 'krea', revision: 'v1', scale: 1 }] }, 'does not support LoRAs'],
+    [{ references: [{ ...request.references[0], framing: 'fill' }] }, invalidInput],
+    [{ count: 0 }, 'Choose a quantity from 1 to 16.'],
+    [{ seed: '9007199254740991', count: 2 }, 'Choose a valid seed or Random.'],
+  ] as const)
+    expect(() => imageRequest({ ...request, ...change })).toThrow(message);
 });
 it('bounds image size without cropping and rejects extreme inputs', () => {
   expect(editDimensions(4000, 2000)).toEqual({ width: 1440, height: 736 });
@@ -43,7 +45,7 @@ it('bounds image size without cropping and rejects extreme inputs', () => {
     [10000, 100],
     [20000, 20000],
   ])
-    expect(() => editDimensions(w!, h!)).toThrow();
+    expect(() => editDimensions(w!, h!)).toThrow('Choose an image at least 32 pixels');
 });
 it('Chat uses image handles, preserves the source during reordering and rejects video assets', () => {
   const assets = [
@@ -80,7 +82,7 @@ it('Chat uses image handles, preserves the source during reordering and rejects 
       },
       { prompt: 'Edit', inputs: [{ asset: 'input1', role: 'source' }] },
     ),
-  ).toThrow();
+  ).toThrow('Choose a valid, distinct image input.');
 });
 it('remaps source/reference mentions by identity when a new source is chosen', () => {
   const refs = [
@@ -190,7 +192,7 @@ it('waits for an editing-capable worker, preserves alpha and saves results with 
 it('cancels queued edits without acquiring compute', () =>
   fixture(async (f) => {
     const job = await f.one(request, 'qwen-cancellation-test');
-    await f.jobs.cancel(job.id);
+    f.jobs.cancel(job.id);
     await f.settle();
     expect(f.read(job.id).state).toBe('cancelled');
     expect(f.providers.vast.create).not.toHaveBeenCalled();
@@ -202,7 +204,7 @@ it('rejects unavailable and hidden source assets before accepting a job', () =>
         { ...request, references: [{ ...request.references[0], asset_id: 'gone' }] },
         'qwen-missing-input-test',
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow('This input is unavailable.');
     f.db
       .prepare('UPDATE assets SET metadata_json=? WHERE id=?')
       .run(JSON.stringify({ state: 'ready', mode: 'nsfw' }), 'photo');
@@ -280,7 +282,9 @@ it('reconciles an accepted edit receipt after server restart without resubmissio
     await editingWorker(f);
     const receipt = f.worker.receipt.getMockImplementation();
     if (!receipt) throw Error('Missing receipt mock.');
-    f.worker.receipt.mockImplementation(async () => ({ submission: { graph_digest: 'fixture' } }));
+    f.worker.receipt.mockImplementation(() =>
+      Promise.resolve({ submission: { graph_digest: 'fixture' } }),
+    );
     const accepted = await f.one(request, 'restart-qwen-edit');
     await f.settle();
     expect(f.read(accepted.id).state).toBe('running');

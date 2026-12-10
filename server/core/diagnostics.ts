@@ -67,6 +67,7 @@ function sanitizeFields(value: object, secrets: string[], depth: number): Fields
   return result;
 }
 /** Sanitize before persistence, not just when displaying/exporting. Never retain request headers. */
+export function sanitize(value: string, secrets?: string[]): string;
 export function sanitize(value: object, secrets?: string[]): Fields;
 export function sanitize(value: unknown, secrets?: string[], depth?: number): unknown;
 export function sanitize(value: unknown, secrets: string[] = [], depth = 0): unknown {
@@ -133,6 +134,7 @@ export class Diagnostics {
       this.writeFailed();
     }
   }
+  clean(value: string): string;
   clean(value: object): Fields;
   clean(value: unknown): unknown;
   clean(value: unknown) {
