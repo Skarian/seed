@@ -19,7 +19,7 @@ const Gpu = Type.Object({
   secure: Type.Literal(true),
   availability: Stock,
   price: Type.Object({ secure: Type.Number({ exclusiveMinimum: 0 }) }),
-  dataCenters: Type.Optional(Nullable(Type.Array(Type.Unknown()))),
+  dataCenters: maybe.of(Type.Array(Type.Unknown())),
 });
 type Gpu = Static<typeof Gpu>;
 const DataCenter = Type.Object({ id: Type.String(), name: maybe.string, availability: Stock });
@@ -33,7 +33,7 @@ const Pod = Type.Object({
   machineId: maybe.string,
   image: maybe.string,
   cost: maybe.number,
-  ssh: Type.Optional(Nullable(Type.Object({ direct: Type.Optional(Nullable(Direct)) }))),
+  ssh: maybe.of(Type.Object({ direct: maybe.of(Direct) })),
 });
 type Pod = Static<typeof Pod>;
 const Pods = Type.Object({ pods: Type.Array(Pod) });

@@ -4,7 +4,8 @@ import { transition, type Transitions } from '../core/states.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import { PoolWorker, type PoolAction, type WorkerState } from '../../shared/contracts/pool.js';
 import { isRejectedLaunch } from '../../shared/worker-outcome.js';
-import { RentalRecord, parseJson, type WorkerHealth } from '../worker/contracts.js';
+import { RentalRecord, type WorkerHealth } from '../worker/contracts.js';
+import { isRecord } from '../core/storage.js';
 import type { StartupLogs } from './startup-logs.js';
 
 export const stopped = (w: RentalRecord) => w.state === 'released';
@@ -128,6 +129,21 @@ export function publicWorker(
   return view;
 }
 
+/** Drops nulls that early releases copied from provider replies into optional fields. */
+const withoutNulls = (value: unknown) =>
+  isRecord(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null)) : value;
+/** A saved rental, or null when it is damaged. */
+export function readRental(json: string): RentalRecord | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (isRecord(value) && isRecord(value.offer)) value.offer = withoutNulls(value.offer);
+  if (isRecord(value) && isRecord(value.resource)) value.resource = withoutNulls(value.resource);
+  return Value.Check(RentalRecord, value) ? value : null;
+}
 /** Rental snapshots. The local worker shares the table but is not a rental. */
 export class RentalStore {
   private db: Database.Database;
@@ -138,19 +154,34 @@ export class RentalStore {
     this.startupLogs = startupLogs;
     this.diagnostics = diagnostics;
   }
-  private rentals(where: string, ...args: string[]) {
+  private rows(where: string, ...args: string[]) {
     return this.db
-      .prepare<string[], { snapshot_json: string }>(
-        `SELECT snapshot_json FROM pool_workers WHERE json_extract(snapshot_json,'$.executor') IS NOT 'local' ${where}`,
+      .prepare<string[], { id: string; snapshot_json: string }>(
+        `SELECT id, snapshot_json FROM pool_workers WHERE json_extract(snapshot_json,'$.executor') IS NOT 'local' ${where}`,
       )
-      .all(...args)
-      .map((row) => parseJson(RentalRecord, row.snapshot_json, 'A saved worker is invalid.'));
+      .all(...args);
   }
+  /** Every readable rental. A damaged one is skipped so it cannot stop the pool. */
   all() {
-    return this.rentals('ORDER BY rowid');
+    return this.rows('ORDER BY rowid').flatMap((row) => {
+      const w = readRental(row.snapshot_json);
+      if (w) return [w];
+      this.diagnostics?.event({
+        category: 'worker',
+        operation: 'rental.damaged',
+        worker_id: row.id,
+        level: 'error',
+        data: { message: 'A saved worker record is damaged and was skipped.' },
+      });
+      return [];
+    });
   }
   get(id: string): RentalRecord | null {
-    return this.rentals('AND id=?', id)[0] ?? null;
+    const [row] = this.rows('AND id=?', id);
+    if (!row) return null;
+    const w = readRental(row.snapshot_json);
+    if (!w) throw Error('This saved worker record is damaged.');
+    return w;
   }
   /** A rental that must exist; records are never deleted. */
   require(id: string) {

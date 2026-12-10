@@ -24,12 +24,8 @@ function fixture(bytes = Buffer.from('verified base weights')) {
     size: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex'),
   };
-  return {
-    paths,
-    item,
-    bytes,
-    target: path.join(paths.cache, 'models', item.sha256 + '.safetensors'),
-  };
+  const target = path.join(paths.cache, 'models', item.sha256 + '.safetensors');
+  return { paths, item, bytes, target };
 }
 afterEach(() => {
   vi.unstubAllGlobals();

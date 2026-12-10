@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { StartupLogSnapshot } from '../../shared/contracts/pool.js';
-import { RentalRecord, type ProviderDriver, rental } from '../worker/contracts.js';
+import { type ProviderDriver, type RentalRecord, rental } from '../worker/contracts.js';
+import { readRental } from './rentals.js';
 import { Diagnostics, sanitize } from '../core/diagnostics.js';
 import { LogCollectionError, lastLines, plainText } from './provider-logs.js';
 
@@ -80,21 +81,26 @@ export class StartupLogs {
   private date() {
     return new Date(this.now()).toISOString();
   }
-  private row(table: 'pool_workers' | 'worker_startup_logs', id: string): unknown {
+  private row(table: 'pool_workers' | 'worker_startup_logs', id: string) {
     const key = table === 'pool_workers' ? 'id' : 'worker_id';
-    const row = this.db
+    return this.db
       .prepare<[string], { snapshot_json: string }>(
         `SELECT snapshot_json FROM ${table} WHERE ${key}=?`,
       )
-      .get(id);
-    return row ? JSON.parse(row.snapshot_json) : null;
+      .get(id)?.snapshot_json;
   }
   private worker(id: string) {
-    const value = this.row('pool_workers', id);
-    return Value.Check(RentalRecord, value) ? value : null;
+    const json = this.row('pool_workers', id);
+    return json ? readRental(json) : null;
   }
   private record(id: string) {
-    const value = this.row('worker_startup_logs', id);
+    const json = this.row('worker_startup_logs', id);
+    let value: unknown = null;
+    try {
+      value = JSON.parse(json ?? 'null');
+    } catch {
+      // A damaged record reads as missing; `read` then reports it as not captured.
+    }
     return Value.Check(StartupRecord, value) ? value : null;
   }
   private clean(text: string) {

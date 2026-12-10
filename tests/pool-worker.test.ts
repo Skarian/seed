@@ -8,8 +8,8 @@ import { Value } from 'typebox/value';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
 import { WorkerHttpError } from '../server/worker/transfer.js';
 import { resolvePaths, type StudioPaths } from '../server/core/storage.js';
-import { WorkerConnection, type WorkerStatus } from '../server/worker/connection.js';
-import { Status, type RentalRecord, type WorkerOutput } from '../server/worker/contracts.js';
+import { Status, WorkerConnection, type WorkerStatus } from '../server/worker/connection.js';
+import type { RentalRecord, WorkerOutput } from '../server/worker/contracts.js';
 import { rentalRecord, tempStudio } from './fake-pool.js';
 
 const worker = rentalRecord({ id: 'worker', worker_class: 'video', session_id: 'session' });

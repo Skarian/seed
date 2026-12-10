@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { eventually, poolFixture as fixture } from './fake-pool.js';
+import { eventually, poolFixture as fixture, rentalRecord } from './fake-pool.js';
 import { poolError, WorkerStarting } from '../server/worker/errors.js';
 import { WorkerPool } from '../server/pool/pool.js';
 it('includes the role-specific base model download size in offers', () =>
@@ -360,4 +360,20 @@ it('waits for a fresh endpoint after a rate-limited initial verification and rec
     expect(f.providers.vast.create).toHaveBeenCalledOnce();
     expect(f.pool.get(worker.id)!.state).toBe('ready');
     expect(f.pool.get(worker.id)!.issue).toBeUndefined();
+  }));
+it('reads early rentals with provider nulls and skips a damaged one without stopping the pool', () =>
+  fixture(async (f) => {
+    // Synthetic shapes from the first pool writer (18458c5): Vast nulls copied into the offer.
+    const old = rentalRecord({ id: 'early', state: 'released' });
+    const offer = { ...old.offer, cpu_cores: null, power_watts: null };
+    const early = { ...old, offer, resource: { id: '1', status: 'x', image: null } };
+    const save = f.db.prepare('INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?)');
+    save.run('early', JSON.stringify(early));
+    save.run('damaged', JSON.stringify({ id: 'damaged', state: 'unknown' }));
+    f.db.prepare('INSERT INTO worker_startup_logs VALUES (?,?)').run('early', '{damaged');
+    await f.pool.tick();
+    expect(f.pool.all().map((w) => w.id)).toEqual(['early']);
+    expect(f.pool.snapshot().workers.map((w) => w.state)).toEqual(['released']);
+    expect(() => f.pool.get('damaged')).toThrow('This saved worker record is damaged.');
+    expect(f.pool.startupLogs.read('early')?.sealed_reason).toBe('not_captured');
   }));

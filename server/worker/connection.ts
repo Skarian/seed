@@ -1,34 +1,39 @@
 import { fileDigest } from '../core/runtime.js';
-import { readFileSync, openAsBlob, statSync } from 'node:fs';
+import { openAsBlob, statSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
-import {
-  errorCode,
-  transferFetch,
-  tusUpload,
-  WorkerHttpError,
-  TransferIntegrityError,
-} from './transfer.js';
-import { writeJson, type StudioPaths } from '../core/storage.js';
+import { transferFetch, tusUpload, WorkerHttpError, TransferIntegrityError } from './transfer.js';
+import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { boundedText } from '../core/diagnostics.js';
-import { type ModelSource, Status, maybe, observed, parseJson } from './contracts.js';
+import { type ModelSource, maybe } from './contracts.js';
 import { validateBaseModel } from './base-model.js';
 
-export type WorkerStatus = {
+const Lora = Type.Object({
+  filename: Type.String(),
+  sha256: Type.String(),
+  routes: Type.Array(Type.String()),
+});
+/** `/worker/v1/status`: the worker's identity and its engine's state. */
+export const Status = Type.Object({
+  protocol_version: Type.Literal(2),
+  worker_instance_id: Type.String(),
+  workspace_id: Type.String(),
+  state: Type.Enum(['preparing', 'ready', 'busy']),
+  engine_session_id: maybe.string,
+  terminal_error: maybe.of(Type.Object({ job_id: maybe.string })),
+  execution_activity: maybe.of(Type.Object({ phase: maybe.string, percent: maybe.number })),
+  active_prompt_id: maybe.string,
+  worker_class: Type.Enum(['image', 'video', 'all']),
+  runtime_revision: Type.String(),
+  installed_loras: maybe.of(Type.Array(Lora)),
+});
+/** A verified worker's status. Seed states a terminal error in its own words. */
+export type WorkerStatus = Omit<Static<typeof Status>, 'terminal_error'> & {
   terminal_error: { job_id: string; message: string } | null;
-  execution_activity?: { phase: string; percent?: number };
-  active_prompt_id?: string | null;
-  worker_class: 'image' | 'video' | 'all';
-  runtime_revision: string;
-  installed_loras: Array<{ filename: string; sha256: string; routes: string[] }>;
-  protocol_version: 2;
-  worker_instance_id: string;
-  workspace_id: string;
-  state: 'preparing' | 'ready' | 'busy';
-  engine_session_id: string | null;
 };
+const terminalFailure = 'The local engine could not persist its terminal output record.';
 type RequestOptions = {
   method?: string;
   body?: unknown;
@@ -91,7 +96,9 @@ async function jsonRequest<T extends TSchema>(url: string, schema: T, init: Requ
     }
     throw new WorkerHttpError(response.status, detail);
   }
-  const reply: unknown = JSON.parse(await boundedText(response, 64 * 1024, tooLarge));
+  // Only the fields the schema names reach Seed; a worker's extra fields are dropped.
+  const text = await boundedText(response, 64 * 1024, tooLarge);
+  const reply = Value.Clean(schema, JSON.parse(text));
   if (!Value.Check(schema, reply)) throw new TransferIntegrityError('Unexpected worker identity.');
   return reply;
 }
@@ -108,16 +115,14 @@ export class WorkerConnection {
   constructor(paths: StudioPaths, origin?: string) {
     this.origin = origin;
     this.file = path.join(paths.config, 'worker-connection.json');
+    const invalid =
+      'Saved worker connection is invalid. Repair its configuration before reconnecting; existing jobs and credentials have been preserved.';
+    const saved = readJson(this.file, invalid, Connection);
     try {
-      const text = readFileSync(this.file, 'utf8');
-      const value = parseJson(Connection, text, 'Invalid saved worker connection.');
-      this.connection = { ...value, endpoint: validateWorkerEndpoint(value.endpoint, origin) };
-    } catch (error) {
-      if (errorCode(error) !== 'ENOENT')
-        throw new Error(
-          'Saved worker connection is invalid. Repair its configuration before reconnecting; existing jobs and credentials have been preserved.',
-          { cause: error },
-        );
+      if (saved)
+        this.connection = { ...saved, endpoint: validateWorkerEndpoint(saved.endpoint, origin) };
+    } catch (cause) {
+      throw Error(invalid, { cause });
     }
   }
   get connected() {
@@ -356,7 +361,9 @@ export class WorkerConnection {
           (result.state !== 'preparing' && typeof result.engine_session_id !== 'string')
         )
           throw new TransferIntegrityError('Unexpected worker identity.');
-        value = observed(result);
+        const job_id = result.terminal_error?.job_id?.slice(0, 200) ?? '';
+        const failed = result.terminal_error ? { job_id, message: terminalFailure } : null;
+        value = { ...result, terminal_error: failed };
       } catch (error) {
         failure = error instanceof Error ? error : new Error('Worker identity check failed.');
       }
