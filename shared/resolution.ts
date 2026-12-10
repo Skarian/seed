@@ -1,17 +1,23 @@
 import catalog from '../worker/resolutions.json' with { type: 'json' };
-import type { GeneratePreferences, ImageSize, ResolutionSize } from './contracts/generation.js';
+import {
+  ImageSize,
+  VideoSize,
+  type GeneratePreferences,
+  type ResolutionSize,
+} from './contracts/generation.js';
 
 /** Internal target for Qwen edit auxiliary inputs. Never a user size choice. */
 export const editAuxiliarySize = '1mp';
-type EditSize = ImageSize | typeof editAuxiliarySize;
 export type ResolutionFamily = 'image' | 'video';
 export type Dimensions = { width: number; height: number };
-type ResolutionPreset = Dimensions & {
-  id: ResolutionSize | EditSize;
-  area?: number;
-  released: boolean;
-  internal?: boolean;
-};
+type ResolutionPreset = Dimensions & { id: ResolutionSize; released: boolean };
+const sizes: readonly string[] = [...ImageSize.enum, ...VideoSize.enum];
+const isSize = (id: string): id is ResolutionSize => sizes.includes(id);
+/** User-facing presets. The internal edit target is reached only through `editDimensions`. */
+const presets = {
+  image: catalog.image.flatMap((p) => (!p.internal && isSize(p.id) ? [{ ...p, id: p.id }] : [])),
+  video: catalog.video.flatMap((p) => (isSize(p.id) ? [{ ...p, id: p.id }] : [])),
+} satisfies Record<ResolutionFamily, ResolutionPreset[]>;
 export const defaultPreferences: GeneratePreferences = { image: 'image-768', video: '768p' };
 
 /** Accepts a workflow id or a family name; callers preparing inputs pass the family. */
@@ -21,9 +27,7 @@ export function resolutionFamily(workflow: string): ResolutionFamily {
     : 'image';
 }
 export function sizeChoices(workflow: string, includeCandidates = false) {
-  return (catalog[resolutionFamily(workflow)] as ResolutionPreset[]).filter(
-    (p) => !p.internal && (includeCandidates || p.released),
-  ) as Array<ResolutionPreset & { id: ResolutionSize }>;
+  return presets[resolutionFamily(workflow)].filter((p) => includeCandidates || p.released);
 }
 export function isResolutionSize(
   workflow: string,
@@ -35,7 +39,7 @@ export function isResolutionSize(
 export function editDimensions(
   width: number,
   height: number,
-  size: EditSize = editAuxiliarySize,
+  size: ResolutionSize | typeof editAuxiliarySize = editAuxiliarySize,
 ): Dimensions {
   if (
     !Number.isFinite(width) ||
@@ -63,13 +67,11 @@ export function resolveDimensions(
   aspect: string,
   source?: Dimensions,
 ): Dimensions {
-  const preset = (catalog[resolutionFamily(workflow)] as ResolutionPreset[]).find(
-    (p) => p.id === size,
-  );
+  const preset = sizeChoices(workflow, true).find((p) => p.id === size);
   if (!preset) throw Error('Unsupported resolution.');
   if (workflow === 'image-to-image') {
     if (!source) throw Error('Choose a source image first.');
-    return editDimensions(source.width, source.height, size as ImageSize);
+    return editDimensions(source.width, source.height, size);
   }
   if (aspect !== '16:9' && aspect !== '9:16') throw Error('Choose a supported orientation.');
   return aspect === '9:16'

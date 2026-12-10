@@ -10,14 +10,14 @@ it('redacts nested JSON strings in the observed Vast SSH response shape', () => 
       private_key: 'private-key-fixture',
     }),
   };
-  expect(JSON.parse(sanitize(response).key)).toEqual({
+  expect(JSON.parse(String(sanitize(response).key))).toEqual({
     id: 1420984,
     public_key: '[REDACTED]',
     private_key: '[REDACTED]',
   });
 });
 import { openDatabase } from '../server/core/db.js';
-import { type StudioPaths } from '../server/core/storage.js';
+import { isRecord, type StudioPaths } from '../server/core/storage.js';
 import type Database from 'better-sqlite3';
 import { createProviders } from '../server/pool/providers.js';
 import { fakePool, tempStudio } from './fake-pool.js';
@@ -26,7 +26,7 @@ import { Loras } from '../server/loras/loras.js';
 import { PoolError } from '../server/worker/errors.js';
 
 async function fixture(
-  fn: (f: { root: string; paths: StudioPaths; db: Database.Database }) => Promise<void>,
+  fn: (f: { root: string; paths: StudioPaths; db: Database.Database }) => void | Promise<void>,
 ) {
   const { root, paths } = tempStudio('diagnostics-');
   const db = openDatabase(paths.data);
@@ -38,7 +38,7 @@ async function fixture(
   }
 }
 it('removes secrets recursively, from nested exceptions and URLs before persistence', () =>
-  fixture(async ({ paths, db }) => {
+  fixture(({ paths, db }) => {
     const key = 'example-private-key-123';
     writeFileSync(
       path.join(paths.config, 'credentials.json'),
@@ -91,14 +91,16 @@ it('captures real adapter error bodies and request correlation while keeping pub
     const d = new Diagnostics(db, paths),
       p = createProviders(
         paths,
-        async () =>
-          new Response(
-            JSON.stringify({
-              error: 'insufficient_funds',
-              msg: 'Insufficient account balance',
-              token: 'secret-test-credential',
-            }),
-            { status: 400, headers: { 'x-request-id': 'provider-trace-123' } },
+        () =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({
+                error: 'insufficient_funds',
+                msg: 'Insufficient account balance',
+                token: 'secret-test-credential',
+              }),
+              { status: 400, headers: { 'x-request-id': 'provider-trace-123' } },
+            ),
           ),
         d,
       );
@@ -108,12 +110,15 @@ it('captures real adapter error bodies and request correlation while keeping pub
       ),
     ).rejects.toMatchObject({ issue: { code: 'insufficient_funds' } });
     const details = d.details('worker-a');
-    expect(
-      details.failures.some((f) => f.data.response?.msg === 'Insufficient account balance'),
-    ).toBe(true);
+    const response = (data: unknown) =>
+      isRecord(data) && isRecord(data.response) ? data.response.msg : undefined;
+    expect(details.failures.map((f) => response(f.data))).toContain('Insufficient account balance');
     expect(
       details.events.some(
-        (e) => e.request_id === 'request-a' && e.data.provider_request_id === 'provider-trace-123',
+        (e) =>
+          e.request_id === 'request-a' &&
+          isRecord(e.data) &&
+          e.data.provider_request_id === 'provider-trace-123',
       ),
     ).toBe(true);
     expect(JSON.stringify(details)).not.toContain('secret-test-credential');
@@ -154,14 +159,14 @@ it('retains acquisition outcomes and failure counts after restart and detailed-l
     reopened.event({ category: 'server', operation: 'restart' });
     expect(reopened.details(w.id).events).toHaveLength(0);
     expect(
-      reopened.details(w.id).failures.find((x) => x.operation === 'GET instance').occurrences,
+      reopened.details(w.id).failures.find((x) => x.operation === 'GET instance')?.occurrences,
     ).toBe(3);
-    expect(reopened.history().items[0].released_at).toBeTruthy();
+    expect(reopened.history().items[0]!.released_at).toBeTruthy();
     expect(reopened.details(w.id).milestones.length).toBeGreaterThan(1);
     db.close();
     const db2 = openDatabase(paths.data);
     try {
-      expect(new Diagnostics(db2, paths).history().items[0].campaign).toBe('regression');
+      expect(new Diagnostics(db2, paths).history().items[0]!.campaign).toBe('regression');
     } finally {
       db2.close();
     }

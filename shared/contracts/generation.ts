@@ -4,6 +4,8 @@ import { MediaKind, Mode } from './common.js';
 
 export const ImageSize = Type.Enum(['image-480', 'image-768', '2mp', 'image-1440']);
 export type ImageSize = Static<typeof ImageSize>;
+export const isImageSize = (value: unknown): value is ImageSize =>
+  ImageSize.enum.some((size) => size === value);
 export const VideoSize = Type.Enum(['480p', '768p']);
 export type VideoSize = Static<typeof VideoSize>;
 export const ResolutionSize = Type.Union([ImageSize, VideoSize]);

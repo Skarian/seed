@@ -10,7 +10,7 @@ import {
   credentialValue,
   saveCredential,
   recordCredentialCheck,
-  credentialFields,
+  isCredentialField,
   type CredentialField,
 } from '../core/credential-store.js';
 
@@ -34,8 +34,8 @@ const checkUrls: Record<CredentialField, string> = {
   huggingFaceToken: 'https://huggingface.co/api/whoami-v2',
 };
 const fieldOf = (value: string): CredentialField => {
-  if (!Object.hasOwn(credentialFields, value)) throw Error('Unknown credential.');
-  return value as CredentialField;
+  if (!isCredentialField(value)) throw Error('Unknown credential.');
+  return value;
 };
 
 export function registerAdmin(
