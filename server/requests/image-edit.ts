@@ -1,11 +1,17 @@
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { MAX_EDIT_IMAGES } from '../../shared/workflows.js';
 import { isRecord } from '../core/storage.js';
-import { VideoRequestError, checked, extraSeeds, invalidSeed, oneOf, within } from './video.js';
+import {
+  VideoRequestError,
+  checked,
+  extraSeeds,
+  invalidSeed,
+  oneOf,
+  onlyKeys,
+  within,
+} from './video.js';
 import { isResolutionSize } from '../../shared/resolution.js';
 
-const onlyKeys = (value: Record<string, unknown>, allowed: string[]) =>
-  Object.keys(value).every((k) => allowed.includes(k));
 const validReference = (r: unknown, ids: Set<string>) =>
   isRecord(r) &&
   onlyKeys(r, ['id', 'asset_id', 'kind', 'role']) &&

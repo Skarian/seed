@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
+import { optional } from '../../shared/contracts/common.js';
 import { InputReference, type ResolutionSize } from '../../shared/contracts/generation.js';
 import {
   editAuxiliarySize,
@@ -14,19 +15,17 @@ import {
 import { fileDigest } from '../core/runtime.js';
 import { orientedSize, transcode, type AssetMetadata, type Media } from './media.js';
 
-const text = Type.Optional(Type.String()),
-  number = Type.Optional(Type.Number());
 /** A reference prepared for one job: the file to upload and the size it was prepared at. */
 export const PreparedReference = Type.Object({
   ...InputReference.properties,
   file: Type.String(),
   filename: Type.String(),
   sha256: Type.String(),
-  width: number,
-  height: number,
-  audio_file: text,
-  audio_filename: text,
-  effective_frames: number,
+  width: optional.number,
+  height: optional.number,
+  audio_file: optional.string,
+  audio_filename: optional.string,
+  effective_frames: optional.number,
 });
 export type PreparedReference = Static<typeof PreparedReference>;
 /** A ready Library file: its path, content hash and probed media facts. */

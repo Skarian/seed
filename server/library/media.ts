@@ -1,4 +1,4 @@
-import type { IdParams } from '../../shared/contracts/common.js';
+import { optional, type IdParams } from '../../shared/contracts/common.js';
 import { StoredMetadata } from '../../shared/contracts/library.js';
 import { assetOrganization } from './organization.js';
 
@@ -49,18 +49,17 @@ export async function verifyMediaTools(encoder = ffmpeg, inspector = ffprobePath
     );
   }
 }
-const text = Type.Optional(Type.String());
 /** The parts of `ffprobe -show_streams -show_format -of json` that Seed reads. */
 const ProbeOutput = Type.Object({
   streams: Type.Array(
     Type.Object({
-      codec_type: text,
-      avg_frame_rate: text,
-      width: Type.Optional(Type.Number()),
-      height: Type.Optional(Type.Number()),
+      codec_type: optional.string,
+      avg_frame_rate: optional.string,
+      width: optional.number,
+      height: optional.number,
     }),
   ),
-  format: Type.Object({ duration: text, format_name: text }),
+  format: Type.Object({ duration: optional.string, format_name: optional.string }),
 });
 export async function probe(file: string) {
   const { stdout } = await exec(

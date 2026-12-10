@@ -1,4 +1,12 @@
-import { checked, extraSeeds, invalidSeed, oneOf, videoRequest, within } from './video.js';
+import {
+  checked,
+  extraSeeds,
+  invalidSeed,
+  oneOf,
+  onlyKeys,
+  videoRequest,
+  within,
+} from './video.js';
 import { editRequest } from './image-edit.js';
 import { ExecutionTarget, type GenerationRequest } from '../../shared/contracts/generation.js';
 import { randomBytes } from 'node:crypto';
@@ -23,8 +31,6 @@ export const parseSavedRequests = (text: string): unknown =>
       : value,
   );
 
-const onlyKeys = (value: Record<string, unknown>, allowed: string[]) =>
-  Object.keys(value).every((k) => allowed.includes(k));
 const validLora = (l: unknown) =>
   isRecord(l) &&
   onlyKeys(l, ['id', 'revision', 'scale']) &&

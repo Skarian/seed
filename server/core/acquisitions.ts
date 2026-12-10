@@ -1,31 +1,29 @@
 // The acquisition record of each rented worker and the history report built from them.
 import { Type, type Static } from 'typebox';
+import { optional } from '../../shared/contracts/common.js';
 import { matches, parseJson } from './storage.js';
 import type { RentalRecord } from '../worker/contracts.js';
 
-const text = Type.Optional(Type.String()),
-  flag = Type.Optional(Type.Boolean()),
-  number = Type.Optional(Type.Number());
 /** The snapshot fields Seed reads back. Snapshots keep every other field they were saved with. */
 const Snapshot = Type.Object({
   created_at: Type.String(),
-  provider: text,
-  worker_class: text,
-  coverage: text,
-  allocated_at: text,
-  ready_at: text,
-  released_at: text,
-  observed_since: text,
-  host_id: text,
-  provider_id: text,
-  create_sent: flag,
-  create_rejected: flag,
-  ready_without_recovery: flag,
-  manual_intervention: flag,
-  campaign: text,
-  note: text,
-  hourly: number,
-  recovery_actions: number,
+  provider: optional.string,
+  worker_class: optional.string,
+  coverage: optional.string,
+  allocated_at: optional.string,
+  ready_at: optional.string,
+  released_at: optional.string,
+  observed_since: optional.string,
+  host_id: optional.string,
+  provider_id: optional.string,
+  create_sent: optional.boolean,
+  create_rejected: optional.boolean,
+  ready_without_recovery: optional.boolean,
+  manual_intervention: optional.boolean,
+  campaign: optional.string,
+  note: optional.string,
+  hourly: optional.number,
+  recovery_actions: optional.number,
   errors: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()))),
 });
 export type Snapshot = Static<typeof Snapshot>;

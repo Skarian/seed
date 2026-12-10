@@ -9,7 +9,7 @@ export const credentialFields = {
   openrouterApiKey: 'OPENROUTER_API_KEY',
   civitaiKey: 'CIVITAI_API_KEY',
   huggingFaceToken: 'HF_TOKEN',
-} as const;
+} as const satisfies Record<CredentialField, string>;
 const Credentials = Type.Record(Type.String(), Type.Unknown());
 const checks = new Map<string, { fingerprint: string; valid: boolean; at: string }>();
 export const isCredentialField = (value: string): value is CredentialField =>
@@ -43,13 +43,13 @@ export function credentialStatus(
       ...(valid === undefined ? {} : { checked_at: check?.at }),
     } as const;
   };
-  return {
-    vastApiKey: status('vastApiKey'),
-    runpodApiKey: status('runpodApiKey'),
-    openrouterApiKey: status('openrouterApiKey'),
-    civitaiKey: status('civitaiKey'),
-    huggingFaceToken: status('huggingFaceToken'),
-  };
+  const fields = Object.keys(credentialFields).filter(isCredentialField);
+  const statuses: Partial<CredentialStatuses> = {};
+  for (const field of fields) statuses[field] = status(field);
+  const complete = (s: Partial<CredentialStatuses>): s is CredentialStatuses =>
+    fields.every((field) => s[field] !== undefined);
+  if (!complete(statuses)) throw Error('Every credential field needs a status.');
+  return statuses;
 }
 export function recordCredentialCheck(
   paths: StudioPaths,

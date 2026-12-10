@@ -25,6 +25,9 @@ export const within = (n: unknown, min: number, max: number, whole = true): n is
   (whole ? Number.isInteger(n) : Number.isFinite(n)) &&
   n >= min &&
   n <= max;
+/** Whether `value` has no key outside `allowed`. */
+export const onlyKeys = (value: Record<string, unknown>, allowed: string[]) =>
+  Object.keys(value).every((k) => allowed.includes(k));
 export const oneOf = <T>(value: unknown, choices: readonly T[]): value is T =>
   choices.some((choice) => choice === value);
 /** Seeds left after the first of `count` outputs, for `invalidSeed`. */

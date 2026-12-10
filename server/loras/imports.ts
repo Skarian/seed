@@ -22,13 +22,14 @@ import {
   type LoraSource,
 } from '../../shared/contracts/loras.js';
 import { familyRoutes } from '../../shared/loras.js';
+import { optional } from '../../shared/contracts/common.js';
 
 const ImportJob = Type.Object({
   ...LoraImportActivity.properties,
   group_id: Type.String(),
   mode: Type.Enum(['sfw', 'nsfw']),
-  version_id: Type.Optional(Type.Number()),
-  source_url: Type.Optional(Type.String()),
+  version_id: optional.number,
+  source_url: optional.string,
 });
 type ImportJob = Static<typeof ImportJob>;
 /**

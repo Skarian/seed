@@ -38,8 +38,7 @@ const endpoint = '/api/v1/generate-preferences';
 const defaults = { image: 'image-768', video: '768p' };
 const Body = Type.Object({ preferences: GeneratePreferences, candidates: Type.Boolean() });
 const Failure = Type.Object({ error: Type.Object({ code: Type.String() }) });
-const current = async (app: FastifyInstance) =>
-  checked(Body, (await app.inject(endpoint)).json());
+const current = async (app: FastifyInstance) => checked(Body, (await app.inject(endpoint)).json());
 const update = async (app: FastifyInstance, payload: object) =>
   checked(Body, (await app.inject({ method: 'PATCH', url: endpoint, payload })).json());
 function fixture() {
