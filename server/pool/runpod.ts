@@ -1,5 +1,10 @@
 import { Type, type Static } from 'typebox';
-import { type OfferResult, type ProviderDriver, type RentalResource } from '../worker/contracts.js';
+import type {
+  OfferResult,
+  PinnedImage,
+  ProviderDriver,
+  RentalResource,
+} from '../worker/contracts.js';
 import type { WorkerClass } from '../../shared/contracts/pool.js';
 import { maybe, Nullable } from '../../shared/contracts/common.js';
 import * as shared from './provider-api.js';
@@ -37,7 +42,7 @@ const catalogRoute =
   'catalog/gpus?include=AVAILABILITY&product=POD&cloud=SECURE&count=1&minCudaVersion=13.0';
 
 const memory = (g: Gpu) => g.memory ?? g.memoryInGb ?? 0;
-function offer(g: Gpu, role: WorkerClass, release: shared.Release): OfferResult {
+function offer(g: Gpu, role: WorkerClass, release: PinnedImage): OfferResult {
   // Disposable container disk, documented at $0.10/GB/month (720h).
   // https://docs.runpod.io/pods/pricing, checked 2026-09-22.
   const storage = (release.disk_gb * 0.1) / 720;

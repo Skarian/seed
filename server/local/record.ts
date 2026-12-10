@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { optional } from '../../shared/contracts/common.js';
-import { Lora, LoraSource } from '../../shared/contracts/loras.js';
+import { LoraSourceManifest } from '../../shared/loras.js';
 import { LocalWorkerState, LocalWorkerView } from '../../shared/contracts/pool.js';
 import { enginePhase, workerPhaseLabel } from '../../shared/generation-progress.js';
 import { LOCAL_MODEL_IDLE_MINUTES } from '../../shared/local-worker.js';
@@ -14,20 +14,13 @@ import type { WorkerStatus } from '../worker/connection.js';
 import type { LocalInstallation } from '../../scripts/setup-local-worker.js';
 
 type Db = Database.Database;
-/** The pinned LoRA source a request selected; matches `LoraSourceManifest`. */
-const SourceManifest = Type.Object({
-  ...Type.Pick(Lora, ['id', 'name', 'revision', 'route']).properties,
-  ...Type.Pick(LoraSource, ['url', 'sha256', 'size_bytes']).properties,
-  path: Type.String(),
-  source: LoraSource,
-});
 /** This PC's durable reservation: the public view plus the job attempt it holds. */
 const LocalWorkerRecord = Type.Object({
   ...LocalWorkerView.properties,
   attempt_id: optional.string,
   interrupted: optional.boolean,
   profile: optional.string,
-  adapter_sources: Type.Optional(Type.Array(SourceManifest)),
+  adapter_sources: Type.Optional(Type.Array(LoraSourceManifest)),
   adapters_ready: optional.boolean,
 });
 export type LocalWorkerRecord = Static<typeof LocalWorkerRecord>;

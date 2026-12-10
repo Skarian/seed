@@ -1,6 +1,11 @@
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { type OfferResult, type ProviderDriver, type RentalResource } from '../worker/contracts.js';
+import type {
+  OfferResult,
+  PinnedImage,
+  ProviderDriver,
+  RentalResource,
+} from '../worker/contracts.js';
 import type { WorkerClass } from '../../shared/contracts/pool.js';
 import { maybe, Nullable } from '../../shared/contracts/common.js';
 import { PoolError, providerFailure } from '../worker/errors.js';
@@ -72,7 +77,7 @@ function available(g: Offer, role: WorkerClass, disk: number) {
     (role !== 'video' || blackwell)
   );
 }
-function offer(g: Offer, role: WorkerClass, release: shared.Release): OfferResult[] {
+function offer(g: Offer, role: WorkerClass, release: PinnedImage): OfferResult[] {
   const storage = ((g.storage_cost ?? 0) * release.disk_gb) / 720;
   if (!available(g, role, release.disk_gb) || storage > g.dph_total) return [];
   const terms = {

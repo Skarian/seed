@@ -15,14 +15,15 @@ import {
   type OffersResponse,
   type WorkerClass,
 } from '../../shared/contracts/pool.js';
-import { ModelSource, type PoolDependencies, type RentalRecord } from '../worker/contracts.js';
+import {
+  ModelSource,
+  PinnedImage,
+  type PoolDependencies,
+  type Release,
+  type RentalRecord,
+} from '../worker/contracts.js';
 import { PoolError, poolError, poolIssue } from '../worker/errors.js';
 
-export type Release = { image: string; disk_gb: number; manifest: ModelSource[] };
-const Pinned = Type.Object({
-  image: Type.String({ pattern: '@sha256:[a-f0-9]{64}$' }),
-  disk_gb: Type.Number(),
-});
 const Releases = Type.Record(Type.String(), Type.Unknown());
 const Manifest = Type.Array(ModelSource);
 /** A quote as `offers()` saved it: the offer and the provider's data to rent it. */
@@ -45,7 +46,7 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
       false,
     );
   }
-  if (!Value.Check(Pinned, entry))
+  if (!Value.Check(PinnedImage, entry))
     throw poolError(
       'release_unavailable',
       'Worker images must have a published, pinned release before renting a GPU.',

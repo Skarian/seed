@@ -6,13 +6,9 @@ import { Value } from 'typebox/value';
 import type { LoraSourceManifest } from '../../shared/loras.js';
 import type { StudioPaths } from '../core/storage.js';
 import { credential } from '../core/credential-store.js';
+import { LoraFile, type ModelSource } from '../worker/contracts.js';
 
-const InventoryItem = Type.Object({
-  filename: Type.String(),
-  sha256: Type.String(),
-  routes: Type.Array(Type.String()),
-});
-export type AdapterInventory = Static<typeof InventoryItem>[];
+export type AdapterInventory = Static<typeof LoraFile>[];
 export type AdapterProgress = { phase: string; bytes_done: number; bytes_total: number };
 /** One line from worker/download_process.py: a file's progress, a failure or the result. */
 const Message = Type.Object({
@@ -23,7 +19,7 @@ const Message = Type.Object({
   http_status: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
   error: Type.Optional(Type.Unknown()),
   complete: Type.Optional(Type.Boolean()),
-  installed_loras: Type.Optional(Type.Array(InventoryItem)),
+  installed_loras: Type.Optional(Type.Array(LoraFile)),
 });
 type Message = Static<typeof Message>;
 type Options = {
@@ -40,7 +36,6 @@ type Spawn = (
   args: string[],
   options: SpawnOptionsWithoutStdio,
 ) => ChildProcessWithoutNullStreams;
-type Entry = { path: string; url: string; sha256: string; size: number; routes: string[] };
 
 /** The parent environment without credentials, for local helper processes. */
 export const childEnvironment = () =>
@@ -60,7 +55,7 @@ export async function prepareLocalAdapters(
   if (!sources.length) return [];
   signal?.throwIfAborted();
   // Each pinned Civitai source transfers once, with every route it serves.
-  const entries = new Map<string, Entry>();
+  const entries = new Map<string, Required<ModelSource>>();
   for (const { sha256, revision, route, path: file, size_bytes: size, url } of sources) {
     const sized = Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 ** 3;
     if (

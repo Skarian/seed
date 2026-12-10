@@ -10,6 +10,12 @@ import {
 } from '../../shared/contracts/pool.js';
 import { maybe, optional } from '../../shared/contracts/common.js';
 
+/** A LoRA file a worker holds, as its status and downloader report it. */
+export const LoraFile = Type.Object({
+  filename: Type.String(),
+  sha256: Type.String(),
+  routes: Type.Array(Type.String()),
+});
 export const ModelSource = Type.Object({
   path: Type.String(),
   url: Type.String(),
@@ -18,6 +24,14 @@ export const ModelSource = Type.Object({
   routes: Type.Optional(Type.Array(InstalledLora.properties.route)),
 });
 export type ModelSource = Static<typeof ModelSource>;
+/** A pinned worker image and the disk it needs, as `worker/releases.json` lists it. */
+export const PinnedImage = Type.Object({
+  image: Type.String({ pattern: '@sha256:[a-f0-9]{64}$' }),
+  disk_gb: Type.Number(),
+});
+export type PinnedImage = Static<typeof PinnedImage>;
+/** What a launch rents: the pinned image and the models its worker downloads. */
+export type Release = PinnedImage & { manifest: ModelSource[] };
 const RentalResource = Type.Object({
   id: Type.String(),
   status: Type.String(),
@@ -68,10 +82,7 @@ export interface ProviderDriver {
     cursor?: string,
   ): Promise<ProviderStartupLog>;
   configured(): boolean;
-  offers(
-    role: WorkerClass,
-    requirements: { image: string; disk_gb: number },
-  ): Promise<OfferResult[]>;
+  offers(role: WorkerClass, requirements: PinnedImage): Promise<OfferResult[]>;
   create(
     worker: RentalRecord,
     auth: { public_key: string; pairing_secret: string },
@@ -193,7 +204,5 @@ export type PoolDependencies = {
   providers: Record<Provider, ProviderDriver>;
   worker: WorkerDriver;
   now?: () => number;
-  releases?: Partial<
-    Record<WorkerClass, { image: string; disk_gb: number; manifest: ModelSource[] }>
-  >;
+  releases?: Partial<Record<WorkerClass, Release>>;
 };

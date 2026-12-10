@@ -7,15 +7,10 @@ import { Value } from 'typebox/value';
 import { transferFetch, tusUpload, WorkerHttpError, TransferIntegrityError } from './transfer.js';
 import { readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { boundedText } from '../core/diagnostics.js';
-import type { ModelSource } from './contracts.js';
+import { LoraFile, type ModelSource } from './contracts.js';
 import { maybe } from '../../shared/contracts/common.js';
 import { validateBaseModel } from './base-model.js';
 
-const Lora = Type.Object({
-  filename: Type.String(),
-  sha256: Type.String(),
-  routes: Type.Array(Type.String()),
-});
 /** `/worker/v1/status`: the worker's identity and its engine's state. */
 export const Status = Type.Object({
   protocol_version: Type.Literal(2),
@@ -28,7 +23,7 @@ export const Status = Type.Object({
   active_prompt_id: maybe.string,
   worker_class: Type.Enum(['image', 'video', 'all']),
   runtime_revision: Type.String(),
-  installed_loras: maybe.of(Type.Array(Lora)),
+  installed_loras: maybe.of(Type.Array(LoraFile)),
 });
 /** A verified worker's status. Seed states a terminal error in its own words. */
 export type WorkerStatus = Omit<Static<typeof Status>, 'terminal_error'> & {

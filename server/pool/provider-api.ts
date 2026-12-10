@@ -3,11 +3,10 @@ import { Type, type Static, type TSchema } from 'typebox';
 import { Value } from 'typebox/value';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { type Diagnostics, boundedText, diagnosticId } from '../core/diagnostics.js';
-import type { RentalRecord, RentalResource } from '../worker/contracts.js';
+import type { PinnedImage, RentalRecord, RentalResource } from '../worker/contracts.js';
 import type { Provider, WorkerClass } from '../../shared/contracts/pool.js';
 import { PoolError, poolError, providerFailure, retryAfter } from '../worker/errors.js';
 
-export type Release = { image: string; disk_gb: number };
 type Call = { method?: string; body?: unknown; key?: string; invalid?: string };
 /**
  * One provider request. The reply must match `schema`, or the call throws `invalid`.
@@ -124,7 +123,7 @@ export function providerApi(
 type Quote = { provider: Provider; gpu: string; vram: number; region: string; max?: number };
 export function quote(
   role: WorkerClass,
-  release: Release,
+  release: PinnedImage,
   q: Quote,
   compute: number,
   storage: number,
