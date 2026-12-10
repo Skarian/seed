@@ -55,10 +55,10 @@ const length = (file: string) => statSync(file, { throwIfNoEntry: false })?.size
 const matches = async (file: string, item: ModelSource, signal?: AbortSignal) =>
   length(file) === item.size && (await fileDigest(file, signal)) === item.sha256;
 const reset = (file: string) => writeFile(file, '', { mode: 0o600 });
-function waitFor(task: Promise<void>, signal?: AbortSignal) {
+function waitFor<T>(task: Promise<T>, signal?: AbortSignal) {
   if (!signal) return task;
   signal.throwIfAborted();
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const cancel = () => reject(signal.reason);
     signal.addEventListener('abort', cancel, { once: true });
     task.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
@@ -239,27 +239,21 @@ export async function downloadAndRelayBaseModel(
   signal?.throwIfAborted();
   const directory = path.join(paths.cache, 'models'),
     key = path.join(directory, item.sha256);
-  const previous = writers.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tail = previous.catch(() => {}).then(() => held);
-  writers.set(key, tail);
-  let file;
-  try {
-    await waitFor(
-      previous.catch(() => {}),
-      signal,
-    );
+  // One writer per cached model; a later request waits its turn, or its own abort.
+  const previous = (writers.get(key) ?? Promise.resolve()).catch(() => {});
+  const task = previous.then(() => {
     signal?.throwIfAborted();
-    file = await acquire(item, directory, token, signal);
-  } finally {
-    release();
-    void tail.then(() => {
-      if (writers.get(key) === tail) writers.delete(key);
-    });
-  }
+    return acquire(item, directory, token, signal);
+  });
+  const settled = task.then(
+    () => {},
+    () => {},
+  );
+  writers.set(key, settled);
+  void settled.then(() => {
+    if (writers.get(key) === settled) writers.delete(key);
+  });
+  const file = await waitFor(task, signal);
   signal?.throwIfAborted();
   await connection.uploadModel(item, file, signal);
 }

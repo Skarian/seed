@@ -65,6 +65,10 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
 }
 
 const providerName = { vast: 'Vast', runpod: 'RunPod' } as const;
+const consoles = {
+  vast: 'https://cloud.vast.ai/instances/',
+  runpod: 'https://console.runpod.io/pods',
+};
 /** Searches provider offers, saves the quotes, and turns approved quotes into rentals. */
 export class Launches {
   private db: Database.Database;
@@ -248,10 +252,7 @@ function rentalRecords(
     compute_hourly: offer.compute_hourly,
     storage_hourly: offer.storage_hourly,
     created_at: launch.at,
-    console_url:
-      offer.provider === 'vast'
-        ? 'https://cloud.vast.ai/instances/'
-        : 'https://console.runpod.io/pods',
+    console_url: consoles[offer.provider],
     installed_loras: [],
     requested_loras: requested,
     offer,

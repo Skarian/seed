@@ -37,6 +37,7 @@ const envelope = {
   loras: [],
 };
 
+const statusRequest = { method: 'GET', url: '/worker/v1/status' };
 it('retains terminal persistence failures through the real status parser without exposing private fields', () =>
   fixture(async (f) => {
     f.state.identity.terminal_error = {
@@ -161,7 +162,7 @@ it('distinguishes a cached verification timeout from an invoked POST and recover
     f.state.stall = true;
     expect(await f.connection.status()).toBeNull();
     await expect(f.driver.submit(worker, envelope)).rejects.toMatchObject({ name: 'TimeoutError' });
-    expect(f.requests).toEqual([{ method: 'GET', url: '/worker/v1/status' }]);
+    expect(f.requests).toEqual([statusRequest]);
     expect(f.posts).toEqual([]);
     const firstFailure = f.events().find((event) => event.outcome === 'failed');
     expect(firstFailure).toMatchObject({
@@ -180,8 +181,8 @@ it('distinguishes a cached verification timeout from an invoked POST and recover
     await f.driver.submit(worker, envelope);
     expect(f.posts).toEqual([envelope]);
     expect(f.requests).toEqual([
-      { method: 'GET', url: '/worker/v1/status' },
-      { method: 'GET', url: '/worker/v1/status' },
+      statusRequest,
+      statusRequest,
       { method: 'POST', url: '/comfy/prompt' },
     ]);
     expect(f.events()).toContainEqual(firstFailure);
@@ -201,10 +202,7 @@ it.each(['workspace_id', 'worker_instance_id'])(
         issue: { code: 'connection_failed' },
       });
       await expect(f.driver.submit(worker, envelope)).rejects.toThrow('identity');
-      expect(f.requests).toEqual([
-        { method: 'GET', url: '/worker/v1/status' },
-        { method: 'GET', url: '/worker/v1/status' },
-      ]);
+      expect(f.requests).toEqual([statusRequest, statusRequest]);
       expect(f.posts).toEqual([]);
       expect(f.events().at(-1)).toMatchObject({
         stage: 'identity_verification',
@@ -245,15 +243,13 @@ it('runs the final cancellation fence after asynchronous verification and preven
     });
     const submitted = f.driver.submit(worker, envelope, { beforePost });
     try {
-      await vi.waitFor(() =>
-        expect(f.requests).toEqual([{ method: 'GET', url: '/worker/v1/status' }]),
-      );
+      await vi.waitFor(() => expect(f.requests).toEqual([statusRequest]));
       expect(beforePost).not.toHaveBeenCalled();
       cancelled = true;
       release();
       await expect(submitted).rejects.toThrow('cancelled before submission');
       expect(beforePost).toHaveBeenCalledOnce();
-      expect(f.requests).toEqual([{ method: 'GET', url: '/worker/v1/status' }]);
+      expect(f.requests).toEqual([statusRequest]);
       expect(f.posts).toEqual([]);
       expect(f.events().at(-1)).toMatchObject({
         stage: 'submission_gate',

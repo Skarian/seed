@@ -77,17 +77,14 @@ it('persists rejected-launch dismissal without altering diagnostics, billing or 
     const first = await restarted.action(id, 'dismiss_launch_failure');
     f.advance(1000);
     const second = await restarted.action(id, 'dismiss_launch_failure');
-    expect(first.workers[0]!.launch_failure_dismissed_at).toBeTruthy();
-    expect(second.workers[0]!.launch_failure_dismissed_at).toBe(
-      first.workers[0]!.launch_failure_dismissed_at,
-    );
+    const dismissed = first.workers[0]!.launch_failure_dismissed_at;
+    expect(dismissed).toBeTruthy();
+    expect(second.workers[0]!.launch_failure_dismissed_at).toBe(dismissed);
     expect(second.workers[0]!.issue?.code).toBe('capacity_unavailable');
     expect(second.summary).toMatchObject({ active: 0, hourly: 0, estimated_spend: 0 });
     expect(second.workers[0]!.actions).toEqual([]);
     const restored = new WorkerPool(f.db, f.paths, f.loras, f.deps, diagnostics);
-    expect(restored.snapshot().workers[0]!.launch_failure_dismissed_at).toBe(
-      first.workers[0]!.launch_failure_dismissed_at,
-    );
+    expect(restored.snapshot().workers[0]!.launch_failure_dismissed_at).toBe(dismissed);
     expect(diagnostics.history().items[0]).toMatchObject({
       outcome: 'rejected',
       issue: { code: 'capacity_unavailable' },

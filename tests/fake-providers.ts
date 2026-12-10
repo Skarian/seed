@@ -95,3 +95,5 @@ export const vastOffer = {
   storage_cost: 0.1,
   geolocation: 'fixture',
 };
+/** Synthetic SSH credentials for a provider create call. */
+export const auth = { public_key: 'ssh-fixture', pairing_secret: 'fixture-secret' };

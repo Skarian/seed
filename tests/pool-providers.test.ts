@@ -1,5 +1,14 @@
 import { it, expect } from 'vitest';
-import { captured, fixture, gpu, json, record, release, vastOffer } from './fake-providers.js';
+import {
+  auth,
+  captured,
+  fixture,
+  gpu,
+  json,
+  record,
+  release,
+  vastOffer,
+} from './fake-providers.js';
 import { rentalRecord } from './fake-pool.js';
 it('excludes Volta even when the provider advertises enough VRAM and a CUDA 13 host', () =>
   fixture(async (providers, _requests, respond) => {
@@ -36,10 +45,7 @@ it('retains RunPod regional stock without restricting global placement or invent
     expect(result!.offer.download_mbps).toBeUndefined();
     expect(result!.offer.download_per_gb).toBeUndefined();
     expect(result!.offer.ram_gb).toBeUndefined();
-    await providers.runpod.create(record(result!), {
-      public_key: 'fixture',
-      pairing_secret: 'fixture',
-    });
+    await providers.runpod.create(record(result!), auth);
     const create = requests.find((r) => r.method === 'POST')!.body;
     expect(create).not.toHaveProperty('dataCenterIds');
     expect(create).not.toHaveProperty(['gpu', 'dataCenterIds']);
@@ -64,10 +70,7 @@ it('offers RTX 5090 and RTX PRO 6000 for video, naming the profile that applies,
       ['NVIDIA GeForce RTX 5090', 'RTX 5090', 64],
     ]);
     respond((_url, method) => json(method === 'POST' ? { id: 'pod' } : { gpus: [consumer] }));
-    await providers.runpod.create(record(offers[1]!), {
-      public_key: 'fixture',
-      pairing_secret: 'fixture',
-    });
+    await providers.runpod.create(record(offers[1]!), auth);
     expect(requests.find((r) => r.method === 'POST')!.body).toHaveProperty(
       ['gpu', 'minRamPerGpu'],
       64,
@@ -141,12 +144,10 @@ it('refreshes the rate before creation and refuses a price increase without send
   fixture(async (providers, requests, respond, quote) => {
     const w = await quote('runpod');
     respond(() => json({ gpus: [{ ...gpu, price: { secure: 3 } }] }));
-    await expect(
-      providers.runpod.create(w, {
-        public_key: 'ssh-fixture',
-        pairing_secret: 'fixture-secret',
-      }),
-    ).rejects.toMatchObject({ definitive: true, issue: { code: 'quote_changed' } });
+    await expect(providers.runpod.create(w, auth)).rejects.toMatchObject({
+      definitive: true,
+      issue: { code: 'quote_changed' },
+    });
     expect(requests.every((r) => r.method === 'GET')).toBe(true);
   }));
 it.each(['vast', 'runpod'] as const)(
@@ -155,9 +156,10 @@ it.each(['vast', 'runpod'] as const)(
     fixture(async (providers, requests, respond, quote) => {
       const w = await quote(provider);
       respond(() => json(provider === 'vast' ? { offers: [] } : { gpus: [] }));
-      await expect(
-        providers[provider].create(w, { public_key: 'fixture', pairing_secret: 'fixture' }),
-      ).rejects.toMatchObject({ definitive: true, issue: { code: 'capacity_unavailable' } });
+      await expect(providers[provider].create(w, auth)).rejects.toMatchObject({
+        definitive: true,
+        issue: { code: 'capacity_unavailable' },
+      });
       expect(requests.some((r) => r.method === 'PUT' || r.url.endsWith('/pods'))).toBe(false);
     }),
 );
@@ -181,10 +183,7 @@ it('creates independent single-GPU pods and reconciles only the unique recorded 
             }),
     );
     const w = record((await providers.runpod.offers('video', release))[0]!);
-    await providers.runpod.create(w, {
-      public_key: 'ssh-fixture',
-      pairing_secret: 'fixture-secret',
-    });
+    await providers.runpod.create(w, auth);
     const create = requests.find((r) => r.method === 'POST')!;
     expect(create.body).toHaveProperty(['gpu', 'count'], 1);
     expect(create.body).toMatchObject({ env: { SEED_WORKER_CLASS: 'video', SEED_START_SSH: '1' } });
@@ -213,12 +212,7 @@ it.each(['vast', 'runpod'] as const)(
       respond(() => {
         throw Error('fixture connection lost');
       });
-      await expect(
-        providers[provider].create(w, {
-          public_key: 'ssh-fixture',
-          pairing_secret: 'fixture-secret',
-        }),
-      ).rejects.toMatchObject({
+      await expect(providers[provider].create(w, auth)).rejects.toMatchObject({
         definitive: true,
         issue: { code: 'provider_unavailable' },
       });
@@ -241,12 +235,9 @@ it.each(['vast', 'runpod'] as const)(
             ? json({ offers: [vastOffer] })
             : json({}, 503),
       );
-      await expect(
-        providers[provider].create(w, {
-          public_key: 'ssh-fixture',
-          pairing_secret: 'fixture-secret',
-        }),
-      ).rejects.toMatchObject({ definitive: false });
+      await expect(providers[provider].create(w, auth)).rejects.toMatchObject({
+        definitive: false,
+      });
     }),
 );
 it.each(['vast', 'runpod'] as const)(
