@@ -147,8 +147,8 @@ A failed optional adapter can be retried or omitted before readiness. Once
 ready, the installed adapter inventory is frozen. Generation supports up to
 three explicitly selected adapters, each at strength 0–4. Successful worker
 outputs record compatibility evidence; old provider tests do not imply worker
-compatibility. Legacy converted adapters without a proven original source are
-marked for reimport rather than silently downloading different bytes.
+compatibility. Adapters without a proven original source are marked for
+reimport rather than silently downloading different bytes.
 
 ## Recovery and storage
 
@@ -164,19 +164,20 @@ save retains the remote output and offers a retry without generating it again.
 A missing job receipt never triggers an automatic duplicate generation.
 
 Use the standard user data/config directories (shown in Admin). In development,
-`STUDIO_DEV_ROOT` selects an isolated profile. Schema migration makes a
-`studio-before-pool.sqlite` backup before adding pool tables. Saved media,
-chat history, catalog metadata, and historical provider receipts remain intact.
-Old unfinished API-provider requests are parked for review, not resubmitted.
+`STUDIO_DEV_ROOT` selects an isolated profile. Seed opens profiles at schema
+version 10 or later. Upgrading to version 11 removes job history from the
+retired API provider, fails pool requests saved before submission envelopes
+(create them again), and turns frame sequences into ordinary Library images.
+Saved media files, Library assets, notes and chat history remain.
 
 ## Acquisition history and diagnostics
 
 Seed retains worker acquisition summaries and lifecycle milestones in its normal
 user data directory (`studio.sqlite`), including released and rejected attempts.
 History records the provider, GPU/host when supplied, pinned image, hourly rate,
-first readiness time, recovery actions and release confirmation. Existing rentals
-are marked as partial legacy history; missing readiness timestamps are unknown,
-not evidence that a historical worker failed.
+first readiness time, recovery actions and release confirmation. Rentals that
+predate history capture are marked `not_captured`; missing readiness timestamps
+are unknown, not evidence that a historical worker failed.
 
 `seed diagnostics --since YYYY-MM-DD --provider vast --class image` prints the
 acquisition report. `seed diagnostics --worker WORKER_ID` prints the timeline,
@@ -208,44 +209,15 @@ Spend figures are elapsed-rate estimates, not invoices or transfer-inclusive tot
 ## Running verification
 
 ```sh
-npm run verify
-npm pack --pack-destination .local
-npm run test:package -- .local/skarian-seed-0.1.0.tgz
-npm run test:browser
-npm run test:visual
-npm run test:cards
-node scripts/test-remote-access.mjs
-npm run qa:serve
+npm run check
+npm run build
+npm run test:e2e
 ```
 
-Tests use injected provider/worker transports, isolated local profiles, and
-real persisted app state. The browser harness rejects external network calls;
-it cannot rent a GPU or submit paid inference. Worker CPU tests and local
-container smoke checks are documented in `worker/README.md`.
-
-The visual atlas captures numbered, captioned scenarios on desktop and mobile,
-with individual screenshots, mosaics, an HTML gallery, and a JSON index.
-`npm run test:visual` captures the application atlas and the request-card matrix;
-`npm run qa:serve` makes the
-read-only report available on this PC's local-network address, port 4312.
-
-`npm run test:cards` builds the frontend and server into unique staging directories
-and exercises request cards on desktop and touch-enabled mobile, including branch,
-approval-lifecycle, responsive-layout, and stale-response regressions. It covers
-all four workflows, LoRA selections, request states, drafts, and review dialogs.
-Reports go to
-`.local/request-card-atlas`; set `SEED_ATLAS_ROOT` to that directory when serving
-this gallery. The live frontend and workers are not changed by these tests.
-Each capture is tied to its test run, so an old screenshot cannot make a missing
-case pass. Review individual full-size screenshots before using the numbered
-mosaics to navigate or discuss findings.
+Tests use injected provider and worker transports, isolated local profiles and
+real persisted app state. Journey tests reject outside network calls; they
+cannot rent a GPU or submit paid inference. Worker CPU tests and local container
+smoke checks are documented in `worker/README.md`.
 
 Live GPU inference and provider purchases require a separate test
 run; passing offline tests does not establish generation latency or quality.
-
-The remote-access harness builds into isolated staging directories, exercises a
-real HTTPS-to-HTTP local proxy (including resumable uploads, byte-range media and
-chat events), and captures desktop/mobile Admin screens. It generates a temporary
-test certificate using OpenSSL (`OPENSSL_PATH`, PATH, or Git for Windows' bundled
-OpenSSL), and uses fixture data only. It does not configure a real tunnel or rent
-GPUs. Actual Cloudflare login policy must also be checked when deploying a tunnel.

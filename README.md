@@ -90,10 +90,10 @@ Add more compatible workers to get through larger batches. Seed spreads the outp
 
 Seed uses two prebuilt containers, published on GitHub Container Registry:
 
-| Container | What it runs |
-| :--- | :--- |
+| Container                                                                                                                           | What it runs                                                     |
+| :---------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- |
 | [Image worker](https://github.com/users/Skarian/packages/container/package/seed-worker-image) · `ghcr.io/skarian/seed-worker-image` | Krea 2 Turbo for image generation and Qwen Image 2.1 for editing |
-| [Video worker](https://github.com/users/Skarian/packages/container/package/seed-worker-video) · `ghcr.io/skarian/seed-worker-video` | MiniMax H3 for video, references, and generated audio |
+| [Video worker](https://github.com/users/Skarian/packages/container/package/seed-worker-video) · `ghcr.io/skarian/seed-worker-video` | MiniMax H3 for video, references, and generated audio            |
 
 The app uses the exact image versions pinned in [worker/releases.json](worker/releases.json). See the [worker guide](worker/README.md) for container builds and connection details.
 
@@ -118,14 +118,14 @@ Seed sends each request to a compatible worker, then downloads the finished imag
 Install **Node.js 24 or newer**, Git, and an OpenSSH client. On Windows, also
 install Python and the C++ build tools ([commands](docs/development.md)). Then run:
 
-~~~sh
+```sh
 git clone https://github.com/Skarian/seed.git
 cd seed
 npm ci
 npm run build
 node dist/server/cli.js setup
 node dist/server/cli.js start
-~~~
+```
 
 1. Open the address printed by Seed.
 2. Add your RunPod or Vast key in **Admin → Credentials**. Add OpenRouter for Chat and Civitai for LoRA imports. Some model downloads also need a Hugging Face token.

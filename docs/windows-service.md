@@ -9,13 +9,13 @@ download packages at boot.
 
 ## Layout
 
-| Purpose | Location |
-| --- | --- |
-| Application and dependencies | The repository, for example `E:\projects\seed` |
-| WinSW wrapper and configuration | `C:\Services\Seed\service\Seed.exe` and `Seed.xml` |
-| Data, credentials, settings, models | `C:\Services\Seed\profile` |
-| Service output | `C:\Services\Seed\logs` |
-| App diagnostics | `C:\Services\Seed\profile\log` |
+| Purpose                             | Location                                           |
+| ----------------------------------- | -------------------------------------------------- |
+| Application and dependencies        | The repository, for example `E:\projects\seed`     |
+| WinSW wrapper and configuration     | `C:\Services\Seed\service\Seed.exe` and `Seed.xml` |
+| Data, credentials, settings, models | `C:\Services\Seed\profile`                         |
+| Service output                      | `C:\Services\Seed\logs`                            |
+| App diagnostics                     | `C:\Services\Seed\profile\log`                     |
 
 The account is `NT SERVICE\Seed`. It needs modify access to `C:\Services\Seed`
 and read access to the repository.

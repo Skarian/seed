@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "server/main.ts",
+    "server/cli.ts",
+    "web/main.tsx",
+    "shared/contracts/*.ts",
+    "scripts/*.{ts,mjs,cjs}"
+  ],
+  "project": [
+    "server/**/*.ts",
+    "shared/**/*.ts",
+    "web/**/*.{ts,tsx,css}",
+    "scripts/**/*.{ts,mjs,cjs}",
+    "tests/**/*.ts"
+  ],
+  "ignoreBinaries": ["uvx"],
+  "playwright": {
+    "config": ["playwright.config.ts"]
+  }
+}

@@ -1,12 +1,13 @@
+import type { GenerationProgress } from './contracts/jobs.js';
+import type { EnginePhase } from './contracts/pool.js';
+
 /**
  * What the user sees while one output runs. Engines report many technical steps;
  * Seed shows four: Starting, Loading models, Generating with a percent, and
  * Finishing (decoding and saving). Only the phase and a number cross from the
  * engine. Prompt text and media never do.
  */
-export type GenerationPhase = 'starting' | 'loading' | 'generating' | 'finishing';
-export type EnginePhase = { phase: Exclude<GenerationPhase, 'starting'>; percent?: number };
-export type GenerationProgress = { phase: GenerationPhase; percent?: number; since: string; preparing_loras?: true };
+type GenerationPhase = GenerationProgress['phase'];
 
 const engineNames: Record<string, EnginePhase['phase']> = {
   loading: 'loading',
@@ -23,9 +24,10 @@ export function enginePhase(raw: unknown): EnginePhase | undefined {
   const value = raw as { phase?: unknown; percent?: unknown };
   const phase = typeof value.phase === 'string' ? engineNames[value.phase] : undefined;
   if (!phase) return undefined;
-  const percent = phase === 'generating' && typeof value.percent === 'number' && Number.isFinite(value.percent)
-    ? Math.max(0, Math.min(100, Math.floor(value.percent)))
-    : undefined;
+  const percent =
+    phase === 'generating' && typeof value.percent === 'number' && Number.isFinite(value.percent)
+      ? Math.max(0, Math.min(100, Math.floor(value.percent)))
+      : undefined;
   return percent === undefined ? { phase } : { phase, percent };
 }
 
@@ -40,22 +42,28 @@ export function nextProgress(
   return percent === undefined ? { phase, since } : { phase, percent, since };
 }
 
-export function elapsedSeconds(progress: GenerationProgress, now: number) {
+function elapsedSeconds(progress: GenerationProgress, now: number) {
   const started = Date.parse(progress.since);
   return Number.isFinite(started) ? Math.max(0, Math.floor((now - started) / 1000)) : 0;
 }
 
-export function formatElapsed(seconds: number) {
+function formatElapsed(seconds: number) {
   if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.floor(seconds / 60), rest = seconds % 60;
+  const minutes = Math.floor(seconds / 60),
+    rest = seconds % 60;
   return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
 /** Phase name plus its detail: a percent while generating, otherwise elapsed time once it passes a second. */
 export function progressParts(progress: GenerationProgress, workflow: string, now = Date.now()) {
   if (progress.phase === 'generating')
-    return { name: workflow === 'image-to-image' ? 'Editing' : 'Generating', detail: progress.percent === undefined ? '' : `${progress.percent}%` };
-  const name = progress.preparing_loras ? 'Preparing LoRAs' : { starting: 'Starting', loading: 'Loading models', finishing: 'Finishing' }[progress.phase];
+    return {
+      name: workflow === 'image-to-image' ? 'Editing' : 'Generating',
+      detail: progress.percent === undefined ? '' : `${progress.percent}%`,
+    };
+  const name = progress.preparing_loras
+    ? 'Preparing LoRAs'
+    : { starting: 'Starting', loading: 'Loading models', finishing: 'Finishing' }[progress.phase];
   const seconds = elapsedSeconds(progress, now);
   return { name, detail: seconds > 0 ? formatElapsed(seconds) : '' };
 }
@@ -69,6 +77,7 @@ export function progressLabel(progress: GenerationProgress, workflow: string, no
 /** Worker cards show the same words without a timer. */
 export function workerPhaseLabel(phase: EnginePhase | undefined) {
   if (!phase) return undefined;
-  if (phase.phase === 'generating') return phase.percent === undefined ? 'Generating' : `Generating · ${phase.percent}%`;
+  if (phase.phase === 'generating')
+    return phase.percent === undefined ? 'Generating' : `Generating · ${phase.percent}%`;
   return phase.phase === 'loading' ? 'Loading models' : 'Finishing';
 }

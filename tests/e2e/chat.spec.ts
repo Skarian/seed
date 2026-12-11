@@ -1,0 +1,168 @@
+import { test, expect } from './support/seed.js';
+import {
+  clickInSidebar,
+  expectChat,
+  expectWorkerStatus,
+  openContextMenu,
+  send,
+  sidebar,
+} from './support/ui.js';
+
+test('describe an image, approve the request and get the result', async ({ page }) => {
+  await page.goto('/chat');
+  await expect(page.getByRole('heading', { name: 'What shall we create today?' })).toBeVisible();
+  await send(page, 'A mountain lake at dawn please');
+  await expect(page.getByText('I prepared the request.', { exact: false })).toBeVisible();
+  await expectChat(page, 'Mountain lake');
+
+  await page.getByRole('button', { name: 'Approve' }).click();
+  const workers = page.getByRole('dialog', { name: 'GPU workers' });
+  await workers.getByRole('checkbox', { name: /RTX PRO 6000/ }).check();
+  await workers.getByRole('button', { name: /Start 1 worker/ }).click();
+  await workers.getByRole('button', { name: 'Close GPU workers' }).click();
+
+  await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
+  await page.goto('/library');
+  await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeVisible();
+});
+
+test('revise a request before deciding on it', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await page.getByRole('button', { name: 'Edit request' }).click();
+  const review = page.getByRole('dialog');
+  await review.getByRole('textbox', { name: 'Prompt' }).fill('A mountain lake at night');
+  await review.getByRole('button', { name: 'Save changes' }).click();
+  await expect(review.getByText('2/2')).toBeVisible();
+  await review.getByRole('button', { name: 'Close review' }).click();
+
+  // The card steps back to the revision it replaced, which can no longer be decided.
+  const card = page.getByRole('article', { name: 'Text to image request' });
+  await card.getByRole('button', { name: 'Previous request revision' }).click();
+  await expect(card.getByText('A quiet mountain lake at dawn')).toBeVisible();
+  await expect(card.getByText('Replaced')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Deny' })).toBeHidden();
+  await card.getByRole('button', { name: 'Next request revision' }).click();
+  await expect(card.getByText('A mountain lake at night')).toBeVisible();
+
+  await card.getByRole('button', { name: 'Deny' }).click();
+  await expect(card.getByText('Denied')).toBeVisible();
+});
+
+test('rename, switch and delete chats', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  const chat = async (title: string) =>
+    (await sidebar(page)).getByRole('button', { name: `Open chat: ${title}` });
+
+  // A right click on desktop, a long press on a phone.
+  await openContextMenu(page, await chat('Mountain lake'));
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await page.getByLabel('Chat title').fill('Lakes');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expectChat(page, 'Lakes');
+
+  await clickInSidebar(page, 'New chat');
+  const composer = page.getByRole('combobox', { name: 'Chat message' });
+  await composer.pressSequentially('An unsent thought');
+  await clickInSidebar(page, 'Open chat: Lakes');
+  await expect(page.getByText('A mountain lake at dawn please')).toBeVisible();
+
+  await openContextMenu(page, await chat('Lakes'));
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: 'Delete chat' }).click();
+  await expectChat(page, 'Lakes', false);
+  await page.reload();
+  await expect((await sidebar(page)).getByRole('button', { name: /^Open chat:/ })).toHaveCount(0);
+});
+
+test('a chat has its own address that opens it in a new tab', async ({ page, seed }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await expectChat(page, 'Mountain lake');
+  const id = new URL(page.url()).searchParams.get('chat');
+  expect(id).toBeTruthy();
+
+  const tab = await page.context().newPage();
+  await tab.goto(`${seed.url}/chat/${id}`);
+  await expect(tab.getByText('A mountain lake at dawn please')).toBeVisible();
+  await tab.reload();
+  await expect(tab.getByText('A mountain lake at dawn please')).toBeVisible();
+  await tab.close();
+});
+
+test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
+  seed.gpu.scenario.generation = 'hold';
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await expect(page.getByText('Stop this chat?')).toBeVisible();
+  await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
+  await expect(page.getByRole('button', { name: 'Cancelled' })).toBeVisible();
+});
+
+test('branch a finished request into Generate with the same seed', async ({ page, seed }) => {
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Create another request' }).click();
+  await page.getByRole('button', { name: 'Branch in Generate' }).click();
+  await page.getByRole('button', { name: 'Same seed' }).click();
+  await expect(page.getByRole('textbox', { name: 'Prompt' })).toHaveValue(
+    'A quiet mountain lake at dawn',
+  );
+  await expect(page.getByRole('combobox', { name: 'Seed mode' })).toHaveValue('fixed');
+  await expect(page.getByRole('textbox', { name: 'Starting seed' })).toHaveValue('42');
+});
+
+test.describe('without an OpenRouter key', () => {
+  test.use({ keys: { openrouterApiKey: null } });
+
+  test('Chat explains how to connect', async ({ page }) => {
+    await page.goto('/chat');
+    await expect(page.getByText('Add your OpenRouter key in', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: /Admin/ }).last().click();
+    await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
+  });
+});
+
+test('read what the assistant did and send feedback with the request', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await page.getByRole('button', { name: /^Worked for/ }).click();
+  await page.getByText('Create request', { exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copy input' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy result' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit request' }).click();
+  await page.getByRole('button', { name: '↩ Provide feedback' }).click();
+  await expect(page.getByRole('button', { name: 'View feedback request' })).toBeVisible();
+  const composer = page.getByRole('combobox', { name: 'Chat message' });
+  await composer.pressSequentially('Make it warmer');
+  await composer.press('Enter');
+  await page.getByRole('button', { name: 'View attached request' }).click();
+  await expect(page.getByText('Request sent with this message · revision 1')).toBeVisible();
+});
+
+test('Chat says when it cannot reach Seed and reconnects', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
+  const lost = (route: { abort: () => Promise<void> }) => route.abort();
+  await page.route('**/api/v1/chats/*', lost);
+  await page.route('**/api/v1/chat-config', lost);
+  await expect(page.getByText('Can’t reach Seed')).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(page.getByText('Can’t reach Seed')).toBeVisible();
+
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+});

@@ -1,90 +1,149 @@
-import { Agent, type AgentTool, type AgentMessage } from '@earendil-works/pi-agent-core';
+import {
+  Agent,
+  type AgentEvent,
+  type AgentTool,
+  type AgentMessage,
+} from '@earendil-works/pi-agent-core';
 import type { Model } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
+import type { ChatAccounting, TurnStep, TurnTranscript } from '../../shared/contracts/chat.js';
 
 export const CHAT_MODEL = 'google/gemma-4-31b-it';
-export interface ChatAccounting {
-  id: string | null;
-  provider: string | null;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cost: number | null;
-}
 
 // Static prices are deliberately not used for charged-cost reporting.
 const model: Model<'openai-completions'> = {
-  id: CHAT_MODEL, name: 'Gemma 4 31B', api: 'openai-completions',
-  provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1',
-  reasoning: true, input: ['text', 'image'], contextWindow: 262144,
-  maxTokens: 8192, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  id: CHAT_MODEL,
+  name: 'Gemma 4 31B',
+  api: 'openai-completions',
+  provider: 'openrouter',
+  baseUrl: 'https://openrouter.ai/api/v1',
+  reasoning: true,
+  input: ['text', 'image'],
+  contextWindow: 262144,
+  maxTokens: 8192,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
+/** An object's fields; other JSON values have none. */
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null ? { ...value } : {};
+
 /** Observe accounting while forwarding the original SSE bytes without buffering the response. */
-function accountingFetch(transport: typeof fetch, report: (value: ChatAccounting) => void): typeof fetch {
+function accountingFetch(
+  transport: typeof fetch,
+  report: (value: ChatAccounting) => void,
+): typeof fetch {
   return async (input, init) => {
     const response = await transport(input, init);
     if (!response.body || !response.ok) return response;
     const decoder = new TextDecoder();
     let pending = '';
-    const value: ChatAccounting = { id: null, provider: null, inputTokens: null, outputTokens: null, cost: null };
-    let lastReport='';
-    const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+    const value: ChatAccounting = {
+      id: null,
+      provider: null,
+      inputTokens: null,
+      outputTokens: null,
+      cost: null,
+    };
+    let lastReport = '';
+    const number = (v: unknown) =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
     const observe = (line: string) => {
       if (!line.startsWith('data:')) return;
       const data = line.slice(5).trim();
       if (!data || data === '[DONE]') return;
       try {
-        const chunk = JSON.parse(data);
+        const parsed: unknown = JSON.parse(data);
+        if (parsed === null) return;
+        const chunk = record(parsed);
         if (typeof chunk.id === 'string') value.id = chunk.id;
         if (typeof chunk.provider === 'string') value.provider = chunk.provider;
         if (chunk.usage) {
-          value.inputTokens = number(chunk.usage.prompt_tokens) ?? value.inputTokens;
-          value.outputTokens = number(chunk.usage.completion_tokens) ?? value.outputTokens;
-          value.cost = number(chunk.usage.cost) ?? value.cost;
+          const usage = record(chunk.usage);
+          value.inputTokens = number(usage.prompt_tokens) ?? value.inputTokens;
+          value.outputTokens = number(usage.completion_tokens) ?? value.outputTokens;
+          value.cost = number(usage.cost) ?? value.cost;
         }
-        const encoded=JSON.stringify(value);
-        if(encoded!==lastReport){lastReport=encoded;report({ ...value });}
-      } catch { /* The provider adapter handles malformed protocol content. */ }
+        const encoded = JSON.stringify(value);
+        if (encoded !== lastReport) {
+          lastReport = encoded;
+          report({ ...value });
+        }
+      } catch {
+        /* The provider adapter handles malformed protocol content. */
+      }
     };
-    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(bytes, controller) {
-        pending += decoder.decode(bytes, { stream: true });
-        const lines = pending.split('\n');
-        pending = lines.pop() ?? '';
-        for (const line of lines) observe(line);
-        if (pending.length > 1024 * 1024) throw new Error('Provider event exceeds size limit.');
-        controller.enqueue(bytes);
-      },
-      flush() { observe(pending + decoder.decode()); },
-    }));
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(bytes, controller) {
+          pending += decoder.decode(bytes, { stream: true });
+          const lines = pending.split('\n');
+          pending = lines.pop() ?? '';
+          for (const line of lines) observe(line);
+          if (pending.length > 1024 * 1024) throw new Error('Provider event exceeds size limit.');
+          controller.enqueue(bytes);
+        },
+        flush() {
+          observe(pending + decoder.decode());
+        },
+      }),
+    );
     return new Response(body, { status: response.status, headers: response.headers });
   };
 }
 
+/** The text parts of a message, joined. */
+const textOf = (content: Array<{ type: string; text?: string }>, separator = '\n') =>
+  content
+    .filter((p) => p.type === 'text')
+    .map((p) => p.text)
+    .join(separator);
 /** Add the applicable schema fragment to SDK validation errors for model recovery.
  * The original transcript keeps the exact rejected call and SDK result. */
-export function explainToolValidation(messages:AgentMessage[],tools:AgentTool[]):AgentMessage[]{
-  return messages.map(message=>{
-    if(message.role!=='toolResult'||!message.isError)return message;
-    const text=message.content.filter(p=>p.type==='text').map(p=>p.text).join('\n');
-    if(!text.startsWith('Validation failed for tool '))return message;
-    const schema=tools.find(t=>t.name===message.toolName)?.parameters as any;
-    if(!schema)return message;
-    const fields=[...new Set([...text.matchAll(/^  - ([^:]+):/gm)].map(m=>m[1]!))];
-    const expected=fields.map(field=>{
-      let node=schema;
-      for(const part of field.replace(/\[(\d+)\]/g,'.$1').replace(/^\//,'').split(/[./]/))node=/^\d+$/.test(part)?node?.items:node?.properties?.[part];
-      return {field,...(node?{expected:node}:{message:'Use only properties in the tool schema.'})};
+export function explainToolValidation(
+  messages: AgentMessage[],
+  tools: AgentTool[],
+): AgentMessage[] {
+  return messages.map((message) => {
+    if (message.role !== 'toolResult' || !message.isError) return message;
+    const text = textOf(message.content);
+    if (!text.startsWith('Validation failed for tool ')) return message;
+    const schema: unknown = tools.find((t) => t.name === message.toolName)?.parameters;
+    if (!schema) return message;
+    const fields = [...new Set([...text.matchAll(/^  - ([^:]+):/gm)].map((m) => m[1] ?? ''))];
+    const expected = fields.map((field) => {
+      let node: unknown = schema;
+      for (const part of field
+        .replace(/\[(\d+)\]/g, '.$1')
+        .replace(/^\//, '')
+        .split(/[./]/))
+        node = /^\d+$/.test(part) ? record(node).items : record(record(node).properties)[part];
+      return {
+        field,
+        ...(node ? { expected: node } : { message: 'Use only properties in the tool schema.' }),
+      };
     });
-    return {...message,content:[...message.content,{type:'text' as const,text:JSON.stringify({saved:false,correction:expected,next_action:'Correct the rejected fields and retry. Preserve all other requested settings; do not omit them to bypass an error.'})}]};
+    return {
+      ...message,
+      content: [
+        ...message.content,
+        {
+          type: 'text' as const,
+          text: JSON.stringify({
+            saved: false,
+            correction: expected,
+            next_action:
+              'Correct the rejected fields and retry. Preserve all other requested settings; do not omit them to bypass an error.',
+          }),
+        },
+      ],
+    };
   });
 }
 
 export function createChatAgent(options: {
   apiKey: string;
   systemPrompt: string;
-  messages?: AgentMessage[];
-  tool?: AgentTool;
   tools?: AgentTool[];
   reasoning?: boolean;
   maxTokens?: number;
@@ -95,19 +154,27 @@ export function createChatAgent(options: {
   let turns = 0;
   return new Agent({
     initialState: {
-      model, systemPrompt: options.systemPrompt, messages: options.messages ?? [],
-      tools: options.tools ?? (options.tool ? [options.tool] : []), thinkingLevel: options.reasoning === false ? 'off' : 'medium',
+      model,
+      systemPrompt: options.systemPrompt,
+      messages: [],
+      tools: options.tools ?? [],
+      thinkingLevel: options.reasoning === false ? 'off' : 'medium',
     },
     toolExecution: 'sequential',
-    transformContext: async messages=>explainToolValidation(messages,options.tools??(options.tool?[options.tool]:[])),
+    transformContext: (messages) =>
+      Promise.resolve(explainToolValidation(messages, options.tools ?? [])),
     streamFn: (_model, context, streamOptions) => {
-      if (++turns > 8) throw new Error('Agent turn limit reached. Send another message to continue.');
+      if (++turns > 8)
+        throw new Error('Agent turn limit reached. Send another message to continue.');
       return streamSimple(model, context, {
-        ...streamOptions, apiKey: options.apiKey, maxTokens: options.maxTokens??8192,
-        maxRetries: 0, timeoutMs: 600_000,
+        ...streamOptions,
+        apiKey: options.apiKey,
+        maxTokens: options.maxTokens ?? 8192,
+        maxRetries: 0,
+        timeoutMs: 600_000,
         fetch: accountingFetch(options.fetch ?? fetch, options.onAccounting ?? (() => {})),
         onPayload(payload) {
-          const body = payload as Record<string, unknown>;
+          const body = record(payload);
           // OpenRouter's strict parameter routing uses max_tokens and does not
           // advertise OpenAI's response-storage parameter for these endpoints.
           body.max_tokens = body.max_completion_tokens ?? 8192;
@@ -123,3 +190,93 @@ export function createChatAgent(options: {
     },
   });
 }
+// Keep display data structured; never persist binary media from tool output here.
+function displayResult(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(displayResult);
+  if (value && typeof value === 'object') {
+    const v = record(value);
+    if (v.type === 'image' || v.type === 'audio') return { type: v.type, mimeType: v.mimeType };
+    return Object.fromEntries(Object.entries(v).map(([k, item]) => [k, displayResult(item)]));
+  }
+  return value;
+}
+export function recordTurnEvent(
+  turn: TurnTranscript,
+  event: AgentEvent,
+  messageIndex: number,
+  at = new Date().toISOString(),
+) {
+  if (turn.state !== 'running') return;
+  if (
+    (event.type === 'message_update' || event.type === 'message_end') &&
+    event.message.role === 'assistant'
+  ) {
+    event.message.content.forEach((part, index) => {
+      if (part.type !== 'thinking' && part.type !== 'text') return;
+      if (part.type === 'thinking' && part.redacted) return;
+      const id = `message-${messageIndex}-${index}`,
+        text = part.type === 'thinking' ? part.thinking : part.text;
+      let step = turn.steps.find((s) => s.id === id);
+      if (!step) {
+        step = { id, kind: part.type === 'thinking' ? 'reasoning' : 'text', started_at: at };
+        turn.steps.push(step);
+      }
+      step.text = text;
+      if (event.type === 'message_end') step.ended_at = at;
+    });
+  }
+  if (event.type === 'tool_execution_start' && !turn.steps.some((s) => s.id === event.toolCallId))
+    turn.steps.push({
+      id: event.toolCallId,
+      kind: 'tool',
+      name: event.toolName,
+      input: displayResult(event.args),
+      state: 'running',
+      started_at: at,
+    });
+  if (event.type === 'tool_execution_update' || event.type === 'tool_execution_end') {
+    const step = turn.steps.find((s) => s.id === event.toolCallId);
+    if (step) {
+      step.result = displayResult(
+        event.type === 'tool_execution_end' ? event.result : event.partialResult,
+      );
+      if (event.type === 'tool_execution_end') {
+        step.state = event.isError ? 'failed' : 'succeeded';
+        step.ended_at = at;
+      }
+    }
+  }
+}
+export function finishTurn(
+  turn: TurnTranscript,
+  state: 'completed' | 'failed' | 'stopped',
+  at = new Date().toISOString(),
+) {
+  turn.state = state;
+  turn.ended_at = at;
+  for (const step of turn.steps)
+    if (step.state === 'running') {
+      step.state = 'stopped';
+      step.ended_at = at;
+    }
+}
+/** The text of an agent's completed final reply. */
+export function finalText(agent: Agent, incomplete: string, separator = '\n') {
+  const final = agent.state.messages.at(-1);
+  if (final?.role !== 'assistant' || final.stopReason !== 'stop') throw Error(incomplete);
+  return textOf(final.content, separator);
+}
+export const stepText = (steps: TurnStep[], kind: TurnStep['kind']) =>
+  steps
+    .filter((s) => s.kind === kind)
+    .map((s) => s.text ?? '')
+    .join('\n');
+// Text following the latest tool is the currently streamed response.
+export const replyText = (steps: TurnStep[]) =>
+  stepText(steps.slice(steps.map((s) => s.kind).lastIndexOf('tool') + 1), 'text');
+export const stopError = (final: { stopReason: string; errorMessage?: string }) =>
+  final.stopReason === 'length'
+    ? 'Agent output limit reached. Send feedback to continue.'
+    : final.errorMessage?.includes('timed out')
+      ? 'The model response timed out after 10 minutes. Saved request changes are preserved; send a follow-up to continue.'
+      : final.errorMessage || 'The model response was interrupted. Send a follow-up to continue.';

@@ -39,7 +39,7 @@ both roles, and ComfyUI swaps models itself.
 One software spec, [`worker/engine.json`](../worker/engine.json), defines the
 engine for cloud and local, image and video, with one lockfile per OS generated
 from it. One entry point, `worker/run.py`, starts the gateway and engine on every
-host, and one builder, `server/worker-graphs.ts`, makes every graph. Host
+host, and one builder, `server/jobs/graphs.ts`, makes every graph. Host
 differences stay in configuration.
 
 Hardware profiles in [`worker/hardware.json`](../worker/hardware.json) are
@@ -65,15 +65,65 @@ submissions, receipts, output transfers, and release intent are recorded before
 irreversible external actions. On restart, Seed reconciles provider resources
 and worker receipts rather than repeating an uncertain launch or generation.
 
-Historical records from the retired API-provider implementation remain readable
-so upgrades do not lose job history or replay unfinished requests. They are
-migration data, not an active generation path.
+The database schema has one baseline and an ordered list of one-time
+migrations. A new profile gets the current schema directly. An existing profile
+must be at least schema version 10; older or newer schemas are refused. Before
+each migration runs on an existing profile, Seed saves a copy of the database as
+`studio-before-v<version>.sqlite` in the data directory. Config
+files are normalised once at startup and marked with `config-version.json`.
+Read paths do not carry compatibility code for older records.
+
+## Server modules
+
+The server is grouped by domain under [`server/`](../server/). `main.ts` and
+`cli.ts` are the entry points. Each module may import only the modules in its
+row, all listed above it, and `oxlint` enforces this with `no-restricted-imports` overrides in
+[`.oxlintrc.json`](../.oxlintrc.json):
+
+| Module      | Owns                                                                                         | May import                                          |
+| ----------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `core/`     | storage paths, settings, credentials, database, diagnostics journal, route and state helpers | nothing (types only)                                |
+| `requests/` | validation of generation requests                                                            | core                                                |
+| `loras/`    | the LoRA catalogue and Civitai imports                                                       | core                                                |
+| `library/`  | media uploads, previews, notes, collections, frames                                          | core, requests                                      |
+| `worker/`   | the worker HTTP protocol, transfers and contracts                                            | core                                                |
+| `local/`    | the local engine, its setup and adapters                                                     | core, requests, loras, worker                       |
+| `pool/`     | rented workers, providers and executors                                                      | core, requests, loras, worker, local                |
+| `jobs/`     | the job queue, graphs, activity and preferences                                              | core, requests, loras, library, worker, local, pool |
+| `chat/`     | chat turns and request cards                                                                 | core, requests, library, jobs                       |
+| `admin/`    | credentials, remote access and diagnostics routes                                            | core                                                |
+| `app/`      | the Fastify app, lifecycle, startup checks and upgrades                                      | everything; nothing imports `app/`                  |
+
+Every module also may import [`shared/`](../shared/). Each module with HTTP
+routes registers them from its `routes.ts`; `app/http.ts` only assembles the app.
+
+Records with a lifecycle change state only through a transition table checked by
+`transition()` in `core/states.ts`: jobs (`jobTransitions`), rented workers
+(`rentalTransitions`), the local worker (`localTransitions`) and chat request
+groups (`groupTransitions`). An illegal move throws.
+
+## Web app
+
+[`web/`](../web/) is one React page built by Vite into `dist/web`. The server
+serves it for every client route (`/`, `/chat`, `/chat/:id`, `/library`,
+`/admin`), so deep links and reloads open the same view; any other path is a JSON 404. Each page load gets a fresh CSP style nonce, which `main.tsx` passes to the
+dialog scroll lock.
+
+- **Styling:** Tailwind CSS v4. Design tokens and base styles live in
+  `styles.css`; `ui.tsx` and `overlays.tsx` hold the shared primitives, built on
+  Radix (dialog, popover, menus, tabs, tooltip, checkbox).
+- **Server state:** TanStack Query. `api.ts` holds the fetch helper, query keys
+  and shared queries; `chat-api.ts` and `library-api.ts` cover their pages.
+- **Client state:** one zustand store in `store.ts` (mode, dialogs, Library
+  filters, Generate drafts). `drafts.ts` restores saved drafts.
+- **Routing:** `router.ts` maps the address to a page with the History API.
+  `shell.tsx` lays out the sidebar and page; each page has its own file
+  (`generate.tsx`, `chat.tsx`, `library.tsx`, `admin.tsx`) with feature files
+  beside it, such as `workers.tsx`, `preview.tsx` and `inputs.tsx`.
 
 ## Interfaces
 
 The HTTP API is internal to the bundled web application. Its authoritative
-routes live in [`server/http.ts`](../server/http.ts),
-[`server/admin.ts`](../server/admin.ts), and
-[`server/chat/http.ts`](../server/chat/http.ts). Shared request and response
-types live under [`shared/`](../shared/). This document intentionally describes
-system boundaries instead of duplicating every internal route.
+routes live in the `routes.ts` file of each server module. Shared request and
+response types live under [`shared/`](../shared/). This document intentionally
+describes system boundaries instead of duplicating every internal route.

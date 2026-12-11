@@ -1,65 +1,123 @@
+// The Pi agent over OpenRouter: requests, accounting, aborts and turn transcripts.
 import { describe, it, expect } from 'vitest';
-import { Type } from '@earendil-works/pi-ai';
-import { createChatAgent, explainToolValidation, CHAT_MODEL, type ChatAccounting } from '../server/chat/provider.js';
+import { Type, type ToolResultMessage } from '@earendil-works/pi-ai';
+import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { ChatAccounting, TurnTranscript } from '../shared/contracts/chat.js';
+import {
+  createChatAgent,
+  explainToolValidation,
+  CHAT_MODEL,
+  finishTurn,
+  recordTurnEvent,
+} from '../server/chat/provider.js';
+import { partText, providerBody, toolCalls, type ProviderBody } from './chat-fixture.js';
 
-function response(chunks: unknown[]) {
-  return new Response(chunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n',
-    { headers: { 'content-type': 'text/event-stream' } });
+function response(chunks: object[]) {
+  return new Response(
+    chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } },
+  );
 }
-const done = { id: 'gen-test', provider: 'Fallback provider', choices: [{ index: 0, delta: { content: 'Ready' }, finish_reason: 'stop' }],
-  usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, cost: 0.00042 } };
+const done = {
+  id: 'gen-test',
+  provider: 'Fallback provider',
+  choices: [{ index: 0, delta: { content: 'Ready' }, finish_reason: 'stop' }],
+  usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, cost: 0.00042 },
+};
 
 describe('Seed Pi/OpenRouter integration', () => {
   it('sends zero tools before activation and explicitly disables reasoning', async () => {
-    const requests: any[] = [];
+    const requests: ProviderBody[] = [];
     const accounting: ChatAccounting[] = [];
-    const agent = createChatAgent({ apiKey: 'fake', systemPrompt: 'Chat', reasoning: false,
-      onAccounting: value => accounting.push(value),
-      fetch: async (_url, init) => { requests.push(JSON.parse(String(init?.body))); return response([done]); },
+    const agent = createChatAgent({
+      apiKey: 'fake',
+      systemPrompt: 'Chat',
+      reasoning: false,
+      onAccounting: (value) => accounting.push(value),
+      fetch: (_url, init) => {
+        requests.push(providerBody(init));
+        return Promise.resolve(response([done]));
+      },
     });
     await agent.prompt('Hello');
     expect(requests).toHaveLength(1);
-    expect(requests[0].model).toBe(CHAT_MODEL);
-    expect(requests[0].max_tokens).toBe(8192);
-    expect(requests[0]).not.toHaveProperty('max_completion_tokens');
-    expect(requests[0]).not.toHaveProperty('store');
-    expect(requests[0].tools ?? []).toHaveLength(0);
-    expect(requests[0].reasoning).toEqual({ enabled: false });
-    expect(requests[0].provider).toEqual({ order: ['parasail'], allow_fallbacks: true, require_parameters: true });
-    expect(accounting.at(-1)).toEqual({ id: 'gen-test', provider: 'Fallback provider', inputTokens: 20, outputTokens: 5, cost: 0.00042 });
+    const [request] = requests;
+    expect(request?.model).toBe(CHAT_MODEL);
+    expect(request?.max_tokens).toBe(8192);
+    expect(request).not.toHaveProperty('max_completion_tokens');
+    expect(request).not.toHaveProperty('store');
+    expect(request?.tools ?? []).toHaveLength(0);
+    expect(request?.reasoning).toEqual({ enabled: false });
+    expect(request?.provider).toEqual({
+      order: ['parasail'],
+      allow_fallbacks: true,
+      require_parameters: true,
+    });
+    expect(accounting.at(-1)).toEqual({
+      id: 'gen-test',
+      provider: 'Fallback provider',
+      inputTokens: 20,
+      outputTokens: 5,
+      cost: 0.00042,
+    });
   });
 
   it('replays images and tool results while exposing exactly one workflow tool', async () => {
-    const requests: any[] = [];
+    const requests: ProviderBody[] = [];
     let executions = 0;
-    const agent = createChatAgent({ apiKey: 'fake', systemPrompt: 'Workflow guide',
-      tool: { name: 'prepare_video', label: 'Video', description: 'Prepare a review card',
-        parameters: Type.Object({ prompt: Type.String() }),
-        execute: async () => { executions++; return { content: [{ type: 'text', text: 'revision-1' }], details: {} }; },
-      },
-      fetch: async (_url, init) => {
-        requests.push(JSON.parse(String(init?.body)));
-        return requests.length === 1 ? response([{ id: 'gen-tool', choices: [{ index: 0, delta: {
-          tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'prepare_video', arguments: '{"prompt":"Animate the image"}' } }],
-        }, finish_reason: 'tool_calls' }] }]) : response([done]);
+    const agent = createChatAgent({
+      apiKey: 'fake',
+      systemPrompt: 'Workflow guide',
+      tools: [
+        {
+          name: 'prepare_video',
+          label: 'Video',
+          description: 'Prepare a review card',
+          parameters: Type.Object({ prompt: Type.String() }),
+          execute: () => {
+            executions++;
+            return Promise.resolve({
+              content: [{ type: 'text', text: 'revision-1' }],
+              details: {},
+            });
+          },
+        },
+      ],
+      fetch: (_url, init) => {
+        requests.push(providerBody(init));
+        return Promise.resolve(
+          requests.length === 1
+            ? toolCalls(
+                [{ id: 'call-1', name: 'prepare_video', args: { prompt: 'Animate the image' } }],
+                'gen-tool',
+              )
+            : response([done]),
+        );
       },
     });
-    await agent.prompt('Animate this', [{ type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' }]);
+    await agent.prompt('Animate this', [
+      { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' },
+    ]);
     expect(executions).toBe(1);
     expect(requests).toHaveLength(2);
     for (const request of requests) {
-      expect(request.tools).toHaveLength(1);
-      expect(request.tools[0].function.name).toBe('prepare_video');
+      expect(request.tools?.map((t) => t.function.name)).toEqual(['prepare_video']);
       expect(request.reasoning).toEqual({ enabled: true });
       expect(JSON.stringify(request.messages)).toContain('data:image/png;base64,aGVsbG8=');
     }
-    expect(requests[1].messages.some((message: any) => message.role === 'tool' && message.content.includes('revision-1'))).toBe(true);
+    expect(partText(requests[1]!, 'tool')).toContain('revision-1');
   });
 
   it('leaves missing accounting unknown and reports stream errors', async () => {
     const accounting: ChatAccounting[] = [];
-    const agent = createChatAgent({ apiKey: 'fake', systemPrompt: 'Chat', onAccounting: v => accounting.push(v),
-      fetch: async () => response([{ id: 'failed', error: { message: 'Provider unavailable', code: 503 } }]),
+    const agent = createChatAgent({
+      apiKey: 'fake',
+      systemPrompt: 'Chat',
+      onAccounting: (v) => accounting.push(v),
+      fetch: () =>
+        Promise.resolve(
+          response([{ id: 'failed', error: { message: 'Provider unavailable', code: 503 } }]),
+        ),
     });
     await agent.prompt('Hello');
     expect(agent.state.messages.at(-1)).toMatchObject({ role: 'assistant', stopReason: 'error' });
@@ -68,12 +126,24 @@ describe('Seed Pi/OpenRouter integration', () => {
 
   it('aborts the outstanding HTTP request without retrying', async () => {
     let started!: () => void;
-    const ready = new Promise<void>(resolve => { started = resolve; });
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     let calls = 0;
-    const agent = createChatAgent({ apiKey: 'fake', systemPrompt: 'Chat',
-      fetch: async (_url, init) => { calls++; started(); return new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
-      }); },
+    const agent = createChatAgent({
+      apiKey: 'fake',
+      systemPrompt: 'Chat',
+      fetch: (_url, init) => {
+        calls++;
+        started();
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          );
+        });
+      },
     });
     const pending = agent.prompt('Hello');
     await ready;
@@ -84,12 +154,88 @@ describe('Seed Pi/OpenRouter integration', () => {
   });
 });
 
-it('explains rejected enum choices without changing original tool evidence',()=>{
- const tool:any={name:'create_request',parameters:Type.Object({audio_output:Type.String({enum:['generated','silent']})})};
- const result:any={role:'toolResult',toolName:'create_request',isError:true,content:[{type:'text',text:'Validation failed for tool "create_request":\n  - audio_output: must be equal to one of the allowed values'}]};
- const explained=explainToolValidation([result],[tool]) as any[];
- expect(explained[0].content[1].text).toContain('"enum":["generated","silent"]');
- expect(explained[0].content[1].text).toContain('"saved":false');
- expect(result.content).toHaveLength(1);
- expect(explainToolValidation([{...result,isError:false}],[tool])[0]).toEqual({...result,isError:false});
+it('explains rejected enum choices without changing original tool evidence', () => {
+  const tool: AgentTool = {
+    name: 'create_request',
+    label: 'Create request',
+    description: 'Create a request',
+    parameters: Type.Object({ audio_output: Type.String({ enum: ['generated', 'silent'] }) }),
+    execute: () => Promise.reject(Error('Not called.')),
+  };
+  const result: ToolResultMessage = {
+    role: 'toolResult',
+    toolCallId: 'call-1',
+    toolName: 'create_request',
+    isError: true,
+    timestamp: 0,
+    content: [
+      {
+        type: 'text',
+        text: 'Validation failed for tool "create_request":\n  - audio_output: must be equal to one of the allowed values',
+      },
+    ],
+  };
+  const [explained] = explainToolValidation([result], [tool]);
+  const texts =
+    explained?.role === 'toolResult'
+      ? explained.content.map((c) => (c.type === 'text' ? c.text : ''))
+      : [];
+  expect(texts[1]).toContain('"enum":["generated","silent"]');
+  expect(texts[1]).toContain('"saved":false');
+  expect(result.content).toHaveLength(1);
+  expect(explainToolValidation([{ ...result, isError: false }], [tool])[0]).toEqual({
+    ...result,
+    isError: false,
+  });
+});
+
+it('keeps streaming tool output, stops pending tools, and ignores late events', () => {
+  const turn: TurnTranscript = { started_at: '2026-09-13T10:00:00Z', state: 'running', steps: [] };
+  recordTurnEvent(
+    turn,
+    {
+      type: 'tool_execution_start',
+      toolCallId: 'one',
+      toolName: 'prepare_image',
+      args: { operations: [] },
+    },
+    0,
+    '2026-09-13T10:00:01Z',
+  );
+  recordTurnEvent(
+    turn,
+    {
+      type: 'tool_execution_update',
+      toolCallId: 'one',
+      toolName: 'prepare_image',
+      args: {},
+      partialResult: {
+        content: [
+          { type: 'text', text: 'Checking' },
+          { type: 'image', data: 'binary', mimeType: 'image/png' },
+        ],
+      },
+    },
+    0,
+  );
+  expect(turn.steps[0]!.result).toEqual({
+    content: [
+      { type: 'text', text: 'Checking' },
+      { type: 'image', mimeType: 'image/png' },
+    ],
+  });
+  finishTurn(turn, 'stopped', '2026-09-13T10:00:02Z');
+  recordTurnEvent(
+    turn,
+    {
+      type: 'tool_execution_end',
+      toolCallId: 'one',
+      toolName: 'prepare_image',
+      result: { content: [] },
+      isError: false,
+    },
+    0,
+  );
+  expect(turn.steps[0]!.state).toBe('stopped');
+  expect(turn.ended_at).toBe('2026-09-13T10:00:02Z');
 });
