@@ -1,23 +1,12 @@
-import type { Page } from '@playwright/test';
 import { test, expect } from './support/seed.js';
 import {
   clickInSidebar,
   expectChat,
   expectWorkerStatus,
   openContextMenu,
+  send,
   sidebar,
 } from './support/ui.js';
-
-/** Sends a chat message, choosing a workflow with its slash command first. */
-async function send(page: Page, text: string, workflow = '/text-to-image') {
-  const composer = page.getByRole('combobox', { name: 'Chat message' });
-  await composer.click();
-  await composer.pressSequentially(workflow);
-  await expect(page.getByRole('listbox', { name: 'Commands' })).toBeVisible();
-  await composer.press('Enter');
-  await composer.pressSequentially(text);
-  await composer.press('Enter');
-}
 
 test('describe an image, approve the request and get the result', async ({ page }) => {
   await page.goto('/chat');
@@ -47,8 +36,17 @@ test('revise a request before deciding on it', async ({ page }) => {
   await expect(review.getByText('2/2')).toBeVisible();
   await review.getByRole('button', { name: 'Close review' }).click();
 
-  await page.getByRole('button', { name: 'Deny' }).click();
-  await expect(page.getByText('Denied')).toBeVisible();
+  // The card steps back to the revision it replaced, which can no longer be decided.
+  const card = page.getByRole('article', { name: 'Text to image request' });
+  await card.getByRole('button', { name: 'Previous request revision' }).click();
+  await expect(card.getByText('A quiet mountain lake at dawn')).toBeVisible();
+  await expect(card.getByText('Replaced')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Deny' })).toBeHidden();
+  await card.getByRole('button', { name: 'Next request revision' }).click();
+  await expect(card.getByText('A mountain lake at night')).toBeVisible();
+
+  await card.getByRole('button', { name: 'Deny' }).click();
+  await expect(card.getByText('Denied')).toBeVisible();
 });
 
 test('rename, switch and delete chats', async ({ page }) => {

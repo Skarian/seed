@@ -62,6 +62,7 @@ export function PromptComposer(props: {
         chip={chip}
         mentions={mentions}
         disabled={props.disabled}
+        pickerBelow
         placeholder={props.placeholder ?? 'Describe what you want to create…'}
         className={props.className}
       />

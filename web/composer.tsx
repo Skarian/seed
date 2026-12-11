@@ -44,6 +44,8 @@ type Props = {
   onSubmit?: () => void;
   onFiles?: (files: File[]) => void;
   placeholder: string;
+  /** Opens the picker below the text, for an editor at the top of a page or dialog. */
+  pickerBelow?: boolean;
   ref?: React.Ref<ComposerHandle>;
 };
 
@@ -105,6 +107,7 @@ function chipNode(token: string, chip: Chip) {
 
 function Picker(props: {
   id: string;
+  below?: boolean;
   menu: ReturnType<typeof usePicker>;
   onChoose: (item: Choice) => void;
 }) {
@@ -115,7 +118,10 @@ function Picker(props: {
       role="listbox"
       aria-label={label}
       onPointerDown={(event) => event.preventDefault()}
-      className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-float"
+      className={cx(
+        'absolute inset-x-0 z-20 max-h-72 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-float',
+        props.below ? 'top-full mt-2' : 'bottom-full mb-2',
+      )}
     >
       {choices.map((item, index) => (
         <li
@@ -298,7 +304,7 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
 
   return (
     <div className="relative">
-      {picker && <Picker id={pickerId} menu={menu} onChoose={choose} />}
+      {picker && <Picker id={pickerId} below={props.pickerBelow} menu={menu} onChoose={choose} />}
       <div
         ref={root}
         id={props.id}

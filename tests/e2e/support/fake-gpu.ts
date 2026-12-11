@@ -26,6 +26,8 @@ type Scenario = {
   generation: 'ok' | 'hold' | 'failure';
   save: 'ok' | 'failure';
   release: 'ok' | 'failure';
+  /** Starting an approved request: at once, failing once, or waiting until set back to 'ok'. */
+  start: 'ok' | 'fail_once' | 'hold';
 };
 
 const ffmpeg: unknown = createRequire(import.meta.url)('ffmpeg-static');
@@ -68,6 +70,7 @@ export async function fakeGpu() {
     generation: 'ok',
     save: 'ok',
     release: 'ok',
+    start: 'ok',
   };
   const calls: string[] = [];
   const rentals = new Map<string, RentalRecord>();

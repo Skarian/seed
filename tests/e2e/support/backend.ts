@@ -7,8 +7,26 @@ import path from 'node:path';
 import { createApp } from '../../../server/app/http.js';
 import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
 import type { OffersResponse } from '../../../shared/contracts/pool.js';
+import { Jobs } from '../../../server/jobs/jobs.js';
 import { fakeGpu } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
+
+/** The fake cloud's scenario per profile, for steps that never reach a fake service. */
+const scenarios = new Map<string, Awaited<ReturnType<typeof fakeGpu>>['scenario']>();
+// Starting an approved request only touches local files, so the fake wraps that step.
+const real: TypedPropertyDescriptor<Jobs['prepareSubmission']> | undefined =
+  Object.getOwnPropertyDescriptor(Jobs.prototype, 'prepareSubmission');
+Jobs.prototype.prepareSubmission = async function (...args) {
+  const scenario = scenarios.get(this.media.paths.data);
+  const held = () => scenario?.start === 'hold';
+  while (held()) await new Promise((resolve) => setTimeout(resolve, 50));
+  if (scenario?.start === 'fail_once') {
+    scenario.start = 'ok';
+    throw Error('The queue could not take this request. Try again.');
+  }
+  if (!real?.value) throw Error('Jobs has no prepareSubmission to wrap.');
+  return real.value.apply(this, args);
+};
 
 /** Hosts the server may reach. Anything else fails instead of reaching the internet. */
 const allowed = new Set(['127.0.0.1']);
@@ -56,6 +74,7 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
   if (options.liveChat) allowed.add('openrouter.ai');
   writeFileSync(path.join(paths.config, 'credentials.json'), JSON.stringify(keys));
   const gpu = await fakeGpu();
+  scenarios.set(paths.data, gpu.scenario);
   const chat = fakeChat();
   const port = options.port ?? (await freePort());
   const url = `http://127.0.0.1:${port}`;
@@ -157,6 +176,7 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
     },
     async close() {
       await app.close();
+      scenarios.delete(paths.data);
       // Windows can hold a closed file a moment longer; retrying is what rmSync offers for it.
       rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     },

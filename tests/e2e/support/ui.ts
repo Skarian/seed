@@ -83,3 +83,14 @@ export async function openPreview(page: Page, name: string) {
 /** Generate's prompt field: a text box, or a mention composer in workflows with inputs. */
 export const prompt = (page: Page) =>
   page.getByRole('textbox', { name: 'Prompt' }).or(page.getByRole('combobox', { name: 'Prompt' }));
+
+/** Sends a chat message, choosing a workflow with its slash command first. */
+export async function send(page: Page, text: string, workflow = '/text-to-image') {
+  const composer = page.getByRole('combobox', { name: 'Chat message' });
+  await composer.click();
+  await composer.pressSequentially(workflow);
+  await expect(page.getByRole('listbox', { name: 'Commands' })).toBeVisible();
+  await composer.press('Enter');
+  await composer.pressSequentially(text);
+  await composer.press('Enter');
+}
