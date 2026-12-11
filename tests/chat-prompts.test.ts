@@ -1,24 +1,17 @@
-import { afterEach, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   chatPromptSnapshot,
   initializeChatPrompts,
   CHAT_PROMPT_VERSION,
 } from '../server/chat/prompts.js';
-import { resolvePaths } from '../server/storage.js';
+import { resolvePaths } from '../server/core/storage.js';
+import { tempRoots } from './chat-fixture.js';
 
-const roots: string[] = [];
-function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/prompts-'));
-  roots.push(root);
-  return resolvePaths(root);
-}
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const temp = tempRoots('prompts');
+const fixture = () => resolvePaths(temp());
 const hash = (text: string) =>
   createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 

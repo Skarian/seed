@@ -9,7 +9,7 @@ built from the tracked Dockerfile in this repository.
 
 `engine.json` is the one software spec for cloud and local, image and video:
 Python, ComfyUI, PyTorch, the native kernels, and the launch flags. To upgrade,
-edit that file, run `node scripts/lock-engine.mjs`, and test. The script writes
+edit that file, run `node scripts/lock-engine.ts`, and test. The script writes
 one hashed lockfile per OS, `requirements-windows.lock` and
 `requirements-linux.lock`. `--disable-comfy-compiler` stays on every host.
 

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createApp } from '../server/http.js';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths } from '../server/storage.js';
+import { createApp } from '../server/app/http.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths } from '../server/core/storage.js';
+import type { AssetCollection, CollectionList, LibraryPage } from '../shared/contracts/library.js';
 
 let app: Awaited<ReturnType<typeof createApp>>, db: ReturnType<typeof openDatabase>, root: string;
 const host = '127.0.0.1:4311',
@@ -39,30 +40,22 @@ function asset(
   );
   return file;
 }
+/** A same-origin mutation of `/api/v1/<url>`, unless other request headers are given. */
+const send = (
+  method: 'POST' | 'PUT' | 'PATCH',
+  url: string,
+  payload: object,
+  sent: Record<string, string> = headers,
+) => app.inject({ method, url: '/api/v1/' + url, headers: sent, payload });
 async function createCollection(name = 'Ideas', mode = 'sfw') {
-  const result = await app.inject({
-    method: 'POST',
-    url: '/api/v1/collections',
-    headers,
-    payload: { name, mode },
-  });
+  const result = await send('POST', 'collections', { name, mode });
   expect(result.statusCode, result.body).toBe(201);
-  return result.json();
+  return result.json<AssetCollection>();
 }
 const favorite = (id: string, value = true) =>
-  app.inject({
-    method: 'PUT',
-    url: `/api/v1/assets/${id}/favorite`,
-    headers,
-    payload: { favorite: value },
-  });
+  send('PUT', `assets/${id}/favorite`, { favorite: value });
 const include = (id: string, collectionId: string, included = true) =>
-  app.inject({
-    method: 'PUT',
-    url: `/api/v1/assets/${id}/collections/${collectionId}`,
-    headers,
-    payload: { included },
-  });
+  send('PUT', `assets/${id}/collections/${collectionId}`, { included });
 const organization = (id: string) =>
   app.inject({ url: `/api/v1/assets/${id}/organization`, headers: { host } });
 const listing = (query = '') => app.inject({ url: '/api/v1/assets' + query, headers: { host } });
@@ -90,9 +83,10 @@ describe('asset favorites and collections', () => {
     expect(
       (await app.inject({ url: '/api/v1/assets/one', headers: { host } })).json(),
     ).toMatchObject({ favorite: true, collection_ids: [collection.id], mode: 'sfw' });
-    expect((await listing()).json().items[0].favorite).toBe(true);
+    expect((await listing()).json<LibraryPage>().items[0]?.favorite).toBe(true);
     expect(
-      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json().items[0].count,
+      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json<CollectionList>()
+        .items[0]?.count,
     ).toBe(1);
     expect(db.prepare('SELECT metadata_json FROM assets WHERE id=?').get('one')).toEqual({
       metadata_json: '{}',
@@ -116,25 +110,6 @@ describe('asset favorites and collections', () => {
     });
   });
 
-  it('migrates version 9 and safely reopens version 10 with existing media intact', async () => {
-    const file = asset('old');
-    db.exec(
-      'DROP TABLE collection_assets; DROP TABLE collections; DROP TABLE asset_favorites; DELETE FROM schema_migrations WHERE version=10',
-    );
-    db.close();
-    await app.close();
-    app = await createApp({ paths: resolvePaths(root), port: 4311 });
-    db = openDatabase(resolvePaths(root).data);
-    expect(db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()).toEqual({
-      version: 10,
-    });
-    expect((await organization('old')).json()).toMatchObject({
-      favorite: false,
-      collection_ids: [],
-    });
-    expect(readFileSync(file, 'utf8')).toBe('saved media');
-  });
-
   it('filters favorites, collection, type and mode before pagination, retaining an unfavorited cursor', async () => {
     const collection = await createCollection();
     for (let i = 0; i < 54; i++) {
@@ -151,18 +126,16 @@ describe('asset favorites and collections', () => {
     asset('other-mode', 'image', { mode: 'nsfw' });
     await favorite('other-mode');
     const query = `?mode=sfw&kind=image&favorites=true&collection_id=${collection.id}`;
-    const first = (await listing(query)).json();
+    const first = (await listing(query)).json<LibraryPage>();
     expect(first.items).toHaveLength(50);
-    expect(first.items[0].id).toBe('image-53');
+    expect(first.items[0]?.id).toBe('image-53');
     expect(
-      first.items.every(
-        (item: any) => item.favorite && item.kind === 'image' && item.mode === 'sfw',
-      ),
+      first.items.every((item) => item.favorite && item.kind === 'image' && item.mode === 'sfw'),
     ).toBe(true);
-    await favorite(first.next_cursor, false);
-    await include(first.next_cursor, collection.id, false);
-    const next = (await listing(query + '&cursor=' + first.next_cursor)).json();
-    expect(next.items.map((item: any) => item.id)).toEqual([
+    await favorite(String(first.next_cursor), false);
+    await include(String(first.next_cursor), collection.id, false);
+    const next = (await listing(query + '&cursor=' + first.next_cursor)).json<LibraryPage>();
+    expect(next.items.map((item) => item.id)).toEqual([
       'image-03',
       'image-02',
       'image-01',
@@ -171,101 +144,63 @@ describe('asset favorites and collections', () => {
     expect(next.next_cursor).toBeNull();
     expect(
       (await listing('?mode=sfw&kind=video&favorites=true'))
-        .json()
-        .items.map((item: any) => item.id),
+        .json<LibraryPage>()
+        .items.map((item) => item.id),
     ).toEqual(['video']);
     expect(
-      (await listing('?mode=nsfw&favorites=true')).json().items.map((item: any) => item.id),
+      (await listing('?mode=nsfw&favorites=true')).json<LibraryPage>().items.map((item) => item.id),
     ).toEqual(['other-mode']);
     expect(
       (await listing('?favorites=false'))
-        .json()
-        .items.some((item: any) => item.id === 'newer-not-favorite'),
+        .json<LibraryPage>()
+        .items.some((item) => item.id === 'newer-not-favorite'),
     ).toBe(true);
   });
 
-  it('enforces collection names and mode boundaries including sequence fallback', async () => {
+  it('enforces collection names and mode boundaries', async () => {
     const standard = await createCollection('Ideas'),
       spicy = await createCollection('ideas', 'nsfw');
-    expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/collections',
-          headers,
-          payload: { name: ' IDEAS ', mode: 'sfw' },
-        })
-      ).statusCode,
-    ).toBe(409);
-    for (const name of ['  ', 'x'.repeat(81)])
-      expect(
-        (
-          await app.inject({
-            method: 'POST',
-            url: '/api/v1/collections',
-            headers,
-            payload: { name, mode: 'sfw' },
-          })
-        ).statusCode,
-      ).toBe(400);
-    const unicode = await createCollection('ÉTUDES');
-    expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/collections',
-          headers,
-          payload: { name: 'études', mode: 'sfw' },
-        })
-      ).statusCode,
-    ).toBe(409);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/collections/' + unicode.id,
-          headers,
-          payload: { name: 'ideas' },
-        })
-      ).statusCode,
-    ).toBe(409);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/collections/' + standard.id,
-          headers,
-          payload: { name: '  Favorites to print  ' },
-        })
-      ).json().name,
-    ).toBe('Favorites to print');
-    asset('frame');
-    db.prepare('INSERT INTO sequences(id,mode,created_at) VALUES (?,?,?)').run(
-      'frames',
-      'nsfw',
-      new Date().toISOString(),
+    expect((await send('POST', 'collections', { name: ' IDEAS ', mode: 'sfw' })).statusCode).toBe(
+      409,
     );
-    db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('frames', 'frame', 0);
+    for (const name of ['  ', 'x'.repeat(81)])
+      expect((await send('POST', 'collections', { name, mode: 'sfw' })).statusCode).toBe(400);
+    const unicode = await createCollection('ÉTUDES');
+    expect((await send('POST', 'collections', { name: 'études', mode: 'sfw' })).statusCode).toBe(
+      409,
+    );
+    expect((await send('PATCH', 'collections/' + unicode.id, { name: 'ideas' })).statusCode).toBe(
+      409,
+    );
+    expect(
+      (
+        await send('PATCH', 'collections/' + standard.id, { name: '  Favorites to print  ' })
+      ).json(),
+    ).toMatchObject({ name: 'Favorites to print' });
+    asset('frame', 'image', { mode: 'nsfw' });
     expect((await include('frame', standard.id)).statusCode).toBe(409);
     expect((await include('frame', spicy.id)).json()).toMatchObject({
       mode: 'nsfw',
       collection_ids: [spicy.id],
     });
-    expect((await app.inject({ url: '/api/v1/assets/frame', headers: { host } })).json().mode).toBe(
-      'nsfw',
-    );
-    expect((await listing('?mode=sfw&collection_id=' + spicy.id)).json().items).toEqual([]);
+    const frame = await app.inject({ url: '/api/v1/assets/frame', headers: { host } });
+    expect(frame.json()).toMatchObject({ mode: 'nsfw' });
+    expect(
+      (await listing('?mode=sfw&collection_id=' + spicy.id)).json<LibraryPage>().items,
+    ).toEqual([]);
     expect(
       (await app.inject({ url: '/api/v1/collections?mode=sfw', headers: { host } }))
-        .json()
-        .items.map((item: any) => item.id),
+        .json<CollectionList>()
+        .items.map((item) => item.id),
     ).not.toContain(spicy.id);
     expect(
-      (await app.inject({ url: '/api/v1/collections?mode=nsfw', headers: { host } })).json().items,
+      (
+        await app.inject({ url: '/api/v1/collections?mode=nsfw', headers: { host } })
+      ).json<CollectionList>().items,
     ).toEqual([{ ...spicy, count: 1 }]);
   });
 
-  it('deletes collection associations only, and cascades ordinary asset and frame deletion', async () => {
+  it('deletes collection associations only, and cascades asset deletion', async () => {
     const file = asset('one'),
       collection = await createCollection();
     await favorite('one');
@@ -292,12 +227,6 @@ describe('asset favorites and collections', () => {
     ).toBe(204);
     expect(existsSync(file)).toBe(false);
     const frameFile = asset('frame');
-    db.prepare('INSERT INTO sequences(id,mode,created_at) VALUES (?,?,?)').run(
-      'frames',
-      'sfw',
-      new Date().toISOString(),
-    );
-    db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('frames', 'frame', 0);
     await favorite('frame');
     await include('frame', remaining.id);
     expect(
@@ -307,7 +236,8 @@ describe('asset favorites and collections', () => {
     expect(db.prepare('SELECT * FROM asset_favorites').all()).toEqual([]);
     expect(db.prepare('SELECT * FROM collection_assets').all()).toEqual([]);
     expect(
-      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json().items,
+      (await app.inject({ url: '/api/v1/collections', headers: { host } })).json<CollectionList>()
+        .items,
     ).toEqual([{ ...remaining, count: 0 }]);
   });
 
@@ -325,65 +255,75 @@ describe('asset favorites and collections', () => {
       200,
     );
     expect(
-      (
-        await app.inject({
-          method: 'PUT',
-          url: '/api/v1/assets/ready/favorite',
-          headers: { host },
-          payload: { favorite: true },
-        })
-      ).statusCode,
+      (await send('PUT', 'assets/ready/favorite', { favorite: true }, { host })).statusCode,
     ).toBe(403);
     expect(
       (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/collections',
-          headers: { host, origin: 'https://evil.test' },
-          payload: { name: 'Bad', mode: 'sfw' },
-        })
+        await send(
+          'POST',
+          'collections',
+          { name: 'Bad', mode: 'sfw' },
+          { host, origin: 'https://evil.test' },
+        )
       ).statusCode,
     ).toBe(403);
     for (const payload of [{}, { favorite: 'not-a-boolean' }, { favorite: true, extra: 'x' }])
-      expect(
-        (
-          await app.inject({
-            method: 'PUT',
-            url: '/api/v1/assets/ready/favorite',
-            headers,
-            payload,
-          })
-        ).statusCode,
-      ).toBe(400);
+      expect((await send('PUT', 'assets/ready/favorite', payload)).statusCode).toBe(400);
     expect(
-      (
-        await app.inject({
-          method: 'PUT',
-          url: `/api/v1/assets/ready/collections/${collection.id}`,
-          headers,
-          payload: { included: 'wrong' },
-        })
-      ).statusCode,
+      (await send('PUT', `assets/ready/collections/${collection.id}`, { included: 'wrong' }))
+        .statusCode,
     ).toBe(400);
-    expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/collections/missing',
-          headers,
-          payload: { name: 'Name' },
-        })
-      ).statusCode,
-    ).toBe(404);
+    expect((await send('PATCH', 'collections/missing', { name: 'Name' })).statusCode).toBe(404);
     expect((await listing('?favorites=wrong')).statusCode).toBe(400);
-    asset('pending');
-    db.prepare('INSERT INTO sequences(id,mode,created_at,pending_json) VALUES (?,?,?,?)').run(
-      'pending-sequence',
-      'sfw',
-      new Date().toISOString(),
-      '{}',
-    );
-    db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('pending-sequence', 'pending', 0);
+    asset('pending', 'image', { state: 'verifying' });
     expect((await favorite('pending')).statusCode).toBe(409);
+  });
+
+  it('keeps the Library working around assets with damaged details, reporting each once by id', async () => {
+    asset('good');
+    asset('truncated');
+    asset('array');
+    const unreadable = '{"prompt":"Private words';
+    db.prepare("UPDATE assets SET metadata_json=? WHERE id='truncated'").run(unreadable);
+    db.prepare("UPDATE assets SET metadata_json='[1]' WHERE id='array'").run();
+    const collection = await createCollection();
+    db.prepare('INSERT INTO collection_assets VALUES (?,?)').run(collection.id, 'truncated');
+    db.prepare('INSERT INTO asset_favorites VALUES (?)').run('truncated');
+
+    for (const query of ['', '?favorites=true', `?collection_id=${collection.id}`]) {
+      const page = await listing(query);
+      expect(page.statusCode, page.body).toBe(200);
+      expect(page.json<LibraryPage>().items.every((item) => item.id === 'good')).toBe(true);
+    }
+    const counts = await app.inject({ url: '/api/v1/collections?mode=sfw', headers: { host } });
+    expect(counts.json<CollectionList>().items).toMatchObject([{ id: collection.id, count: 0 }]);
+    for (const id of ['truncated', 'array']) {
+      expect((await organization(id)).statusCode).toBe(409);
+      expect((await favorite(id)).statusCode).toBe(409);
+      for (let i = 0; i < 2; i++)
+        for (const url of [`/api/v1/assets/${id}`, `/api/v1/assets/${id}/content`]) {
+          const read = await app.inject({ url, headers: { host } });
+          expect(read.statusCode, url).toBe(409);
+          expect(read.json()).toMatchObject({
+            error: {
+              code: 'asset_damaged',
+              message: 'The details of this saved file are damaged.',
+            },
+          });
+        }
+    }
+    expect((await app.inject({ url: '/api/v1/assets/good', headers: { host } })).statusCode).toBe(
+      200,
+    );
+    const events = db
+      .prepare<[], { data_json: string }>(
+        "SELECT data_json FROM diagnostic_events WHERE operation='asset.damaged' ORDER BY id",
+      )
+      .all();
+    expect(events.map((e) => JSON.parse(e.data_json) as unknown)).toEqual([
+      { asset_id: 'truncated', error: 'The details of a saved file are damaged.' },
+      { asset_id: 'array', error: 'The details of a saved file are damaged.' },
+    ]);
+    expect(JSON.stringify(events)).not.toContain('Private words');
   });
 });

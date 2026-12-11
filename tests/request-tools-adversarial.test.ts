@@ -1,7 +1,13 @@
-import { expect, it } from 'vitest';
-import { prepareToolRequest, type RequestToolContext } from '../server/chat/request-tools.js';
+// Request tool inputs under edits that could silently change which source an input means.
+import { describe, expect, it } from 'vitest';
+import { prepareToolRequest } from '../server/chat/request-tools.js';
+import { requestToolSchemas } from '../server/chat/prompts.js';
+import { compileStablePrompt, type RequestToolContext } from '../server/chat/tool-inputs.js';
+import { editTool, toolBase, toolClip, toolContext as context } from './chat-fixture.js';
 
-const context: RequestToolContext = {
+const previous = () => prepareToolRequest(context, toolBase);
+
+const stable: RequestToolContext = {
   workflow: 'reference-to-video',
   mode: 'sfw',
   referenceMode: 'stable',
@@ -12,94 +18,54 @@ const context: RequestToolContext = {
   ],
 };
 
-it('does not silently retain an opening-guide instruction after that input becomes an ending guide', () => {
-  const previous = prepareToolRequest(context, {
-    prompt: 'Match [[input1]].',
-    inputs: [{ asset: 'input1', role: 'first_frame' }],
-  });
-  expect(previous.prompt).toContain('<Picture 1>');
-  // Either remap through preserved instance metadata, or require a replacement prompt.
-  let result;
-  try {
-    result = prepareToolRequest(
-      { ...context, previous },
-      { inputs: [{ id: 'input1', role: 'last_frame' }] },
-    );
-  } catch (error) {
-    expect(String(error)).toMatch(/prompt|guide|input/i);
-    return;
-  }
-  expect(result.prompt).not.toContain('opening-frame guide');
-});
-
 it('does not let a new asset silently reuse an existing custom input identity', () => {
-  const previous = prepareToolRequest(context, {
+  const prior = prepareToolRequest(stable, {
     prompt: 'Keep [[input1]].',
     inputs: [{ asset: 'input2', instance: 'input1' }],
   });
-  expect(previous.references![0]!.asset_id).toBe('photo-b');
+  expect(prior.references![0]!.asset_id).toBe('photo-b');
   // The omitted id means NEW input. Its default handle must not impersonate the old instance.
-  expect(() =>
-    prepareToolRequest({ ...context, previous }, { inputs: [{ asset: 'input1' }] }),
-  ).toThrow();
+  expect(() => editTool(prior, { inputs: [{ asset: 'input1' }] }, stable)).toThrow(
+    'This name belongs to an existing input.',
+  );
 });
 
 it('preserves two instances of one source when only one audio channel changes', () => {
-  const previous = prepareToolRequest(context, {
+  const prior = prepareToolRequest(stable, {
     prompt: 'Follow [[early]], then [[late]].',
-    inputs: [
-      {
-        asset: 'input3',
-        instance: 'early',
-        start_seconds: 0,
-        duration_seconds: 2,
-        include_audio: false,
-      },
-      {
-        asset: 'input3',
-        instance: 'late',
-        start_seconds: 6,
-        duration_seconds: 2,
-        include_audio: false,
-      },
-    ],
+    inputs: [toolClip('input3', 'early', 0, 2, false), toolClip('input3', 'late', 6, 2, false)],
   });
-  const result = prepareToolRequest(
-    { ...context, previous },
+  const result = editTool(
+    prior,
     { inputs: [{ id: 'early' }, { id: 'late', include_audio: true }] },
+    stable,
   );
   expect(result.references!.map((r) => [r.id, r.asset_id, r.range, r.include_audio])).toEqual([
     ['early', 'video-a', { start_seconds: 0, duration_seconds: 2 }, false],
     ['late', 'video-a', { start_seconds: 6, duration_seconds: 2 }, true],
   ]);
-  expect(result.prompt).toBe(previous.prompt);
+  expect(result.prompt).toBe(prior.prompt);
 });
 
-for (const from of ['reference', 'first_frame', 'last_frame'] as const)
-  for (const to of ['reference', 'first_frame', 'last_frame'] as const)
-    if (from !== to) {
-      it(`preserves image identity across ${from} to ${to}`, () => {
-        const previous = prepareToolRequest(context, {
-          prompt: 'Match [[input1]].',
-          inputs: [{ asset: 'input1', role: from }],
-        });
-        const result = prepareToolRequest(
-          { ...context, previous },
-          { inputs: [{ id: 'input1', role: to }] },
-        );
-        expect(result.references![0]).toMatchObject({
-          id: 'input1',
-          asset_id: 'photo-a',
-          role: to,
-        });
-        expect(result.prompt).toBe(
-          `Match ${to === 'last_frame' ? 'the ending-frame guide' : '<Picture 1>'}.`,
-        );
-      });
-    }
+const roles = ['reference', 'first_frame', 'last_frame'] as const;
+it.each(roles.flatMap((from) => roles.filter((to) => to !== from).map((to) => [from, to])))(
+  'preserves image identity across %s to %s',
+  (from, to) => {
+    const prior = prepareToolRequest(stable, {
+      prompt: 'Match [[input1]].',
+      inputs: [{ asset: 'input1', role: from }],
+    });
+    const result = editTool(prior, { inputs: [{ id: 'input1', role: to }] }, stable);
+    expect(result.references![0]).toMatchObject({ id: 'input1', asset_id: 'photo-a', role: to });
+    // An ending guide has no numbered label, so its opening-guide wording must not linger.
+    expect(result.prompt).toBe(
+      `Match ${to === 'last_frame' ? 'the ending-frame guide' : '<Picture 1>'}.`,
+    );
+  },
+);
 
 it('accepts a known source ID without confusing it with an input instance', () => {
-  const result = prepareToolRequest(context, {
+  const result = prepareToolRequest(stable, {
     prompt: 'Use [[photo-a]] and [[video-a]] with [[video-a:audio]].',
     inputs: [
       { asset: 'photo-a' },
@@ -109,7 +75,7 @@ it('accepts a known source ID without confusing it with an input instance', () =
   expect(result.prompt).toBe('Use <Picture 1> and <Video 1> with <Audio 1>.');
   expect(result.references!.map((r) => r.id)).toEqual(['input1', 'input3']);
   expect(() =>
-    prepareToolRequest(context, {
+    prepareToolRequest(stable, {
       prompt: 'Use [[video-a]].',
       inputs: [
         { asset: 'video-a', instance: 'early', start_seconds: 0, duration_seconds: 2 },
@@ -120,7 +86,7 @@ it('accepts a known source ID without confusing it with an input instance', () =
 });
 
 it('a new request may resolve a known source handle placed in id without guessing unknown identities', () => {
-  const result = prepareToolRequest(context, {
+  const result = prepareToolRequest(stable, {
     prompt: 'Use [[input1]].',
     inputs: [{ id: 'input1', role: 'first_frame' }],
   });
@@ -130,6 +96,113 @@ it('a new request may resolve a known source handle placed in id without guessin
     role: 'first_frame',
   });
   expect(() =>
-    prepareToolRequest(context, { prompt: 'Scene.', inputs: [{ id: 'missing' }] }),
+    prepareToolRequest(stable, { prompt: 'Scene.', inputs: [{ id: 'missing' }] }),
   ).toThrow('Unknown input id');
+});
+
+describe('edit source identity', () => {
+  it('rejects swapping sources under existing ids without mutating the original', () => {
+    const original = prepareToolRequest(context, {
+      prompt: '<Picture 1> approaches <Picture 2>.',
+      inputs: [{ asset: 'image1' }, { asset: 'image2' }],
+    });
+    const copy = structuredClone(original);
+    expect(() =>
+      editTool(original, {
+        inputs: [
+          { id: 'image1', asset: 'image2' },
+          { id: 'image2', asset: 'image1' },
+        ],
+      }),
+    ).toThrow('To reorder, list existing ids');
+    expect(original).toEqual(copy);
+  });
+  it('preserves uniquely identified existing instances when asset handles are supplied for reorder', () => {
+    const original = prepareToolRequest(context, {
+      prompt: '<Picture 1> approaches <Picture 2>.',
+      inputs: [
+        { asset: 'image1', instance: 'orb' },
+        { asset: 'image2', instance: 'sign' },
+      ],
+    });
+    const result = editTool(original, { inputs: [{ asset: 'image2' }, { asset: 'image1' }] });
+    expect(result.references).toEqual([original.references![1], original.references![0]]);
+    expect(result.prompt).toBe('<Picture 2> approaches <Picture 1>.');
+  });
+  it('rejects ambiguous source-only edits when two clips share the source', () => {
+    const original = prepareToolRequest(context, {
+      prompt: 'Scene.',
+      inputs: [
+        { asset: 'video1', instance: 'early', start_seconds: 0, duration_seconds: 3 },
+        { asset: 'video1', instance: 'late', start_seconds: 4, duration_seconds: 3 },
+      ],
+    });
+    expect(() => editTool(original, { inputs: [{ asset: 'video1' }] })).toThrow(
+      'multiple existing inputs',
+    );
+    expect(editTool(original, { inputs: [{ id: 'late' }, { id: 'early' }] }).references).toEqual([
+      original.references![1],
+      original.references![0],
+    ]);
+  });
+  it('replaces a source only through replace_asset and clears incompatible clip fields', () => {
+    const original = previous();
+    const result = editTool(original, {
+      prompt: 'The images meet.',
+      inputs: [{ id: 'image1' }, { id: 'video1', replace_asset: 'image2' }],
+    });
+    expect(result.references![1]).toEqual({
+      id: 'video1',
+      asset_id: 'image-b',
+      kind: 'image',
+      role: 'reference',
+    });
+    expect(() =>
+      prepareToolRequest(context, { prompt: 'Scene.', inputs: [{ replace_asset: 'image1' }] }),
+    ).toThrow('Replacement needs an existing id');
+    expect(() =>
+      editTool(original, { inputs: [{ id: 'image1', asset: 'image1', replace_asset: 'image2' }] }),
+    ).toThrow('cannot be combined');
+  });
+});
+it('requires source handles in the create schema and distinguishes missing sources', () => {
+  const schema = requestToolSchemas('reference-to-video', 'sfw').create;
+  expect(schema.properties.inputs!.items.required).toContain('asset');
+  expect(() =>
+    prepareToolRequest(context, { prompt: 'Scene.', inputs: [{ role: 'reference' }] }),
+  ).toThrow('Missing asset handle. Copy a supplied asset handle: image1, image2, video1, audio1.');
+});
+
+it('normalizes redundant standalone audio flags and aliases without changing source meaning', () => {
+  const result = prepareToolRequest(
+    { ...context, referenceMode: 'stable' },
+    {
+      prompt: 'Use [[audio1:audio]] for timing.',
+      inputs: [{ asset: 'audio1', include_audio: true, start_seconds: 1, duration_seconds: 3 }],
+    },
+  );
+  expect(result.prompt).toBe('Use <Audio 1> for timing.');
+  expect(result.references).toEqual([
+    {
+      id: 'audio1',
+      asset_id: 'audio-a',
+      kind: 'audio',
+      role: 'reference',
+      range: { start_seconds: 1, duration_seconds: 3 },
+    },
+  ]);
+  expect(() =>
+    prepareToolRequest(context, {
+      prompt: 'Scene.',
+      inputs: [{ asset: 'audio1', include_audio: false, start_seconds: 1, duration_seconds: 3 }],
+    }),
+  ).toThrow('Remove that input from the list');
+  const refs = previous().references!;
+  expect(() => compileStablePrompt('[[image1:audio]]', refs)).toThrow('not available');
+  expect(() =>
+    compileStablePrompt(
+      '[[video1:audio]]',
+      refs.map((r) => (r.kind === 'video' ? { ...r, include_audio: false } : r)),
+    ),
+  ).toThrow('not available');
 });

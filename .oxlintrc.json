@@ -111,6 +111,281 @@
       }
     },
     {
+      "files": ["server/core/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/requests/**",
+                  "**/loras/**",
+                  "**/library/**",
+                  "**/worker/**",
+                  "**/local/**",
+                  "**/pool/**",
+                  "**/jobs/**",
+                  "**/chat/**",
+                  "**/admin/**",
+                  "**/app/**"
+                ],
+                "message": "core/ is the base layer; it may reference other modules only for types.",
+                "allowTypeImports": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/requests/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/loras/**",
+                  "**/library/**",
+                  "**/worker/**",
+                  "**/local/**",
+                  "**/pool/**",
+                  "**/jobs/**",
+                  "**/chat/**",
+                  "**/admin/**",
+                  "**/app/**"
+                ],
+                "message": "requests/ may import only core and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/loras/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/requests/**",
+                  "**/library/**",
+                  "**/worker/**",
+                  "**/local/**",
+                  "**/pool/**",
+                  "**/jobs/**",
+                  "**/chat/**",
+                  "**/admin/**",
+                  "**/app/**"
+                ],
+                "message": "loras/ may import only core and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/library/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/loras/**",
+                  "**/worker/**",
+                  "**/local/**",
+                  "**/pool/**",
+                  "**/jobs/**",
+                  "**/chat/**",
+                  "**/admin/**",
+                  "**/app/**"
+                ],
+                "message": "library/ may import only core, requests and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/worker/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/requests/**",
+                  "**/loras/**",
+                  "**/library/**",
+                  "**/local/**",
+                  "**/pool/**",
+                  "**/jobs/**",
+                  "**/chat/**",
+                  "**/admin/**",
+                  "**/app/**"
+                ],
+                "message": "worker/ may import only core and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/local/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/library/**",
+                  "**/pool/**",
+                  "**/jobs/**",
+                  "**/chat/**",
+                  "**/admin/**",
+                  "**/app/**"
+                ],
+                "message": "local/ may import only core, requests, loras, worker and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/pool/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": ["**/library/**", "**/jobs/**", "**/chat/**", "**/admin/**", "**/app/**"],
+                "message": "pool/ may import only core, requests, loras, worker, local and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/jobs/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": ["**/chat/**", "**/admin/**", "**/app/**"],
+                "message": "jobs/ may import only core, requests, loras, library, worker, local, pool and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/chat/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/loras/**",
+                  "**/worker/**",
+                  "**/local/**",
+                  "**/pool/**",
+                  "**/admin/**",
+                  "**/app/**"
+                ],
+                "message": "chat/ may import only core, requests, library, jobs and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/admin/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web/**"],
+                "message": "server/ must not import web/."
+              },
+              {
+                "group": [
+                  "**/requests/**",
+                  "**/loras/**",
+                  "**/library/**",
+                  "**/worker/**",
+                  "**/local/**",
+                  "**/pool/**",
+                  "**/jobs/**",
+                  "**/chat/**",
+                  "**/app/**"
+                ],
+                "message": "admin/ may import only core and shared/. See docs/architecture.md."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["shared/**"],
       "rules": {
         "no-restricted-imports": [
@@ -131,6 +406,14 @@
       "rules": {
         "max-lines-per-function": "off",
         "typescript/no-non-null-assertion": "off"
+      }
+    },
+    {
+      "files": ["tests/e2e/**"],
+      "rules": {
+        "react/rules-of-hooks": "off",
+        "require-await": "off",
+        "typescript/no-unsafe-type-assertion": "off"
       }
     }
   ]

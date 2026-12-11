@@ -4,20 +4,18 @@
     "server/main.ts",
     "server/cli.ts",
     "web/main.tsx",
-    "scripts/*.{mjs,cjs}",
-    "scripts/eval/*.{mjs,cjs}",
-    "scripts/local-lock.d.mts"
+    "shared/contracts/*.ts",
+    "scripts/*.{ts,mjs,cjs}"
   ],
   "project": [
     "server/**/*.ts",
     "shared/**/*.ts",
-    "web/**/*.{ts,tsx}",
-    "scripts/**/*.{mjs,cjs,mts}",
+    "web/**/*.{ts,tsx,css}",
+    "scripts/**/*.{ts,mjs,cjs}",
     "tests/**/*.ts"
   ],
-  "ignoreBinaries": ["nvidia-smi", "uvx"],
-  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
+  "ignoreBinaries": ["uvx"],
   "playwright": {
-    "config": ["playwright.config.ts", "playwright.user.config.ts"]
+    "config": ["playwright.config.ts"]
   }
 }

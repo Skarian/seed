@@ -2,10 +2,12 @@ import { it, expect } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { createApp } from '../server/http.js';
-import { openDatabase } from '../server/db.js';
-import { resolvePaths } from '../server/storage.js';
-import { probe, transcode } from '../server/media.js';
+import { createApp } from '../server/app/http.js';
+import { openDatabase } from '../server/core/db.js';
+import { resolvePaths } from '../server/core/storage.js';
+import { probe, transcode } from '../server/library/media.js';
+import { checked } from './jobs-fixture.js';
+import { SavedFrame } from '../shared/contracts/library.js';
 
 it('picks original-resolution frames, preserves Spicy mode and notes, and safely deduplicates saves', async () => {
   mkdirSync('.local/tests', { recursive: true });
@@ -77,19 +79,21 @@ it('picks original-resolution frames, preserves Spicy mode and notes, and safely
       [red, 0],
       [blue, 2],
     ] as const) {
-      const bytes = (await app.inject({ url: result.json().url, headers: { host: headers.host } }))
-        .rawPayload;
+      const { url } = checked(SavedFrame, result.json());
+      const bytes = (await app.inject({ url, headers: { host: headers.host } })).rawPayload;
       const stats = await sharp(bytes).stats();
       expect(stats.channels[channel]!.mean).toBeGreaterThan(240);
       expect(stats.channels[1]!.mean).toBeLessThan(10);
     }
-    expect((await save(0.5)).json().id).toBe(red.json().id);
+    const redId = checked(SavedFrame, red.json()).id;
+    expect((await save(0.5)).json()).toMatchObject({ id: redId });
     expect(db.prepare('SELECT COUNT(*) AS n FROM assets').get()).toEqual({ n: 3 });
     expect(
-      (await app.inject({ url: '/api/v1/assets?mode=sfw', headers: { host: headers.host } })).json()
-        .items,
-    ).toEqual([]);
-    expect(db.prepare('SELECT note FROM asset_notes WHERE id=?').get(red.json().id)).toEqual({
+      (
+        await app.inject({ url: '/api/v1/assets?mode=sfw', headers: { host: headers.host } })
+      ).json(),
+    ).toMatchObject({ items: [] });
+    expect(db.prepare('SELECT note FROM asset_notes WHERE id=?').get(redId)).toEqual({
       note: 'Original note',
     });
     expect(existsSync(file)).toBe(true);

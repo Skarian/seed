@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { HttpAccess, normalizePublicOrigin } from '../server/http-access.js';
-import { createApp } from '../server/http.js';
-import { resolvePaths, type StudioPaths } from '../server/storage.js';
-import { saveSettings, settings } from '../server/settings.js';
+import { HttpAccess, normalizePublicOrigin } from '../server/admin/access.js';
+import { createApp } from '../server/app/http.js';
+import { resolvePaths, type StudioPaths } from '../server/core/storage.js';
+import { saveSettings, settings } from '../server/core/settings.js';
 
 const host = '127.0.0.1:4311',
   localUrl = `http://${host}`,
@@ -16,9 +16,9 @@ const remoteHeaders = {
   'sec-fetch-site': 'same-origin',
 };
 let root: string, paths: StudioPaths, app: Awaited<ReturnType<typeof createApp>> | undefined;
-const offline = vi.fn<typeof fetch>(async () => {
-  throw Error('External requests are forbidden in this fixture.');
-});
+const offline = vi.fn<typeof fetch>(() =>
+  Promise.reject(Error('External requests are forbidden in this fixture.')),
+);
 
 beforeEach(() => {
   mkdirSync('.local/tests', { recursive: true });
@@ -32,8 +32,8 @@ afterEach(async () => {
   await app?.close();
   app = undefined;
   await new Promise((resolve) => setTimeout(resolve, 30));
-  expect(offline).not.toHaveBeenCalled();
   rmSync(root, { recursive: true, force: true });
+  if (offline.mock.calls.length) throw Error('A test made an outside request.');
 });
 async function start() {
   app = await createApp({
@@ -45,7 +45,7 @@ async function start() {
   });
   return app;
 }
-async function update(value: unknown, headers = localHeaders) {
+function update(value: unknown, headers = localHeaders) {
   return app!.inject({
     method: 'PATCH',
     url: '/api/v1/admin/access',
@@ -93,7 +93,10 @@ describe('explicit remote address settings', () => {
   ])('rejects invalid or ambiguous origin %j without changing settings', (value) => {
     const access = new HttpAccess(paths, '127.0.0.1', 4311);
     const before = readFileSync(path.join(paths.config, 'settings.json'), 'utf8');
-    expect(() => access.update(value as string)).toThrow();
+    // An untyped call, as from parsed input, reaches the runtime check for non-strings too.
+    expect(() => void Reflect.apply(access.update.bind(access), undefined, [value])).toThrow(
+      /HTTPS address|remote URL/,
+    );
     expect(access.snapshot()).toEqual({ localUrl, publicOrigin: null });
     expect(readFileSync(path.join(paths.config, 'settings.json'), 'utf8')).toBe(before);
   });
@@ -126,7 +129,7 @@ describe('local and proxy HTTP boundary', () => {
   it('enables, replaces and clears the address immediately while retaining LAN and the same server instance', async () => {
     await start();
     const health = () => app!.inject({ url: '/api/v1/health', headers: { host } });
-    const before = (await health()).json().instance_id;
+    const before: unknown = (await health()).json();
     expect((await app!.inject({ url: '/api/v1/admin/access', headers: { host } })).json()).toEqual({
       localUrl,
       publicOrigin: null,
@@ -164,7 +167,7 @@ describe('local and proxy HTTP boundary', () => {
         })
       ).statusCode,
     ).toBe(200);
-    expect((await health()).json().instance_id).toBe(before);
+    expect((await health()).json()).toEqual(before);
     expect((await update(null)).json()).toEqual({ localUrl, publicOrigin: null });
     expect(
       (await app!.inject({ url: '/api/v1/health', headers: { host: 'new.example.com' } }))
@@ -227,13 +230,14 @@ describe('local and proxy HTTP boundary', () => {
         payload: { publicOrigin: null },
       });
       expect(result.statusCode).toBe(403);
-      expect(result.json().error.code).toBe('origin_required');
+      expect(result.json()).toHaveProperty('error.code', 'origin_required');
     }
   });
 
   it('loads page navigations after an identity-provider redirect', async () => {
     saveSettings(paths, { ...settings(paths), publicOrigin });
     await start();
+    const nonces = new Set<string>();
     for (const site of ['cross-site', 'same-site']) {
       const headers = {
         host: remoteHeaders.host,
@@ -241,12 +245,33 @@ describe('local and proxy HTTP boundary', () => {
         'sec-fetch-mode': 'navigate',
         'sec-fetch-dest': 'document',
       };
-      for (const url of ['/', '/index.html', '/library', '/chat?chat=example', '/admin']) {
+      for (const url of [
+        '/',
+        '/index.html',
+        '/library',
+        '/chat?chat=example',
+        '/chat/example',
+        '/admin?section=loras',
+      ]) {
         const response = await app!.inject({ url, headers });
         expect(response.statusCode, `${site} ${url}`).toBe(200);
         expect(response.headers['content-type']).toContain('text/html');
         expect(response.body).toContain('<div id="root">');
+        // Each page load gets its own style nonce, in both the policy and the page.
+        const nonce = /name="csp-nonce" content="([^"]+)"/.exec(response.body)?.[1];
+        expect(nonce).toMatch(/^[\w+/]{22}==$/);
+        expect(nonces.has(String(nonce))).toBe(false);
+        nonces.add(String(nonce));
+        expect(response.headers['content-security-policy']).toContain(
+          `style-src 'self' 'nonce-${nonce}';`,
+        );
       }
+    }
+    for (const url of ['/api/v1/missing', '/next/', '/chat/a/b']) {
+      const response = await app!.inject({ url, headers: { host: remoteHeaders.host } });
+      expect(response.statusCode, url).toBe(404);
+      expect(response.json(), url).toMatchObject({ error: { code: 'not_found' } });
+      expect(response.headers['content-security-policy']).toContain("style-src 'self';");
     }
   });
 
@@ -264,6 +289,7 @@ describe('local and proxy HTTP boundary', () => {
       '/api/v1/assets',
       '/api/v1/assets/example/content',
       '/admin/../api/v1/assets',
+      '/chat/../api/v1/assets',
     ]) {
       expect((await app!.inject({ url, headers: navigation })).statusCode, url).toBe(403);
     }
@@ -324,7 +350,10 @@ describe('local and proxy HTTP boundary', () => {
     mkdirSync(path.join(paths.config, 'settings.json.tmp'));
     const result = await update(null);
     expect(result.statusCode).toBe(409);
-    expect(result.json().error.message).toBe('Could not save access settings. Try again.');
+    expect(result.json()).toHaveProperty(
+      'error.message',
+      'Could not save access settings. Try again.',
+    );
     expect(
       (await app!.inject({ url: '/api/v1/admin/access', headers: remoteHeaders })).json(),
     ).toEqual({ localUrl, publicOrigin });

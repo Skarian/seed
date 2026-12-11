@@ -1,0 +1,30 @@
+// Playwright fixtures: every journey gets its own server, profile and fake cloud,
+// so tests run in parallel and never share state.
+import { test as base, expect } from '@playwright/test';
+import { launch, type Backend, type Keys } from './backend.js';
+
+export const test = base.extend<{ keys: Keys; seed: Backend }>({
+  keys: [{}, { option: true }],
+  seed: async ({ keys }, use) => {
+    const seed = await launch({ keys });
+    await use(seed);
+    await seed.close();
+  },
+  baseURL: async ({ seed }, use) => {
+    await use(seed.url);
+  },
+  page: async ({ page, seed }, use) => {
+    const outside: string[] = [];
+    await page.route('**/*', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.hostname === '127.0.0.1' || ['data:', 'blob:'].includes(url.protocol))
+        return route.continue();
+      outside.push(url.origin);
+      return route.abort('blockedbyclient');
+    });
+    await page.goto(seed.url + '/');
+    await use(page);
+    expect(outside, 'The app must not call outside services').toEqual([]);
+  },
+});
+export { expect };

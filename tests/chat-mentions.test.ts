@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { bindChatMentions, agentMentionContext } from '../server/chat/mentions.js';
-import type { InputReference } from '../server/media.js';
+import { bindChatMentions, agentMentionContext } from '../server/chat/context.js';
+import type { InputReference } from '../shared/contracts/generation.js';
 const assets = [
   { id: 'a', kind: 'image' },
   { id: 'b', kind: 'image' },

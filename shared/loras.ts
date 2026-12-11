@@ -1,25 +1,14 @@
-export type LoraFamily = 'krea2' | 'h3';
-export type LoraRoute = 'image' | 'fl' | 'ref';
-export type LoraSource = {
-  provider: 'civitai';
-  model_id: number;
-  version_id: number;
-  file_id: number;
-  url: string;
-  sha256: string;
-  size_bytes: number;
-};
-export type LoraSourceManifest = {
-  id: string;
-  name: string;
-  revision: string;
-  route: LoraRoute;
-  path: string;
-  url: string;
-  sha256: string;
-  size_bytes: number;
-  source: LoraSource;
-};
+import { Type, type Static } from 'typebox';
+import { Lora, LoraSource, type LoraFamily, type LoraRoute } from './contracts/loras.js';
+
+/** The pinned LoRA source a request selected, and where a worker saves it. */
+export const LoraSourceManifest = Type.Object({
+  ...Type.Pick(Lora, ['id', 'name', 'revision', 'route']).properties,
+  ...Type.Pick(LoraSource, ['url', 'sha256', 'size_bytes']).properties,
+  path: Type.String(),
+  source: LoraSource,
+});
+export type LoraSourceManifest = Static<typeof LoraSourceManifest>;
 export const loraWorkflowLabels: Record<LoraRoute, string> = {
   image: 'Images',
   fl: 'Text / frame-guided video',
@@ -29,54 +18,3 @@ export const loraFamilyLabels: Record<LoraFamily, string> = { krea2: 'Krea 2', h
 export function familyRoutes(family: LoraFamily): LoraRoute[] {
   return family === 'krea2' ? ['image'] : ['fl', 'ref'];
 }
-type LoraFilePreview = { id: number; name: string; size_bytes: number; supported: boolean };
-export type LoraVersionPreview = {
-  id: number;
-  name: string;
-  base_model: string;
-  family: LoraFamily | null;
-  supported: boolean;
-  trigger_words: string[];
-  files: LoraFilePreview[];
-};
-export type LoraPreview = { name: string; model_id: number; versions: LoraVersionPreview[] };
-export type LoraGuidance = {
-  name: string;
-  description: string;
-  default_scale: number;
-  trigger_words: string[];
-};
-export type LoraGroup = LoraGuidance & {
-  id: string;
-  version?: string;
-  family: LoraFamily;
-  availability: 'all' | 'spicy';
-  enabled: boolean;
-  source_url?: string;
-  files: Array<{
-    id: string;
-    name: string;
-    route: LoraRoute;
-    compatibility: 'untested' | 'verified';
-    source_status: 'ready' | 'needs_source';
-  }>;
-};
-export type ImportState =
-  'queued' | 'downloading' | 'validating' | 'uploading' | 'ready' | 'failed';
-export type LoraImportActivity = {
-  id: string;
-  name: string;
-  version?: string;
-  state: ImportState;
-  created_at: string;
-  updated_at: string;
-  error?: string;
-  files: Array<{
-    name: string;
-    route: LoraRoute;
-    state: ImportState;
-    bytes: number;
-    total: number;
-    error?: string;
-  }>;
-};
