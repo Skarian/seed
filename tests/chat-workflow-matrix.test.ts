@@ -1,22 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { imageRequest, seeds, type ImageRequest } from '../server/workflows.js';
-import {
-  chatReferenceLabels,
-  preserveChatLabels,
-  validateChatReferences,
-} from '../server/chat/references.js';
+import { imageRequest, seeds } from '../server/requests/workflows.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
+import { preserveChatLabels, validateChatReferences } from '../server/chat/store.js';
+import { inputLabels } from '../shared/reference-labels.js';
 import { settingsOnlyMessage } from '../server/chat/context.js';
-import type { InputReference } from '../server/media.js';
+import type { InputReference } from '../shared/contracts/generation.js';
 
-const image: ImageRequest = {
+const image: GenerationRequest = {
   workflow: 'text-to-image',
   mode: 'sfw',
   prompt: 'A fox resting in a forest',
   seed: '42',
   count: 1,
-  output: { aspect: '16:9', size: '1mp' },
+  output: { aspect: '16:9', size: 'image-768' },
 };
-const video: ImageRequest = {
+const video: GenerationRequest = {
   ...image,
   workflow: 'text-to-video',
   output: { aspect: '16:9', size: '768p', duration_seconds: 5 },
@@ -37,7 +35,10 @@ const clip = (id: string, kind: 'video' | 'audio', include_audio = false): Input
   range: { start_seconds: 0, duration_seconds: 3 },
   ...(kind === 'video' ? { include_audio } : {}),
 });
-const reference = (references: InputReference[], prompt = 'A fox walks forward'): ImageRequest => ({
+const reference = (
+  references: InputReference[],
+  prompt = 'A fox walks forward',
+): GenerationRequest => ({
   ...video,
   workflow: 'reference-to-video',
   references,
@@ -45,7 +46,7 @@ const reference = (references: InputReference[], prompt = 'A fox walks forward')
 });
 
 describe('workflow and reference combinations', () => {
-  const cases: [string, ImageRequest][] = [
+  const cases: [string, GenerationRequest][] = [
     ['image', image],
     ['text video', video],
     [
@@ -93,11 +94,15 @@ describe('workflow and reference combinations', () => {
       'supported video resolution',
     ));
   it('does not silently accept images on text-only workflows', () => {
-    expect(() => imageRequest({ ...video, references: [picture('subject')] })).toThrow();
-    expect(() => imageRequest({ ...image, references: [picture('subject')] })).toThrow();
+    expect(() => imageRequest({ ...video, references: [picture('subject')] })).toThrow(
+      'does not accept',
+    );
+    expect(() => imageRequest({ ...image, references: [picture('subject')] })).toThrow(
+      'Check the image settings.',
+    );
   });
   it('requires input references for reference video', () =>
-    expect(() => imageRequest(reference([]))).toThrow());
+    expect(() => imageRequest(reference([]))).toThrow('needs at least'));
 });
 
 describe('reference labels and modifications', () => {
@@ -106,22 +111,26 @@ describe('reference labels and modifications', () => {
       [picture('first', 'first_frame'), picture('last', 'last_frame')],
       '<Picture 1> walks toward the closing frame',
     );
-    expect([...chatReferenceLabels(request)]).toEqual([['first', '<Picture 1>']]);
+    expect([...inputLabels(request.references ?? [])]).toEqual([['first', '<Picture 1>']]);
     expect(() => validateChatReferences(imageRequest(request))).not.toThrow();
   });
   it('does not assign a Picture label to a closing-frame-only guide', () => {
     const request = reference([picture('last', 'last_frame')]);
-    expect([...chatReferenceLabels(request)]).toEqual([]);
+    expect([...inputLabels(request.references ?? [])]).toEqual([]);
     expect(() => validateChatReferences(imageRequest(request))).not.toThrow();
-    expect(() => validateChatReferences({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow();
-    expect(() => imageRequest({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow();
+    expect(() => validateChatReferences({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow(
+      'missing reference',
+    );
+    expect(() => imageRequest({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow(
+      'does not match these inputs',
+    );
   });
   it('does not number a first-frame guide as a general image when video is present', () => {
     const request = reference([picture('first', 'first_frame'), clip('motion', 'video')]);
-    expect([...chatReferenceLabels(request)]).toEqual([['motion', '<Video 1>']]);
+    expect([...inputLabels(request.references ?? [])]).toEqual([['motion', '<Video 1>']]);
     expect(() =>
       validateChatReferences({ ...request, prompt: 'Animate <Picture 1> using <Video 1>' }),
-    ).toThrow();
+    ).toThrow('missing reference');
   });
   it('numbers extracted soundtracks before standalone audio regardless of input order', () => {
     const request = reference([
@@ -129,7 +138,7 @@ describe('reference labels and modifications', () => {
       clip('motion', 'video', true),
       picture('subject'),
     ]);
-    const labels = chatReferenceLabels(request);
+    const labels = inputLabels(request.references ?? []);
     expect(labels.get('motion:audio')).toBe('<Audio 1>');
     expect(labels.get('sound')).toBe('<Audio 2>');
     expect(labels.get('motion')).toBe('<Video 1>');
@@ -160,7 +169,7 @@ describe('reference labels and modifications', () => {
     const before = reference([picture('fox'), picture('forest')], '<Picture 1> enters <Picture 2>');
     const after = preserveChatLabels(before, { ...before, references: [picture('forest')] });
     expect(after.prompt).toContain('[removed reference]');
-    expect(() => validateChatReferences(after)).toThrow();
+    expect(() => validateChatReferences(after)).toThrow('missing reference');
   });
   it('respects explicitly rewritten prompts instead of renumbering them again', () => {
     const before = reference([picture('fox'), picture('forest')], '<Picture 1> enters <Picture 2>');

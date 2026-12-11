@@ -1,40 +1,52 @@
 import catalog from '../worker/resolutions.json' with { type: 'json' };
+import {
+  ImageSize,
+  LegacyImageSize,
+  VideoSize,
+  type GeneratePreferences,
+  type ResolutionSize,
+} from './contracts/generation.js';
 
-export type ImageSize = 'image-480' | 'image-768' | '2mp' | 'image-1440' | '0.5mp' | '1mp';
-export type VideoSize = '480p' | '768p';
-export type ResolutionSize = ImageSize | VideoSize;
+/** Target size for Qwen edit reference inputs. Never offered as a choice. */
+export const editAuxiliarySize = '1mp';
 export type ResolutionFamily = 'image' | 'video';
 export type Dimensions = { width: number; height: number };
-export type ResolutionPreset = Dimensions & {
-  id: ResolutionSize;
-  area?: number;
-  released: boolean;
-  legacy?: boolean;
+type ResolutionPreset = Dimensions & { id: ResolutionSize; released: boolean; legacy?: boolean };
+const sizes: readonly string[] = [...ImageSize.enum, ...LegacyImageSize.enum, ...VideoSize.enum];
+const isSize = (id: string): id is ResolutionSize => sizes.includes(id);
+const presets: Record<ResolutionFamily, ResolutionPreset[]> = {
+  image: catalog.image.flatMap((p) => (isSize(p.id) ? [{ ...p, id: p.id }] : [])),
+  video: catalog.video.flatMap((p) => (isSize(p.id) ? [{ ...p, id: p.id }] : [])),
 };
-export type GeneratePreferences = { image: ImageSize; video: VideoSize };
 export const defaultPreferences: GeneratePreferences = { image: 'image-768', video: '768p' };
 
+/** Accepts a workflow id or a family name; callers preparing inputs pass the family. */
 export function resolutionFamily(workflow: string): ResolutionFamily {
   return workflow === 'text-to-video' || workflow === 'reference-to-video' || workflow === 'video'
     ? 'video'
     : 'image';
 }
-export function sizeChoices(workflow: string, includeCandidates = false): ResolutionPreset[] {
-  return (catalog[resolutionFamily(workflow)] as ResolutionPreset[]).filter(
+/** The sizes a menu offers. A legacy size appears only while a saved request selects it. */
+export function sizeChoices(workflow: string, includeCandidates = false) {
+  return presets[resolutionFamily(workflow)].filter(
     (p) => !p.legacy && (includeCandidates || p.released),
   );
 }
+/** Whether a request may name `value`, including a legacy size a saved request kept. */
 export function isResolutionSize(
   workflow: string,
   value: unknown,
   includeCandidates = false,
 ): value is ResolutionSize {
-  // Saved requests and Qwen auxiliary inputs retain their original size IDs.
-  return (catalog[resolutionFamily(workflow)] as ResolutionPreset[]).some(
+  return presets[resolutionFamily(workflow)].some(
     (p) => p.id === value && (includeCandidates || p.released),
   );
 }
-export function editDimensions(width: number, height: number, size: ImageSize = '1mp'): Dimensions {
+export function editDimensions(
+  width: number,
+  height: number,
+  size: ResolutionSize | typeof editAuxiliarySize = editAuxiliarySize,
+): Dimensions {
   if (
     !Number.isFinite(width) ||
     !Number.isFinite(height) ||
@@ -61,13 +73,11 @@ export function resolveDimensions(
   aspect: string,
   source?: Dimensions,
 ): Dimensions {
-  const preset = (catalog[resolutionFamily(workflow)] as ResolutionPreset[]).find(
-    (p) => p.id === size,
-  );
+  const preset = presets[resolutionFamily(workflow)].find((p) => p.id === size);
   if (!preset) throw Error('Unsupported resolution.');
   if (workflow === 'image-to-image') {
     if (!source) throw Error('Choose a source image first.');
-    return editDimensions(source.width, source.height, size as ImageSize);
+    return editDimensions(source.width, source.height, size);
   }
   if (aspect !== '16:9' && aspect !== '9:16') throw Error('Choose a supported orientation.');
   return aspect === '9:16'
@@ -87,13 +97,8 @@ export function resolutionOptions(
   includeCandidates = false,
 ) {
   const groups = new Map<string, { label: string; size: ResolutionSize }>();
-  const choices = sizeChoices(workflow, includeCandidates);
-  const saved = (catalog[resolutionFamily(workflow)] as ResolutionPreset[]).find(
-    (p) => p.id === selected && p.legacy && (includeCandidates || p.released),
-  );
-  // Only add a historical size when it is the active selection.
-  if (saved) choices.push(saved);
-  for (const preset of choices) {
+  const saved = presets[resolutionFamily(workflow)].filter((p) => p.legacy && p.id === selected);
+  for (const preset of [...sizeChoices(workflow, includeCandidates), ...saved]) {
     const label = dimensionLabel(resolveDimensions(workflow, preset.id, aspect, source));
     if (!groups.has(label) || preset.id === selected) groups.set(label, { label, size: preset.id });
   }

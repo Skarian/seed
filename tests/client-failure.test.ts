@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
-import path from 'node:path';
+import { rmSync } from 'node:fs';
 import Fastify from 'fastify';
 import { clientFailure } from '../web/client-failure.js';
-import { validClientFailure } from '../shared/client-failure.js';
-import { registerClientFailures, clientFailurePath } from '../server/client-failure.js';
-import { Diagnostics } from '../server/diagnostics.js';
-import { openDatabase } from '../server/db.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
+import { Value } from 'typebox/value';
+import { ClientFailure } from '../shared/contracts/admin.js';
+import { registerDiagnostics, clientFailurePath } from '../server/admin/diagnostics.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
+import { openDatabase } from '../server/core/db.js';
+import { tempStudio } from './fake-pool.js';
 
 it('allows only first-party frame coordinates, whitelisted classes and route enums', () => {
   const error = new TypeError('private prompt https://seed.test/assets/private-message.js:1:2');
@@ -25,7 +25,7 @@ it('allows only first-party frame coordinates, whitelisted classes and route enu
     build: 'index-build.js',
     frame: { asset: 'chat-abc123.js', line: 27, column: 91 },
   });
-  expect(validClientFailure(value)).toBe(true);
+  expect(Value.Check(ClientFailure, value)).toBe(true);
   expect(JSON.stringify(value)).not.toMatch(/private|prompt|https:/);
   const multiline = new Error(
     'private\n    at https://seed.test/assets/PRIVATE_FIXTURE_TEXT.js:10:20',
@@ -62,20 +62,16 @@ it('rejects messages, IDs, arbitrary class names, invalid assets and coordinates
     { frame: { asset: 'chat-a.js', line: -1, column: 2 } },
     { frame: { asset: 'chat-a.js', line: 2, column: 1, prompt: 'secret' } },
   ])
-    expect(validClientFailure({ ...good, ...extra })).toBe(false);
+    expect(Value.Check(ClientFailure, { ...good, ...extra })).toBe(false);
 });
 
 it('persists only bounded evidence, deduplicates and limits events', async () => {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/client-failure-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('client-failure-');
   const db = openDatabase(paths.data),
     app = Fastify(),
     diagnostics = new Diagnostics(db, paths);
-  registerClientFailures(app, diagnostics);
-  const send = (payload: unknown) =>
-    app.inject({ method: 'POST', url: clientFailurePath, payload: payload as any });
+  registerDiagnostics(app, diagnostics);
+  const send = (payload: object) => app.inject({ method: 'POST', url: clientFailurePath, payload });
   const good = { kind: 'render', error_class: 'TypeError', route: 'chat' };
   try {
     expect((await send(good)).statusCode).toBe(204);
@@ -97,11 +93,15 @@ it('persists only bounded evidence, deduplicates and limits events', async () =>
     for (let i = 0; i < 40; i++)
       await send({ ...good, frame: { asset: 'chat-x.js', line: i + 1, column: 1 } });
     expect((await send(good)).statusCode).toBe(429);
-    const rows = db.prepare('SELECT data_json FROM diagnostic_events').all() as {
-      data_json: string;
-    }[];
+    const rows = db
+      .prepare<[], { data_json: string }>('SELECT data_json FROM diagnostic_events')
+      .all();
     expect(rows.length).toBeLessThanOrEqual(30);
-    expect(rows.filter((r) => !JSON.parse(r.data_json).frame)).toHaveLength(1);
+    const framed = (row: { data_json: string }) => {
+      const data: unknown = JSON.parse(row.data_json);
+      return typeof data === 'object' && data !== null && 'frame' in data && Boolean(data.frame);
+    };
+    expect(rows.filter((r) => !framed(r))).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toMatch(/secret|sentinel|message|stack/);
   } finally {
     await app.close();

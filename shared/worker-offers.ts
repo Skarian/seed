@@ -1,4 +1,4 @@
-import type { WorkerOffer } from './pool.js';
+import type { WorkerOffer } from './contracts/pool.js';
 
 export type OfferSort =
   'price' | 'download_cost' | 'download_speed' | 'reliability' | 'availability';

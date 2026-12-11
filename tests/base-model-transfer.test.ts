@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as files from 'node:fs/promises';
 import path from 'node:path';
-import { downloadAndRelayBaseModel } from '../server/base-model-transfer.js';
-import { WorkerConnection } from '../server/worker.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import type { ModelSource } from '../server/pool-contracts.js';
+import { downloadAndRelayBaseModel } from '../server/worker/base-model.js';
+import { WorkerConnection } from '../server/worker/connection.js';
+import type { ModelSource } from '../server/worker/contracts.js';
+import { serverPort, tempStudio } from './fake-pool.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -15,11 +15,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 const roots: string[] = [];
 function fixture(bytes = Buffer.from('verified base weights')) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/base-model-'));
+  const { root, paths } = tempStudio('base-model-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   const item: ModelSource = {
     path: 'vae/base.safetensors',
     url:
@@ -27,12 +24,8 @@ function fixture(bytes = Buffer.from('verified base weights')) {
     size: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex'),
   };
-  return {
-    paths,
-    item,
-    bytes,
-    target: path.join(paths.cache, 'models', item.sha256 + '.safetensors'),
-  };
+  const target = path.join(paths.cache, 'models', item.sha256 + '.safetensors');
+  return { paths, item, bytes, target };
 }
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -54,8 +47,9 @@ it('downloads a pinned base model, scopes authentication, verifies it, and reuse
       new Response(bytes, { headers: { 'Content-Length': String(bytes.length) } }),
     );
   vi.stubGlobal('fetch', fetcher);
-  const uploadModel = vi.fn(async (_item, file) => {
+  const uploadModel = vi.fn((_item: ModelSource, file: string) => {
     expect(readFileSync(file)).toEqual(bytes);
+    return Promise.resolve();
   });
   await downloadAndRelayBaseModel(item, paths, { uploadModel }, 'private-hf-token');
   expect(fetcher.mock.calls[0]?.[1]).toMatchObject({
@@ -140,7 +134,8 @@ it('refuses LoRAs, mutable sources, unsafe redirects, cancellation and insuffici
     'unsupported download',
   );
   expect(fetcher).toHaveBeenCalledOnce();
-  vi.mocked(files.statfs).mockResolvedValueOnce({ bavail: 0n, bsize: 4096n } as any);
+  const full = { type: 0n, bsize: 4096n, blocks: 0n, bfree: 0n, bavail: 0n, files: 0n, ffree: 0n };
+  vi.mocked(files.statfs).mockResolvedValueOnce(full);
   await expect(downloadAndRelayBaseModel(item, paths, { uploadModel }, '')).rejects.toThrow(
     'free disk',
   );
@@ -150,7 +145,7 @@ it('refuses LoRAs, mutable sources, unsafe redirects, cancellation and insuffici
 
 it('serializes shared-cache writers across workers without duplicating source downloads', async () => {
   const { paths, item, bytes } = fixture(),
-    fetcher = vi.fn(async () => new Response(bytes));
+    fetcher = vi.fn(() => Promise.resolve(new Response(bytes)));
   vi.stubGlobal('fetch', fetcher);
   const first = vi.fn(async () => {}),
     second = vi.fn(async () => {});
@@ -248,7 +243,7 @@ it.each([true, false])(
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+    const origin = 'http://127.0.0.1:' + serverPort(server);
     writeFileSync(
       path.join(paths.config, 'worker-connection.json'),
       JSON.stringify({
@@ -260,9 +255,11 @@ it.each([true, false])(
       }),
     );
     try {
-      const result = new WorkerConnection(paths, origin).uploadModel(item, file);
-      if (verified) await result;
-      else await expect(result).rejects.toThrow('not verified');
+      const outcome = await new WorkerConnection(paths, origin).uploadModel(item, file).then(
+        () => 'uploaded',
+        (error: unknown) => String(error),
+      );
+      expect(outcome).toContain(verified ? 'uploaded' : 'not verified');
       expect(saved).toEqual(bytes);
       expect(heads).toEqual([100]);
       expect(posts).toBe(2);
@@ -321,7 +318,7 @@ it('cancels a real tus upload without deleting its remote partial bytes', async 
     req.on('error', () => {});
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const origin = 'http://127.0.0.1:' + serverPort(server);
   writeFileSync(
     path.join(paths.config, 'worker-connection.json'),
     JSON.stringify({

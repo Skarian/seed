@@ -1,9 +1,10 @@
 import { it, expect } from 'vitest';
-import { imageRequest } from '../server/workflows.js';
-import { graphFor } from '../server/worker-graphs.js';
-import type { PreparedReference } from '../server/media.js';
+import { imageRequest } from '../server/requests/workflows.js';
+import { graphFor } from '../server/jobs/graphs.js';
+import type { PreparedReference } from '../server/library/prepare.js';
 import { videoProfile } from '../shared/video-settings.js';
-import { hardwareProfile, hardwareProfiles } from '../server/hardware.js';
+import profiles from '../worker/hardware.json' with { type: 'json' };
+import { engineSpec, hardwareProfile } from '../shared/hardware.js';
 const hardware = hardwareProfile('NVIDIA GeForce RTX 5090')!;
 const base = {
   workflow: 'text-to-video',
@@ -24,6 +25,7 @@ const prepared = (
   file: id,
   sha256: 'a'.repeat(64),
 });
+const input = ({ id, asset_id, kind, role }: PreparedReference) => ({ id, asset_id, kind, role });
 it.each([10, 15, 20, 30] as const)(
   'preserves %i steps through validation, sampling, and profile selection',
   (steps) => {
@@ -39,7 +41,7 @@ it('rejects an unknown detail setting', () => {
   expect(() => imageRequest({ ...base, detail: 'dense' })).toThrow(/detail/);
 });
 it('builds the same graph for every host with a profile', () => {
-  const [first, second] = hardwareProfiles();
+  const [first, second] = profiles;
   expect(graphFor(imageRequest({ ...base, steps: 20 }), 'job', '42', [], [], first)).toEqual(
     graphFor(imageRequest({ ...base, steps: 20 }), 'job', '42', [], [], second),
   );
@@ -54,6 +56,11 @@ it('selects model files and attention tuning from the hardware profile', () => {
   const graph = graphFor(imageRequest({ ...base, detail: 'standard' }), 'job', '42', [], [], tuned);
   expect(graph['2']!.inputs.clip_name).toBe('other-encoder.safetensors');
   expect(graph['19']!.inputs['selection.tau']).toBe(2);
+});
+it('shares the shipped hardware and engine files read-only', () => {
+  expect(Object.isFrozen(hardware.attention)).toBe(true);
+  expect(Object.isFrozen(engineSpec().packages)).toBe(true);
+  expect(() => Object.assign(hardware.models, { video: 'changed' })).toThrow(TypeError);
 });
 it.each([10, 15, 20, 30] as const)(
   "runs Full detail at %i steps with Comfy's default attention",
@@ -114,7 +121,7 @@ it('supports mixed references and last-frame guides without colliding with adapt
   const request = imageRequest({
     ...base,
     workflow: 'reference-to-video',
-    references: refs.map(({ file, filename, sha256, ...r }) => r),
+    references: refs.map(input),
   });
   const loras = [0.2, 1.3, 4].map((strength_model, i) => ({
     filename: 'adapter-' + i + '.safetensors',
@@ -140,8 +147,8 @@ it('keeps native reference video soundtracks attached to their corresponding cli
   const request = imageRequest({
     ...base,
     workflow: 'reference-to-video',
-    references: refs.map(({ file, filename, sha256, audio_file, audio_filename, ...r }: any) => ({
-      ...r,
+    references: refs.map((r) => ({
+      ...input(r),
       range: { start_seconds: 0, duration_seconds: 3 },
     })),
   });

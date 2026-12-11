@@ -1,40 +1,31 @@
-import { afterEach, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { transcode } from '../server/media.js';
-import { createReadInputTool } from '../server/chat/read-input.js';
+import { createReadInputTool } from '../server/chat/visual-context.js';
 import { createChatAgent } from '../server/chat/provider.js';
+import { Value } from 'typebox/value';
+import { validateToolArguments } from '@earendil-works/pi-ai';
+import {
+  colorVideo,
+  images,
+  pixel,
+  providerBody,
+  sse,
+  tempRoots,
+  toolCalls,
+  type ProviderBody,
+} from './chat-fixture.js';
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const temp = tempRoots('read-input');
 async function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/read-input-'));
-  roots.push(root);
+  const root = temp();
   await sharp({ create: { width: 32, height: 24, channels: 3, background: 'red' } })
     .png()
     .toFile(path.join(root, 'photo.png'));
-  await transcode([
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=red:s=64x64:r=10:d=4',
-    '-f',
-    'lavfi',
-    '-i',
-    'color=c=blue:s=64x64:r=10:d=2',
-    '-filter_complex',
-    '[0:v][1:v]concat=n=2:v=1:a=0[v]',
-    '-map',
-    '[v]',
-    '-c:v',
-    'libx264',
-    '-pix_fmt',
-    'yuv420p',
-    path.join(root, 'movie.mp4'),
+  await colorVideo(path.join(root, 'movie.mp4'), '64x64', [
+    ['red', 4],
+    ['blue', 2],
   ]);
   const records = [
     { id: 'photo', kind: 'image', relative_path: 'photo.png' },
@@ -53,24 +44,34 @@ async function fixture() {
     });
   return { root, tool };
 }
-const execute = (tool: ReturnType<typeof createReadInputTool>, raw: unknown) =>
-  tool.execute('test', raw as any);
+type ReadTool = ReturnType<typeof createReadInputTool>;
+const execute = (tool: ReadTool, raw: Parameters<ReadTool['execute']>[1]) =>
+  tool.execute('test', raw);
+/** Calls the tool as the agent does: arguments are converted and checked first. */
+async function agentCall(tool: ReadTool, raw: Record<string, unknown>) {
+  const call = { type: 'toolCall' as const, id: 'test', name: tool.name, arguments: raw };
+  const args: unknown = validateToolArguments(tool, call);
+  if (!Value.Check(tool.parameters, args)) throw Error('The agent passed unchecked arguments.');
+  return await tool.execute('test', args);
+}
 
 it('returns actual frames from a requested later clip through its known alias', async () => {
   const { tool } = await fixture(),
     result = await execute(tool(), { asset: 'clipA', start_seconds: 4, duration_seconds: 2 });
-  const info = result.details as any;
-  expect(info.requested_range).toEqual({ start_seconds: 4, duration_seconds: 2 });
-  expect(info.visual_evidence_in_order.map((item: any) => item.timestamp_seconds)).toEqual([
-    4, 5, 5.85,
-  ]);
-  const images = result.content.filter((part) => part.type === 'image');
-  expect(images).toHaveLength(3);
-  for (const image of images) {
-    const pixel = await sharp(Buffer.from(image.data, 'base64')).resize(1, 1).raw().toBuffer();
-    expect(pixel[2]!).toBeGreaterThan(pixel[0]! + 100);
+  expect(result.details).toMatchObject({
+    requested_range: { start_seconds: 4, duration_seconds: 2 },
+    visual_evidence_in_order: [4, 5, 5.85].map((timestamp_seconds) => ({ timestamp_seconds })),
+  });
+  const frames = result.content.filter((part) => part.type === 'image');
+  expect(frames).toHaveLength(3);
+  for (const image of frames) {
+    const color = await pixel(image.data);
+    expect(color[2]!).toBeGreaterThan(color[0]! + 100);
   }
-  expect(info.evidence_note).toContain('Audio has not been supplied');
+  expect(result.details).toHaveProperty(
+    'evidence_note',
+    expect.stringContaining('Audio has not been supplied'),
+  );
 }, 30000);
 
 it('limits repeated inspections and rejects invented sources, audio and image clip fields', async () => {
@@ -89,78 +90,60 @@ it('limits repeated inspections and rejects invented sources, audio and image cl
   await expect(
     execute(tool(), { asset: 'movie', start_seconds: 5, duration_seconds: 2 }),
   ).rejects.toThrow('exceeds');
+  // The agent converts arguments to the tool schema before it calls the tool, so a numeric
+  // string is read as its number and a non-numeric one never reaches the tool.
+  const called = await agentCall(tool(), {
+    asset: 'movie',
+    start_seconds: '4',
+    duration_seconds: 2,
+  });
+  expect(called.details).toHaveProperty('requested_range', {
+    start_seconds: 4,
+    duration_seconds: 2,
+  });
   await expect(
-    execute(tool(), { asset: 'movie', start_seconds: '4', duration_seconds: 2 }),
-  ).rejects.toThrow('numeric');
+    agentCall(tool(), { asset: 'movie', start_seconds: 'four', duration_seconds: 2 }),
+  ).rejects.toThrow('start_seconds');
 }, 30000);
 
 it('reports unreadable files without returning fabricated visual evidence', async () => {
   const { root, tool } = await fixture();
   writeFileSync(path.join(root, 'photo.png'), 'broken');
-  let error: unknown;
-  try {
-    await execute(tool(), { asset: 'input1' });
-  } catch (value) {
-    error = value;
-  }
+  const error = await execute(tool(), { asset: 'input1' }).then(
+    () => undefined,
+    (value: unknown) => value,
+  );
   expect(error).toBeInstanceOf(Error);
-  const result = JSON.parse((error as Error).message);
+  const result: unknown = JSON.parse(error instanceof Error ? error.message : '{}');
   expect(result).toMatchObject({
     ok: false,
     visual_evidence_in_order: [],
     unavailable_inputs: [{ asset_id: 'photo', reason: 'unreadable' }],
   });
-  expect(result.error).toContain('No readable visual evidence');
+  expect(result).toHaveProperty('error', expect.stringContaining('No readable visual evidence'));
 }, 30000);
 
 it('passes read_input image results and timestamp metadata to the next actual provider payload', async () => {
   const { tool } = await fixture(),
-    requests: any[] = [];
+    requests: ProviderBody[] = [];
   const agent = createChatAgent({
     apiKey: 'fake',
     systemPrompt: 'Inspect only when needed.',
-    tool: tool(),
-    fetch: async (_url, init) => {
-      requests.push(JSON.parse(String(init?.body)));
-      const delta =
+    tools: [tool()],
+    fetch: (_url, init) => {
+      requests.push(providerBody(init));
+      const args = { asset: 'input2', start_seconds: 4, duration_seconds: 2 };
+      return Promise.resolve(
         requests.length === 1
-          ? {
-              tool_calls: [
-                {
-                  index: 0,
-                  id: 'inspect',
-                  type: 'function',
-                  function: {
-                    name: 'read_input',
-                    arguments: JSON.stringify({
-                      asset: 'input2',
-                      start_seconds: 4,
-                      duration_seconds: 2,
-                    }),
-                  },
-                },
-              ],
-            }
-          : { content: 'The sampled later frames are blue.' };
-      return new Response(
-        'data: ' +
-          JSON.stringify({
-            choices: [
-              { index: 0, delta, finish_reason: requests.length === 1 ? 'tool_calls' : 'stop' },
-            ],
-          }) +
-          '\n\ndata: [DONE]\n\n',
-        { headers: { 'content-type': 'text/event-stream' } },
+          ? toolCalls([{ id: 'inspect', name: 'read_input', args }])
+          : sse({ content: 'The sampled later frames are blue.' }),
       );
     },
   });
   await agent.prompt('Look at the end of this source.');
   expect(requests).toHaveLength(2);
-  const parts = requests[1].messages.flatMap((message: any) =>
-    Array.isArray(message.content) ? message.content : [],
-  );
-  expect(parts.filter((part: any) => part.type === 'image_url')).toHaveLength(3);
-  const text = JSON.stringify(requests[1].messages);
+  expect(images(requests[1]!)).toHaveLength(3);
+  const text = JSON.stringify(requests[1]!.messages);
   expect(text).toContain('timestamp_seconds');
   expect(text).toContain('5.85');
   expect(agent.state.messages.at(-1)).toMatchObject({ role: 'assistant', stopReason: 'stop' });

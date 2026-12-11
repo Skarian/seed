@@ -1,14 +1,34 @@
 // A real Seed server on a fresh profile with fake GPUs and services. Journey tests
 // start one per test; `npm run demo` starts one to click through by hand.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import Database from 'better-sqlite3';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
-import { createApp } from '../../../server/http.js';
-import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/storage.js';
-import type { OffersResponse } from '../../../shared/pool.js';
-import { fakeGpu } from './fake-gpu.js';
+import { createApp } from '../../../server/app/http.js';
+import { credential } from '../../../server/core/credential-store.js';
+import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
+import type { OffersResponse } from '../../../shared/contracts/pool.js';
+import { Jobs } from '../../../server/jobs/jobs.js';
+import { fakeGpu, fakeLocalSetup, fixtureMedia } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
+
+/** The fake cloud's scenario per profile, for steps that never reach a fake service. */
+const scenarios = new Map<string, Awaited<ReturnType<typeof fakeGpu>>['scenario']>();
+// Starting an approved request only touches local files, so the fake wraps that step.
+const real: TypedPropertyDescriptor<Jobs['prepareSubmission']> | undefined =
+  Object.getOwnPropertyDescriptor(Jobs.prototype, 'prepareSubmission');
+Jobs.prototype.prepareSubmission = async function (...args) {
+  const scenario = scenarios.get(this.media.paths.data);
+  const held = () => scenario?.start === 'hold';
+  while (held()) await new Promise((resolve) => setTimeout(resolve, 50));
+  if (scenario?.start === 'fail_once') {
+    scenario.start = 'ok';
+    throw Error('The queue could not take this request. Try again.');
+  }
+  if (!real?.value) throw Error('Jobs has no prepareSubmission to wrap.');
+  return real.value.apply(this, args);
+};
 
 /** Hosts the server may reach. Anything else fails instead of reaching the internet. */
 const allowed = new Set(['127.0.0.1']);
@@ -41,19 +61,26 @@ const freePort = () =>
   });
 
 export type Backend = Awaited<ReturnType<typeof launch>>;
-/** `liveChat` sends chat to OpenRouter with this key instead of the scripted model. */
-export async function launch(options: { keys?: Keys; liveChat?: string; port?: number } = {}) {
+/**
+ * `liveChat` sends chat to OpenRouter with the OPENROUTER_API_KEY from the environment
+ * instead of the scripted model. The key stays out of the profile: a killed demo leaves
+ * its profile behind, so a saved key would outlive the process.
+ */
+export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: number } = {}) {
   mkdirSync('.local/e2e', { recursive: true });
   const root = mkdtempSync(path.resolve('.local/e2e/profile-'));
   const paths: StudioPaths = resolvePaths(root);
   prepareStorage(paths);
-  const keys = { ...fakeKeys, ...options.keys };
-  if (options.liveChat) {
-    keys.openrouterApiKey = options.liveChat;
-    allowed.add('openrouter.ai');
-  }
+  const { openrouterApiKey, ...otherKeys } = { ...fakeKeys, ...options.keys };
+  const keys = options.liveChat ? otherKeys : { ...otherKeys, openrouterApiKey };
+  if (options.liveChat) allowed.add('openrouter.ai');
   writeFileSync(path.join(paths.config, 'credentials.json'), JSON.stringify(keys));
-  const gpu = await fakeGpu();
+  // A provider without a saved key offers nothing, as the real ones do.
+  const gpu = await fakeGpu((provider) =>
+    Boolean(credential(paths, provider === 'vast' ? 'vastApiKey' : 'runpodApiKey', {})),
+  );
+  const local = fakeLocalSetup();
+  scenarios.set(paths.data, gpu.scenario);
   const chat = fakeChat();
   const port = options.port ?? (await freePort());
   const url = `http://127.0.0.1:${port}`;
@@ -65,6 +92,7 @@ export async function launch(options: { keys?: Keys; liveChat?: string; port?: n
       webRoot: path.resolve('dist/web'),
       poolDependencies: gpu.dependencies,
       providerFetch,
+      localSetup: local.setup,
       ...(options.liveChat ? {} : { chatFetch: chat.fetch }),
     });
     await app.listen({ host: '127.0.0.1', port });
@@ -76,9 +104,15 @@ export async function launch(options: { keys?: Keys; liveChat?: string; port?: n
     root,
     paths,
     gpu,
+    /** This PC's setup status, which tests change to move setup along. */
+    local: local.control,
     chat,
     /** Same-origin JSON calls for test setup. Journeys assert through the UI. */
-    async api<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', route: string, body?: unknown) {
+    async api<T>(
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      route: string,
+      body?: unknown,
+    ) {
       const response = await realFetch(url + route, {
         method,
         headers: {
@@ -89,6 +123,7 @@ export async function launch(options: { keys?: Keys; liveChat?: string; port?: n
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       if (!response.ok) throw Error(`${method} ${route}: ${response.status}`);
+      if (response.status === 204) return {} as T;
       return (await response.json()) as T;
     },
     /** Rents fake workers through the API, for journeys that start with them running. */
@@ -125,6 +160,33 @@ export async function launch(options: { keys?: Keys; liveChat?: string; port?: n
       }
       throw Error('The LoRA import did not finish.');
     },
+    /** Saves `count` copies of the fixture image straight into the Library, named "Saved 1"
+     *  (oldest) to "Saved <count>", and returns their ids in that order. Generating that many
+     *  would take minutes of worker ticks. */
+    async saveImages(count: number) {
+      const { image } = await fixtureMedia();
+      const db = new Database(path.join(paths.data, 'studio.sqlite'));
+      db.pragma('busy_timeout = 5000');
+      const insert = db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)');
+      const ids: string[] = [];
+      for (let index = 1; index <= count; index++) {
+        const id = randomUUID();
+        ids.push(id);
+        const file = `media/originals/${id}.png`;
+        copyFileSync(image, path.join(paths.data, file));
+        const metadata = JSON.stringify({ mime_type: 'image/png', size: statSync(image).size });
+        insert.run(
+          id,
+          'image',
+          `Saved ${index}`,
+          file,
+          metadata,
+          new Date(index * 1000).toISOString(),
+        );
+      }
+      db.close();
+      return ids;
+    },
     /** Generates outputs on a fresh worker through the API and waits until they are saved. */
     async create(workflow: 'text-to-image' | 'text-to-video' = 'text-to-image', count = 1) {
       const video = workflow === 'text-to-video';
@@ -155,7 +217,9 @@ export async function launch(options: { keys?: Keys; liveChat?: string; port?: n
     },
     async close() {
       await app.close();
-      rmSync(root, { recursive: true, force: true });
+      scenarios.delete(paths.data);
+      // Windows can hold a closed file a moment longer; retrying is what rmSync offers for it.
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     },
   };
 }

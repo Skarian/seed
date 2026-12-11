@@ -1,0 +1,204 @@
+// What a chat turn sends the provider: images, prior attempts and mention bindings.
+import Fastify from 'fastify';
+import { it, expect } from 'vitest';
+import { registerChats } from '../server/chat/routes.js';
+import {
+  addImage,
+  idle,
+  images,
+  partText,
+  request,
+  scripted,
+  sse,
+  toolCalls,
+  turnPayload,
+  withChats,
+  type ProviderBody,
+  type Studio,
+} from './chat-fixture.js';
+
+/** A reference-to-video chat, already titled, over these Library images. */
+async function referenceChat(studio: Studio, ids: string[]) {
+  for (const id of ids) await addImage(studio, id);
+  const c = studio.chats.create('sfw');
+  return studio.chats.settings(c.id, c.version, {
+    workflow: 'reference-to-video',
+    title: 'Context fixture',
+  });
+}
+/** The provider answers the first turn with this rejected create, then replies. */
+function rejectedFirst(requests: ProviderBody[], args: unknown) {
+  return (body: ProviderBody) => {
+    requests.push(body);
+    return requests.length === 1
+      ? toolCalls([{ id: 'rejected-create', name: 'create_request', args }])
+      : sse({ content: 'I could not save the request.' });
+  };
+}
+
+it('reattaches request images on follow-ups, deduplicates them, and retains settings without images', () =>
+  scripted(async (studio) => {
+    const { chats, db, requests, store } = studio;
+    let c = await referenceChat(studio, ['reference']);
+    const stored = store.get(c.id);
+    stored.assets = ['reference'];
+    stored.groups = [
+      {
+        id: 'prior',
+        state: 'released',
+        workflow: 'reference-to-video',
+        after_message_id: null,
+        cards: [
+          {
+            id: 'card',
+            workflow: 'reference-to-video',
+            revisions: [
+              {
+                number: 1,
+                decision: 'approved',
+                job_ids: [],
+                notes: { reference: 'Green scene' },
+                request: {
+                  ...request,
+                  mode: 'sfw',
+                  workflow: 'reference-to-video',
+                  references: [
+                    { id: 'ref', asset_id: 'reference', kind: 'image', role: 'first_frame' },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    db.prepare('UPDATE chats SET body_json=? WHERE id=?').run(JSON.stringify(stored), c.id);
+    const last = () => requests.at(-1)!;
+    chats.send(c.id, { version: c.version, text: 'Add mist to the scene', assets: ['reference'] });
+    c = await idle(chats, c.id);
+    expect(c.error).toBeNull();
+    expect(images(last())).toHaveLength(1);
+    expect(partText(last())).toContain('Green scene');
+    expect(partText(last())).toContain('first_frame');
+    chats.send(c.id, { version: c.version, text: 'Make the background darker', assets: [] });
+    c = await idle(chats, c.id);
+    expect(images(last())).toHaveLength(1);
+    chats.send(c.id, { version: c.version, text: 'Set seed to 42', assets: [] });
+    c = await idle(chats, c.id);
+    expect(images(last())).toHaveLength(0);
+    expect(partText(last())).toContain('Green scene');
+    expect(partText(last())).toContain('A quiet landscape');
+  }));
+
+it('a follow-up after rejected create restores real images and the failed attempt, while settings-only keeps the context without images', () => {
+  const requests: ProviderBody[] = [];
+  const invalid = {
+    prompt: 'The person in [[input1]] waves.',
+    size: '720p',
+    inputs: [{ asset: 'input1' }],
+  };
+  const attempt = { tool: 'create_request', input: invalid, saved: false };
+  return withChats(
+    async (studio) => {
+      const { chats } = studio;
+      let chat = await referenceChat(studio, ['person']);
+      const turn = async (text: string, assets: string[] = []) => {
+        const index = requests.length;
+        chats.send(chat.id, { version: chat.version, text, assets });
+        chat = await idle(chats, chat.id);
+        return requests[index]!;
+      };
+      const first = await turn('Animate the person waving', ['person']);
+      expect(chat.groups.flatMap((g) => g.cards)).toEqual([]);
+      expect(
+        chat.messages
+          .at(-1)
+          ?.transcript?.steps.some((s) => s.kind === 'tool' && s.state === 'failed'),
+      ).toBe(true);
+      expect(images(first)).toHaveLength(1);
+      const retry = await turn('Try again');
+      expect(images(retry)).toHaveLength(1);
+      const context = turnPayload(retry);
+      expect(context.images_in_order).toEqual(['person']);
+      expect(context.visual_evidence_in_order).toEqual([{ asset_id: 'person', type: 'image' }]);
+      expect(context.last_attempt).toMatchObject(attempt);
+      expect(JSON.stringify(context.last_attempt?.result)).toContain('size');
+      expect(chat.groups.flatMap((g) => g.cards)).toEqual([]);
+      expect(turnPayload(await turn('Please try once more')).last_attempt).toMatchObject(attempt);
+      const settings = await turn('Set seed to 42');
+      expect(images(settings)).toEqual([]);
+      expect(turnPayload(settings).images_in_order).toEqual([]);
+      expect(turnPayload(settings).assets.some((a) => a.id === 'person')).toBe(true);
+      expect(turnPayload(settings).conversation.some((m) => m.text === 'Set seed to 42')).toBe(
+        true,
+      );
+    },
+    rejectedFirst(requests, invalid),
+  );
+});
+
+it('does not resurrect an old failed request after a new attachment conversation boundary', () => {
+  const requests: ProviderBody[] = [];
+  const old = { prompt: 'Old photo.', size: '720p', inputs: [{ asset: 'input1' }] };
+  return withChats(
+    async (studio) => {
+      const { chats } = studio;
+      let chat = await referenceChat(studio, ['old', 'new']);
+      for (const [text, assets] of [
+        ['Animate this old photo.', ['old']],
+        ['Different idea. Look at this new photo and wait for my scene.', ['new']],
+        ['Now animate that new photo with a gentle camera push.', []],
+      ] as const) {
+        chats.send(chat.id, { version: chat.version, text, assets: [...assets] });
+        chat = await idle(chats, chat.id);
+      }
+      const next = turnPayload(requests.at(-1)!);
+      expect(next.images_in_order).toEqual(['new']);
+      expect(next.last_attempt).toBeUndefined();
+    },
+    rejectedFirst(requests, old),
+  );
+});
+
+it('accepts UI mention bindings over HTTP, retains history and resolves source tokens in the real provider context', () => {
+  const requests: ProviderBody[] = [];
+  return withChats(
+    async (studio) => {
+      const { chats } = studio;
+      const chat = await referenceChat(studio, ['first', 'second']);
+      const app = Fastify();
+      registerChats(app, chats, () => true);
+      const text = 'Move [Picture 1](asset:second) toward [Picture 2](asset:first).';
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: `/api/v1/chats/${chat.id}/messages`,
+          payload: {
+            version: chat.version,
+            text,
+            assets: ['first', 'second'],
+            mention_bindings: [
+              { token: '[Picture 1](asset:second)', asset_id: 'second' },
+              { token: '[Picture 2](asset:first)', asset_id: 'first' },
+            ],
+          },
+        });
+        expect(response.statusCode).toBe(200);
+        const user = (await idle(chats, chat.id)).messages.find((m) => m.role === 'user');
+        expect(user?.text).toBe(text);
+        expect(user?.mention_bindings?.map((b) => b.asset_id)).toEqual(['second', 'first']);
+        const provider = requests.at(-1)!;
+        const sent = turnPayload(provider).conversation.find((m) => m.role === 'user');
+        expect(sent?.text).toBe('Move [[input2]] toward [[input1]].');
+        expect(sent?.mention_bindings?.map((b) => b.source_handle)).toEqual(['input2', 'input1']);
+        expect(images(provider)).toHaveLength(2);
+      } finally {
+        await app.close();
+      }
+    },
+    (body) => {
+      requests.push(body);
+      return sse({ content: 'References understood.' });
+    },
+  );
+});

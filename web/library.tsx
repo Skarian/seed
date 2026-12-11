@@ -1,137 +1,320 @@
-import React, { useState } from 'react';
-import type { LibraryAsset } from '../shared/studio.js';
-import { useLibrary, type LibraryFilter } from './hooks/use-library.js';
-import { useLibraryPreview } from './hooks/use-library-preview.js';
-import { MediaCard, LoadingIndicator } from './media-card.js';
-import { MediaPreview } from './media-preview.js';
-import { AssetNote } from './asset-note.js';
-import { ConfirmDialog } from './confirm-dialog.js';
-import { FavoriteButton, AssetCollections, CollectionGlyph } from './asset-organization.js';
-import { CollectionManager, LibraryFilters, useCollections } from './collections.js';
+import React, { useEffect, useRef, useState } from 'react';
+import type { LibraryAsset } from '../shared/contracts/library.js';
+import { useDeleteAsset, useLibrary, type LibraryFilter, type LibraryKind } from './library-api.js';
+import { content, thumbnail } from './media-files.js';
+import { AssetCollections, CollectionManager, Filters } from './collections.js';
+import { FavoriteButton } from './organize.js';
+import { Confirm } from './overlays.js';
+import { MediaPreview } from './preview.js';
+import { useMode, useStore } from './store.js';
+import { Button, Empty, ErrorText, Loading, Notice, Spinner, cx, icons } from './ui.js';
 
-export function Library({
-  mode,
-  filter,
-  onDeleted,
-  favoritesOnly,
-  onFavoritesChange,
-  collectionId,
-  onCollectionChange,
-}: {
-  mode: 'sfw' | 'nsfw';
-  filter: LibraryFilter;
-  onDeleted: (id: string) => void;
-  favoritesOnly: boolean;
-  onFavoritesChange: (value: boolean) => void;
-  collectionId: string;
-  onCollectionChange: (id: string) => void;
+type Library = ReturnType<typeof useLibrary>;
+const kinds: Array<[LibraryKind, string]> = [
+  ['all', 'All media'],
+  ['image', 'Images'],
+  ['video', 'Videos'],
+  ['audio', 'Audio'],
+];
+export const grid =
+  'grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]';
+const overlay =
+  'grid size-8 place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70 disabled:opacity-40';
+
+/** One square tile: the media itself, with its loading and failure states. */
+export function Tile(props: {
+  asset: LibraryAsset;
+  label: string;
+  onClick: () => void;
+  pressed?: boolean;
+  disabled?: boolean;
+  children?: React.ReactNode;
 }) {
-  const library = useLibrary(mode, filter, onDeleted, favoritesOnly, collectionId),
-    collections = useCollections(mode);
-  const [manage, setManage] = useState(false),
-    [organize, setOrganize] = useState<string | null>(null);
-  const browsing = useLibraryPreview(
-      library,
-      JSON.stringify([mode, filter, favoritesOnly, collectionId]),
-    ),
-    preview = browsing.asset;
-  const [deleting, setDeleting] = useState<LibraryAsset | null>(null);
+  const { asset } = props;
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const media = { key: attempt, src: content(asset.id), onError: () => setState('error') };
+  const ready = () => setState('ready');
   return (
-    <section className="library">
-      <div className="library-heading">
-        <h1>Library</h1>
-      </div>
-      <LibraryFilters
-        collections={collections}
-        favoritesOnly={favoritesOnly}
-        onFavoritesChange={onFavoritesChange}
-        collectionId={collectionId}
-        onCollectionChange={onCollectionChange}
-        onManage={() => setManage(true)}
-      />
-      {library.error && <p role="alert">{library.error}</p>}
-      {!library.loaded ? (
-        <LoadingIndicator label="Loading Library…" />
-      ) : !library.items.length ? (
-        <div className="library-empty">
-          <p>
-            {favoritesOnly
-              ? collectionId
-                ? 'No favorites in this collection.'
-                : 'No favorites yet. Use the star on a file to save it here.'
-              : collectionId
-                ? 'This collection has no matching files. Add files using the collection button on a file or in its preview.'
-                : 'No saved files yet.'}
-          </p>
+    <div
+      className={cx(
+        'group relative aspect-square overflow-hidden rounded-md bg-sunken',
+        props.pressed && 'ring-[3px] ring-accent ring-offset-2 ring-offset-canvas',
+      )}
+    >
+      <button
+        type="button"
+        aria-label={state === 'error' ? `Retry loading ${props.label}` : props.label}
+        aria-pressed={props.pressed}
+        disabled={props.disabled}
+        className="block size-full disabled:opacity-35"
+        onClick={() => {
+          if (state !== 'error') props.onClick();
+          else {
+            setState('loading');
+            setAttempt((value) => value + 1);
+          }
+        }}
+      >
+        {asset.kind === 'image' ? (
+          <img
+            {...media}
+            src={thumbnail(asset.id)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onLoad={ready}
+            className="size-full object-cover"
+          />
+        ) : asset.kind === 'video' ? (
+          <video
+            {...media}
+            src={`${media.src}#t=0.1`}
+            muted
+            playsInline
+            preload="metadata"
+            onLoadedData={ready}
+            className="size-full object-cover"
+          />
+        ) : (
+          <span className="grid size-full place-items-center bg-panel text-subtle">
+            <audio {...media} preload="metadata" onLoadedMetadata={ready} />
+            <span className="scale-150">{icons.audio}</span>
+          </span>
+        )}
+        {state === 'loading' && (
+          <span className="absolute inset-0 grid place-items-center text-subtle">
+            <Spinner label={`Loading ${asset.kind}…`} />
+          </span>
+        )}
+        {state === 'error' && (
+          <span className="absolute inset-0 grid place-items-center bg-sunken p-3 text-center text-sm text-muted">
+            Media unavailable. Click to retry.
+          </span>
+        )}
+        {asset.kind === 'video' && state === 'ready' && (
+          <span className="absolute bottom-1.5 left-1.5 grid size-6 place-items-center rounded-full bg-black/50 text-white [&_svg]:size-3">
+            {icons.play}
+          </span>
+        )}
+        {props.pressed && (
+          <span className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-full bg-accent text-on-accent">
+            ✓
+          </span>
+        )}
+      </button>
+      {props.children}
+    </div>
+  );
+}
+
+/** Loads the next page when it scrolls into view; a button for keyboards and failures. */
+export function LoadMore({ query, disabled }: { query: Library; disabled?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  const idle = hasNextPage && !isFetchingNextPage && !isFetchNextPageError && !disabled;
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !idle) return undefined;
+    const observer = new IntersectionObserver(
+      (seen) => seen.some((entry) => entry.isIntersecting) && void fetchNextPage(),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [idle, fetchNextPage]);
+  if (!hasNextPage) return null;
+  return (
+    <div ref={ref} className="mt-6 grid justify-items-center gap-2">
+      <ErrorText>{isFetchNextPageError && 'Could not load older media. Try again.'}</ErrorText>
+      <Button disabled={isFetchingNextPage || disabled} onClick={() => void fetchNextPage()}>
+        {isFetchingNextPage ? 'Loading…' : 'Load more'}
+      </Button>
+    </div>
+  );
+}
+
+function emptyText(filter: LibraryFilter) {
+  if (filter.favorites)
+    return filter.collection
+      ? 'No favorites in this collection.'
+      : 'No favorites yet. Use the star on a file to save it here.';
+  return filter.collection
+    ? 'This collection has no matching files. Add files using the collection button on a file or in its preview.'
+    : 'No saved files yet.';
+}
+
+/** Browses the visible list by identity: polling never changes the file on screen, a file
+ *  that leaves the list hands over to its neighbour, and stepping past the end loads more. */
+function useBrowse(items: LibraryAsset[], query: Library, scope: string) {
+  const [selected, setSelected] = useState<{ id: string; index: number; scope: string } | null>(
+    null,
+  );
+  const live = selected?.scope === scope ? selected : null;
+  const found = live ? items.findIndex((item) => item.id === live.id) : -1;
+  const index = found >= 0 ? found : Math.min(live?.index ?? 0, items.length - 1);
+  const asset = live ? items[index] : undefined;
+  // Adopt the neighbour, or close, while rendering: the next poll then follows the new file.
+  if (selected && !asset) setSelected(null);
+  else if (asset && selected && (asset.id !== selected.id || index !== selected.index))
+    setSelected({ id: asset.id, index, scope });
+  const go = async (next: number) => {
+    const item =
+      items[next] ??
+      (next === items.length ? (await query.fetchNextPage()).data?.[next] : undefined);
+    if (item) setSelected({ id: item.id, index: next, scope });
+  };
+  return {
+    asset,
+    index,
+    open: (item: LibraryAsset) => setSelected({ id: item.id, index: items.indexOf(item), scope }),
+    go,
+    close: () => setSelected(null),
+  };
+}
+
+export function Library() {
+  const mode = useMode();
+  const view = useStore((state) => state.library);
+  const setLibrary = useStore((state) => state.setLibrary);
+  const filter: LibraryFilter = {
+    kind: view.kind,
+    favorites: view.favorites,
+    collection: view.collection[mode] ?? '',
+  };
+  const query = useLibrary(filter);
+  const items = query.data ?? [];
+  const browse = useBrowse(items, query, JSON.stringify([mode, filter]));
+  const remove = useDeleteAsset();
+  const [deleting, setDeleting] = useState<LibraryAsset>();
+  const [organizing, setOrganizing] = useState<string>();
+  const [managing, setManaging] = useState(false);
+  const change = (patch: Partial<LibraryFilter>) => {
+    const { collection, ...rest } = patch;
+    const current = useStore.getState().library;
+    setLibrary(
+      collection === undefined
+        ? rest
+        : { ...rest, collection: { ...current.collection, [mode]: collection } },
+    );
+  };
+  const { asset } = browse;
+  return (
+    <div className="mx-auto w-full max-w-[1600px] px-4 pb-16 pt-4 sm:px-8 wide:pt-10">
+      <header className="mb-5 wide:mb-7">
+        <div className="max-wide:sr-only">
+          <h1 className="text-2xl font-semibold tracking-[-0.025em]">Library</h1>
+          <p className="mt-1 text-muted">Everything you have made, newest first.</p>
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 wide:mt-6">
+          <div
+            role="group"
+            aria-label="Media type"
+            className="inline-flex rounded-md border border-line bg-surface p-0.5"
+          >
+            {kinds.map(([kind, label]) => (
+              <button
+                key={kind}
+                type="button"
+                aria-pressed={view.kind === kind}
+                onClick={() => setLibrary({ kind })}
+                className="h-7 rounded-[6px] px-3 text-sm font-medium text-muted transition-colors hover:text-fg aria-pressed:bg-selected aria-pressed:text-fg"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <Filters favorites={filter.favorites} collection={filter.collection} onChange={change}>
+            <Button
+              variant="ghost"
+              aria-label="Manage collections"
+              onClick={() => setManaging(true)}
+            >
+              {icons.collect} <span className="max-sm:hidden">Manage</span>
+            </Button>
+          </Filters>
+        </div>
+      </header>
+      {query.isError && !query.isFetchNextPageError && (
+        <Notice className="mb-4">Could not load Library. Retrying…</Notice>
+      )}
+      {!query.data ? (
+        <Loading className="justify-center py-20">Loading Library…</Loading>
+      ) : !items.length ? (
+        <Empty icon={icons.library} title={emptyText(filter)} />
       ) : (
-        <div className="library-grid">
-          {library.items.map((asset) => (
-            <MediaCard
-              key={asset.id}
-              src={'/api/v1/assets/' + asset.id + '/content'}
-              kind={asset.kind}
-              name={asset.name}
-              onOpen={() => browsing.open(asset)}
-              onDelete={() => setDeleting(asset)}
-              deleting={Boolean(library.deleting)}
-              actions={
-                <>
-                  <FavoriteButton assetId={asset.id} favorite={asset.favorite ?? false} />
-                  <button
-                    type="button"
-                    className="asset-organization-button"
-                    aria-label={'Add ' + asset.name + ' to collection'}
-                    title="Add to collection"
-                    onClick={() => setOrganize(asset.id)}
-                  >
-                    <CollectionGlyph />
-                  </button>
-                </>
-              }
-            />
+        <div className={grid}>
+          {items.map((item) => (
+            <Tile key={item.id} asset={item} label={item.name} onClick={() => browse.open(item)}>
+              <FavoriteButton
+                id={item.id}
+                name={item.name}
+                saved={item.favorite}
+                className={cx(
+                  overlay,
+                  'absolute left-1.5 top-1.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 aria-pressed:opacity-100 pointer-coarse:opacity-100',
+                )}
+              />
+              <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+                <button
+                  type="button"
+                  aria-label={`Add ${item.name} to collection`}
+                  title="Add to collection"
+                  className={overlay}
+                  onClick={() => setOrganizing(item.id)}
+                >
+                  {icons.collect}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete ${item.name}`}
+                  title="Delete"
+                  disabled={remove.isPending}
+                  className={overlay}
+                  onClick={() => setDeleting(item)}
+                >
+                  {icons.trash}
+                </button>
+              </div>
+            </Tile>
           ))}
         </div>
       )}
-      {library.cursor && (
-        <button
-          className="queue-control"
-          disabled={library.loadingMore}
-          onClick={() => void library.more()}
-        >
-          {library.loadingMore ? 'Loading…' : 'Load more'}
-        </button>
+      <LoadMore query={query} />
+      {asset && (
+        <MediaPreview
+          label={asset.kind === 'image' ? 'Saved image' : 'Saved media'}
+          media={{ ...asset, url: content(asset.id) }}
+          controls={
+            query.isError && (
+              <Notice tone="danger">
+                {query.isFetchNextPageError
+                  ? 'Could not load older media. Try again.'
+                  : 'Could not load Library. Retrying…'}
+              </Notice>
+            )
+          }
+          nav={{
+            noun: 'file',
+            index: browse.index,
+            total: items.length,
+            more: query.hasNextPage,
+            loading: query.isFetchingNextPage,
+            go: (index) => void browse.go(index),
+          }}
+          onClose={browse.close}
+        />
       )}
       {deleting && (
-        <ConfirmDialog
+        <Confirm
           title={`Delete this ${deleting.kind}?`}
           description="This permanently removes the saved file from your PC. This cannot be undone."
           action="Delete"
-          onConfirm={() => library.remove(deleting.id)}
-          onClose={() => setDeleting(null)}
+          onConfirm={() => remove.mutateAsync(deleting.id).then(() => undefined)}
+          onClose={() => setDeleting(undefined)}
         />
       )}
-      {preview && (
-        <MediaPreview
-          label={preview.kind === 'image' ? 'Saved image' : 'Saved media'}
-          media={{
-            id: preview.id,
-            favorite: preview.favorite,
-            executor: preview.executor,
-            execution_profile: preview.execution_profile,
-            name: preview.name,
-            url: '/api/v1/assets/' + preview.id + '/content',
-            kind: preview.kind,
-            type: preview.kind,
-          }}
-          onClose={browsing.close}
-          navigation={browsing.navigation}
-          controls={library.error && <p role="alert">{library.error}</p>}
-          note={<AssetNote key={preview.id} id={preview.id} />}
-        />
-      )}
-      {manage && <CollectionManager mode={mode} onClose={() => setManage(false)} />}
-      {organize && <AssetCollections assetId={organize} onClose={() => setOrganize(null)} />}
-    </section>
+      {organizing && <AssetCollections id={organizing} onClose={() => setOrganizing(undefined)} />}
+      {managing && <CollectionManager onClose={() => setManaging(false)} />}
+    </div>
   );
 }

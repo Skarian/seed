@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   rmdirSync,
@@ -13,15 +12,17 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { openDatabase } from '../server/db.js';
-import { Media, type PreparedReference } from '../server/media.js';
-import { removeAssetCaches, sweepMediaCaches } from '../server/media-cache.js';
-import { Previews } from '../server/previews.js';
-import { Sequences } from '../server/sequences.js';
-import { Jobs, type Job } from '../server/jobs.js';
-import { createApp } from '../server/http.js';
-import { prepareStorage, resolvePaths } from '../server/storage.js';
-import { fakePool } from './fake-pool.js';
+import { Type } from 'typebox';
+import { checked } from './jobs-fixture.js';
+import { openDatabase } from '../server/core/db.js';
+import { Media } from '../server/library/media.js';
+import { prepareReference, type PreparedReference } from '../server/library/prepare.js';
+import { removeAssetCaches, sweepMediaCaches } from '../server/library/cache.js';
+import { Previews } from '../server/library/previews.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import type { Job } from '../server/jobs/store.js';
+import { createApp } from '../server/app/http.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 
 const faults = vi.hoisted(() => ({
   locked: new Set<string>(),
@@ -68,10 +69,7 @@ function deferred() {
   return { promise, release };
 }
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/cache-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('cache-');
   const db = openDatabase(paths.data),
     media = new Media(db, paths),
     records: Job[] = [],
@@ -85,19 +83,10 @@ function fixture() {
         .png()
         .toBuffer();
     writeFileSync(file, bytes);
-    db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
-      id,
-      'image',
-      'Fixture image',
-      'media/originals/' + id,
-      JSON.stringify({
-        state: 'ready',
-        width: 256,
-        height: 128,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-      }),
-      new Date().toISOString(),
-    );
+    const sha256 = createHash('sha256').update(bytes).digest('hex'),
+      metadata = JSON.stringify({ state: 'ready', width: 256, height: 128, sha256 }),
+      row = [id, 'image', 'Fixture image', 'media/originals/' + id, metadata];
+    db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(...row, new Date().toISOString());
     return file;
   }
   const ref = (asset_id: string) => ({
@@ -116,13 +105,13 @@ function fixture() {
         prompt: 'Fixture edit',
         count: 1,
         seed: '42',
-        references: prepared.map((ref) => ({
-          id: ref.id,
-          asset_id: ref.asset_id,
-          kind: ref.kind,
-          role: ref.role,
+        references: prepared.map((r) => ({
+          id: r.id,
+          asset_id: r.asset_id,
+          kind: r.kind,
+          role: r.role,
         })),
-        output: { aspect: 'source', size: '1mp' },
+        output: { aspect: 'source', size: 'image-768' },
       },
       prepared,
       outputs: [],
@@ -167,7 +156,7 @@ it('deletes ordinary Library originals, both thumbnail sizes and their prepared 
   const headers = { host: '127.0.0.1:4371', origin: 'http://127.0.0.1:4371' };
   try {
     const original = await f.image('photo');
-    const prepared = await f.media.prepare(f.ref('photo'), 'source', 5);
+    const prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
     f.persist(f.job('completed-edit', [prepared]));
     for (const size of [384, 1280])
       expect(
@@ -198,8 +187,8 @@ it('retains a shared Qwen copy until its last live source is deleted', async () 
   try {
     await f.image('one');
     await f.image('two');
-    const first = await f.media.prepare(f.ref('one'), 'source', 5),
-      second = await f.media.prepare(f.ref('two'), 'source', 5);
+    const first = await prepareReference(f.media, f.ref('one'), 'source', 5),
+      second = await prepareReference(f.media, f.ref('two'), 'source', 5);
     expect(first.file).toBe(second.file);
     f.job('first', [first]);
     f.job('second', [second]);
@@ -227,7 +216,7 @@ it('fences a second thumbnail size while a real preview write drains, then leave
     const writing = previews.get('photo', 'media/originals/photo', 384);
     await entered.promise;
     let removed = false;
-    const deleting = previews.withDeletion(['photo'], [], () => {
+    const deleting = previews.withDeletion(['photo'], () => {
       removeAssetCaches(f.db, f.paths, f.jobs, ['photo']);
       unlinkSync(original);
       f.db.prepare('DELETE FROM assets WHERE id=?').run('photo');
@@ -248,19 +237,19 @@ it('fences a second thumbnail size while a real preview write drains, then leave
   }
 });
 
-it('fences sequence pages too and lets failed deletion be retried', async () => {
+it('lets failed deletion be retried', async () => {
   const f = fixture();
   try {
     await f.image('photo');
     const previews = new Previews(f.paths.data, f.paths.cache),
       held = deferred();
-    const deleting = previews.withDeletion(['photo'], ['seq'], async () => {
+    const deleting = previews.withDeletion(['photo'], async () => {
       await held.promise;
       throw Error('Fixture deletion failed');
     });
-    await expect(
-      previews.sheet('seq', 0, 1, [{ relative_path: 'media/originals/photo' }], 256, 128),
-    ).rejects.toThrow('being deleted');
+    await expect(previews.get('photo', 'media/originals/photo', 384)).rejects.toThrow(
+      'being deleted',
+    );
     held.release();
     await expect(deleting).rejects.toThrow('Fixture deletion failed');
     expect(existsSync(await previews.get('photo', 'media/originals/photo', 1280))).toBe(true);
@@ -275,12 +264,13 @@ it('keeps the original and record when a derivative unlink fails, then retries s
   const headers = { host: '127.0.0.1:4372', origin: 'http://127.0.0.1:4372' };
   try {
     const original = await f.image('photo'),
-      prepared = await f.media.prepare(f.ref('photo'), 'source', 5);
+      prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
     f.persist(f.job('completed-edit', [prepared]));
     faults.locked.add(prepared.file);
     const failed = await app.inject({ method: 'DELETE', url: '/api/v1/assets/photo', headers });
     expect(failed.statusCode).toBe(409);
-    expect(failed.json().error.message).toContain('cached copy');
+    const Failure = Type.Object({ error: Type.Object({ message: Type.String() }) });
+    expect(checked(Failure, failed.json()).error.message).toContain('cached copy');
     expect(existsSync(original)).toBe(true);
     expect(f.media.get('photo')).not.toBeNull();
     faults.locked.clear();
@@ -301,7 +291,7 @@ it.each(['queued', 'running', 'blocked', 'needs_attention', 'cancel_requested'] 
     const f = fixture();
     try {
       await f.image('photo');
-      const prepared = await f.media.prepare(f.ref('photo'), 'source', 5);
+      const prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
       f.job('using-file', [prepared], state);
       expect(() => removeAssetCaches(f.db, f.paths, f.jobs, ['photo'])).toThrow('still needs');
       expect(existsSync(prepared.file)).toBe(true);
@@ -333,7 +323,7 @@ it('protects a cancelled job until its real upload task unwinds', async () => {
         seed: '42',
         count: 1,
         references: [f.ref('photo')],
-        output: { aspect: 'source', size: '1mp' },
+        output: { aspect: 'source', size: 'image-768' },
       },
       'cache-inflight-fixture',
     );
@@ -367,7 +357,7 @@ it('sweeps abandoned preparations and deleted previews, retaining live cache fil
   const f = fixture();
   try {
     await f.image('live');
-    const ref = await f.media.prepare(f.ref('live'), 'source', 5);
+    const ref = await prepareReference(f.media, f.ref('live'), 'source', 5);
     f.job('live-job', [ref]);
     const abandoned = path.join(f.paths.data, 'media/prepared', 'a'.repeat(64) + '.png');
     writeFileSync(abandoned, 'abandoned preparation');
@@ -412,44 +402,6 @@ it('never follows forged job paths or cache-directory links outside the intended
     expect(sweepMediaCaches(f.db, f.paths, f.jobs, report).failed).toBe(1);
     expect(report).toHaveBeenCalledWith({ area: 'prepared', code: 'UNSAFE_CACHE_PATH' });
     expect(readFileSync(file, 'utf8')).toBe('keep');
-  } finally {
-    await f.close();
-  }
-});
-
-it('preserves sequence originals on cache failure and recovers pending deletion with the same cleanup helper', async () => {
-  const f = fixture();
-  try {
-    const original = await f.image('frame'),
-      prepared = await f.media.prepare(f.ref('frame'), 'source', 5);
-    f.job('edit-frame', [prepared]);
-    f.db
-      .prepare('INSERT INTO sequences(id,mode,created_at) VALUES (?,?,?)')
-      .run('seq', 'sfw', new Date().toISOString());
-    f.db.prepare('INSERT INTO sequence_frames VALUES (?,?,?)').run('seq', 'frame', 0);
-    const previews = new Previews(f.paths.data, f.paths.cache),
-      page = await previews.sheet(
-        'seq',
-        0,
-        0,
-        [{ relative_path: 'media/originals/frame' }],
-        256,
-        128,
-      );
-    const sequences = new Sequences(f.db, f.paths.data, f.paths.cache, f.jobs as unknown as Jobs);
-    faults.locked.add(prepared.file);
-    expect(() => sequences.prune('seq', [], 0, true)).toThrow('cached copy');
-    expect(existsSync(original)).toBe(true);
-    expect(sequences.get('seq')?.cleanup_pending).toBe(true);
-    expect(sequences.assetIds('seq')).toEqual(['frame']);
-    const report = vi.fn();
-    sequences.recover(report);
-    expect(report).toHaveBeenCalledWith({ code: 'EBUSY' });
-    expect(existsSync(original)).toBe(true);
-    faults.locked.clear();
-    sequences.recover(report);
-    expect(sequences.get('seq')).toBeNull();
-    for (const file of [original, prepared.file, page]) expect(existsSync(file)).toBe(false);
   } finally {
     await f.close();
   }
