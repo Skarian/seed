@@ -5,8 +5,9 @@ type ChatBody = {
   messages: Array<{ role: string; content?: unknown }>;
   tools?: Array<{ function?: { name?: string; parameters?: unknown } }>;
 };
-/** One assistant step: plain text, or a create_request tool call with these arguments. */
-export type ChatReply = { text: string } | { request: Record<string, unknown> };
+/** One assistant step: plain text, a create_request tool call with these arguments, or a
+ *  reply that never comes, so the chat thinks until it is stopped. */
+export type ChatReply = { text: string } | { request: Record<string, unknown> } | 'until stopped';
 
 /** A one-tensor LoRA file in the given family's key layout. */
 function safetensors(keys: string[], value = 1) {
@@ -152,6 +153,12 @@ export function fakeChat() {
       return sse({ content: 'Mountain lake' });
     bodies.push(body);
     const next = reply(body);
+    if (next === 'until stopped')
+      return new Promise((_resolve, reject) => {
+        const signal = init.signal;
+        if (!signal) throw Error('The fake chat expected an abort signal.');
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
     if ('text' in next) return sse({ content: next.text });
     return sse({
       tool_calls: [

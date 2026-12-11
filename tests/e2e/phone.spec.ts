@@ -6,6 +6,7 @@ import {
   gesture,
   openPreview,
   openWorkers,
+  send,
   sidebar,
   tab,
 } from './support/ui.js';
@@ -73,6 +74,17 @@ test('the LoRA import form fits a phone @phone', async ({ page }) => {
   await page.getByRole('button', { name: 'Look up' }).click();
   await expect(page.getByRole('combobox', { name: /tone-b/ })).toBeVisible();
   await expectPhoneLayout(page, 'LoRA file mapping');
+});
+
+test('a chat request and its review fit a phone @phone', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
+  await expectPhoneLayout(page, 'chat request');
+  await page.getByRole('button', { name: 'Edit request' }).click();
+  const review = page.getByRole('dialog', { name: 'Text to image' });
+  await expect(review.getByRole('textbox', { name: 'Prompt' })).toBeVisible();
+  await expectPhoneLayout(page, 'request review');
 });
 
 test('swipe between files, pinch to zoom, pan and reset in the preview @phone', async ({

@@ -152,3 +152,14 @@ export async function stepPreview(page: Page, preview: Locator, noun: string, by
   await gesture(touch, [{ from, to: { x: from.x - 150 * by, y: from.y } }]);
   await touch.detach();
 }
+
+/** Sends a chat message, choosing a workflow with its slash command first. */
+export async function send(page: Page, text: string, workflow = '/text-to-image') {
+  const composer = page.getByRole('combobox', { name: 'Chat message' });
+  await composer.click();
+  await composer.pressSequentially(workflow);
+  await expect(page.getByRole('listbox', { name: 'Commands' })).toBeVisible();
+  await composer.press('Enter');
+  await composer.pressSequentially(text);
+  await composer.press('Enter');
+}
