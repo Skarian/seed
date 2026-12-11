@@ -129,7 +129,7 @@ it('passes read_input image results and timestamp metadata to the next actual pr
   const agent = createChatAgent({
     apiKey: 'fake',
     systemPrompt: 'Inspect only when needed.',
-    tools: [tool()],
+    tools: () => [tool()],
     fetch: (_url, init) => {
       requests.push(providerBody(init));
       const args = { asset: 'input2', start_seconds: 4, duration_seconds: 2 };

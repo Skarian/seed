@@ -224,13 +224,11 @@ export function agentRequest(request: GenerationRequest, assets: ToolAsset[] = [
       : {}),
   };
 }
-/** The latest request tool call of the turns since this run's target or attachments changed. */
+/** The latest request tool call of the turns since the attachments changed. */
 function priorAttempt(chat: StoredChat, runId: string): TurnStep | undefined {
   const current = runOf(chat, runId);
   if (current.source_assets?.length) return undefined;
   for (const prior of chat.runs.filter((r) => r.id !== runId).reverse()) {
-    if (prior.workflow !== chat.workflow || prior.target_request_id !== current.target_request_id)
-      return undefined;
     const attempt = (chat.messages.find((m) => m.id === prior.id)?.transcript?.steps ?? [])
       .filter((s) => s.kind === 'tool' && /^(create|edit)_request$/.test(s.name ?? ''))
       .at(-1);
@@ -240,7 +238,7 @@ function priorAttempt(chat: StoredChat, runId: string): TurnStep | undefined {
 }
 /** A recorded tool result; its text parts carry the tool's JSON report. */
 const ToolResult = Type.Object({ content: Type.Array(Type.Object({ text: optional.string })) });
-/** The unsaved request tool call of an earlier attempt at this run's target, if it failed. */
+/** The unsaved request tool call of the latest attempt, if it failed. */
 function lastAttempt(chat: StoredChat, runId: string) {
   const attempt = priorAttempt(chat, runId);
   if (!attempt || attempt.state === 'succeeded') return undefined;
@@ -261,6 +259,21 @@ const loraUses: Record<string, string> = {
   image: 'Krea images',
   fl: 'Text to video and first/last-frame guides',
 };
+/** The LoRAs a workflow may use, as the agent reads them. */
+export const loraCatalog = (loras: ReturnType<ChatStore['eligibleLoras']>) =>
+  loras.map((l) => ({
+    id: l.id,
+    revision: l.revision,
+    name: l.name,
+    version: l.version,
+    description: l.description ?? '',
+    trigger_words: l.trigger_words ?? [],
+    source_status: l.source_status,
+    default_scale: l.default_scale,
+    min_scale: l.min_scale,
+    max_scale: l.max_scale,
+    compatible_with: loraUses[l.route] ?? 'General image/video/audio references',
+  }));
 type Manifest = ReturnType<ChatStore['contextAssets']>;
 export const toolAssetsOf = (manifest: Manifest) =>
   manifest.flatMap((a, index): ToolAsset[] =>
@@ -293,19 +306,7 @@ export function turnContext(
     toolAssets.map((a) => ({ ...a, id: a.handle, role: 'reference' })),
   );
   return {
-    available_loras: parts.loras.map((l) => ({
-      id: l.id,
-      revision: l.revision,
-      name: l.name,
-      version: l.version,
-      description: l.description ?? '',
-      trigger_words: l.trigger_words ?? [],
-      source_status: l.source_status,
-      default_scale: l.default_scale,
-      min_scale: l.min_scale,
-      max_scale: l.max_scale,
-      compatible_with: loraUses[l.route] ?? 'General image/video/audio references',
-    })),
+    available_loras: loraCatalog(parts.loras),
     worker_policy:
       'Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.',
     last_attempt: lastAttempt(chat, runId),
@@ -346,6 +347,17 @@ export function turnContext(
       revision: latest(c).number,
       decision: latest(c).decision,
     })),
-    feedback_card: runOf(chat, runId).target_request_id,
+    // Every request in the chat, numbered as the user sees them: "Request 3" is number 3.
+    requests: chat.groups
+      .flatMap((g) => g.cards.map((c) => ({ g, c })))
+      .map(({ g, c }, index) => ({
+        number: index + 1,
+        id: c.id,
+        workflow: c.workflow,
+        state: g.state,
+        decision: latest(c).decision,
+        ...(c.based_on ? { based_on: c.based_on.card_id } : {}),
+        prompt_start: latest(c).request.prompt.slice(0, 120),
+      })),
   };
 }

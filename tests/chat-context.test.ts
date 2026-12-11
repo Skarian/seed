@@ -21,10 +21,7 @@ import {
 async function referenceChat(studio: Studio, ids: string[]) {
   for (const id of ids) await addImage(studio, id);
   const c = studio.chats.create('sfw');
-  return studio.chats.settings(c.id, c.version, {
-    workflow: 'reference-to-video',
-    title: 'Context fixture',
-  });
+  return studio.chats.settings(c.id, c.version, { title: 'Context fixture' });
 }
 /** The provider answers the first turn with this rejected create, then replies. */
 function rejectedFirst(requests: ProviderBody[], args: unknown) {
@@ -46,7 +43,6 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
       {
         id: 'prior',
         state: 'released',
-        workflow: 'reference-to-video',
         after_message_id: null,
         cards: [
           {
@@ -90,6 +86,50 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     expect(partText(last())).toContain('A quiet landscape');
   }));
 
+it('a mentioned request brings only its own images, not those of the latest review', () =>
+  scripted(async (studio) => {
+    const { chats, db, requests, store } = studio;
+    const ids = ['old', ...Array.from({ length: 9 }, (_, i) => `new${i}`)];
+    let c = await referenceChat(studio, ids);
+    const stored = store.get(c.id);
+    const group = (id: string, assets: string[]) => ({
+      id,
+      state: 'released' as const,
+      after_message_id: null,
+      cards: [
+        {
+          id,
+          workflow: 'reference-to-video' as const,
+          revisions: [
+            {
+              number: 1,
+              decision: 'approved' as const,
+              job_ids: [],
+              notes: {},
+              request: {
+                ...request,
+                mode: 'sfw' as const,
+                workflow: 'reference-to-video' as const,
+                references: assets.map((asset) => ({
+                  id: asset,
+                  asset_id: asset,
+                  kind: 'image' as const,
+                  role: 'reference' as const,
+                })),
+              },
+            },
+          ],
+        },
+      ],
+    });
+    stored.groups = [group('first', ['old']), group('latest', ids.slice(1))];
+    db.prepare('UPDATE chats SET body_json=? WHERE id=?').run(JSON.stringify(stored), c.id);
+    chats.send(c.id, { version: c.version, text: '[Request 1](request:first) Again', assets: [] });
+    c = await idle(chats, c.id);
+    expect(c.error).toBeNull();
+    expect(images(requests.at(-1)!)).toHaveLength(1);
+  }));
+
 it('a follow-up after rejected create restores real images and the failed attempt, while settings-only keeps the context without images', () => {
   const requests: ProviderBody[] = [];
   const invalid = {
@@ -104,7 +144,12 @@ it('a follow-up after rejected create restores real images and the failed attemp
       let chat = await referenceChat(studio, ['person']);
       const turn = async (text: string, assets: string[] = []) => {
         const index = requests.length;
-        chats.send(chat.id, { version: chat.version, text, assets });
+        chats.send(chat.id, {
+          version: chat.version,
+          text,
+          assets,
+          workflow: 'reference-to-video',
+        });
         chat = await idle(chats, chat.id);
         return requests[index]!;
       };
@@ -149,7 +194,12 @@ it('does not resurrect an old failed request after a new attachment conversation
         ['Different idea. Look at this new photo and wait for my scene.', ['new']],
         ['Now animate that new photo with a gentle camera push.', []],
       ] as const) {
-        chats.send(chat.id, { version: chat.version, text, assets: [...assets] });
+        chats.send(chat.id, {
+          version: chat.version,
+          text,
+          assets: [...assets],
+          workflow: 'reference-to-video',
+        });
         chat = await idle(chats, chat.id);
       }
       const next = turnPayload(requests.at(-1)!);

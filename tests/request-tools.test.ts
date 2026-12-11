@@ -257,14 +257,12 @@ describe('Chat resolution ownership', () => {
       for (const workflow of ['text-to-image', 'text-to-video'] as const) {
         const image = workflow === 'text-to-image';
         let chat = chats.create('sfw');
-        chat = chats.settings(chat.id, chat.version, { workflow });
         const tools = () =>
           requestTools(
             store,
             { id: chat.id, epoch: chat.epoch, runId: 'fixture-run' },
-            workflow,
             [],
-          );
+          )(workflow);
         const [create] = tools();
         await expect(
           create!.execute('bad-create', { prompt: 'A scene.', size: image ? 'image-768' : '768p' }),

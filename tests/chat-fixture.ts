@@ -154,10 +154,11 @@ export async function addImage({ db, paths }: Studio, id: string, background = '
     '2026-01-01',
   );
 }
+/** The chat once its turn and any approval have settled. Its jobs may still run. */
 export async function idle(chats: Chats, id: string) {
   for (let i = 0; i < 300; i++) {
     const chat = chats.view(id);
-    if (chat.activity === 'idle') return chat;
+    if (chat.activity === 'idle' || chat.activity === 'generating') return chat;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw Error('Chat did not settle.');
@@ -245,10 +246,9 @@ export function drafted(
   text = 'Image',
   calls: ToolOp[] = [{ operation: 'create', request }],
 ) {
-  const c = chats.create('sfw'),
-    { version } = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
+  const c = chats.create('sfw');
   queue.push(calls);
-  chats.send(c.id, { version, text, assets: [] });
+  chats.send(c.id, { version: c.version, text, assets: [], workflow: 'text-to-image' });
   return idle(chats, c.id);
 }
 

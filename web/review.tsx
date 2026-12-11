@@ -104,7 +104,10 @@ function standing(chat: ChatDetails, group: ChatGroup, card: ChatCard, revision:
   const status = requestStatus(chat, group, card, revision);
   const decidable = revision.decision === 'undecided' || !!status?.retry;
   const approve = decidable ? (status?.retry ?? 'Approve') : '';
-  return { total, historical: revision.number !== total, status, approve };
+  const historical = revision.number !== total;
+  // A change to a started request makes a new request.
+  const editable = isOpen(group) && !historical && !revision.job_ids.length;
+  return { total, historical, status, approve, editable };
 }
 
 type Props = {
@@ -112,10 +115,10 @@ type Props = {
   cardId: string;
   revision?: number;
   onClose: () => void;
-  onFeedback: (card: ChatCard, revision: ChatRevision) => void;
+  onMention: (card: string) => void;
   onStop?: () => void;
 };
-export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Props) {
+export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Props) {
   const actions = useChatActions();
   const candidates = usePreferences().data?.candidates === true;
   const draft = useDraft(chat, cardId, props.revision);
@@ -123,7 +126,7 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
   const { card, revision, request, inputs } = draft;
   const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
   if (!group || !card || !revision || !request) return null;
-  const { total, historical, status, approve } = standing(chat, group, card, revision);
+  const { total, historical, status, approve, editable } = standing(chat, group, card, revision);
   const working = ['thinking', 'preparing'].includes(chat.activity);
   const issues = requestIssues(request, {
     inputs: inputs?.items,
@@ -137,7 +140,7 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
   };
   const footer = (
     <Footer
-      editable={isOpen(group) && !historical}
+      editable={editable}
       historical={historical}
       dirty={draft.dirty}
       busy={busy || working}
@@ -146,14 +149,15 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
       missingInput={!!draft.missing}
       onRestore={() => run(() => send(true).then(onClose))}
       onSave={() => run(() => send(false).then(() => draft.show(total + 1)))}
-      onFeedback={() => {
-        onFeedback(card, revision);
+      onMention={() => {
+        onMention(card.id);
         onClose();
       }}
       onApprove={() =>
         run(async () => {
           const done = await actions.decide(chat.id, card.id, revision.number, true);
-          if (!done.groups.find((item) => item.id === group.id)?.submission_error) onClose();
+          const started = done.groups.flatMap((item) => item.cards).find((c) => c.id === card.id);
+          if (!started?.revisions.at(-1)?.start_error) onClose();
         })
       }
     />
@@ -286,18 +290,26 @@ function Footer(props: {
   missingInput: boolean;
   onRestore: () => void;
   onSave: () => void;
-  onFeedback: () => void;
+  onMention: () => void;
   onApprove: () => void;
 }) {
+  const mention = !props.dirty && (
+    <Button title="Mention this request in your next message" onClick={props.onMention}>
+      Mention in chat
+    </Button>
+  );
   if (!props.editable)
     return (
-      <Button
-        variant="primary"
-        disabled={props.busy || props.missingInput}
-        onClick={props.onRestore}
-      >
-        {props.historical ? 'Restore revision' : 'Restore request'}
-      </Button>
+      <>
+        {mention}
+        <Button
+          variant="primary"
+          disabled={props.busy || props.missingInput}
+          onClick={props.onRestore}
+        >
+          {props.historical ? 'Restore revision' : 'Restore request'}
+        </Button>
+      </>
     );
   return (
     <>
@@ -306,9 +318,7 @@ function Footer(props: {
           Save changes
         </Button>
       ) : (
-        <Button title="Return to the composer with this request" onClick={props.onFeedback}>
-          ↩ Provide feedback
-        </Button>
+        mention
       )}
       {props.approve && (
         <Button

@@ -73,7 +73,7 @@ describe('state transition tables', () => {
     );
     for (const [from, to] of [
       ['stopped', 'reviewing'],
-      ['revising', 'released'],
+      ['released', 'revising'],
     ] as const)
       expect(() => transition(groupTransitions, { state: from }, to)).toThrow('cannot become');
   });

@@ -133,7 +133,7 @@ test.describe('without an OpenRouter key', () => {
   });
 });
 
-test('read what the assistant did and send feedback with the request', async ({ page }) => {
+test('read what the assistant did and mention the request in a message', async ({ page }) => {
   await page.goto('/chat');
   await send(page, 'A mountain lake at dawn please');
   await page.getByRole('button', { name: /^Worked for/ }).click();
@@ -142,13 +142,13 @@ test('read what the assistant did and send feedback with the request', async ({ 
   await expect(page.getByRole('button', { name: 'Copy result' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit request' }).click();
-  await page.getByRole('button', { name: '↩ Provide feedback' }).click();
-  await expect(page.getByRole('button', { name: 'View feedback request' })).toBeVisible();
+  await page.getByRole('button', { name: 'Mention in chat' }).click();
   const composer = page.getByRole('combobox', { name: 'Chat message' });
+  await expect(composer.getByText('Request 1')).toBeVisible();
   await composer.pressSequentially('Make it warmer');
   await composer.press('Enter');
-  await page.getByRole('button', { name: 'View attached request' }).click();
-  await expect(page.getByText('Request sent with this message · revision 1')).toBeVisible();
+  await page.getByRole('button', { name: 'Request 1', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Text to image' })).toBeVisible();
 });
 
 test('Chat says when it cannot reach Seed and reconnects', async ({ page }) => {

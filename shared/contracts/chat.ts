@@ -4,7 +4,7 @@ import { Closed, IdParams, MediaKind, maybe, Mode, Nullable, optional } from './
 import { GenerationRequest } from './generation.js';
 import { JobRecord } from './jobs.js';
 
-const Workflow = Type.Enum(workflowIds);
+export const Workflow = Type.Enum(workflowIds);
 const notes = Type.Record(Type.String(), Type.String());
 const strings = Type.Array(Type.String());
 export const MentionBinding = Type.Object({
@@ -35,22 +35,27 @@ export const ChatRevision = Type.Object({
   source_job_id: optional.string,
   after_message_id: maybe.string,
   run_id: optional.string,
+  /** Why this approved revision did not start. */
+  start_error: optional.string,
 });
 export type ChatRevision = Static<typeof ChatRevision>;
 export const ChatCard = Type.Object({
   timeline_start: optional.number,
   id: Type.String(),
   workflow: Workflow,
+  /** The request revision this one was made from, when a change to a request that already
+   *  left review made a new one. */
+  based_on: Type.Optional(Type.Object({ card_id: Type.String(), revision: Type.Number() })),
   revisions: Type.Array(ChatRevision),
 });
 export type ChatCard = Static<typeof ChatCard>;
+/** A request mentioned in a message: `[Request 3](request:<card id>)`. */
+export const requestMentionPattern = /\[([^\]]+)\]\(request:([^)]+)\)/;
 export const ChatGroup = Type.Object({
   id: Type.String(),
   after_message_id: maybe.string,
-  workflow: Workflow,
   state: Type.Enum(['assembling', 'reviewing', 'revising', 'released', 'stopped']),
   cards: Type.Array(ChatCard),
-  submission_error: optional.string,
 });
 export type ChatGroup = Static<typeof ChatGroup>;
 export const TurnStep = Type.Object({
@@ -80,14 +85,6 @@ export const ChatMessage = Type.Object({
   mention_bindings: Type.Optional(Type.Array(MentionBinding)),
   reasoning_text: optional.string,
   transcript: Type.Optional(TurnTranscript),
-  request_attachment: Type.Optional(
-    Type.Object({
-      card_id: Type.String(),
-      revision: Type.Number(),
-      request: GenerationRequest,
-      notes,
-    }),
-  ),
   assets: strings,
   created_at: Type.String(),
 });
@@ -97,7 +94,6 @@ export const ChatView = Type.Object({
   id: Type.String(),
   title: Type.String(),
   mode: Mode,
-  workflow: Nullable(Workflow),
   version: Type.Number(),
   epoch: Type.Number(),
   reasoning: Type.Boolean(),
@@ -161,7 +157,6 @@ export type BranchBody = Static<typeof BranchBody>;
 export const ChatSettings = Closed({
   version,
   title: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-  workflow: maybe.of(Workflow),
   reasoning: optional.boolean,
 });
 export type ChatSettings = Static<typeof ChatSettings>;
@@ -173,9 +168,8 @@ export const ChatMessageBody = Closed({
   text: Type.String({ minLength: 1, maxLength: 16000 }),
   assets: Type.Array(Type.String(), { maxItems: 24 }),
   mention_bindings: Type.Optional(Type.Array(mentionInput, { maxItems: 100 })),
-  card_id: optional.string,
-  revision: Type.Optional(version),
-  attach_request: optional.boolean,
+  /** A workflow named with a slash command: the agent starts this message in it. */
+  workflow: Type.Optional(Workflow),
 });
 export type ChatMessageBody = Static<typeof ChatMessageBody>;
 export const CardParams = Type.Object({ ...IdParams.properties, card: Type.String() });

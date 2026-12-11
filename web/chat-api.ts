@@ -13,6 +13,7 @@ import type {
   ChatSummary,
 } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
+import type { WorkflowId } from '../shared/studio.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { api, jobsChanged, keys, read } from './api.js';
@@ -183,9 +184,7 @@ export type MessageBody = {
     input_id?: string;
     channel?: 'audio';
   }>;
-  card_id?: string;
-  revision?: number;
-  attach_request?: boolean;
+  workflow?: WorkflowId;
 };
 
 /** Every chat action. Each answers with the chat, which goes through the version floor. */

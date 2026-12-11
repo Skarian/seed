@@ -68,7 +68,7 @@ describe('Seed Pi/OpenRouter integration', () => {
     const agent = createChatAgent({
       apiKey: 'fake',
       systemPrompt: 'Workflow guide',
-      tools: [
+      tools: () => [
         {
           name: 'prepare_video',
           label: 'Video',

@@ -324,7 +324,18 @@ it('opens chats in every saved shape and reports a damaged one once, by id only'
       expect(first.accounting).toEqual([accounting]);
       const main = chats.view('main');
       expect(main.messages).toEqual(mainRelease().messages);
-      expect(main.groups).toEqual(mainRelease().groups);
+      // An approved request that never started now carries its own error.
+      const [released, open] = mainRelease().groups;
+      const start_error = 'This approved request did not start. Retry to continue.';
+      expect(main.groups).toEqual([
+        released,
+        {
+          ...open!,
+          cards: [
+            { ...open!.cards[0]!, revisions: [{ ...open!.cards[0]!.revisions[0]!, start_error }] },
+          ],
+        },
+      ]);
       expect(main.jobs).toEqual([]);
       expect(main.accounting).toEqual([accounting, accounting]);
       for (const id of ['damaged', 'unreadable'])

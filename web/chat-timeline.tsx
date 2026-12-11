@@ -1,8 +1,12 @@
 import React, { useState } from 'react';
-import type { ChatDetails, ChatMessage, ChatRevision } from '../shared/contracts/chat.js';
+import {
+  requestMentionPattern,
+  type ChatDetails,
+  type ChatMessage,
+  type ChatRevision,
+} from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { RequestCard } from './chat-cards.js';
-import { SentRequest } from './chat-request.js';
 import { Reply, Transcript } from './chat-transcript.js';
 import { ApiError } from './api.js';
 import { workflowNames } from './format.js';
@@ -18,7 +22,7 @@ export const mentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/;
 const command = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
 /** Every chip token, as one capture group for `split`. */
 export const tokens = new RegExp(
-  `(${command}|\\[[^\\]]+\\]\\(asset:[^)]+\\)|\\[removed reference\\])`,
+  `(${command}|\\[[^\\]]+\\]\\((?:asset|request):[^)]+\\)|\\[removed reference\\])`,
 );
 export const commandName = (token: string) => {
   const id = workflowIds.find((item) => `/${item}` === token);
@@ -59,12 +63,18 @@ function timeline(chat: ChatDetails): Entry[] {
   ];
 }
 
-/** A user's text with commands as badges and mentions as buttons that open their input. */
-function UserText({ text, onOpen }: { text: string; onOpen: (asset: string) => void }) {
+/** A user's text with commands as badges, and mentions as buttons that open their input or
+ *  request. */
+function UserText(props: {
+  text: string;
+  onOpen: (asset: string) => void;
+  onReview: (card: string) => void;
+}) {
   let at = 0;
-  return text.split(tokens).map((part) => {
+  return props.text.split(tokens).map((part) => {
     const key = (at += part.length);
     const [, label, asset] = mentionPattern.exec(part) ?? [];
+    const [, name, card] = requestMentionPattern.exec(part) ?? [];
     if (commandName(part))
       return (
         <span
@@ -74,13 +84,25 @@ function UserText({ text, onOpen }: { text: string; onOpen: (asset: string) => v
           {commandName(part)}
         </span>
       );
+    if (card)
+      return (
+        <button
+          key={key}
+          type="button"
+          title="Review request"
+          onClick={() => props.onReview(card)}
+          className="rounded bg-surface px-1.5 text-sm font-medium"
+        >
+          {name}
+        </button>
+      );
     if (!asset) return part;
     return (
       <button
         key={key}
         type="button"
         title="Preview input"
-        onClick={() => onOpen(asset)}
+        onClick={() => props.onOpen(asset)}
         className="rounded bg-surface px-1.5 text-sm font-medium"
       >
         {label}
@@ -90,7 +112,12 @@ function UserText({ text, onOpen }: { text: string; onOpen: (asset: string) => v
 }
 
 type Open = (assets: string[], initial: string) => void;
-function Message(props: { chat: ChatDetails; message: ChatMessage; onOpen: Open }) {
+function Message(props: {
+  chat: ChatDetails;
+  message: ChatMessage;
+  onOpen: Open;
+  onReview: (card: string) => void;
+}) {
   const { chat, message, onOpen } = props;
   const user = message.role === 'user';
   if (message.role === 'event')
@@ -124,17 +151,14 @@ function Message(props: { chat: ChatDetails; message: ChatMessage; onOpen: Open 
           <p className="whitespace-pre-wrap text-sm text-muted">{message.reasoning_text}</p>
         </Disclosure>
       )}
-      {message.request_attachment && (
-        <SentRequest
-          names={chat.asset_manifest}
-          attachment={message.request_attachment}
-          onOpen={onOpen}
-        />
-      )}
       {files}
       {user ? (
         <p className="whitespace-pre-wrap break-words rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
-          <UserText text={message.text} onOpen={(id) => onOpen([id], id)} />
+          <UserText
+            text={message.text}
+            onOpen={(id) => onOpen([id], id)}
+            onReview={props.onReview}
+          />
         </p>
       ) : (
         message.text && <Reply text={message.text} />
@@ -171,6 +195,7 @@ export function AssetPreview(props: { ids: string[]; initial: string; onClose: (
 export function Timeline(props: {
   chat: ChatDetails;
   onReview: (card: string, revision?: number) => void;
+  onMention: (card: string) => void;
   onOpen: Open;
   onStop?: () => void;
 }) {
@@ -181,7 +206,13 @@ export function Timeline(props: {
     <div className="grid gap-6">
       {timeline(chat).map(({ key, message, card }) =>
         message ? (
-          <Message key={key} chat={chat} message={message} onOpen={props.onOpen} />
+          <Message
+            key={key}
+            chat={chat}
+            message={message}
+            onOpen={props.onOpen}
+            onReview={props.onReview}
+          />
         ) : (
           card && <RequestCard key={key} {...props} {...card} />
         ),

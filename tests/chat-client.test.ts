@@ -23,7 +23,6 @@ const chat = (version: number, values: Partial<ChatDetails> = {}): ChatDetails =
   id: 'chat-1',
   title: 'Synthetic chat',
   mode: 'sfw',
-  workflow: 'text-to-image',
   version,
   epoch: 0,
   reasoning: false,
@@ -103,12 +102,10 @@ const card = (id: string, ...revisions: ChatRevision[]): ChatCard => ({
   workflow: 'text-to-image',
   revisions,
 });
-const group = (state: ChatGroup['state'], cards: ChatCard[], error?: string): ChatGroup => ({
+const group = (state: ChatGroup['state'], cards: ChatCard[]): ChatGroup => ({
   id: 'group-1',
-  workflow: 'text-to-image',
   state,
   cards,
-  ...(error ? { submission_error: error } : {}),
 });
 /** The status of the latest revision of `cards[0]` in a group. */
 function statusOf(state: ChatGroup['state'], cards: ChatCard[], values: Partial<ChatDetails> = {}) {
@@ -130,9 +127,12 @@ describe('request card status', () => {
     expect(statusOf('stopped', [card('a', revision(1, 'approved'))])).toEqual({
       label: 'Stopped',
     });
-    expect(statusOf('revising', [card('a', revision(1, 'approved'))])).toEqual({
-      label: 'Revising…',
-    });
+    // Only a request the assistant is changing in its running turn waits for it.
+    const editing = card('a', { ...revision(1, 'undecided'), run_id: 'turn' });
+    const turn = { id: 'turn', role: 'assistant' as const, text: '', assets: [], created_at: '' };
+    const thinking = { activity: 'thinking' as const, messages: [turn] };
+    expect(statusOf('revising', [editing], thinking)).toEqual({ label: 'Revising…' });
+    expect(statusOf('revising', [card('b', revision(1, 'undecided'))], thinking)).toBeUndefined();
   });
 
   it('shows nothing while undecided or once jobs report their own state', () => {
@@ -141,40 +141,18 @@ describe('request card status', () => {
     expect(statusOf('reviewing', [card('a', revision(1, 'approved', ['job-1']))])).toBeUndefined();
   });
 
-  it('shows preparing, then waits for the other decisions and points at the next request', () => {
+  it('shows an approved request preparing, without waiting for the others', () => {
     const approved = card('a', revision(1, 'approved'));
-    expect(statusOf('reviewing', [approved], { activity: 'preparing' })).toEqual({
-      label: 'Preparing…',
-    });
-    const second = card('b', revision(1, 'undecided'));
-    const third = card('c', revision(1, 'undecided'));
-    expect(statusOf('reviewing', [approved, second])).toEqual({
-      label: 'Waiting for 1 other decision',
-      next: second,
-    });
-    expect(statusOf('reviewing', [approved, second, third])).toMatchObject({
-      label: 'Waiting for 2 other decisions',
-      next: second,
-    });
+    const others = [approved, card('b', revision(1, 'undecided'))];
+    expect(statusOf('reviewing', others)).toEqual({ label: 'Preparing…' });
   });
 
-  it('offers to retry a request that could not start, naming one or all approved requests', () => {
-    const approved = card('a', revision(1, 'approved'));
-    expect(statusOf('reviewing', [approved, card('b', revision(1, 'denied'))])).toEqual({
-      label: 'Couldn’t start',
-      error: 'These approved requests did not start. Retry to continue.',
-      retry: 'Retry start',
-    });
-    const both = [approved, card('b', revision(1, 'approved'))];
-    const [first] = both;
-    const latest = first?.revisions[0];
-    if (!first || !latest) throw Error('Missing revision.');
-    expect(
-      requestStatus(chat(3), group('reviewing', both, 'No worker accepted it.'), first, latest),
-    ).toEqual({
+  it('offers to retry a request that could not start', () => {
+    const failed = { ...revision(1, 'approved'), start_error: 'No worker accepted it.' };
+    expect(statusOf('reviewing', [card('a', failed)])).toEqual({
       label: 'Couldn’t start',
       error: 'No worker accepted it.',
-      retry: 'Retry approved requests',
+      retry: 'Retry start',
     });
   });
 });

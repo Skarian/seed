@@ -175,7 +175,8 @@ test('mention inputs in a message and in a request, then branch it with the same
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
 
-  // A branch draft offers the request's input, and the message binds the mention to it.
+  // A branch draft offers the request's input, and the message mentions the branched request
+  // and binds the input mention to it.
   await page.getByRole('button', { name: 'Create another request' }).click();
   await page.getByRole('button', { name: 'Branch in Chat' }).click();
   await page.getByRole('button', { name: 'Same seed' }).click();
@@ -189,11 +190,10 @@ test('mention inputs in a message and in a request, then branch it with the same
   await sendButton.click();
   const body: unknown = (await message).postDataJSON();
   expect(body).toMatchObject({
-    card_id: expect.any(String),
-    attach_request: true,
+    text: expect.stringMatching(/^\[Request 2\]\(request:[^)]+\) Again, with /),
     mention_bindings: [{ token: expect.stringContaining('[image1]'), input_id: 'input1' }],
   });
-  await expect(page.getByRole('article', { name: 'Image to image request' })).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Request 2', exact: true })).toBeVisible();
 });
 
 test('branch a Generate output into a new chat, keeping the draft across a reload', async ({
@@ -222,7 +222,7 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await composer(page).press('Enter');
   await expectChat(page, 'Mountain lake');
   await expect(page.getByRole('article', { name: 'Text to image request' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'View attached request' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Request 1', exact: true })).toBeVisible();
   await expect(draft).toBeHidden();
 
   // A draft whose output is gone says so, and can be removed.
