@@ -357,7 +357,11 @@ export function requestTools(
   };
 }
 const UseWorkflow = Type.Object(
-  { workflow: Type.Enum(workflowIds, { description: 'The workflow to make active.' }) },
+  {
+    workflow: Type.Enum(workflowIds, {
+      description: `The workflow id to make active: one of ${workflowIds.join(', ')}.`,
+    }),
+  },
   { additionalProperties: false },
 );
 /** The tools of one turn: use_workflow, and the active workflow's request tools. Reading video
@@ -371,13 +375,15 @@ export function turnTools(
   let active = options.workflow;
   const forWorkflow = requestTools(store, turn, assets);
   const { mode } = store.get(turn.id);
-  // use_workflow makes a workflow active: its guide and LoRAs go to the agent, and its request
-  // tools replace the previous workflow's from the next model call on.
+  // use_workflow makes a workflow active: its guide and LoRAs go to the agent. A model often
+  // calls it together with create_request, and a reply's calls run with the tools it was sent,
+  // so the request tools are always offered and save in the workflow active when they run. Their
+  // schema is the active workflow's; before one is active, any arguments reach that check.
   const use = {
     name: 'use_workflow',
     label: 'Use workflow',
     description:
-      "Load a workflow's guide and make it active, so create_request and edit_request work in it. Call it before preparing or editing a request in a workflow that is not active.",
+      "Load a workflow's guide and make it active, so create_request and edit_request work in it. Call it alone, before preparing or editing a request in a workflow that is not active, and read its result first: it lists that workflow's request settings.",
     parameters: UseWorkflow,
     execute: (_call: string, raw: unknown) => {
       if (!Value.Check(UseWorkflow, raw)) return Promise.reject(new Error('Choose a workflow.'));
@@ -389,9 +395,21 @@ export function turnTools(
       return Promise.resolve({ content: [{ type: 'text' as const, text }], details: { workflow } });
     },
   };
+  const request = (name: string): AgentTool<TSchema, object> => {
+    const of = (workflow?: WorkflowId) =>
+      workflow && forWorkflow(workflow).find((t) => t.name === name);
+    const idle = { name, label: name, description: 'Call use_workflow first.' };
+    return {
+      ...(of(active) || { ...idle, parameters: Type.Object({}) }),
+      execute: (call: string, raw: unknown) =>
+        of(active)?.execute(call, raw) ??
+        Promise.reject(new Error('No workflow is active. Call use_workflow first.')),
+    };
+  };
   return (): AgentTool<TSchema, object>[] => [
     use,
-    ...(active ? forWorkflow(active) : []),
+    request('create_request'),
+    request('edit_request'),
     ...(active === 'reference-to-video' && options.readInput ? [options.readInput] : []),
   ];
 }

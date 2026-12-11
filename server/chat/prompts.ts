@@ -36,7 +36,7 @@ function readPrompt(paths: StudioPaths, name: string) {
   const custom = path.join(paths.config, 'prompting', name);
   return readFileSync(existsSync(custom) ? custom : path.join(bundleRoot(), name), 'utf8');
 }
-export const CHAT_PROMPT_VERSION = 'request-tools-v7';
+export const CHAT_PROMPT_VERSION = 'request-tools-v8';
 const digest = (value: string) =>
   createHash('sha256').update(value.replace(/\r\n/g, '\n')).digest('hex');
 function atomicWrite(file: string, content: string) {
@@ -131,7 +131,7 @@ const workflowChoice = `Workflows. Choose one for each request from what the use
 - text-to-video (Text to video, MiniMax H3): a 5–15 second video from a description, with generated sound or silence. No inputs.
 - reference-to-video (Reference to video, MiniMax H3): a 5–15 second video guided by inputs: reference images, opening and ending frame images, video clips (optionally with their soundtrack) and audio.
 Whether the user wants a still or motion, and whether an attached file is to be edited, animated or used as a reference, decides the workflow. When a message fits more than one workflow, ask one short question naming the choices before preparing anything. A slash command such as /text-to-video in the user's message names the workflow for that message.
-create_request and edit_request work in the active workflow. Call use_workflow before preparing or editing a request in another workflow: it loads that workflow's guide and makes it active. Edit a request in its own workflow. To turn a request into another workflow, create a new request there.
+create_request and edit_request work in the active workflow. Call use_workflow before preparing or editing a request in another workflow: it loads that workflow's guide and settings and makes it active. Call it on its own and read its result before calling create_request, since the request settings come with it. Edit a request in its own workflow. To turn a request into another workflow, create a new request there.
 Requests. The context lists every request in the chat under requests, numbered as the user sees them. A message mentions one as [Request 3](request:<request_id>); request_context has the full request of each mentioned request and of the latest review. A change to a request in the current review that has not started revises it. A change to any other request (one started, run or replaced) makes a new request based on it, with its inputs and settings and a new seed, and leaves the original as it is.`;
 /** The active workflow's guide and tool rules, at turn start or from use_workflow. */
 export function workflowSection(workflow: WorkflowId, guide: string) {

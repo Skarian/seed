@@ -30,8 +30,9 @@ it('starts with no workflow, and use_workflow loads one guide and switches the r
       const done = await idle(chats, c.id);
       expect(done.error).toBeNull();
       const [first, second] = requests;
-      // No guide is loaded until the agent picks a workflow.
-      expect(names(first)).toEqual(['use_workflow']);
+      // No guide or request schema is loaded until the agent picks a workflow.
+      expect(names(first)).toEqual(['use_workflow', 'create_request', 'edit_request']);
+      expect(createSchema(first)).toEqual({});
       expect(partText(first!, 'system')).toContain('Workflows. Choose one');
       expect(partText(first!, 'system')).not.toContain(videoGuide);
       expect(partText(first!, 'system')).not.toContain(imageGuide);
@@ -47,6 +48,30 @@ it('starts with no workflow, and use_workflow loads one guide and switches the r
     script(requests, [
       call('use_workflow', { workflow: 'text-to-video' }),
       call('create_request', { prompt: 'Waves crash against a lighthouse at dusk.' }),
+    ]),
+  );
+});
+
+it('a request made in the same reply as use_workflow is saved in the new workflow', () => {
+  const requests: ProviderBody[] = [];
+  return withChats(
+    async ({ chats }) => {
+      const c = chats.create('sfw');
+      chats.send(c.id, {
+        version: c.version,
+        text: 'A video of waves',
+        assets: [],
+        workflow: 'text-to-image',
+      });
+      const done = await idle(chats, c.id);
+      expect(done.groups[0]!.cards.map((card) => card.workflow)).toEqual(['text-to-video']);
+    },
+    script(requests, [
+      () =>
+        toolCalls([
+          { id: 'use', name: 'use_workflow', args: { workflow: 'text-to-video' } },
+          { id: 'make', name: 'create_request', args: { prompt: 'Waves at dusk.' } },
+        ]),
     ]),
   );
 });

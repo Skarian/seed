@@ -126,10 +126,11 @@ export function fakeChat() {
   const bodies: ChatBody[] = [];
   const reply = (body: ChatBody): ChatReply => {
     const tool = body.tools?.find((t) => t.function?.name === 'create_request');
-    // Before a request with no workflow active, it picks Text to image, as the assistant
-    // would for a scene.
+    // Before a request with no workflow active (create_request has no settings yet), it picks
+    // Text to image, as the assistant would for a scene.
     const [next] = queue;
-    if (!tool && (!next || (typeof next === 'object' && 'request' in next)))
+    const inactive = !JSON.stringify(tool?.function?.parameters ?? {}).includes('"prompt"');
+    if (inactive && (!next || (typeof next === 'object' && 'request' in next)))
       return { workflow: 'text-to-image' };
     const queued = queue.shift();
     if (queued) return queued;
