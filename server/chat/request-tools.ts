@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { ChatGroup } from '../../shared/contracts/chat.js';
+import type { ChatCard, ChatGroup } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
@@ -242,11 +242,9 @@ export function requestTools(
   store: ChatStore,
   turn: { id: string; epoch: number; runId: string },
   assets: ToolAsset[],
-  target?: string,
 ) {
   const initial = store.get(turn.id),
     snapshots = new Map(allCards(initial).map((c) => [c.id, latest(c).number]));
-  let feedback = target;
   const built = new Map<WorkflowId, ReturnType<typeof workflowTools>>();
   function workflowTools(workflow: WorkflowId) {
     const schemas = requestToolSchemas(
@@ -254,43 +252,48 @@ export function requestTools(
       initial.mode,
       store.eligibleLoras(initial.mode, workflow).length > 0,
     );
-    /** The open review and the card a call edits: the named card, or the feedback card when it
-     *  is in this workflow. */
+    /** The open review and the card an edit names. A card outside the open review is the base of
+     *  a new one, so it is not returned as the card to amend. */
     const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
       if (current.epoch !== turn.epoch) throw Error('This run is no longer active.');
       const group = openGroup(current);
-      const named = operation === 'edit' ? requestId : feedback;
-      const card = group?.cards.find((c) => c.id === named);
-      if (operation === 'edit' && !card)
+      if (operation === 'create') return { group };
+      const cards = allCards(current),
+        named = cards.find((c) => c.id === requestId);
+      if (!named)
         throw Error(
-          'Request not found. Use a request_id listed in current review. A failed create has no request_id.',
+          `Request not found. Use one of these request_id values: ${cards.map((c) => c.id).join(', ') || 'none'}. A failed create has no request_id.`,
         );
-      if (card && card.workflow !== workflow) {
-        if (operation === 'create') return { group, card: undefined };
+      if (named.workflow !== workflow)
         throw Error(
-          `This request is ${card.workflow}. Call use_workflow with ${card.workflow} to edit it, or create a new request in ${workflow}.`,
+          `This request is ${named.workflow}. Call use_workflow with ${named.workflow} to edit it, or create a new request in ${workflow}.`,
         );
-      }
-      if (operation === 'create' && named !== undefined && !card)
-        throw Error(
-          'Request not found. Use a request_id listed in current review. A failed create has no request_id.',
-        );
-      if (card && snapshots.get(card.id) !== latest(card).number)
+      if (!group?.cards.includes(named)) return { group, base: named };
+      if (snapshots.get(named.id) !== latest(named).number)
         throw Error(
           'Request changed after this agent started. Read the current request before editing; no changes were saved.',
         );
-      return { group, card };
+      return { group, card: named };
+    };
+    /** The request a change starts from. One made from another request gets a new seed, unless
+     *  the change sets one. */
+    const previousOf = (card?: ChatCard, base?: ChatCard) => {
+      if (card) return latest(card).request;
+      if (!base) return undefined;
+      const request = structuredClone(latest(base).request);
+      delete request.resolved_seeds;
+      return { ...request, seed: 'random' as const };
     };
     const save = (operation: 'create' | 'edit', raw: unknown) => {
       const current = store.get(turn.id),
         args = toolArguments(raw),
-        { group, card } = edited(current, operation, args.request_id);
+        { group, card, base } = edited(current, operation, args.request_id);
       const request = prepareRequest(
         {
           workflow,
           mode: current.mode,
           assets,
-          previous: card && latest(card).request,
+          previous: previousOf(card, base),
           referenceMode: referenceMode(),
         },
         args,
@@ -308,12 +311,12 @@ export function requestTools(
       const saved = card ?? {
         id: randomUUID(),
         workflow,
+        ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
         revisions: [store.revision(current, request, 1)],
       };
       if (!card) open.cards.push(saved);
       latest(saved).run_id = turn.runId;
       snapshots.set(saved.id, latest(saved).number);
-      if (feedback === saved.id) feedback = undefined;
       delete open.submission_error;
       store.save(current);
       return {
@@ -331,7 +334,7 @@ export function requestTools(
       description:
         operation === 'create'
           ? 'Prepare one new request for user review. Does not generate media.'
-          : 'Change an existing request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged.',
+          : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A request outside the current review stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
       parameters: schemas[operation],
       execute: (_call: string, raw: unknown) => {
         try {
@@ -363,10 +366,10 @@ export function turnTools(
   store: ChatStore,
   turn: { id: string; epoch: number; runId: string },
   assets: ToolAsset[],
-  options: { workflow?: WorkflowId; target?: string; readInput?: AgentTool<TSchema, object> },
+  options: { workflow?: WorkflowId; readInput?: AgentTool<TSchema, object> },
 ) {
   let active = options.workflow;
-  const forWorkflow = requestTools(store, turn, assets, options.target);
+  const forWorkflow = requestTools(store, turn, assets);
   const { mode } = store.get(turn.id);
   // use_workflow makes a workflow active: its guide and LoRAs go to the agent, and its request
   // tools replace the previous workflow's from the next model call on.

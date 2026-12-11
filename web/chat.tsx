@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { ChatDetails } from '../shared/contracts/chat.js';
+import { requestMentionPattern, type ChatDetails } from '../shared/contracts/chat.js';
 import { jobActive } from '../shared/jobs.js';
 import { workflowIds } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
@@ -11,7 +11,8 @@ import {
   useConnection,
   type Connection,
 } from './chat-api.js';
-import { AttachedRequest, useBranchDraft, type Feedback } from './chat-request.js';
+import { requestToken } from './chat-cards.js';
+import { AttachedRequest, useBranchDraft } from './chat-request.js';
 import { Attachments, useMentions } from './chat-inputs.js';
 import { useFollow, useSend } from './chat-send.js';
 import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
@@ -93,7 +94,6 @@ function ChatView({ chatId }: { chatId?: string }) {
   const connection = useConnection(query);
   const chat = chatId ? query.data : undefined;
   const [review, setReview] = useState<{ card: string; revision?: number }>();
-  const [feedback, setFeedback] = useState<Feedback>();
   const draft = useBranchDraft(mode, chatId);
   const [preview, setPreview] = useState<{ ids: string[]; initial: string }>();
   const composer = useRef<ComposerHandle>(null);
@@ -110,6 +110,8 @@ function ChatView({ chatId }: { chatId?: string }) {
     JSON.stringify([chat?.version, chat?.partial?.length, chat?.jobs.map((job) => job.state)]),
   );
   const open = (ids: string[], initial: string) => setPreview({ ids, initial });
+  const mention = (card: string) =>
+    chat && composer.current?.insert(`${requestToken(chat, card)} `);
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[800px] flex-col px-4 wide:min-h-dvh sm:px-6">
       <h1 className="sr-only">{chat?.title ?? 'New chat'}</h1>
@@ -124,6 +126,7 @@ function ChatView({ chatId }: { chatId?: string }) {
           chat={chat}
           loading={!!chatId && !chat}
           onReview={(card, revision) => setReview({ card, revision })}
+          onMention={mention}
           onOpen={open}
           onStop={stop.onStop}
         />
@@ -132,8 +135,6 @@ function ChatView({ chatId }: { chatId?: string }) {
         chat={chat}
         chatId={chatId}
         composer={composer}
-        feedback={feedback}
-        onFeedback={setFeedback}
         draft={draft}
         onReview={(card) => setReview({ card })}
         onOpen={open}
@@ -148,11 +149,7 @@ function ChatView({ chatId }: { chatId?: string }) {
           revision={review.revision}
           onClose={() => setReview(undefined)}
           onStop={stop.onStop}
-          onFeedback={(card, revision) => {
-            if (draft.pending) draft.clear();
-            setFeedback({ card, revision });
-            composer.current?.focus();
-          }}
+          onMention={mention}
         />
       )}
       {preview && <AssetPreview {...preview} onClose={() => setPreview(undefined)} />}
@@ -161,15 +158,14 @@ function ChatView({ chatId }: { chatId?: string }) {
   );
 }
 
-/** The request the message carries: feedback wins over a branch draft, and a draft that is
- *  still loading holds the message back. */
-function attachment(feedback: Feedback | undefined, draft: ReturnType<typeof useBranchDraft>) {
-  const branch = feedback ? undefined : draft.branch;
-  return {
-    branch,
-    attachedRequest: feedback?.revision.request ?? branch?.jobs[0]?.request,
-    loading: !feedback && draft.pending && !branch,
-  };
+/** The request whose inputs the message can mention by their labels: the one request it
+ *  mentions, or the branch draft. */
+function mentionedRequest(chat: ChatDetails | undefined, text: string, draft: BarProps['draft']) {
+  const ids = new Set([...text.matchAll(new RegExp(requestMentionPattern, 'g'))].map((m) => m[2]));
+  const [id] = ids;
+  const card =
+    ids.size === 1 ? chat?.groups.flatMap((g) => g.cards).find((c) => c.id === id) : undefined;
+  return card?.revisions.at(-1)?.request ?? draft.branch?.jobs[0]?.request;
 }
 
 /** The slash commands: one per workflow, and reasoning on or off. */
@@ -187,8 +183,6 @@ type BarProps = {
   chat?: ChatDetails;
   chatId?: string;
   composer: React.RefObject<ComposerHandle | null>;
-  feedback?: Feedback;
-  onFeedback: (feedback?: Feedback) => void;
   draft: ReturnType<typeof useBranchDraft>;
   onReview: (card: string) => void;
   onOpen: (ids: string[], initial: string) => void;
@@ -197,22 +191,26 @@ type BarProps = {
   connection: { state: Connection; reconnect: () => void };
 };
 /** The message being written: its attached request and files, the text, and Send or Stop. */
-function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...props }: BarProps) {
+function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: BarProps) {
   const configured = useChatConfig().data?.configured !== false;
   const actions = useChatActions();
   const inputs = useInputs('reference-to-video', { defer: true });
   const draftKey = `draft.${chatId ?? ''}`;
   const [text, setText] = useState(() => (chatId ? remembered.get(draftKey) : unsaved));
   const [local, setLocal] = useState({ reasoning: true });
-  const { branch, attachedRequest, loading } = attachment(feedback, draft);
-  const mentions = useMentions(chat, inputs, text, props.onOpen, attachedRequest);
+  const mentions = useMentions(
+    chat,
+    inputs,
+    text,
+    props.onOpen,
+    mentionedRequest(chat, text, draft),
+  );
   const reasoning = chat?.reasoning ?? local.reasoning;
   const send = useSend(
     chat,
     inputs,
     (id) => {
       write('');
-      props.onFeedback(undefined);
       inputs.reset();
       props.onSent();
       if (id !== chatId || draft.pending)
@@ -230,18 +228,18 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...p
     else unsaved = next;
     setText(next);
   }
-  // A busy chat, a loading attachment or a lost connection holds the message back.
+  // A busy chat, a loading attachment or draft, or a lost connection holds the message back.
   const held =
     send.busy ||
     (!!chat && chat.activity !== 'idle') ||
     inputs.busy ||
-    loading ||
+    (draft.pending && !draft.branch) ||
     connection.state !== 'online';
   function submit() {
     // A slash command names this message's workflow; otherwise the agent chooses.
-    const workflow = workflowIn(text) ?? attachedRequest?.workflow;
+    const workflow = workflowIn(text);
     if (held || !configured || mentions.missing || !text.trim()) return;
-    void send.submit(text, { workflow, reasoning }, { feedback, branch }, mentions.binding);
+    void send.submit(text, { workflow, reasoning }, draft.branch, mentions.binding);
   }
   const commands = commandChoices(reasoning, () => {
     settings({ reasoning: !reasoning });
@@ -276,13 +274,7 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...p
         }}
         className="relative mt-2 rounded-lg border border-line-strong bg-surface shadow-float focus-within:border-accent/60"
       >
-        <AttachedRequest
-          feedback={feedback}
-          branch={branch}
-          error={draft.error}
-          onReview={props.onReview}
-          onRemove={() => (feedback ? props.onFeedback(undefined) : draft.clear())}
-        />
+        <AttachedRequest branch={draft.branch} error={draft.error} onRemove={draft.clear} />
         <Attachments
           inputs={inputs}
           disabled={send.busy}
@@ -297,6 +289,9 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...p
           tokens={tokens}
           chip={(token) => {
             const command = commandName(token);
+            const [, label, card] = requestMentionPattern.exec(token) ?? [];
+            if (label && card)
+              return { label, title: 'Review request', onOpen: () => props.onReview(card) };
             return command ? { label: command } : mentions.chip(token);
           }}
           commands={commands}

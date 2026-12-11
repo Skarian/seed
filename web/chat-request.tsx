@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ChatCard, ChatMessage, ChatRevision } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { api } from './api.js';
-import { plural, workflowNames } from './format.js';
+import { workflowNames } from './format.js';
 import { RequestSummary } from './jobs.js';
 import { useLoraNames } from './loras.js';
 import { MediaThumb, thumbnail } from './media-files.js';
@@ -14,8 +13,8 @@ import { navigate, useSearch } from './router.js';
 import { ErrorText, IconButton, icons } from './ui.js';
 
 // A request as Chat shows it outside its card: the input and LoRA summary of a card header,
-// a sent request, and the request attached to the message being written: feedback on a
-// prepared request, or a branch from finished outputs that is proposed when it is sent.
+// and a branch from finished outputs, attached to the message being written and proposed
+// when it is sent.
 
 type Open = (ids: string[], initial: string) => void;
 
@@ -67,44 +66,6 @@ export function LoraChips({ request }: { request: GenerationRequest }) {
   );
 }
 
-/** The request a message was sent with. */
-export function SentRequest(props: {
-  names: Array<{ id: string; name: string }>;
-  attachment: NonNullable<ChatMessage['request_attachment']>;
-  onOpen: Open;
-}) {
-  const { request, revision, notes } = props.attachment;
-  const [open, setOpen] = useState(false);
-  const count = request.references?.length ?? 0;
-  return (
-    <div
-      aria-label="Attached request"
-      className="flex items-center gap-2.5 rounded-md border border-line bg-surface px-2.5 py-2 text-sm"
-    >
-      <FirstInput request={request} onOpen={props.onOpen} />
-      <button
-        type="button"
-        aria-label="View attached request"
-        onClick={() => setOpen(true)}
-        className="text-left font-medium hover:underline"
-      >
-        {workflowNames[request.workflow]}
-      </button>
-      {count > 0 && <span className="text-subtle">{plural(count, 'input')}</span>}
-      {open && (
-        <RequestDialog
-          caption={`Request sent with this message · revision ${revision}`}
-          request={request}
-          inputs={props.names}
-          notes={notes}
-          onClose={() => setOpen(false)}
-        />
-      )}
-    </div>
-  );
-}
-
-export type Feedback = { card: ChatCard; revision: ChatRevision };
 export type Branch = { jobs: JobRecord[]; fresh: boolean };
 
 /** Loads `?fromJob=&seed=&outputs=`, checking the outputs share one request in this mode. */
@@ -150,24 +111,16 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
   };
 }
 
-/** The attached request's row above the composer: open it, or remove it. A branch draft opens
- *  as it will be proposed: its request for as many outputs, and their seeds. */
-export function AttachedRequest(props: {
-  feedback?: Feedback;
-  branch?: Branch;
-  error?: string;
-  onReview: (card: string) => void;
-  onRemove: () => void;
-}) {
-  const { feedback, branch } = props;
+/** The branch draft's row above the composer: open it, or remove it. It opens as it will be
+ *  proposed: its request for as many outputs, and their seeds. */
+export function AttachedRequest(props: { branch?: Branch; error?: string; onRemove: () => void }) {
+  const { branch } = props;
   const [details, setDetails] = useState(false);
   const first = branch?.jobs[0];
-  const request = feedback?.revision.request ?? first?.request;
+  const request = first?.request;
   if (!request && !props.error) return null;
   const name = request ? workflowNames[request.workflow] : '';
-  const label = feedback
-    ? `Feedback on ${name} · revision ${feedback.revision.number}`
-    : `Draft · ${name} · ${branch?.fresh ? 'new seed' : 'same seed'} · not sent`;
+  const label = `Draft · ${name} · ${branch?.fresh ? 'new seed' : 'same seed'} · not sent`;
   return (
     <div className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-sm">
       <span className="text-accent-ink">{icons.generate}</span>
@@ -176,18 +129,14 @@ export function AttachedRequest(props: {
       ) : (
         <button
           type="button"
-          aria-label={feedback ? 'View feedback request' : 'View draft request'}
-          onClick={() => (feedback ? props.onReview(feedback.card.id) : setDetails(true))}
+          aria-label="View draft request"
+          onClick={() => setDetails(true)}
           className="min-w-0 flex-1 truncate text-left hover:underline"
         >
           {label}
         </button>
       )}
-      <IconButton
-        label={feedback ? 'Remove feedback request' : 'Remove draft request'}
-        size="sm"
-        onClick={props.onRemove}
-      >
+      <IconButton label="Remove draft request" size="sm" onClick={props.onRemove}>
         {icons.close}
       </IconButton>
       {details && branch && first && (

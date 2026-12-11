@@ -87,13 +87,11 @@ it('anchors replacements below replies and keeps only the latest revision approv
     expect(originalAnchor).toBe(c.messages.at(-1)!.id);
     await chats.decide(c.id, b!.id, 1, 'approved');
     c = chats.view(c.id);
-    queue.push([{ operation: 'create', request: { ...request, prompt: 'Updated scene' } }]);
+    queue.push([{ operation: 'revise', request_id: a!.id, changes: { prompt: 'Updated scene' } }]);
     chats.send(c.id, {
       version: c.version,
-      text: 'Change this scene',
+      text: `[Request 1](request:${a!.id}) Change this scene`,
       assets: [],
-      card_id: a!.id,
-      revision: 1,
     });
     c = await idle(chats, c.id);
     expect(c.groups[0]!.cards).toHaveLength(2);
@@ -152,10 +150,8 @@ it('edits prompts with a full replacement while preserving other settings', () =
     ]);
     chats.send(c.id, {
       version: c.version,
-      text: 'Soften the lighting',
+      text: `[Request 1](request:${card.id}) Soften the lighting`,
       assets: [],
-      card_id: card.id,
-      revision: 1,
     });
     c = await idle(chats, c.id);
     expect(c.groups[0]!.cards[0]!.revisions.at(-1)!.request).toMatchObject({
@@ -165,42 +161,39 @@ it('edits prompts with a full replacement while preserving other settings', () =
     });
   }));
 
-it('persists the sent request snapshot independently of later revisions', () =>
+it('makes a change to a request that already ran a new request based on it, with a new seed', () =>
   scripted(async (studio) => {
-    const { chats, queue } = studio;
-    let c = await drafted(studio, 'Create a scene');
+    const { chats, queue, jobs } = studio;
+    let c = await drafted(studio, 'Create a scene', [
+      { operation: 'create', request: { ...request, seed: '7' } },
+    ]);
     const card = c.groups[0]!.cards[0]!;
+    await chats.decide(c.id, card.id, 1, 'approved');
+    for (const job of jobs.all()) jobs.save({ ...job, state: 'failed' });
+    c = chats.view(c.id);
     queue.push([
       { operation: 'revise', request_id: card.id, changes: { prompt: 'A misty landscape' } },
     ]);
     chats.send(c.id, {
       version: c.version,
-      text: 'Add mist',
+      text: `[Request 1](request:${card.id}) Add mist`,
       assets: [],
-      card_id: card.id,
-      revision: 1,
-      attach_request: true,
     });
     c = await idle(chats, c.id);
-    const message = c.messages.filter((m) => m.role === 'user').at(-1)!;
-    expect(message.request_attachment).toMatchObject({
-      card_id: card.id,
-      revision: 1,
-      request: { prompt: request.prompt },
+    expect(c.groups[0]!.cards[0]!.revisions).toHaveLength(1);
+    const derived = c.groups.at(-1)!.cards[0]!;
+    expect(derived.based_on).toEqual({ card_id: card.id, revision: 1 });
+    expect(derived.revisions[0]!.request).toMatchObject({
+      prompt: 'A misty landscape',
+      seed: 'random',
     });
-    expect(c.groups[0]!.cards[0]!.revisions.at(-1)!.request.prompt).toBe('A misty landscape');
-    c = chats.revise(c.id, card.id, 2, { ...request, prompt: 'Another edit' });
-    expect(c.messages.find((m) => m.id === message.id)!.request_attachment!.request.prompt).toBe(
-      request.prompt,
-    );
     expect(() =>
       chats.send(c.id, {
         version: c.version,
-        text: 'Missing target',
+        text: '[Request 9](request:gone) Again',
         assets: [],
-        attach_request: true,
       }),
-    ).toThrow('Choose the request');
+    ).toThrow('A mentioned request is not in this chat.');
   }));
 
 it('Chat supplies owner LoRA guidance and approves without a pricing service', () =>

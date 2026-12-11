@@ -224,12 +224,11 @@ export function agentRequest(request: GenerationRequest, assets: ToolAsset[] = [
       : {}),
   };
 }
-/** The latest request tool call of the turns since this run's target or attachments changed. */
+/** The latest request tool call of the turns since the attachments changed. */
 function priorAttempt(chat: StoredChat, runId: string): TurnStep | undefined {
   const current = runOf(chat, runId);
   if (current.source_assets?.length) return undefined;
   for (const prior of chat.runs.filter((r) => r.id !== runId).reverse()) {
-    if (prior.target_request_id !== current.target_request_id) return undefined;
     const attempt = (chat.messages.find((m) => m.id === prior.id)?.transcript?.steps ?? [])
       .filter((s) => s.kind === 'tool' && /^(create|edit)_request$/.test(s.name ?? ''))
       .at(-1);
@@ -239,7 +238,7 @@ function priorAttempt(chat: StoredChat, runId: string): TurnStep | undefined {
 }
 /** A recorded tool result; its text parts carry the tool's JSON report. */
 const ToolResult = Type.Object({ content: Type.Array(Type.Object({ text: optional.string })) });
-/** The unsaved request tool call of an earlier attempt at this run's target, if it failed. */
+/** The unsaved request tool call of the latest attempt, if it failed. */
 function lastAttempt(chat: StoredChat, runId: string) {
   const attempt = priorAttempt(chat, runId);
   if (!attempt || attempt.state === 'succeeded') return undefined;
@@ -348,6 +347,17 @@ export function turnContext(
       revision: latest(c).number,
       decision: latest(c).decision,
     })),
-    feedback_card: runOf(chat, runId).target_request_id,
+    // Every request in the chat, numbered as the user sees them: "Request 3" is number 3.
+    requests: chat.groups
+      .flatMap((g) => g.cards.map((c) => ({ g, c })))
+      .map(({ g, c }, index) => ({
+        number: index + 1,
+        id: c.id,
+        workflow: c.workflow,
+        state: g.state,
+        decision: latest(c).decision,
+        ...(c.based_on ? { based_on: c.based_on.card_id } : {}),
+        prompt_start: latest(c).request.prompt.slice(0, 120),
+      })),
   };
 }

@@ -112,10 +112,10 @@ type Props = {
   cardId: string;
   revision?: number;
   onClose: () => void;
-  onFeedback: (card: ChatCard, revision: ChatRevision) => void;
+  onMention: (card: string) => void;
   onStop?: () => void;
 };
-export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Props) {
+export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Props) {
   const actions = useChatActions();
   const candidates = usePreferences().data?.candidates === true;
   const draft = useDraft(chat, cardId, props.revision);
@@ -146,8 +146,8 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
       missingInput={!!draft.missing}
       onRestore={() => run(() => send(true).then(onClose))}
       onSave={() => run(() => send(false).then(() => draft.show(total + 1)))}
-      onFeedback={() => {
-        onFeedback(card, revision);
+      onMention={() => {
+        onMention(card.id);
         onClose();
       }}
       onApprove={() =>
@@ -286,18 +286,26 @@ function Footer(props: {
   missingInput: boolean;
   onRestore: () => void;
   onSave: () => void;
-  onFeedback: () => void;
+  onMention: () => void;
   onApprove: () => void;
 }) {
+  const mention = !props.dirty && (
+    <Button title="Mention this request in your next message" onClick={props.onMention}>
+      Mention in chat
+    </Button>
+  );
   if (!props.editable)
     return (
-      <Button
-        variant="primary"
-        disabled={props.busy || props.missingInput}
-        onClick={props.onRestore}
-      >
-        {props.historical ? 'Restore revision' : 'Restore request'}
-      </Button>
+      <>
+        {mention}
+        <Button
+          variant="primary"
+          disabled={props.busy || props.missingInput}
+          onClick={props.onRestore}
+        >
+          {props.historical ? 'Restore revision' : 'Restore request'}
+        </Button>
+      </>
     );
   return (
     <>
@@ -306,9 +314,7 @@ function Footer(props: {
           Save changes
         </Button>
       ) : (
-        <Button title="Return to the composer with this request" onClick={props.onFeedback}>
-          ↩ Provide feedback
-        </Button>
+        mention
       )}
       {props.approve && (
         <Button

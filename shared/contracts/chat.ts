@@ -41,9 +41,14 @@ export const ChatCard = Type.Object({
   timeline_start: optional.number,
   id: Type.String(),
   workflow: Workflow,
+  /** The request revision this one was made from, when a change to a request that already
+   *  left review made a new one. */
+  based_on: Type.Optional(Type.Object({ card_id: Type.String(), revision: Type.Number() })),
   revisions: Type.Array(ChatRevision),
 });
 export type ChatCard = Static<typeof ChatCard>;
+/** A request mentioned in a message: `[Request 3](request:<card id>)`. */
+export const requestMentionPattern = /\[([^\]]+)\]\(request:([^)]+)\)/;
 export const ChatGroup = Type.Object({
   id: Type.String(),
   after_message_id: maybe.string,
@@ -79,14 +84,6 @@ export const ChatMessage = Type.Object({
   mention_bindings: Type.Optional(Type.Array(MentionBinding)),
   reasoning_text: optional.string,
   transcript: Type.Optional(TurnTranscript),
-  request_attachment: Type.Optional(
-    Type.Object({
-      card_id: Type.String(),
-      revision: Type.Number(),
-      request: GenerationRequest,
-      notes,
-    }),
-  ),
   assets: strings,
   created_at: Type.String(),
 });
@@ -172,9 +169,6 @@ export const ChatMessageBody = Closed({
   mention_bindings: Type.Optional(Type.Array(mentionInput, { maxItems: 100 })),
   /** A workflow named with a slash command: the agent starts this message in it. */
   workflow: Type.Optional(Workflow),
-  card_id: optional.string,
-  revision: Type.Optional(version),
-  attach_request: optional.boolean,
 });
 export type ChatMessageBody = Static<typeof ChatMessageBody>;
 export const CardParams = Type.Object({ ...IdParams.properties, card: Type.String() });

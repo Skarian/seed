@@ -27,7 +27,6 @@ const ChatRun = Type.Object({
   /** The workflow the turn started in. */
   workflow: Type.Optional(Nullable(Workflow)),
   source_assets: Type.Optional(Type.Array(Type.String())),
-  target_request_id: optional.string,
   prompt: Type.Object({ system: Type.String(), summarySystem: Type.String() }),
   accounting: Type.Array(ChatAccounting),
   messages: Type.Array(Type.Unknown()),

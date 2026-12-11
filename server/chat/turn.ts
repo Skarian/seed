@@ -80,17 +80,21 @@ export class ChatTurns {
   abort(id: string) {
     this.agents.get(id)?.abort();
   }
-  start(chat: StoredChat, input: ChatMessageBody, key: string, target?: ChatCard) {
+  /** Starts a turn on a message. The agent sees the requests it mentions in full, with the open
+   *  review and the latest requests. */
+  start(chat: StoredChat, input: ChatMessageBody, key: string, requests: ChatCard[] = []) {
     const group = openGroup(chat);
-    const contextCards = target ? [target] : ((group ?? chat.groups.at(-1))?.cards ?? []);
-    // A slash command names the workflow; else the turn starts in the latest request's, and
-    // the agent can switch with use_workflow.
-    const workflow = input.workflow ?? contextCards.at(-1)?.workflow;
+    const recent = (group ?? chat.groups.at(-1))?.cards ?? [];
+    const contextCards = [...new Set([...recent, ...requests])];
+    // A slash command names the workflow; else the turn starts in the workflow of the request
+    // it mentions or the latest one, and the agent can switch with use_workflow.
+    const workflow = input.workflow ?? (requests.at(-1) ?? recent.at(-1))?.workflow;
+    const [only] = requests;
     const mentionBindings = bindChatMentions(
       input.text,
       input.mention_bindings,
       this.store.contextAssets(chat),
-      target ? scope(target) : undefined,
+      only && requests.length === 1 ? scope(only) : undefined,
     );
     const mentioned = mentionBindings.map((binding) => binding.asset_id);
     this.store.assertAssets(chat, mentioned);
@@ -102,16 +106,6 @@ export class ChatTurns {
       text: input.text,
       mention_bindings: mentionBindings,
       assets: input.assets,
-      ...(input.attach_request && target
-        ? {
-            request_attachment: structuredClone({
-              card_id: target.id,
-              revision: latest(target).number,
-              request: latest(target).request,
-              notes: latest(target).notes,
-            }),
-          }
-        : {}),
       created_at: now(),
     });
     const needsTitle =
@@ -127,7 +121,6 @@ export class ChatTurns {
       id: runId,
       workflow,
       source_assets: [...input.assets],
-      target_request_id: target?.id,
       prompt: snapshot,
       accounting: [],
       messages: [],
@@ -253,7 +246,7 @@ export class ChatTurns {
   ) {
     const { store } = this,
       chat = store.get(turn.id);
-    const { prompt: snapshot, target_request_id: target, workflow } = runOf(chat, turn.runId);
+    const { prompt: snapshot, workflow } = runOf(chat, turn.runId);
     const contextCards = allCards(chat).filter((c) => contextCardIds.includes(c.id));
     // Sample the clips the context requests chose from each video.
     const ranges = new Map<string, VisualRange[]>();
@@ -312,7 +305,6 @@ export class ChatTurns {
       );
     const tools = turnTools(store, turn, toolAssets, {
       workflow: workflow ?? undefined,
-      target,
       readInput: toolAssets.some((a) => a.kind === 'video')
         ? createReadInputTool({
             data: store.paths.data,

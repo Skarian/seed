@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type {
-  CardRepeatBody,
-  ChatCard,
-  ChatRevision,
-  ChatMessageBody,
-  ChatSettings,
-  ChatView,
+import {
+  requestMentionPattern,
+  type CardRepeatBody,
+  type ChatCard,
+  type ChatRevision,
+  type ChatMessageBody,
+  type ChatSettings,
+  type ChatView,
 } from '../../shared/contracts/chat.js';
 import type { Mode } from '../../shared/contracts/common.js';
 import type { StudioPaths } from '../core/storage.js';
@@ -188,13 +189,17 @@ export class Chats {
     this.store.collectOutputs(chat);
     this.store.assertAssets(chat, input.assets);
     for (const asset of input.assets) if (!chat.assets.includes(asset)) chat.assets.push(asset);
-    const target = input.card_id
-      ? openGroup(chat)?.cards.find((c) => c.id === input.card_id)
-      : undefined;
-    if (input.card_id && (!target || latest(target).number !== input.revision))
-      throw Error('This card changed or already started. Refresh it.');
-    if (input.attach_request && !target) throw Error('Choose the request to attach.');
-    this.turns.start(chat, input, key, target);
+    const cards = allCards(chat);
+    const mentioned = [...input.text.matchAll(new RegExp(requestMentionPattern, 'g'))].map(
+      ([, , cardId]) => cards.find((c) => c.id === cardId),
+    );
+    if (mentioned.some((card) => !card)) throw Error('A mentioned request is not in this chat.');
+    this.turns.start(
+      chat,
+      input,
+      key,
+      mentioned.filter((card) => card !== undefined),
+    );
     return this.view(id);
   }
   revise(id: string, cardId: string, number: number, raw: object) {

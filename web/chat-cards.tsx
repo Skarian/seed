@@ -30,6 +30,12 @@ export function useRun() {
 }
 
 export const isOpen = (group: ChatGroup) => group.state !== 'released' && group.state !== 'stopped';
+/** A request's number in its chat: messages mention it as "Request 3". */
+const requestNumber = (chat: ChatDetails, cardId: string) =>
+  chat.groups.flatMap((group) => group.cards).findIndex((card) => card.id === cardId) + 1;
+/** The token a message mentions a request with. */
+export const requestToken = (chat: ChatDetails, cardId: string) =>
+  `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
 
 type Status = { label: string; error?: string; next?: ChatCard; retry?: string };
 /** Where a request stands before it has jobs. Jobs report their own state. */
@@ -93,12 +99,13 @@ type CardProps = {
   card: ChatCard;
   revision: ChatRevision;
   onReview: (card: string, revision?: number) => void;
+  onMention: (card: string) => void;
   onOpen: (ids: string[], initial: string) => void;
   onStop?: () => void;
 };
 /** The buttons a request offers in its state. */
 function useCardActions(
-  { chat, group, card, revision, onReview, onStop }: Omit<CardProps, 'onOpen'>,
+  { chat, group, card, revision, onReview, onStop }: Omit<CardProps, 'onOpen' | 'onMention'>,
   jobs: JobRecord[],
   show: (job: string) => void,
 ) {
@@ -209,17 +216,22 @@ function Revisions({ revision, revisions }: { revision: ChatRevision; revisions:
   ) : null;
 }
 
-export function RequestCard(props: CardProps) {
+export function RequestCard({ onMention, ...props }: CardProps) {
   const revisions = useShownRevision(props.card, props.revision);
   return (
-    <ContextMenu items={[{ label: 'Edit request', onSelect: () => props.onReview(props.card.id) }]}>
+    <ContextMenu
+      items={[
+        { label: 'Edit request', onSelect: () => props.onReview(props.card.id) },
+        { label: 'Mention in chat', onSelect: () => onMention(props.card.id) },
+      ]}
+    >
       <CardBody {...props} revision={revisions.shown} revisions={revisions} />
     </ContextMenu>
   );
 }
 
 type Shown = ReturnType<typeof useShownRevision>;
-type BodyProps = CardProps & { revisions: Shown };
+type BodyProps = Omit<CardProps, 'onMention'> & { revisions: Shown };
 /** The card itself. Extra props come from the long-press menu's trigger. */
 function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof BodyProps>) {
   const { chat, group, card, revision, onReview, onOpen, onStop, revisions, className, ...rest } =
@@ -257,6 +269,9 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
           {workflowNames[card.workflow]}
         </button>
         <span className="flex-1 text-sm text-subtle">
+          {`Request ${requestNumber(chat, card.id)}`}
+          {card.based_on && ` · based on Request ${requestNumber(chat, card.based_on.card_id)}`}
+          {' · '}
           {count ? plural(count, 'input') : plural(revision.request.count, 'output')}
         </span>
         <Revisions revision={revision} revisions={revisions} />

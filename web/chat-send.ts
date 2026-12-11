@@ -3,8 +3,8 @@ import type { ChatDetails } from '../shared/contracts/chat.js';
 import type { WorkflowId } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
 import { remembered, useChatActions } from './chat-api.js';
-import { isOpen } from './chat-cards.js';
-import type { Branch, Feedback } from './chat-request.js';
+import { isOpen, requestToken } from './chat-cards.js';
+import type { Branch } from './chat-request.js';
 import { mentionPattern } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
 import { navigate } from './router.js';
@@ -75,10 +75,9 @@ export function useFollow(content: RefObject<HTMLElement | null>, signature: str
   };
 }
 
-type Attached = { feedback?: Feedback; branch?: Branch };
 /** Send: upload deferred files, create the chat on first send (or propose the branch draft,
- *  which creates it when needed), apply its settings, then post the message with its mentions,
- *  files and attached request. compose → uploading → sending → sent or failed. */
+ *  which creates it when needed, and mention its request), apply its settings, then post the
+ *  message with its mentions and files. compose → uploading → sending → sent or failed. */
 export function useSend(
   chat: ChatDetails | undefined,
   inputs: Inputs,
@@ -91,10 +90,9 @@ export function useSend(
   async function submit(
     text: string,
     settings: Pick<ChatDetails, 'reasoning'> & { workflow?: WorkflowId },
-    attached: Attached,
+    branch: Branch | undefined,
     binding: (token: string) => { input_id?: string; channel?: 'audio' },
   ) {
-    let { feedback } = attached;
     let created: ChatDetails | undefined;
     try {
       dispatch({ type: 'upload' });
@@ -103,7 +101,6 @@ export function useSend(
       for (const { id, asset_id } of references)
         message = message.replaceAll(`(asset:${id})`, `(asset:${asset_id})`);
       dispatch({ type: 'send' });
-      const { branch } = attached;
       let current = chat;
       if (branch) {
         current = created = await actions.branch(
@@ -111,8 +108,7 @@ export function useSend(
           branch.fresh,
         );
         const card = current.groups.find(isOpen)?.cards[0];
-        const revision = card?.revisions.at(-1);
-        if (card && revision) feedback = { card, revision };
+        if (card) message = `${requestToken(current, card.id)} ${message}`;
       }
       current ??= created = await actions.create(mode);
       if (current.reasoning !== settings.reasoning)
@@ -128,11 +124,6 @@ export function useSend(
         assets: [...new Set([...references, ...bindings].map((item) => item.asset_id))],
         mention_bindings: bindings,
         ...(settings.workflow && { workflow: settings.workflow }),
-        ...(feedback && {
-          card_id: feedback.card.id,
-          revision: feedback.revision.number,
-          attach_request: true,
-        }),
       });
       dispatch({ type: 'sent' });
       done(current.id);
