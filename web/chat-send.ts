@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from 'react';
 import type { ChatDetails } from '../shared/contracts/chat.js';
+import type { WorkflowId } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
 import { remembered, useChatActions } from './chat-api.js';
 import { isOpen } from './chat-cards.js';
@@ -89,7 +90,7 @@ export function useSend(
   const [send, dispatch] = useReducer(sendStep, { state: 'compose' });
   async function submit(
     text: string,
-    settings: Pick<ChatDetails, 'workflow' | 'reasoning'>,
+    settings: Pick<ChatDetails, 'reasoning'> & { workflow?: WorkflowId },
     attached: Attached,
     binding: (token: string) => { input_id?: string; channel?: 'audio' },
   ) {
@@ -114,8 +115,8 @@ export function useSend(
         if (card && revision) feedback = { card, revision };
       }
       current ??= created = await actions.create(mode);
-      if (current.workflow !== settings.workflow || current.reasoning !== settings.reasoning)
-        current = await actions.settings(current.id, settings);
+      if (current.reasoning !== settings.reasoning)
+        current = await actions.settings(current.id, { reasoning: settings.reasoning });
       const found = [...message.matchAll(new RegExp(mentionPattern, 'g'))];
       const bindings = [
         ...new Map(
@@ -126,6 +127,7 @@ export function useSend(
         text: message,
         assets: [...new Set([...references, ...bindings].map((item) => item.asset_id))],
         mention_bindings: bindings,
+        ...(settings.workflow && { workflow: settings.workflow }),
         ...(feedback && {
           card_id: feedback.card.id,
           revision: feedback.revision.number,

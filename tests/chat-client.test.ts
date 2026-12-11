@@ -23,7 +23,6 @@ const chat = (version: number, values: Partial<ChatDetails> = {}): ChatDetails =
   id: 'chat-1',
   title: 'Synthetic chat',
   mode: 'sfw',
-  workflow: 'text-to-image',
   version,
   epoch: 0,
   reasoning: false,
@@ -105,7 +104,6 @@ const card = (id: string, ...revisions: ChatRevision[]): ChatCard => ({
 });
 const group = (state: ChatGroup['state'], cards: ChatCard[], error?: string): ChatGroup => ({
   id: 'group-1',
-  workflow: 'text-to-image',
   state,
   cards,
   ...(error ? { submission_error: error } : {}),

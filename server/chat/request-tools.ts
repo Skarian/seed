@@ -3,7 +3,7 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import type { ChatGroup } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
-import type { WorkflowId } from '../../shared/studio.js';
+import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import {
   inputLabels,
@@ -17,8 +17,10 @@ import { errorMessage } from '../core/http.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
 import { imageRequest } from '../requests/workflows.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
-import { agentRequest } from './context.js';
-import { referenceMode, requestToolSchemas } from './prompts.js';
+import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { TSchema } from 'typebox';
+import { agentRequest, loraCatalog } from './context.js';
+import { referenceMode, requestToolSchemas, workflowGuide, workflowSection } from './prompts.js';
 import { allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
 import {
   compileStablePrompt,
@@ -234,105 +236,159 @@ export function requestToolResultError(error: unknown, operation: 'create' | 'ed
         : 'Correct these fields and retry edit_request. The request is unchanged.',
   };
 }
-/** The create_request and edit_request tools of one turn. A saved card is recorded at once. */
+/** The create_request and edit_request tools of one turn, for whichever workflow is active.
+ *  A saved card is recorded at once. */
 export function requestTools(
   store: ChatStore,
   turn: { id: string; epoch: number; runId: string },
-  workflow: WorkflowId,
   assets: ToolAsset[],
   target?: string,
 ) {
   const initial = store.get(turn.id),
     snapshots = new Map(allCards(initial).map((c) => [c.id, latest(c).number]));
-  const schemas = requestToolSchemas(
-    workflow,
-    initial.mode,
-    store.eligibleLoras(initial.mode, workflow).length > 0,
-  );
   let feedback = target;
-  /** The open review and the card a call edits: the named card, or the feedback card. */
-  const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
-    if (current.epoch !== turn.epoch || current.workflow !== workflow)
-      throw Error('This run is no longer active.');
-    const group = openGroup(current);
-    if (group && group.workflow !== workflow)
-      throw Error('Resolve the current review before changing workflows.');
-    const editId = operation === 'edit' ? requestId : feedback;
-    const card = group?.cards.find((c) => c.id === editId);
-    if ((operation === 'edit' || editId !== undefined) && !card)
-      throw Error(
-        'Request not found. Use a request_id listed in current review. A failed create has no request_id.',
-      );
-    if (card && snapshots.get(card.id) !== latest(card).number)
-      throw Error(
-        'Request changed after this agent started. Read the current request before editing; no changes were saved.',
-      );
-    return { group, card };
-  };
-  const save = (operation: 'create' | 'edit', raw: unknown) => {
-    const current = store.get(turn.id),
-      args = toolArguments(raw),
-      { group, card } = edited(current, operation, args.request_id);
-    const request = prepareRequest(
-      {
-        workflow,
-        mode: current.mode,
-        assets,
-        previous: card && latest(card).request,
-        referenceMode: referenceMode(),
-      },
-      args,
+  const built = new Map<WorkflowId, ReturnType<typeof workflowTools>>();
+  function workflowTools(workflow: WorkflowId) {
+    const schemas = requestToolSchemas(
+      workflow,
+      initial.mode,
+      store.eligibleLoras(initial.mode, workflow).length > 0,
     );
-    store.checkRequest(current, request, 'Input is not attached to this chat.');
-    const open: ChatGroup = group ?? {
-      id: randomUUID(),
-      after_message_id: current.messages.filter((m) => m.role === 'user').at(-1)?.id ?? null,
-      workflow,
-      state: 'assembling',
-      cards: [],
-    };
-    if (!group) current.groups.push(open);
-    if (card) store.amend(current, card, request);
-    else if (open.cards.length >= 16) throw Error('A review supports at most 16 requests.');
-    const saved = card ?? {
-      id: randomUUID(),
-      workflow,
-      revisions: [store.revision(current, request, 1)],
-    };
-    if (!card) open.cards.push(saved);
-    latest(saved).run_id = turn.runId;
-    snapshots.set(saved.id, latest(saved).number);
-    if (feedback === saved.id) feedback = undefined;
-    delete open.submission_error;
-    store.save(current);
-    return {
-      ok: true,
-      saved: true,
-      request_id: saved.id,
-      revision: latest(saved).number,
-      request: agentRequest(request, assets),
-      reference_labels: Object.fromEntries(inputLabels(request.references ?? [])),
-    };
-  };
-  return (['create', 'edit'] as const).map((operation) => ({
-    name: operation + '_request',
-    label: operation === 'create' ? 'Create request' : 'Edit request',
-    description:
-      operation === 'create'
-        ? 'Prepare one new request for user review. Does not generate media.'
-        : 'Change an existing request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged.',
-    parameters: schemas[operation],
-    execute: (_call: string, raw: unknown) => {
-      try {
-        const result = save(operation, raw);
-        return Promise.resolve({
-          content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-          details: result,
-        });
-      } catch (error) {
-        const message = JSON.stringify(requestToolResultError(error, operation));
-        return Promise.reject(new Error(message, { cause: error }));
+    /** The open review and the card a call edits: the named card, or the feedback card when it
+     *  is in this workflow. */
+    const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
+      if (current.epoch !== turn.epoch) throw Error('This run is no longer active.');
+      const group = openGroup(current);
+      const named = operation === 'edit' ? requestId : feedback;
+      const card = group?.cards.find((c) => c.id === named);
+      if (operation === 'edit' && !card)
+        throw Error(
+          'Request not found. Use a request_id listed in current review. A failed create has no request_id.',
+        );
+      if (card && card.workflow !== workflow) {
+        if (operation === 'create') return { group, card: undefined };
+        throw Error(
+          `This request is ${card.workflow}. Call use_workflow with ${card.workflow} to edit it, or create a new request in ${workflow}.`,
+        );
       }
+      if (operation === 'create' && named !== undefined && !card)
+        throw Error(
+          'Request not found. Use a request_id listed in current review. A failed create has no request_id.',
+        );
+      if (card && snapshots.get(card.id) !== latest(card).number)
+        throw Error(
+          'Request changed after this agent started. Read the current request before editing; no changes were saved.',
+        );
+      return { group, card };
+    };
+    const save = (operation: 'create' | 'edit', raw: unknown) => {
+      const current = store.get(turn.id),
+        args = toolArguments(raw),
+        { group, card } = edited(current, operation, args.request_id);
+      const request = prepareRequest(
+        {
+          workflow,
+          mode: current.mode,
+          assets,
+          previous: card && latest(card).request,
+          referenceMode: referenceMode(),
+        },
+        args,
+      );
+      store.checkRequest(current, request, 'Input is not attached to this chat.');
+      const open: ChatGroup = group ?? {
+        id: randomUUID(),
+        after_message_id: current.messages.filter((m) => m.role === 'user').at(-1)?.id ?? null,
+        state: 'assembling',
+        cards: [],
+      };
+      if (!group) current.groups.push(open);
+      if (card) store.amend(current, card, request);
+      else if (open.cards.length >= 16) throw Error('A review supports at most 16 requests.');
+      const saved = card ?? {
+        id: randomUUID(),
+        workflow,
+        revisions: [store.revision(current, request, 1)],
+      };
+      if (!card) open.cards.push(saved);
+      latest(saved).run_id = turn.runId;
+      snapshots.set(saved.id, latest(saved).number);
+      if (feedback === saved.id) feedback = undefined;
+      delete open.submission_error;
+      store.save(current);
+      return {
+        ok: true,
+        saved: true,
+        request_id: saved.id,
+        revision: latest(saved).number,
+        request: agentRequest(request, assets),
+        reference_labels: Object.fromEntries(inputLabels(request.references ?? [])),
+      };
+    };
+    return (['create', 'edit'] as const).map((operation) => ({
+      name: operation + '_request',
+      label: operation === 'create' ? 'Create request' : 'Edit request',
+      description:
+        operation === 'create'
+          ? 'Prepare one new request for user review. Does not generate media.'
+          : 'Change an existing request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged.',
+      parameters: schemas[operation],
+      execute: (_call: string, raw: unknown) => {
+        try {
+          const result = save(operation, raw);
+          return Promise.resolve({
+            content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+            details: result,
+          });
+        } catch (error) {
+          const message = JSON.stringify(requestToolResultError(error, operation));
+          return Promise.reject(new Error(message, { cause: error }));
+        }
+      },
+    }));
+  }
+  return (workflow: WorkflowId) => {
+    const tools = built.get(workflow) ?? workflowTools(workflow);
+    built.set(workflow, tools);
+    return tools;
+  };
+}
+const UseWorkflow = Type.Object(
+  { workflow: Type.Enum(workflowIds, { description: 'The workflow to make active.' }) },
+  { additionalProperties: false },
+);
+/** The tools of one turn: use_workflow, and the active workflow's request tools. Reading video
+ *  inputs belongs to Reference to video. */
+export function turnTools(
+  store: ChatStore,
+  turn: { id: string; epoch: number; runId: string },
+  assets: ToolAsset[],
+  options: { workflow?: WorkflowId; target?: string; readInput?: AgentTool<TSchema, object> },
+) {
+  let active = options.workflow;
+  const forWorkflow = requestTools(store, turn, assets, options.target);
+  const { mode } = store.get(turn.id);
+  // use_workflow makes a workflow active: its guide and LoRAs go to the agent, and its request
+  // tools replace the previous workflow's from the next model call on.
+  const use = {
+    name: 'use_workflow',
+    label: 'Use workflow',
+    description:
+      "Load a workflow's guide and make it active, so create_request and edit_request work in it. Call it before preparing or editing a request in a workflow that is not active.",
+    parameters: UseWorkflow,
+    execute: (_call: string, raw: unknown) => {
+      if (!Value.Check(UseWorkflow, raw)) return Promise.reject(new Error('Choose a workflow.'));
+      const { workflow } = raw;
+      active = workflow;
+      const loras = JSON.stringify(loraCatalog(store.eligibleLoras(mode, workflow)));
+      const guide = workflowGuide(store.paths, workflow).content;
+      const text = `${workflowSection(workflow, guide)}\n\navailable_loras: ${loras}`;
+      return Promise.resolve({ content: [{ type: 'text' as const, text }], details: { workflow } });
     },
-  }));
+  };
+  return (): AgentTool<TSchema, object>[] => [
+    use,
+    ...(active ? forWorkflow(active) : []),
+    ...(active === 'reference-to-video' && options.readInput ? [options.readInput] : []),
+  ];
 }

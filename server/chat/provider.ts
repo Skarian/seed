@@ -144,7 +144,8 @@ export function explainToolValidation(
 export function createChatAgent(options: {
   apiKey: string;
   systemPrompt: string;
-  tools?: AgentTool[];
+  /** The tools for each model call, read again before every call. */
+  tools?: () => AgentTool[];
   reasoning?: boolean;
   maxTokens?: number;
   fetch?: typeof fetch;
@@ -152,17 +153,19 @@ export function createChatAgent(options: {
 }) {
   if (!options.apiKey.trim()) throw new Error('Add your OpenRouter key in Admin → Credentials.');
   let turns = 0;
+  const tools = options.tools ?? (() => []);
   return new Agent({
     initialState: {
       model,
       systemPrompt: options.systemPrompt,
       messages: [],
-      tools: options.tools ?? [],
+      tools: tools(),
       thinkingLevel: options.reasoning === false ? 'off' : 'medium',
     },
     toolExecution: 'sequential',
-    transformContext: (messages) =>
-      Promise.resolve(explainToolValidation(messages, options.tools ?? [])),
+    // A tool such as use_workflow can change which tools the next call offers.
+    prepareNextTurnWithContext: ({ context }) => ({ context: { ...context, tools: tools() } }),
+    transformContext: (messages) => Promise.resolve(explainToolValidation(messages, tools())),
     streamFn: (_model, context, streamOptions) => {
       if (++turns > 8)
         throw new Error('Agent turn limit reached. Send another message to continue.');

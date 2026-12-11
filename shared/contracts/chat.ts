@@ -4,7 +4,7 @@ import { Closed, IdParams, MediaKind, maybe, Mode, Nullable, optional } from './
 import { GenerationRequest } from './generation.js';
 import { JobRecord } from './jobs.js';
 
-const Workflow = Type.Enum(workflowIds);
+export const Workflow = Type.Enum(workflowIds);
 const notes = Type.Record(Type.String(), Type.String());
 const strings = Type.Array(Type.String());
 export const MentionBinding = Type.Object({
@@ -47,7 +47,6 @@ export type ChatCard = Static<typeof ChatCard>;
 export const ChatGroup = Type.Object({
   id: Type.String(),
   after_message_id: maybe.string,
-  workflow: Workflow,
   state: Type.Enum(['assembling', 'reviewing', 'revising', 'released', 'stopped']),
   cards: Type.Array(ChatCard),
   submission_error: optional.string,
@@ -97,7 +96,6 @@ export const ChatView = Type.Object({
   id: Type.String(),
   title: Type.String(),
   mode: Mode,
-  workflow: Nullable(Workflow),
   version: Type.Number(),
   epoch: Type.Number(),
   reasoning: Type.Boolean(),
@@ -161,7 +159,6 @@ export type BranchBody = Static<typeof BranchBody>;
 export const ChatSettings = Closed({
   version,
   title: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-  workflow: maybe.of(Workflow),
   reasoning: optional.boolean,
 });
 export type ChatSettings = Static<typeof ChatSettings>;
@@ -173,6 +170,8 @@ export const ChatMessageBody = Closed({
   text: Type.String({ minLength: 1, maxLength: 16000 }),
   assets: Type.Array(Type.String(), { maxItems: 24 }),
   mention_bindings: Type.Optional(Type.Array(mentionInput, { maxItems: 100 })),
+  /** A workflow named with a slash command: the agent starts this message in it. */
+  workflow: Type.Optional(Workflow),
   card_id: optional.string,
   revision: Type.Optional(version),
   attach_request: optional.boolean,

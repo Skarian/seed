@@ -21,10 +21,7 @@ import {
 async function referenceChat(studio: Studio, ids: string[]) {
   for (const id of ids) await addImage(studio, id);
   const c = studio.chats.create('sfw');
-  return studio.chats.settings(c.id, c.version, {
-    workflow: 'reference-to-video',
-    title: 'Context fixture',
-  });
+  return studio.chats.settings(c.id, c.version, { title: 'Context fixture' });
 }
 /** The provider answers the first turn with this rejected create, then replies. */
 function rejectedFirst(requests: ProviderBody[], args: unknown) {
@@ -46,7 +43,6 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
       {
         id: 'prior',
         state: 'released',
-        workflow: 'reference-to-video',
         after_message_id: null,
         cards: [
           {
@@ -104,7 +100,12 @@ it('a follow-up after rejected create restores real images and the failed attemp
       let chat = await referenceChat(studio, ['person']);
       const turn = async (text: string, assets: string[] = []) => {
         const index = requests.length;
-        chats.send(chat.id, { version: chat.version, text, assets });
+        chats.send(chat.id, {
+          version: chat.version,
+          text,
+          assets,
+          workflow: 'reference-to-video',
+        });
         chat = await idle(chats, chat.id);
         return requests[index]!;
       };
@@ -149,7 +150,12 @@ it('does not resurrect an old failed request after a new attachment conversation
         ['Different idea. Look at this new photo and wait for my scene.', ['new']],
         ['Now animate that new photo with a gentle camera push.', []],
       ] as const) {
-        chats.send(chat.id, { version: chat.version, text, assets: [...assets] });
+        chats.send(chat.id, {
+          version: chat.version,
+          text,
+          assets: [...assets],
+          workflow: 'reference-to-video',
+        });
         chat = await idle(chats, chat.id);
       }
       const next = turnPayload(requests.at(-1)!);

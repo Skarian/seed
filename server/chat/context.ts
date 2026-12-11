@@ -229,8 +229,7 @@ function priorAttempt(chat: StoredChat, runId: string): TurnStep | undefined {
   const current = runOf(chat, runId);
   if (current.source_assets?.length) return undefined;
   for (const prior of chat.runs.filter((r) => r.id !== runId).reverse()) {
-    if (prior.workflow !== chat.workflow || prior.target_request_id !== current.target_request_id)
-      return undefined;
+    if (prior.target_request_id !== current.target_request_id) return undefined;
     const attempt = (chat.messages.find((m) => m.id === prior.id)?.transcript?.steps ?? [])
       .filter((s) => s.kind === 'tool' && /^(create|edit)_request$/.test(s.name ?? ''))
       .at(-1);
@@ -261,6 +260,21 @@ const loraUses: Record<string, string> = {
   image: 'Krea images',
   fl: 'Text to video and first/last-frame guides',
 };
+/** The LoRAs a workflow may use, as the agent reads them. */
+export const loraCatalog = (loras: ReturnType<ChatStore['eligibleLoras']>) =>
+  loras.map((l) => ({
+    id: l.id,
+    revision: l.revision,
+    name: l.name,
+    version: l.version,
+    description: l.description ?? '',
+    trigger_words: l.trigger_words ?? [],
+    source_status: l.source_status,
+    default_scale: l.default_scale,
+    min_scale: l.min_scale,
+    max_scale: l.max_scale,
+    compatible_with: loraUses[l.route] ?? 'General image/video/audio references',
+  }));
 type Manifest = ReturnType<ChatStore['contextAssets']>;
 export const toolAssetsOf = (manifest: Manifest) =>
   manifest.flatMap((a, index): ToolAsset[] =>
@@ -293,19 +307,7 @@ export function turnContext(
     toolAssets.map((a) => ({ ...a, id: a.handle, role: 'reference' })),
   );
   return {
-    available_loras: parts.loras.map((l) => ({
-      id: l.id,
-      revision: l.revision,
-      name: l.name,
-      version: l.version,
-      description: l.description ?? '',
-      trigger_words: l.trigger_words ?? [],
-      source_status: l.source_status,
-      default_scale: l.default_scale,
-      min_scale: l.min_scale,
-      max_scale: l.max_scale,
-      compatible_with: loraUses[l.route] ?? 'General image/video/audio references',
-    })),
+    available_loras: loraCatalog(parts.loras),
     worker_policy:
       'Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.',
     last_attempt: lastAttempt(chat, runId),

@@ -194,26 +194,22 @@ describe('local studio boundary', () => {
       db.close();
     }
   });
-  it('accepts every shared workflow through the Chat settings API', async () => {
+  it('takes a workflow with a message, never as a chat setting', async () => {
     const headers = { host, origin: `http://${host}` };
-    let reply = await app.inject({
-      method: 'POST',
-      url: '/api/v1/chats',
-      headers,
-      payload: { mode: 'sfw' },
-    });
-    for (const workflow of workflowIds) {
-      const chat: unknown = reply.json();
-      if (!Value.Check(ChatView, chat)) throw Error('Not a chat: ' + reply.body);
-      reply = await app.inject({
-        method: 'PATCH',
-        url: '/api/v1/chats/' + chat.id,
-        headers,
-        payload: { version: chat.version, workflow },
-      });
-      expect(reply.statusCode, reply.body).toBe(200);
-      expect(reply.json()).toHaveProperty('workflow', workflow);
-    }
+    const inject = (method: 'POST' | 'PATCH', url: string, payload: object) =>
+      app.inject({ method, url: '/api/v1/chats' + url, headers, payload });
+    const chat: unknown = (await inject('POST', '', { mode: 'sfw' })).json();
+    if (!Value.Check(ChatView, chat)) throw Error('Not a chat');
+    const invalid = { error: { code: 'invalid_request' } };
+    const body = { version: 0, workflow: 'text-to-image' };
+    expect((await inject('PATCH', '/' + chat.id, body)).json()).toMatchObject(invalid);
+    const message = async (workflow: string) =>
+      (await inject('POST', `/${chat.id}/messages`, { ...body, workflow, text: 'A', assets: [] }))
+        .body;
+    // Every workflow passes the schema; this studio then refuses the message for lacking a key.
+    for (const workflow of workflowIds)
+      expect(await message(workflow)).toContain('Add your OpenRouter key');
+    expect(JSON.parse(await message('text-to-audio'))).toMatchObject(invalid);
   });
   it('serves the entry page uncached and hashed scripts compressed and cached', async () => {
     // The entry page carries a per-load style nonce, so it is never served precompressed.

@@ -3,14 +3,14 @@ import { Type, type Static } from 'typebox';
 import { Compile } from 'typebox/compile';
 import { transition, type Transitions } from '../core/states.js';
 import { loraRoute } from '../../shared/workflows.js';
-import { ChatAccounting, ChatView } from '../../shared/contracts/chat.js';
+import { ChatAccounting, ChatView, Workflow } from '../../shared/contracts/chat.js';
 import type {
   ChatCard,
   ChatGroup,
   ChatMessage,
   ChatRevision,
 } from '../../shared/contracts/chat.js';
-import { optional, type Mode } from '../../shared/contracts/common.js';
+import { Nullable, optional, type Mode } from '../../shared/contracts/common.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import type { StudioPaths } from '../core/storage.js';
@@ -24,7 +24,8 @@ const Summary = Type.Object({ through: Type.Number(), text: Type.String() });
 /** One agent turn: its prompt snapshot, cost and final agent messages. */
 const ChatRun = Type.Object({
   id: Type.String(),
-  workflow: Type.Optional(ChatView.properties.workflow),
+  /** The workflow the turn started in. */
+  workflow: Type.Optional(Nullable(Workflow)),
   source_assets: Type.Optional(Type.Array(Type.String())),
   target_request_id: optional.string,
   prompt: Type.Object({ system: Type.String(), summarySystem: Type.String() }),

@@ -245,10 +245,9 @@ export function drafted(
   text = 'Image',
   calls: ToolOp[] = [{ operation: 'create', request }],
 ) {
-  const c = chats.create('sfw'),
-    { version } = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
+  const c = chats.create('sfw');
   queue.push(calls);
-  chats.send(c.id, { version, text, assets: [] });
+  chats.send(c.id, { version: c.version, text, assets: [], workflow: 'text-to-image' });
   return idle(chats, c.id);
 }
 

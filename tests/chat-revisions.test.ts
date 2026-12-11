@@ -64,7 +64,6 @@ it('branches Generate into a new chat and Chat back into its original conversati
       job_ids: [],
       request: { count: 1, seed: job.seed },
     });
-    expect(created.workflow).toBe('text-to-image');
     expect(jobs.all()).toHaveLength(1);
     const c = await drafted(studio, 'An image');
     await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
@@ -238,14 +237,18 @@ it('Chat supplies owner LoRA guidance and approves without a pricing service', (
       ]),
     );
     let chat = chats.create('sfw');
-    chat = chats.settings(chat.id, chat.version, { workflow: 'text-to-image' });
     queue.push([
       {
         operation: 'create',
         request: { ...request, loras: [{ id: 'watercolor', revision: 'v1', scale: 0.8 }] },
       },
     ]);
-    chats.send(chat.id, { version: chat.version, text: 'A watercolor landscape', assets: [] });
+    chats.send(chat.id, {
+      version: chat.version,
+      text: 'A watercolor landscape',
+      assets: [],
+      workflow: 'text-to-image',
+    });
     chat = await idle(chats, chat.id);
     const context = JSON.stringify(requests[0]);
     expect(context).toContain('Soft landscapes. Use 0.8');

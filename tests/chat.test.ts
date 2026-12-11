@@ -235,7 +235,8 @@ it('surfaces rejected tool calls even when the model falsely claims success', ()
     const tools = studio.requests[0]?.tools ?? [];
     for (const tool of tools)
       expect(tool.function.parameters.properties).not.toHaveProperty('size');
-    const { properties } = tools[0]!.function.parameters;
+    const { properties } = tools.find((t) => t.function.name === 'create_request')!.function
+      .parameters;
     expect(properties).not.toHaveProperty('duration_seconds');
     expect(properties.seed?.pattern).toContain('random');
   }));
@@ -243,10 +244,14 @@ it('surfaces rejected tool calls even when the model falsely claims success', ()
 it('records rejected and successful attempts separately with exact arguments and timings', () =>
   scripted(async ({ chats, queue, store }) => {
     let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
     const invalid = { ...request, seed: 'invalid' };
     queue.push([{ operation: 'create', request: invalid }], [{ operation: 'create', request }]);
-    chats.send(c.id, { version: c.version, text: 'Prepare a landscape', assets: [] });
+    chats.send(c.id, {
+      version: c.version,
+      text: 'Prepare a landscape',
+      assets: [],
+      workflow: 'text-to-image',
+    });
     c = await idle(chats, c.id);
     const turn = c.messages.at(-1)!.transcript!,
       tools = turn.steps.filter((s) => s.kind === 'tool');
@@ -265,9 +270,13 @@ it('records rejected and successful attempts separately with exact arguments and
 it('keeps a saved proposal reviewable when the model response times out', () =>
   scripted(async ({ chats, queue }) => {
     let c = chats.create('sfw');
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-image' });
     queue.push([{ operation: 'create', request }], new Error('Request timed out.'));
-    chats.send(c.id, { version: c.version, text: 'Create a scene', assets: [] });
+    chats.send(c.id, {
+      version: c.version,
+      text: 'Create a scene',
+      assets: [],
+      workflow: 'text-to-image',
+    });
     c = await idle(chats, c.id);
     expect(c.error).toContain('timed out');
     expect(c.error).not.toContain('configuration');
@@ -278,12 +287,9 @@ it('keeps a saved proposal reviewable when the model response times out', () =>
 it('a failed stream observer cannot turn a committed request into a failed tool save', () =>
   withChats(async ({ chats, store }) => {
     let chat = chats.create('sfw');
-    chat = chats.settings(chat.id, chat.version, {
-      workflow: 'text-to-image',
-      title: 'Save fixture',
-    });
+    chat = chats.settings(chat.id, chat.version, { title: 'Save fixture' });
     const turn = { id: chat.id, epoch: chat.epoch, runId: 'test-run' };
-    const [create] = requestTools(store, turn, 'text-to-image', []);
+    const [create] = requestTools(store, turn, [])('text-to-image');
     const unsubscribe = store.subscribe(chat.id, () => {
       throw Error('Stream consumer disconnected');
     });

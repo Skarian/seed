@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Agent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
-import type { TSchema } from 'typebox';
+import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
 import type { ChatAccounting, ChatCard, ChatMessageBody } from '../../shared/contracts/chat.js';
 import { errorMessage } from '../core/http.js';
 import {
@@ -22,7 +21,7 @@ import {
   stopError,
 } from './provider.js';
 import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
-import { requestTools } from './request-tools.js';
+import { turnTools } from './request-tools.js';
 import {
   allCards,
   latest,
@@ -83,9 +82,10 @@ export class ChatTurns {
   }
   start(chat: StoredChat, input: ChatMessageBody, key: string, target?: ChatCard) {
     const group = openGroup(chat);
-    const contextCards = target
-      ? [target]
-      : ((group ?? chat.groups.filter((g) => g.workflow === chat.workflow).at(-1))?.cards ?? []);
+    const contextCards = target ? [target] : ((group ?? chat.groups.at(-1))?.cards ?? []);
+    // A slash command names the workflow; else the turn starts in the latest request's, and
+    // the agent can switch with use_workflow.
+    const workflow = input.workflow ?? contextCards.at(-1)?.workflow;
     const mentionBindings = bindChatMentions(
       input.text,
       input.mention_bindings,
@@ -95,7 +95,7 @@ export class ChatTurns {
     const mentioned = mentionBindings.map((binding) => binding.asset_id);
     this.store.assertAssets(chat, mentioned);
     const selected = this.selectedAssets(chat, input, mentioned, contextCards);
-    const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, chat.workflow);
+    const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, workflow ?? null);
     chat.messages.push({
       id: randomUUID(),
       role: 'user',
@@ -125,7 +125,7 @@ export class ChatTurns {
     const runId = randomUUID();
     chat.runs.push({
       id: runId,
-      workflow: chat.workflow,
+      workflow,
       source_assets: [...input.assets],
       target_request_id: target?.id,
       prompt: snapshot,
@@ -253,7 +253,7 @@ export class ChatTurns {
   ) {
     const { store } = this,
       chat = store.get(turn.id);
-    const { prompt: snapshot, target_request_id: target } = runOf(chat, turn.runId);
+    const { prompt: snapshot, target_request_id: target, workflow } = runOf(chat, turn.runId);
     const contextCards = allCards(chat).filter((c) => contextCardIds.includes(c.id));
     // Sample the clips the context requests chose from each video.
     const ranges = new Map<string, VisualRange[]>();
@@ -300,7 +300,7 @@ export class ChatTurns {
       turnContext(chat, turn.runId, {
         manifest,
         toolAssets,
-        loras: store.eligibleLoras(chat.mode, chat.workflow),
+        loras: workflow ? store.eligibleLoras(chat.mode, workflow) : [],
         visual,
         compact,
         contextCardIds,
@@ -310,17 +310,17 @@ export class ChatTurns {
       throw Error(
         'Current requests and attachments exceed the context budget. Start another chat with fewer assets.',
       );
-    const tools: AgentTool<TSchema, object>[] = chat.workflow
-      ? requestTools(store, turn, chat.workflow, toolAssets, target)
-      : [];
-    if (chat.workflow === 'reference-to-video' && toolAssets.some((a) => a.kind === 'video'))
-      tools.push(
-        createReadInputTool({
-          data: store.paths.data,
-          assets: toolAssets,
-          getAsset: (assetId) => store.jobs.media.get(assetId) ?? undefined,
-        }),
-      );
+    const tools = turnTools(store, turn, toolAssets, {
+      workflow: workflow ?? undefined,
+      target,
+      readInput: toolAssets.some((a) => a.kind === 'video')
+        ? createReadInputTool({
+            data: store.paths.data,
+            assets: toolAssets,
+            getAsset: (assetId) => store.jobs.media.get(assetId) ?? undefined,
+          })
+        : undefined,
+    });
     const agent = createChatAgent({
       apiKey: key,
       systemPrompt: snapshot.system,

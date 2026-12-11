@@ -14,15 +14,20 @@ function gate() {
 it('holds a whole group until all decisions and submits approved requests once', () =>
   scripted(async ({ chats, jobs, queue, requests }) => {
     let chat = chats.create('sfw');
-    chat = chats.settings(chat.id, chat.version, { workflow: 'text-to-image' });
     queue.push([
       { operation: 'create', request },
       { operation: 'create', request: { ...request, prompt: 'Another landscape' } },
     ]);
-    chats.send(chat.id, { version: chat.version, text: 'Two ideas', assets: [] });
+    chats.send(chat.id, {
+      version: chat.version,
+      text: 'Two ideas',
+      assets: [],
+      workflow: 'text-to-image',
+    });
     chat = await idle(chats, chat.id);
     expect(chat.error).toBeNull();
-    expect(requests.every((r) => r.tools?.length === 2)).toBe(true);
+    // use_workflow, create_request and edit_request.
+    expect(requests.every((r) => r.tools?.length === 3)).toBe(true);
     expect(chat.groups[0]!.after_message_id).toBe(
       chat.messages.filter((m) => m.role === 'user').at(-1)!.id,
     );
@@ -45,12 +50,16 @@ it('holds a whole group until all decisions and submits approved requests once',
 it('freezes batch seeds at approval and edits a running request without cancelling it', () =>
   scripted(async ({ chats, jobs, queue }) => {
     let chat = chats.create('sfw');
-    chat = chats.settings(chat.id, chat.version, { workflow: 'text-to-image' });
     queue.push([
       { operation: 'create', request: { ...request, count: 2 } },
       { operation: 'create', request },
     ]);
-    chats.send(chat.id, { version: chat.version, text: 'Two requests', assets: [] });
+    chats.send(chat.id, {
+      version: chat.version,
+      text: 'Two requests',
+      assets: [],
+      workflow: 'text-to-image',
+    });
     chat = await idle(chats, chat.id);
     const [first, second] = chat.groups[0]!.cards;
     chat = await chats.decide(chat.id, first!.id, 1, 'approved');
@@ -73,27 +82,16 @@ it('freezes batch seeds at approval and edits a running request without cancelli
     chats.stop(chat.id);
   }));
 
-it('rejects cross-workflow feedback and stale versions, and preserves workflow after Stop', () =>
+it('rejects stale versions, and Stop ends the open review', () =>
   scripted(async (studio) => {
     const { chats } = studio;
     let c = await drafted(studio);
-    const card = c.groups[0]!.cards[0]!;
     const oldVersion = c.version;
-    c = chats.settings(c.id, c.version, { workflow: 'text-to-video' });
+    c = chats.settings(c.id, c.version, { title: 'Renamed' });
     expect(() => chats.send(c.id, { version: oldVersion, text: 'Hello', assets: [] })).toThrow(
       'another tab',
     );
-    expect(() =>
-      chats.send(c.id, {
-        version: c.version,
-        text: 'Change it',
-        assets: [],
-        card_id: card.id,
-        revision: 1,
-      }),
-    ).toThrow('Switch');
     c = chats.stop(c.id);
-    expect(c.workflow).toBe('text-to-video');
     expect(c.groups[0]!.state).toBe('stopped');
   }));
 

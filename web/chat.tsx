@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ChatDetails } from '../shared/contracts/chat.js';
 import { jobActive } from '../shared/jobs.js';
-import { workflowIds, type WorkflowId } from '../shared/studio.js';
+import { workflowIds } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
 import {
   remembered,
@@ -203,7 +203,7 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...p
   const inputs = useInputs('reference-to-video', { defer: true });
   const draftKey = `draft.${chatId ?? ''}`;
   const [text, setText] = useState(() => (chatId ? remembered.get(draftKey) : unsaved));
-  const [local, setLocal] = useState({ workflow: null as WorkflowId | null, reasoning: true });
+  const [local, setLocal] = useState({ reasoning: true });
   const { branch, attachedRequest, loading } = attachment(feedback, draft);
   const mentions = useMentions(chat, inputs, text, props.onOpen, attachedRequest);
   const reasoning = chat?.reasoning ?? local.reasoning;
@@ -221,18 +221,14 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...p
     },
     connection.reconnect,
   );
-  const settings = (change: { workflow?: WorkflowId | null; reasoning?: boolean }) => {
-    if (!chat) return setLocal((current) => ({ ...current, ...change }));
+  const settings = (change: { reasoning: boolean }) => {
+    if (!chat) return setLocal(change);
     actions.settings(chat.id, change).catch((error: unknown) => toast.error(errorText(error)));
   };
   function write(next: string) {
     if (chatId) remembered.set(draftKey, next);
     else unsaved = next;
     setText(next);
-  }
-  function edit(next: string) {
-    if (workflowIn(next) !== workflowIn(text)) settings({ workflow: workflowIn(next) ?? null });
-    write(next);
   }
   // A busy chat, a loading attachment or a lost connection holds the message back.
   const held =
@@ -242,12 +238,10 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...p
     loading ||
     connection.state !== 'online';
   function submit() {
-    const workflow =
-      attachedRequest?.workflow ?? workflowIn(text) ?? chat?.workflow ?? local.workflow;
-    if (held || !configured || mentions.missing) return;
-    if (text.trim())
-      void send.submit(text, { workflow, reasoning }, { feedback, branch }, mentions.binding);
-    else settings({ workflow, reasoning });
+    // A slash command names this message's workflow; otherwise the agent chooses.
+    const workflow = workflowIn(text) ?? attachedRequest?.workflow;
+    if (held || !configured || mentions.missing || !text.trim()) return;
+    void send.submit(text, { workflow, reasoning }, { feedback, branch }, mentions.binding);
   }
   const commands = commandChoices(reasoning, () => {
     settings({ reasoning: !reasoning });
@@ -292,14 +286,14 @@ function ComposerBar({ chat, chatId, composer, feedback, draft, connection, ...p
         <Attachments
           inputs={inputs}
           disabled={send.busy}
-          onRemove={(id) => edit(mentions.forget(id))}
+          onRemove={(id) => write(mentions.forget(id))}
         />
         <Composer
           ref={composer}
           id="chat-message"
           label="Chat message"
           value={text}
-          onChange={edit}
+          onChange={write}
           tokens={tokens}
           chip={(token) => {
             const command = commandName(token);

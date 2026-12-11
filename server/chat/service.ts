@@ -125,7 +125,6 @@ export class Chats {
       id,
       mode,
       title: 'New chat',
-      workflow: null,
       version: 0,
       epoch: 0,
       reasoning: true,
@@ -144,13 +143,12 @@ export class Chats {
     const chat = this.store.get(id);
     this.checkVersion(chat, version);
     if (this.busy(chat)) throw Error('Stop this chat before changing its settings.');
-    // The route schema bounds the title length and the workflow choices.
+    // The route schema bounds the title length.
     if (values.title !== undefined) {
       if (!values.title.trim()) throw Error('Choose a title of 1–120 characters.');
       chat.title = values.title.trim();
       chat.title_manual = true;
     }
-    if (values.workflow !== undefined) chat.workflow = values.workflow;
     if (values.reasoning !== undefined) chat.reasoning = values.reasoning;
     return this.commit(chat);
   }
@@ -195,8 +193,6 @@ export class Chats {
       : undefined;
     if (input.card_id && (!target || latest(target).number !== input.revision))
       throw Error('This card changed or already started. Refresh it.');
-    if (target && target.workflow !== chat.workflow)
-      throw Error('Switch to this card’s workflow before sending feedback.');
     if (input.attach_request && !target) throw Error('Choose the request to attach.');
     this.turns.start(chat, input, key, target);
     return this.view(id);
@@ -301,7 +297,6 @@ export class Chats {
     chat.groups.push({
       id: randomUUID(),
       after_message_id: chat.messages.at(-1)?.id ?? null,
-      workflow: card.workflow,
       state: 'reviewing',
       cards: [{ id: randomUUID(), ...card }],
     });
@@ -331,7 +326,6 @@ export class Chats {
         resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
       };
       chat.assets = [...new Set([...chat.assets, ...assetIds(request)])];
-      chat.workflow = request.workflow;
       return this.propose(chat, {
         workflow: request.workflow,
         ...(draft ? { timeline_start: 2 } : {}),

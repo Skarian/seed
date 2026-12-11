@@ -5,9 +5,10 @@ type ChatBody = {
   messages: Array<{ role: string; content?: unknown }>;
   tools?: Array<{ function?: { name?: string; parameters?: unknown } }>;
 };
-/** One assistant step: plain text, a create_request tool call with these arguments, or a
- *  reply that never comes, so the chat thinks until it is stopped. */
-export type ChatReply = { text: string } | { request: Record<string, unknown> } | 'until stopped';
+/** One assistant step: plain text, a create_request tool call with these arguments, a
+ *  use_workflow call, or a reply that never comes, so the chat thinks until it is stopped. */
+export type ChatReply =
+  { text: string } | { request: Record<string, unknown> } | { workflow: string } | 'until stopped';
 
 /** A one-tensor LoRA file in the given family's key layout. */
 function safetensors(keys: string[], value = 1) {
@@ -124,11 +125,17 @@ export function fakeChat() {
   const queue: ChatReply[] = [];
   const bodies: ChatBody[] = [];
   const reply = (body: ChatBody): ChatReply => {
+    const tool = body.tools?.find((t) => t.function?.name === 'create_request');
+    // Before a request with no workflow active, it picks Text to image, as the assistant
+    // would for a scene.
+    const [next] = queue;
+    if (!tool && (!next || (typeof next === 'object' && 'request' in next)))
+      return { workflow: 'text-to-image' };
     const queued = queue.shift();
     if (queued) return queued;
-    if (body.messages.at(-1)?.role === 'tool')
+    const last = body.messages.at(-1);
+    if (last?.role === 'tool' && !JSON.stringify(last).includes('Active workflow'))
       return { text: 'I prepared the request. Review it when you are ready.' };
-    const tool = body.tools?.find((t) => t.function?.name === 'create_request');
     const edit = JSON.stringify(tool?.function?.parameters ?? {}).includes('"source"');
     return {
       request: edit
@@ -160,13 +167,17 @@ export function fakeChat() {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
     if ('text' in next) return sse({ content: next.text });
+    const [name, args] =
+      'workflow' in next
+        ? ['use_workflow', { workflow: next.workflow }]
+        : ['create_request', next.request];
     return sse({
       tool_calls: [
         {
           index: 0,
           id: randomUUID(),
           type: 'function',
-          function: { name: 'create_request', arguments: JSON.stringify(next.request) },
+          function: { name, arguments: JSON.stringify(args) },
         },
       ],
     });

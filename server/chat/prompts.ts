@@ -36,7 +36,7 @@ function readPrompt(paths: StudioPaths, name: string) {
   const custom = path.join(paths.config, 'prompting', name);
   return readFileSync(existsSync(custom) ? custom : path.join(bundleRoot(), name), 'utf8');
 }
-export const CHAT_PROMPT_VERSION = 'request-tools-v4';
+export const CHAT_PROMPT_VERSION = 'request-tools-v5';
 const digest = (value: string) =>
   createHash('sha256').update(value.replace(/\r\n/g, '\n')).digest('hex');
 function atomicWrite(file: string, content: string) {
@@ -85,12 +85,7 @@ export function chatPromptSnapshot(
 ) {
   initializeChatPrompts(paths);
   // The shared base guide comes first; each mode file adds only its own rules.
-  const file = (name: string) => {
-    const value = readPrompt(paths, name);
-    if (!value.trim() || value.includes('\0') || value.length > 64000)
-      throw Error(`Repair prompting/${name} before sending another message.`);
-    return { name, content: value };
-  };
+  const file = (name: string) => promptFile(paths, name);
   const base = file('chat/base.md'),
     modeGuide = file(mode === 'sfw' ? 'chat/standard.md' : 'chat/spicy.md'),
     guide = workflow ? file(chatWorkflows[workflow]) : undefined,
@@ -112,13 +107,8 @@ export function chatPromptSnapshot(
     'Current application rules (these take precedence over conflicting editable guidance):\n' +
       rules,
     checklist,
-    workflow && guide
-      ? 'Active workflow: ' +
-        workflow +
-        '. The following guide governs the generation prompt FIELD only. “Return only the prompt” does not limit chat clarification or workflow tool calls. Use the format for the actual supplied input roles, even if an older editable guide assumes a single starting image.\n\n' +
-        guide.content
-      : 'No workflow is active. Chat normally; ask the user to select a workflow before preparing requests.',
-    requestToolRules(referenceMode(), workflow ?? undefined),
+    workflowChoice,
+    ...(workflow && guide ? [workflowSection(workflow, guide.content)] : []),
   ].join('\n\n');
   const summarySystem = summary.content,
     version = CHAT_PROMPT_VERSION;
@@ -127,6 +117,35 @@ export function chatPromptSnapshot(
 }
 
 export const chatTitlePrompt = (paths: StudioPaths) => readPrompt(paths, 'chat/title.md');
+
+/** An editable prompt file, refused when it is empty, binary or too long. */
+function promptFile(paths: StudioPaths, name: string) {
+  const content = readPrompt(paths, name);
+  if (!content.trim() || content.includes('\0') || content.length > 64000)
+    throw Error(`Repair prompting/${name} before sending another message.`);
+  return { name, content };
+}
+/** How the agent picks a workflow. Only the active workflow's guide is loaded. */
+const workflowChoice = `Workflows. Choose one for each request from what the user asks for and what is attached:
+- text-to-image (Text to image, Krea 2 Turbo): a still image from a description. No inputs.
+- image-to-image (Image to image, Qwen Image 2.1): an instruction-based edit of an existing image. One source image and up to nine reference images. No LoRAs.
+- text-to-video (Text to video, MiniMax H3): a 5–15 second video from a description, with generated sound or silence. No inputs.
+- reference-to-video (Reference to video, MiniMax H3): a 5–15 second video guided by inputs: reference images, opening and ending frame images, video clips (optionally with their soundtrack) and audio.
+Whether the user wants a still or motion, and whether an attached file is to be edited, animated or used as a reference, decides the workflow. When a message fits more than one workflow, ask one short question naming the choices before preparing anything. A slash command such as /text-to-video in the user's message names the workflow for that message.
+create_request and edit_request work in the active workflow. Call use_workflow before preparing or editing a request in another workflow: it loads that workflow's guide and makes it active. Edit a request in its own workflow. To turn a request into another workflow, create a new request there.`;
+/** The active workflow's guide and tool rules, at turn start or from use_workflow. */
+export function workflowSection(workflow: WorkflowId, guide: string) {
+  return [
+    'Active workflow: ' +
+      workflow +
+      '. The following guide governs the generation prompt FIELD only. “Return only the prompt” does not limit chat clarification or workflow tool calls. Use the format for the actual supplied input roles, even if an older editable guide assumes a single starting image.\n\n' +
+      guide,
+    requestToolRules(referenceMode(), workflow),
+  ].join('\n\n');
+}
+/** A workflow's editable guide file. */
+export const workflowGuide = (paths: StudioPaths, workflow: WorkflowId) =>
+  promptFile(paths, chatWorkflows[workflow]);
 
 export type ReferenceMode = 'direct' | 'stable';
 /** Inputs appear in agent prompts as stable [[input]] tokens unless direct labels are configured. */
