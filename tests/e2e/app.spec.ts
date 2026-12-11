@@ -1,5 +1,39 @@
+import type { Route } from '@playwright/test';
 import { test, expect } from './support/seed.js';
-import { clickInSidebar, expectWorkerStatus, prompt, sidebar } from './support/ui.js';
+import {
+  clickInSidebar,
+  expectPhoneLayout,
+  expectWorkerStatus,
+  prompt,
+  sidebar,
+} from './support/ui.js';
+
+test('a screen that crashes offers Reload and Generate, and reports the failure', async ({
+  page,
+}) => {
+  // A reply the app cannot render: LoRAs that are not a list.
+  const loras = '**/api/v1/loras?*';
+  const broken = (route: Route) => route.fulfill({ json: { items: {} } });
+  await page.route(loras, broken);
+  const reported = page.waitForRequest('**/api/v1/diagnostics/client-failure');
+  await page.reload();
+  const recovery = page.getByRole('alert').filter({ hasText: 'This screen couldn’t load' });
+  await expect(recovery).toContainText('Your saved work is safe');
+  expect((await reported).postDataJSON()).toMatchObject({ kind: 'render' });
+  if (test.info().project.name === 'phone') await expectPhoneLayout(page, 'recovery screen');
+
+  await page.unroute(loras, broken);
+  await recovery.getByRole('button', { name: 'Reload' }).click();
+  await expect(page.getByRole('region', { name: 'Text to image' })).toBeVisible();
+
+  await page.route(loras, broken);
+  await page.goto('/library');
+  await expect(recovery).toBeVisible();
+  await page.unroute(loras, broken);
+  await recovery.getByRole('link', { name: 'Open Generate' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('region', { name: 'Text to image' })).toBeVisible();
+});
 
 test('Activity lists generations and workers, and clears finished ones', async ({ page, seed }) => {
   await seed.create();

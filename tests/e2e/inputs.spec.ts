@@ -1,6 +1,92 @@
 import { test, expect } from './support/seed.js';
 import { fixtureMedia } from './support/fake-gpu.js';
-import { expectWorkerStatus, prompt } from './support/ui.js';
+import { expectWorkerStatus, openPreview, prompt } from './support/ui.js';
+
+test('pick up to 10 images for editing across filters, then replace the draft', async ({
+  page,
+  seed,
+}) => {
+  const ids = await seed.saveImages(11);
+  await seed.create('text-to-video');
+  for (const id of ids.slice(9))
+    await seed.api('PUT', `/api/v1/assets/${id}/favorite`, { favorite: true });
+  const harbour = await seed.api<{ id: string }>('POST', '/api/v1/collections', {
+    name: 'Harbour',
+    mode: 'sfw',
+  });
+  await seed.api('PUT', `/api/v1/assets/${ids[0]}/collections/${harbour.id}`, { included: true });
+
+  await page.getByRole('button', { name: 'Image to image' }).click();
+  await page.getByRole('button', { name: 'Gallery' }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose from gallery' });
+  const tile = (name: string) =>
+    picker.getByRole('button', { name: `Select ${name}`, exact: true });
+  await expect(tile('Saved 11')).toBeVisible();
+  // Image editing takes images only.
+  await expect(tile('Generated video')).toHaveCount(0);
+
+  // Choices made under one filter stay chosen under the others.
+  const collection = picker.getByRole('combobox', { name: 'Collection' });
+  await picker.getByRole('button', { name: 'Favorites' }).click();
+  await expect(tile('Saved 1')).toBeHidden();
+  await tile('Saved 11').click();
+  await picker.getByRole('button', { name: 'Favorites' }).click();
+  await collection.selectOption({ label: 'Harbour (1)' });
+  await expect(tile('Saved 11')).toBeHidden();
+  await tile('Saved 1').click();
+  await collection.selectOption({ label: 'All collections' });
+  await expect(tile('Saved 11')).toHaveAttribute('aria-pressed', 'true');
+  await expect(tile('Saved 1')).toHaveAttribute('aria-pressed', 'true');
+
+  for (const index of [2, 3, 4, 5, 6, 7, 8, 9]) await tile(`Saved ${index}`).click();
+  await expect(picker.getByText('10 selected, up to 10.', { exact: false })).toBeVisible();
+  await expect(tile('Saved 10')).toBeDisabled();
+  await tile('Saved 9').click();
+  await tile('Saved 10').click();
+  await expect(tile('Saved 9')).toBeDisabled();
+  await picker.getByRole('button', { name: 'Select (10)' }).click();
+  await expect(picker).toBeHidden();
+  await page
+    .getByRole('dialog', { name: 'Describe assets' })
+    .getByRole('button', { name: 'Save', exact: true })
+    .click();
+  const inputs = page.getByRole('region', { name: 'Images for editing' });
+  const chosen = inputs.getByRole('button', { name: /^Preview Saved/ });
+  await expect(chosen).toHaveCount(10);
+
+  // Edit image from the Library asks before replacing a draft that has content.
+  await prompt(page).click();
+  await prompt(page).pressSequentially('Warmer light');
+  await page.goto('/library');
+  await openPreview(page, 'Saved 3');
+  await page.getByRole('button', { name: 'Edit image' }).click();
+  const replace = page.getByRole('alertdialog', { name: 'Replace your editing draft?' });
+  await expect(replace).toContainText('will be replaced with Saved 3');
+  await replace.getByRole('button', { name: 'Keep draft' }).click();
+  await expect(chosen).toHaveCount(10);
+  await expect(prompt(page)).toContainText('Warmer light');
+
+  await page.goto('/library');
+  await openPreview(page, 'Saved 3');
+  await page.getByRole('button', { name: 'Edit image' }).click();
+  await replace.getByRole('button', { name: 'Replace draft' }).click();
+  await expect(chosen).toHaveCount(1);
+  await expect(inputs.getByRole('button', { name: 'Preview Saved 3' })).toBeVisible();
+  await expect(prompt(page)).not.toContainText('Warmer light');
+
+  // A file the browser cannot read is refused with a reason, and the draft keeps its image.
+  const chooser = page.waitForEvent('filechooser');
+  await inputs.getByRole('button', { name: 'Add references' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
+  await expect(
+    inputs.getByText(
+      'broken.png: This browser cannot preview this file. Try a valid JPEG, PNG or WebP image.',
+    ),
+  ).toBeVisible();
+  await expect(chosen).toHaveCount(1);
+});
 
 test('guide a video with an uploaded reference image', async ({ page, seed }) => {
   const { image } = await fixtureMedia();

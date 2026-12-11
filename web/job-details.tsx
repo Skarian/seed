@@ -146,7 +146,7 @@ function Technical({ job }: { job: JobRecord }) {
       <ErrorText>{error}</ErrorText>
       <pre
         tabIndex={0}
-        className="max-h-64 overflow-auto rounded-md bg-sunken p-2.5 font-mono text-xs"
+        className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-sunken p-2.5 font-mono text-xs"
       >
         {json}
       </pre>

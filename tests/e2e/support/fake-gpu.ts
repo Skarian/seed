@@ -32,6 +32,12 @@ type Scenario = {
   launch: 'ok' | 'vast_capacity';
   preparation: 'ready' | 'downloading' | 'lora_failure' | 'base_failure';
   generation: 'ok' | 'hold' | 'failure';
+  /** `lost`: a submission never reaches the worker, and Seed cannot tell. */
+  submission: 'ok' | 'lost';
+  /** `hold`: checking the worker waits until this is `ready` again. */
+  probe: 'ready' | 'hold';
+  /** `restarted`: a held request was accepted by an engine that has since restarted. */
+  engine: 'running' | 'restarted';
   save: 'ok' | 'failure';
   release: 'ok' | 'failure';
 };
@@ -75,6 +81,9 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
     launch: 'ok',
     preparation: 'ready',
     generation: 'ok',
+    submission: 'ok',
+    probe: 'ready',
+    engine: 'running',
     save: 'ok',
     release: 'ok',
   };
@@ -240,7 +249,15 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
     const digest = 'f'.repeat(64);
     if (job.state === 'cancelled')
       return { manifest: { state: 'cancelled', outputs: [] }, manifest_digest: digest };
-    if (scenario.generation === 'hold') return { submission: { graph_digest: digest } };
+    if (scenario.generation === 'hold')
+      return {
+        submission: {
+          graph_digest: digest,
+          ...(scenario.engine === 'restarted'
+            ? { engine_session_id: 'engine-before-restart' }
+            : {}),
+        },
+      };
     if (scenario.generation === 'failure')
       return {
         manifest: { state: 'failed', outputs: [], error: 'The worker could not finish this.' },
@@ -268,6 +285,15 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
 
   const worker: WorkerDriver = {
     preflight: async () => {},
+    probe: async (value) => {
+      while (scenario.probe === 'hold') await new Promise((resolve) => setTimeout(resolve, 50));
+      return {
+        state: 'ready',
+        session_id: `fake-session-${value.id}`,
+        workspace_id: 'fake-workspace',
+        worker_instance_id: `fake-${value.id}`,
+      };
+    },
     auth: async (value) => ({ public_key: 'ssh-ed25519 FAKE', pairing_secret: `fake-${value.id}` }),
     prepare: async (value, options) => {
       calls.push('prepare');
@@ -285,6 +311,7 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
       const id = body.prompt_id;
       if (typeof id !== 'string') throw Error('The fake worker expected a prompt id.');
       calls.push('submit');
+      if (scenario.submission === 'lost') throw Error('The connection to the worker was reset.');
       const route = typeof body.route === 'string' ? body.route : 'image';
       if (!jobs.has(id)) jobs.set(id, { route, state: 'running' });
     },
