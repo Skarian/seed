@@ -297,7 +297,8 @@ export function OutputPreview(props: { jobs: JobRecord[]; initial?: string; onCl
             ? 'Could not load this output. Please try again.'
             : undefined
       }
-      onRetry={() => void asset.refetch()}
+      // A deleted output cannot come back, so only a failed read offers Retry.
+      onRetry={gone ? undefined : () => void asset.refetch()}
       nav={{
         noun: 'output',
         index: Math.max(0, ids.indexOf(id ?? '')),
