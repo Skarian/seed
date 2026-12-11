@@ -3,10 +3,7 @@ import { expectPhoneLayout, expectWorkerStatus, prompt, stepPreview } from './su
 
 const onPhone = () => test.info().project.name === 'phone';
 
-test('a lost submission is checked on its worker, and a restarted engine explains itself', async ({
-  page,
-  seed,
-}) => {
+test('a lost submission is checked on its worker and finishes once', async ({ page, seed }) => {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   seed.gpu.scenario.submission = 'lost';
@@ -45,14 +42,21 @@ test('a lost submission is checked on its worker, and a restarted engine explain
   await expect(details.getByRole('heading', { name: 'Complete' })).toBeVisible();
   await details.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+});
 
-  // An engine that restarted after accepting a request cannot safely run it again.
+test('a request its restarted engine cannot run again says why and links its worker', async ({
+  page,
+  seed,
+}) => {
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
   seed.gpu.scenario.generation = 'hold';
   seed.gpu.scenario.engine = 'restarted';
   await prompt(page).fill('A heron taking flight');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
   await expect(page.getByText('Generation needs attention').first()).toBeVisible();
   await page.getByRole('button', { name: 'View issue' }).click();
+  const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
   await expect(
     details.getByText(
       'The worker accepted this request before its engine was interrupted. Seed cannot safely start it again.',

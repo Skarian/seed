@@ -81,7 +81,11 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
     gpu,
     chat,
     /** Same-origin JSON calls for test setup. Journeys assert through the UI. */
-    async api<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', route: string, body?: unknown) {
+    async api<T>(
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      route: string,
+      body?: unknown,
+    ) {
       const response = await realFetch(url + route, {
         method,
         headers: {
