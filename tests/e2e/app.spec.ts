@@ -1,17 +1,82 @@
+import type { Route } from '@playwright/test';
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, prompt } from './support/ui.js';
+import {
+  clickInSidebar,
+  expectPhoneLayout,
+  expectWorkerStatus,
+  prompt,
+  sidebar,
+} from './support/ui.js';
+
+test('a screen that crashes offers Reload and Generate, and reports the failure', async ({
+  page,
+}) => {
+  // A reply the app cannot render: LoRAs that are not a list.
+  const loras = '**/api/v1/loras?*';
+  const broken = (route: Route) => route.fulfill({ json: { items: {} } });
+  await page.route(loras, broken);
+  const reported = page.waitForRequest('**/api/v1/diagnostics/client-failure');
+  await page.reload();
+  const recovery = page.getByRole('alert').filter({ hasText: 'This screen couldn’t load' });
+  await expect(recovery).toContainText('Your saved work is safe');
+  expect((await reported).postDataJSON()).toMatchObject({ kind: 'render' });
+  if (test.info().project.name === 'phone') await expectPhoneLayout(page, 'recovery screen');
+
+  await page.unroute(loras, broken);
+  await recovery.getByRole('button', { name: 'Reload' }).click();
+  await expect(page.getByRole('region', { name: 'Text to image' })).toBeVisible();
+
+  await page.route(loras, broken);
+  await page.goto('/library');
+  await expect(recovery).toBeVisible();
+  await page.unroute(loras, broken);
+  await recovery.getByRole('link', { name: 'Open Generate' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('region', { name: 'Text to image' })).toBeVisible();
+});
 
 test('Activity lists generations and workers, and clears finished ones', async ({ page, seed }) => {
   await seed.create();
-  await page.getByRole('button', { name: /^Activity/ }).click();
+  await clickInSidebar(page, /^Activity/);
   const activity = page.getByRole('dialog', { name: 'Activity' });
   await expect(activity.getByText('Text to image').first()).toBeVisible();
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
 
+  // The details offer the request again from a menu, which opens inside their dialog.
+  await activity.getByRole('button', { name: 'View details' }).click();
+  await page.getByRole('button', { name: 'Create another request' }).click();
+  await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
+  await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
+  await expect(page.getByLabel('Starting seed')).toHaveValue('42');
+
+  await clickInSidebar(page, /^Activity/);
   await activity.getByRole('button', { name: 'Clear activity' }).click();
   await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
   await expect(activity.getByText('Text to image')).toBeHidden();
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
+});
+
+test('Activity lists LoRA imports and keeps them when clearing fails', async ({ page, seed }) => {
+  await seed.importLora();
+  await clickInSidebar(page, /^Activity/);
+  const activity = page.getByRole('dialog', { name: 'Activity' });
+  const lora = activity.getByRole('article').filter({ hasText: 'Watercolor study' });
+  await expect(lora).toContainText('LoRA import');
+  await expect(lora.getByRole('listitem')).toHaveText('watercolor.safetensors · ImagesReady');
+
+  await page.route(
+    '**/api/v1/activity/clear',
+    (route) =>
+      route.fulfill({ status: 500, json: { error: { message: 'Activity could not be saved.' } } }),
+    { times: 1 },
+  );
+  await activity.getByRole('button', { name: 'Clear activity' }).click();
+  await expect(activity.getByRole('alert')).toHaveText('Activity could not be saved.');
+  await expect(lora).toBeVisible();
+  await activity.getByRole('button', { name: 'Clear activity' }).click();
+  await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
+  await expect(activity.getByRole('alert')).toBeHidden();
+  await expect(lora).toBeHidden();
 });
 
 test('a request in progress survives a restart of Seed', async ({ page, seed }) => {
@@ -31,13 +96,13 @@ test('a request in progress survives a restart of Seed', async ({ page, seed }) 
 });
 
 test('pages have their own addresses and history', async ({ page }) => {
-  await page.getByRole('button', { name: 'Admin' }).click();
+  await clickInSidebar(page, 'Admin');
   await expect(page).toHaveURL(/\/admin/);
   await page.goto('/library');
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
-  await page.getByRole('button', { name: 'Seed' }).click();
+  await (await sidebar(page)).getByRole('button', { name: 'Seed' }).click();
   await page.getByRole('menuitem', { name: /Chat/ }).click();
   await expect(page).toHaveURL(/\/chat/);
 });
@@ -62,12 +127,12 @@ test('opening dialogs logs no console errors', async ({ page }) => {
   });
   await page.reload();
   await expect(page.locator('body')).toHaveCSS('overflow', 'visible');
-  await page.getByRole('button', { name: /^GPU workers/ }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await clickInSidebar(page, /^GPU workers/);
+  await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeVisible();
   // The scroll lock's style element is admitted by the page's CSP nonce.
   await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
   await page.getByRole('button', { name: 'Close GPU workers' }).click();
-  await page.getByRole('button', { name: /^Activity/ }).click();
+  await clickInSidebar(page, /^Activity/);
   await expect(page.getByRole('dialog', { name: 'Activity' })).toBeVisible();
   await page.keyboard.press('Escape');
   expect(errors).toEqual([]);

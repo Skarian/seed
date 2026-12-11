@@ -29,11 +29,12 @@ const chatKeys = {
   config: ['chat-config'],
 };
 const fields: Array<keyof ChatDetails> = ['id', 'version', 'messages', 'groups'];
-const newer = (current: ChatDetails | undefined, next: ChatDetails) =>
+/** The newer of two snapshots of a chat; on equal versions, the one just read. */
+export const newer = (current: ChatDetails | undefined, next: ChatDetails) =>
   current && current.version > next.version ? current : next;
 
 /** Writes a chat into the cache unless a newer one is already there. */
-function accept(client: QueryClient, chat: ChatDetails) {
+export function accept(client: QueryClient, chat: ChatDetails) {
   client.setQueryData<ChatDetails>(chatKeys.chat(chat.id), (current) => newer(current, chat));
   void client.invalidateQueries({ queryKey: ['chats'] });
   return chat;
@@ -61,11 +62,11 @@ export function useChat(id: string | undefined) {
   const key = chatKeys.chat(id ?? '');
   const query = useQuery({
     queryKey: key,
-    queryFn: async ({ signal }) =>
-      newer(
-        client.getQueryData<ChatDetails>(key),
-        await api<ChatDetails>(`/chats/${encode(id ?? '')}`, fields, { signal }),
-      ),
+    queryFn: async ({ signal }) => {
+      const chat = await api<ChatDetails>(`/chats/${encode(id ?? '')}`, fields, { signal });
+      // Compared with the chat shown when the read returns: an action may have answered since.
+      return newer(client.getQueryData<ChatDetails>(key), chat);
+    },
     enabled: !!id,
     refetchInterval: 2000,
     retry: false,
@@ -98,7 +99,7 @@ const isMessage = (value: unknown): value is ChatMessage =>
   field(value, 'assets') !== undefined;
 const activities = ['idle', 'thinking', 'preparing', 'generating'] as const;
 /** A stream event over the shown chat, or nothing when it is older or malformed. */
-function patch(current: ChatDetails, data: string): ChatDetails | undefined {
+export function patch(current: ChatDetails, data: string): ChatDetails | undefined {
   let value: unknown;
   try {
     value = JSON.parse(data);
@@ -215,11 +216,11 @@ export function useChatActions() {
     decide: async (id: string, cardId: string, revision: number, approved: boolean) => {
       const decision = approved ? 'approved' : 'denied';
       const chat = await post(client, card(id, cardId, 'decision'), { revision, decision });
-      const latestRevision = chat.groups
-        .flatMap((group) => group.cards)
-        .find((item) => item.id === cardId)
-        ?.revisions.at(-1);
-      if (approved && latestRevision) offerWorkers(client, latestRevision.request);
+      const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
+      const latestRevision = group?.cards.find((item) => item.id === cardId)?.revisions.at(-1);
+      // A request stopped while it was starting will not run, so it needs no workers.
+      if (approved && group?.state !== 'stopped' && latestRevision)
+        offerWorkers(client, latestRevision.request);
       jobsChanged(client);
       return chat;
     },

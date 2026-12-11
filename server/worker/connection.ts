@@ -1,26 +1,35 @@
 import { fileDigest } from '../core/runtime.js';
-import { readFileSync, openAsBlob, createReadStream, statSync } from 'node:fs';
+import { openAsBlob, statSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { idleTimer, transferFetch, WorkerHttpError, TransferIntegrityError } from './transfer.js';
-import { writeJson, type StudioPaths } from '../core/storage.js';
-import { Upload } from 'tus-js-client';
+import { Type, type Static, type TSchema } from 'typebox';
+import { Value } from 'typebox/value';
+import { transferFetch, tusUpload, WorkerHttpError, TransferIntegrityError } from './transfer.js';
+import { matches, readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { boundedText } from '../core/diagnostics.js';
-import type { ModelSource } from './contracts.js';
+import { LoraFile, type ModelSource } from './contracts.js';
+import { maybe } from '../../shared/contracts/common.js';
 import { validateBaseModel } from './base-model.js';
-export type WorkerStatus = {
-  terminal_error?: { job_id: string; message: string } | null;
-  execution_activity?: { phase: string; percent?: number };
-  active_prompt_id?: string | null;
-  worker_class: 'image' | 'video' | 'all';
-  runtime_revision: string;
-  installed_loras: Array<{ filename: string; sha256: string; routes: string[] }>;
-  protocol_version: 2;
-  worker_instance_id: string;
-  workspace_id: string;
-  state: 'preparing' | 'ready' | 'busy';
-  engine_session_id: string | null;
+
+/** `/worker/v1/status`: the worker's identity and its engine's state. */
+const Status = Type.Object({
+  protocol_version: Type.Literal(2),
+  worker_instance_id: Type.String(),
+  workspace_id: Type.String(),
+  state: Type.Enum(['preparing', 'ready', 'busy']),
+  engine_session_id: maybe.string,
+  terminal_error: maybe.of(Type.Object({ job_id: maybe.string })),
+  execution_activity: maybe.of(Type.Object({ phase: maybe.string, percent: maybe.number })),
+  active_prompt_id: maybe.string,
+  worker_class: Type.Enum(['image', 'video', 'all']),
+  runtime_revision: Type.String(),
+  installed_loras: maybe.of(Type.Array(LoraFile)),
+});
+/** A verified worker's status. Seed states a terminal error in its own words. */
+export type WorkerStatus = Omit<Static<typeof Status>, 'terminal_error'> & {
+  terminal_error: { job_id: string; message: string } | null;
 };
+const terminalFailure = 'The local engine could not persist its terminal output record.';
 type RequestOptions = {
   method?: string;
   body?: unknown;
@@ -30,14 +39,33 @@ type RequestOptions = {
   beforePost?: () => void;
   onPostInvoked?: () => void;
 };
-type Connection = {
-  endpoint: string;
-  worker_credential: string;
-  worker_instance_id: string;
-  workspace_id: string;
-  protocol_version: 2;
-};
+const Credentials = Type.Object({
+  worker_credential: Type.String({ pattern: '^[\\w-]{32,256}$' }),
+  worker_instance_id: Type.String(),
+  workspace_id: Type.String(),
+  protocol_version: Type.Literal(2),
+});
+const Connection = Type.Object({ ...Credentials.properties, endpoint: Type.String() });
+type Connection = Static<typeof Connection>;
+/** A decoded connection code, valid for at most five and a half minutes. */
+const Pairing = Type.Object({
+  version: Type.Literal(1),
+  expires_at: Type.Integer(),
+  exchange_token: Type.String({ pattern: '^[\\w-]{32,256}$' }),
+  endpoint: Type.Optional(Type.String()),
+});
+/** The worker's record of an uploaded reference image. */
+const StoredInput = Type.Object({
+  name: Type.String(),
+  subfolder: Type.String(),
+  type: Type.String(),
+  size: Type.Number(),
+  sha256: Type.String(),
+});
+const ModelUpload = Type.Object({ ready: maybe.boolean, upload_path: maybe.string });
+const Anything = Type.Unknown();
 const tooLarge = 'Worker response too large.';
+const tunnel = 'http://127.0.0.1:18080';
 const workerRoutes =
   /^\/(comfy\/(session|queue|capabilities|prompt|cancel)|worker\/v1\/(jobs(?:[/?].*)?|preparation(?:\/omit)?|model-uploads\/[a-f0-9]{64}))$/;
 function validateWorkerEndpoint(value: unknown, origin?: string): string {
@@ -52,12 +80,12 @@ function validateWorkerEndpoint(value: unknown, origin?: string): string {
   )
     throw new Error('Invalid worker address.');
   // The normal app supports only the fixed, loopback-only Seed SSH tunnel.
-  if (url.origin === 'http://127.0.0.1:18080') return url.origin;
+  if (url.origin === tunnel) return url.origin;
   if (origin && url.origin === origin && url.hostname === '127.0.0.1' && url.protocol === 'http:')
     return url.origin;
   throw new Error('Use the private Seed SSH worker address.');
 }
-async function jsonRequest(url: string, init: RequestInit) {
+async function jsonRequest<T extends TSchema>(url: string, schema: T, init: RequestInit) {
   const response = await fetch(url, {
     ...init,
     redirect: 'error',
@@ -68,21 +96,16 @@ async function jsonRequest(url: string, init: RequestInit) {
     let detail: unknown = text;
     try {
       detail = JSON.parse(text);
-    } catch {}
+    } catch {
+      /* A non-JSON error body stays text. */
+    }
     throw new WorkerHttpError(response.status, detail);
   }
-  return JSON.parse(await boundedText(response, 64 * 1024, tooLarge));
-}
-function validConnection(value: unknown): value is Connection {
-  const c = value as Connection | null;
-  return Boolean(
-    c &&
-    c.protocol_version === 2 &&
-    typeof c.worker_credential === 'string' &&
-    /^[\w-]{32,256}$/.test(c.worker_credential) &&
-    typeof c.worker_instance_id === 'string' &&
-    typeof c.workspace_id === 'string',
-  );
+  // Only the fields the schema names reach Seed; a worker's extra fields are dropped.
+  const text = await boundedText(response, 64 * 1024, tooLarge);
+  const reply = Value.Clean(schema, JSON.parse(text));
+  if (!matches(schema, reply)) throw new TransferIntegrityError('Unexpected worker identity.');
+  return reply;
 }
 export class WorkerConnection {
   private connection: Connection | null = null;
@@ -97,16 +120,14 @@ export class WorkerConnection {
   constructor(paths: StudioPaths, origin?: string) {
     this.origin = origin;
     this.file = path.join(paths.config, 'worker-connection.json');
+    const invalid =
+      'Saved worker connection is invalid. Repair its configuration before reconnecting; existing jobs and credentials have been preserved.';
+    const saved = readJson(this.file, invalid, Connection);
     try {
-      const value = JSON.parse(readFileSync(this.file, 'utf8'));
-      if (!validConnection(value)) throw new Error('Invalid saved worker connection.');
-      value.endpoint = validateWorkerEndpoint(value.endpoint, origin);
-      this.connection = value;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw new Error(
-          'Saved worker connection is invalid. Repair its configuration before reconnecting; existing jobs and credentials have been preserved.',
-        );
+      if (saved)
+        this.connection = { ...saved, endpoint: validateWorkerEndpoint(saved.endpoint, origin) };
+    } catch (cause) {
+      throw Error(invalid, { cause });
     }
   }
   get connected() {
@@ -149,13 +170,14 @@ export class WorkerConnection {
       await response.body?.cancel();
       throw new WorkerHttpError(response.status);
     }
-    const result = await response.json();
+    const stored: unknown = await response.json();
     if (
-      result.name !== filename ||
-      result.subfolder !== 'seed/' + jobId ||
-      result.type !== 'input' ||
-      result.size !== size ||
-      result.sha256 !== sha256
+      !matches(StoredInput, stored) ||
+      stored.name !== filename ||
+      stored.subfolder !== 'seed/' + jobId ||
+      stored.type !== 'input' ||
+      stored.size !== size ||
+      stored.sha256 !== sha256
     )
       throw new TransferIntegrityError('Worker could not verify the uploaded reference.');
   }
@@ -168,100 +190,15 @@ export class WorkerConnection {
     const connection = await this.requireVerified();
     const route =
       '/worker/v1/model-uploads/' + createHash('sha256').update(item.path).digest('hex');
-    const created = await this.json(route, { method: 'POST', body: {}, signal });
+    const created = await this.read(route, ModelUpload, { method: 'POST', body: {}, signal });
     if (created.ready === true) return;
     if (created.upload_path !== route)
       throw new TransferIntegrityError('Worker returned an unexpected model upload address.');
-    const input = createReadStream(file);
-    let upload: Upload | undefined,
-      stopping: Promise<void> | undefined,
-      stop: (error: unknown) => void = () => {};
-    const idle = idleTimer(() => stop(new Error('Model upload stopped making progress.')));
-    try {
-      await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        const finish = (error?: unknown) => {
-          if (settled) return;
-          settled = true;
-          idle.clear();
-          signal?.removeEventListener('abort', cancel);
-          error ? reject(error) : resolve();
-        };
-        stop = (error: unknown) => {
-          if (settled || stopping) return;
-          idle.clear();
-          stopping = Promise.resolve(upload?.abort(false)).then(
-            () => finish(error),
-            () => finish(error),
-          );
-        };
-        const cancel = () =>
-          stop(signal?.reason ?? new DOMException('Model transfer cancelled', 'AbortError'));
-        let verifying = false;
-        const progress = () => idle.touch(verifying ? 300000 : 30000);
-        input.on('error', () => stop(new Error('Cannot read the cached model file.')));
-        // The node tus implementation recognizes ReadStream.path as a seekable
-        // source, so its authoritative HEAD offset does not require buffering.
-        upload = new Upload(input as any, {
-          uploadUrl: connection.endpoint + route,
-          uploadSize: item.size,
-          chunkSize: 8 * 1024 * 1024,
-          retryDelays: null,
-          storeFingerprintForResuming: false,
-          headers: { Authorization: 'Bearer ' + connection.worker_credential },
-          onBeforeRequest: (request) => {
-            if (request.getURL() !== connection.endpoint + route)
-              throw new TransferIntegrityError('Model upload left the paired worker.');
-          },
-          onProgress: (sent, total) => {
-            verifying = sent === total;
-            progress();
-          },
-          onAfterResponse: (_request, response) => {
-            progress();
-            const length = response.getHeader('Upload-Length'),
-              offset = response.getHeader('Upload-Offset');
-            if (
-              (length != null && Number(length) !== item.size) ||
-              (offset != null && (!/^\d+$/.test(offset) || Number(offset) > item.size))
-            )
-              stop(new TransferIntegrityError('Worker returned an invalid model upload offset.'));
-          },
-          onSuccess: () => finish(),
-          onError: (error) => {
-            const status =
-              'originalResponse' in error
-                ? (
-                    error.originalResponse as { getStatus?: () => number } | undefined
-                  )?.getStatus?.()
-                : undefined;
-            finish(
-              status
-                ? new WorkerHttpError(status)
-                : new Error('Model upload was interrupted. Retry to resume it.'),
-            );
-          },
-        });
-        signal?.addEventListener('abort', cancel, { once: true });
-        if (signal?.aborted) {
-          cancel();
-          return;
-        }
-        progress();
-        try {
-          upload.start();
-        } catch {
-          stop(new Error('Cannot start the model upload.'));
-        }
-      });
-    } finally {
-      idle.clear();
-      await stopping;
-      input.destroy();
-    }
+    const url = connection.endpoint + route;
+    await tusUpload(file, url, item.size, connection.worker_credential, signal);
     signal?.throwIfAborted();
     // Reconcile a completed/lost PATCH response and require worker-side SHA proof.
-    const completed = await this.json(route, { method: 'POST', body: {}, signal });
+    const completed = await this.read(route, ModelUpload, { method: 'POST', body: {}, signal });
     if (completed.ready !== true)
       throw new TransferIntegrityError('Worker has not verified the transferred model.');
   }
@@ -269,6 +206,11 @@ export class WorkerConnection {
     const connection = await this.requireVerified();
     if (!workerRoutes.test(route)) throw new Error('Unsupported worker operation.');
     const send = options.range !== undefined ? transferFetch : fetch;
+    const timeout = route.startsWith('/worker/v1/model-uploads/')
+      ? 300000
+      : route === '/comfy/prompt'
+        ? 65000
+        : 10000;
     const init: RequestInit = {
       method: options.method ?? 'GET',
       redirect: 'error',
@@ -277,13 +219,7 @@ export class WorkerConnection {
           ? options.signal
           : AbortSignal.any([
               ...(options.signal ? [options.signal] : []),
-              AbortSignal.timeout(
-                route.startsWith('/worker/v1/model-uploads/')
-                  ? 300000
-                  : route === '/comfy/prompt'
-                    ? 65000
-                    : 10000,
-              ),
+              AbortSignal.timeout(timeout),
             ]),
       headers: {
         Authorization: `Bearer ${connection.worker_credential}`,
@@ -295,12 +231,13 @@ export class WorkerConnection {
     };
     // The owner can still cancel while connection verification is awaiting I/O.
     // Recheck at the actual HTTP boundary, with no await between fence and send.
-    if (route === '/comfy/prompt' && options.method === 'POST') options.beforePost?.();
+    const posting = route === '/comfy/prompt' && options.method === 'POST';
+    if (posting) options.beforePost?.();
     const response = send(connection.endpoint + route, init);
-    if (route === '/comfy/prompt' && options.method === 'POST') options.onPostInvoked?.();
+    if (posting) options.onPostInvoked?.();
     return response;
   }
-  async json(route: string, options: Omit<RequestOptions, 'range'> = {}) {
+  async json(route: string, options: Omit<RequestOptions, 'range'> = {}): Promise<unknown> {
     const response = await this.request(route, options);
     if (!response.ok) {
       await response.body?.cancel();
@@ -312,7 +249,15 @@ export class WorkerConnection {
     }
     return JSON.parse(await boundedText(response, 1024 * 1024, tooLarge));
   }
-  async pair(encoded: string) {
+  /** The JSON reply of a worker route, which must match `schema`. */
+  async read<T extends TSchema>(route: string, schema: T, options?: Omit<RequestOptions, 'range'>) {
+    const reply = await this.json(route, options);
+    if (!matches(schema, reply))
+      throw new TransferIntegrityError('The worker returned an unexpected reply.');
+    return reply;
+  }
+  /** Pairs with a connection code; `endpoint` replaces the address the code names. */
+  async pair(encoded: string, endpoint?: string) {
     if (this.changing) throw new Error('A connection change is already in progress.');
     this.changing = true;
     try {
@@ -322,27 +267,21 @@ export class WorkerConnection {
         !/^[\w-]+$/.test(encoded.slice(8))
       )
         throw new Error('Paste a complete connection code.');
-      let payload;
+      let payload: unknown;
       try {
         payload = JSON.parse(Buffer.from(encoded.slice(8), 'base64url').toString('utf8'));
       } catch {
         throw new Error('Invalid connection code.');
       }
-      if (
-        payload.version !== 1 ||
-        !Number.isInteger(payload.expires_at) ||
-        payload.expires_at <= Date.now() / 1000 ||
-        payload.expires_at > Date.now() / 1000 + 330 ||
-        typeof payload.exchange_token !== 'string' ||
-        !/^[\w-]{32,256}$/.test(payload.exchange_token)
-      )
+      const now = Date.now() / 1000;
+      if (!matches(Pairing, payload) || payload.expires_at <= now || payload.expires_at > now + 330)
         throw new Error('Connection code is invalid or expired. Create a fresh code.');
-      const endpoint = validateWorkerEndpoint(payload.endpoint, this.origin);
-      if (endpoint !== 'http://127.0.0.1:18080' && endpoint !== this.origin)
+      const origin = validateWorkerEndpoint(endpoint ?? payload.endpoint, this.origin);
+      if (origin !== tunnel && origin !== this.origin)
         throw new Error('Initial pairing requires the private SSH bootstrap.');
       let result;
       try {
-        result = await jsonRequest(endpoint + '/worker/v1/exchange', {
+        result = await jsonRequest(origin + '/worker/v1/exchange', Anything, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ exchange_token: payload.exchange_token }),
@@ -352,12 +291,12 @@ export class WorkerConnection {
           'Could not exchange this code. Create a fresh code on the worker and try again.',
         );
       }
-      if (!validConnection({ ...result, endpoint }))
+      if (!matches(Credentials, result))
         throw new Error(
           'Worker protocol is incompatible. Create a new code after updating the worker.',
         );
       const saved: Connection = {
-        endpoint,
+        endpoint: origin,
         worker_credential: result.worker_credential,
         worker_instance_id: result.worker_instance_id,
         workspace_id: result.workspace_id,
@@ -389,12 +328,11 @@ export class WorkerConnection {
     this.verified = false;
     try {
       const current = this.connection;
-      const endpoint = this.origin ?? 'http://127.0.0.1:18080';
-      const status = await jsonRequest(endpoint + '/worker/v1/status', {
+      const endpoint = this.origin ?? tunnel;
+      const status = await jsonRequest(endpoint + '/worker/v1/status', Status, {
         headers: { Authorization: 'Bearer ' + current.worker_credential },
       });
       if (
-        status.protocol_version !== current.protocol_version ||
         status.worker_instance_id !== current.worker_instance_id ||
         status.workspace_id !== current.workspace_id
       )
@@ -419,48 +357,18 @@ export class WorkerConnection {
       let value: WorkerStatus | null = null,
         failure: Error | null = null;
       try {
-        const result = await jsonRequest(connection.endpoint + '/worker/v1/status', {
+        const result = await jsonRequest(connection.endpoint + '/worker/v1/status', Status, {
           headers: { Authorization: `Bearer ${connection.worker_credential}` },
         });
         if (
-          result.protocol_version !== 2 ||
           result.workspace_id !== connection.workspace_id ||
           result.worker_instance_id !== connection.worker_instance_id ||
-          !['preparing', 'ready', 'busy'].includes(result.state) ||
           (result.state !== 'preparing' && typeof result.engine_session_id !== 'string')
         )
           throw new TransferIntegrityError('Unexpected worker identity.');
-        const failed = result.terminal_error,
-          activity = result.execution_activity;
-        value = {
-          terminal_error:
-            failed == null
-              ? null
-              : {
-                  job_id: typeof failed.job_id === 'string' ? failed.job_id.slice(0, 200) : '',
-                  message: 'The local engine could not persist its terminal output record.',
-                },
-          ...(typeof activity?.phase === 'string'
-            ? {
-                execution_activity: {
-                  phase: activity.phase.slice(0, 200),
-                  ...(Number.isFinite(activity.percent)
-                    ? { percent: Math.max(0, Math.min(100, activity.percent)) }
-                    : {}),
-                },
-              }
-            : {}),
-          active_prompt_id: result.active_prompt_id,
-          worker_class: result.worker_class,
-          runtime_revision: result.runtime_revision,
-          installed_loras: result.installed_loras ?? [],
-          protocol_version: 2,
-          workspace_id: result.workspace_id,
-          worker_instance_id: result.worker_instance_id,
-          state: result.state,
-          engine_session_id:
-            typeof result.engine_session_id === 'string' ? result.engine_session_id : null,
-        };
+        const job_id = result.terminal_error?.job_id?.slice(0, 200) ?? '';
+        const failed = result.terminal_error ? { job_id, message: terminalFailure } : null;
+        value = { ...result, terminal_error: failed };
       } catch (error) {
         failure = error instanceof Error ? error : new Error('Worker identity check failed.');
       }

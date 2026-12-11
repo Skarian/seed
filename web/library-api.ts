@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import {
+  mutationOptions,
   useInfiniteQuery,
   useIsMutating,
   useMutation,
@@ -56,6 +57,28 @@ function mergeFirst(data: Pages, fresh: LibraryPage): Pages {
   const kept = first.items.filter((item) => !ids.has(item.id));
   return { ...data, pages: [{ ...first, items: [...fresh.items, ...kept] }, ...rest] };
 }
+/** Reads a list's first page again and merges it in, unless a change was written or read
+ *  meanwhile. */
+export async function refreshFirstPage(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  path: string,
+  signal: AbortSignal,
+) {
+  if (client.isFetching({ queryKey })) return;
+  // Nothing loaded yet, after a failed first read: read it again in full.
+  if (!client.getQueryData(queryKey)) {
+    void client.refetchQueries({ queryKey });
+    return;
+  }
+  const readAt = client.getQueryState(queryKey)?.dataUpdatedAt;
+  const fresh = await readPage(path, signal).catch(() => undefined);
+  // A change written or read meanwhile is newer than this page.
+  const state = client.getQueryState(queryKey);
+  if (!fresh || signal.aborted || state?.dataUpdatedAt !== readAt) return;
+  if (client.isFetching({ queryKey })) return;
+  client.setQueryData<Pages>(queryKey, (data) => data && mergeFirst(data, fresh));
+}
 /** Newest first, 50 a page. Every 3 s only the first page is read again and merged, so a long
  *  scrolled list costs one request a poll. */
 export function useLibrary(filter: LibraryFilter) {
@@ -74,22 +97,10 @@ export function useLibrary(filter: LibraryFilter) {
     const queryKey = [...keys.library, mode, kind, favorites, collection];
     const path = pageQuery(mode, { kind, favorites, collection });
     const controller = new AbortController();
-    const poll = async () => {
-      if (document.hidden || client.isFetching({ queryKey })) return;
-      // Nothing loaded yet, after a failed first read: read it again in full.
-      if (!client.getQueryData(queryKey)) {
-        void client.refetchQueries({ queryKey });
-        return;
-      }
-      const readAt = client.getQueryState(queryKey)?.dataUpdatedAt;
-      const fresh = await readPage(path, controller.signal).catch(() => undefined);
-      // A change written or read meanwhile is newer than this page.
-      const state = client.getQueryState(queryKey);
-      if (!fresh || controller.signal.aborted || state?.dataUpdatedAt !== readAt) return;
-      if (client.isFetching({ queryKey })) return;
-      client.setQueryData<Pages>(queryKey, (data) => data && mergeFirst(data, fresh));
+    const poll = () => {
+      if (!document.hidden) void refreshFirstPage(client, queryKey, path, controller.signal);
     };
-    const timer = setInterval(() => void poll(), 3000);
+    const timer = setInterval(poll, 3000);
     return () => {
       controller.abort();
       clearInterval(timer);
@@ -119,13 +130,19 @@ async function editLibrary(
       });
   void client.invalidateQueries({ queryKey: keys.library });
 }
+/** Writes a confirmed change into the file's details, cancelling a read that would undo it. */
+async function writeAsset(client: QueryClient, id: string, change: Partial<AssetDetails>) {
+  await client.cancelQueries({ queryKey: ['asset', id] });
+  client.setQueryData<AssetDetails>(['asset', id], (old) => old && { ...old, ...change });
+  void client.invalidateQueries({ queryKey: ['asset', id] });
+}
 
-export const useAsset = (id: string | undefined) =>
-  useQuery({
-    queryKey: ['asset', id],
-    queryFn: ({ signal }) => readAsset(id ?? '', signal),
-    enabled: !!id,
-  });
+export const assetQuery = (id: string | undefined) => ({
+  queryKey: ['asset', id],
+  queryFn: ({ signal }: { signal: AbortSignal }) => readAsset(id ?? '', signal),
+  enabled: !!id,
+});
+export const useAsset = (id: string | undefined) => useQuery(assetQuery(id));
 
 export function useDeleteAsset() {
   const client = useQueryClient();
@@ -157,9 +174,9 @@ const isToggle = (value: unknown): value is CollectionToggle =>
   !!value && typeof value === 'object' && 'collection' in value && 'included' in value;
 /** Collection changes still saving, oldest first. */
 export const usePendingCollections = (id: string) => usePending(id, 'collection').filter(isToggle);
-export function useSetFavorite(id: string) {
-  const client = useQueryClient();
-  return useMutation({
+/** Saves a file's favorite, then writes it into every cached copy of the file. */
+export const favoriteMutation = (client: QueryClient, id: string) =>
+  mutationOptions({
     mutationKey: ['organize', id, 'favorite'],
     mutationFn: (favorite: boolean) =>
       api<{ favorite: boolean }>(asset(id, '/favorite'), ['favorite'], {
@@ -167,14 +184,14 @@ export function useSetFavorite(id: string) {
         body: { favorite },
       }),
     onSuccess: async ({ favorite }) => {
-      client.setQueryData<AssetDetails>(['asset', id], (old) => old && { ...old, favorite });
+      await writeAsset(client, id, { favorite });
       await editLibrary(client, id, (key) => favorite || key[3] !== true, { favorite });
     },
   });
-}
-export function useSetCollection(id: string) {
-  const client = useQueryClient();
-  return useMutation({
+export const useSetFavorite = (id: string) => useMutation(favoriteMutation(useQueryClient(), id));
+/** Adds a file to a collection or takes it out, then writes that into every cached copy. */
+export const collectionMutation = (client: QueryClient, id: string) =>
+  mutationOptions({
     mutationKey: ['organize', id, 'collection'],
     mutationFn: (input: CollectionToggle) =>
       api<AssetOrganization>(
@@ -183,12 +200,13 @@ export function useSetCollection(id: string) {
         { method: 'PUT', body: { included: input.included } },
       ),
     onSuccess: async (organization, input) => {
-      client.setQueryData<AssetDetails>(['asset', id], (old) => old && { ...old, ...organization });
+      await writeAsset(client, id, organization);
       void client.invalidateQueries({ queryKey: keys.collections });
       await editLibrary(client, id, (key) => input.included || key[4] !== input.collection);
     },
   });
-}
+export const useSetCollection = (id: string) =>
+  useMutation(collectionMutation(useQueryClient(), id));
 
 export const useCollections = () => {
   const mode = useMode();

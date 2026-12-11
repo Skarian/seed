@@ -9,7 +9,8 @@ import type { StudioPaths } from '../core/storage.js';
 import type { LoraImports } from '../loras/imports.js';
 import type { WorkerPool } from '../pool/pool.js';
 import type { Activity } from './activity.js';
-import type { Job, Jobs } from './jobs.js';
+import type { Jobs } from './jobs.js';
+import type { Job } from './store.js';
 import { registerGeneratePreferences } from './preferences.js';
 
 const busy = ['uploading', 'submitting', 'running', 'copying', 'cancel_requested'];
@@ -80,54 +81,57 @@ export function registerJobs(
         const own = jobs.all().filter((j) => j.request.mode === mode);
         return { items: show(own.reverse()), next_cursor: null };
       }
-      const items = jobs.list(51, cursor ?? '');
-      return {
-        items: show(items.slice(0, 50)),
-        next_cursor: items[50] ? (items[49]?.id ?? null) : null,
-      };
+      const { items, next_cursor } = jobs.page(50, cursor);
+      return { items: show(items), next_cursor };
     },
   );
-  app.get<Id>('/api/v1/jobs/:id', (request, reply) => {
-    const job = jobs.get(request.params.id);
-    return job ? jobs.publicJob(job) : fail(reply, 404, 'not_found', 'Job not found.');
-  });
+  app.get<Id>('/api/v1/jobs/:id', (request, reply) =>
+    conflict(reply, 'job_damaged', () => {
+      const job = jobs.open(request.params.id);
+      return job ? jobs.publicJob(job) : fail(reply, 404, 'not_found', 'Job not found.');
+    }),
+  );
   app.get<Id>(
     '/api/v1/jobs/:id/status',
     { schema: { response: { 200: api.JobStatus } } },
-    (request, reply) => {
-      const job = jobs.get(request.params.id);
-      if (!job) return fail(reply, 404, 'not_found', 'Job not found.');
-      // Explicit allowlist for diagnostics. Never expose prompts, graphs, image
-      // URLs, reference filenames or freeform errors through this endpoint.
-      return {
-        id: job.id,
-        state: job.state,
-        workflow: job.request.workflow,
-        created_at: job.created_at,
-        updated_at: job.updated_at,
-        output_count: job.outputs.length,
-        has_error: Boolean(job.error),
-        executor: job.worker?.executor ?? null,
-        execution_id: job.worker?.execution_id ?? null,
-        selected_lora_count: job.worker?.loras.length ?? 0,
-      } satisfies api.JobStatus;
-    },
+    (request, reply) =>
+      conflict(reply, 'job_damaged', () => {
+        const job = jobs.open(request.params.id);
+        if (!job) return fail(reply, 404, 'not_found', 'Job not found.');
+        // Explicit allowlist for diagnostics. Never expose prompts, graphs, image
+        // URLs, reference filenames or freeform errors through this endpoint.
+        return {
+          id: job.id,
+          state: job.state,
+          workflow: job.request.workflow,
+          created_at: job.created_at,
+          updated_at: job.updated_at,
+          output_count: job.outputs.length,
+          has_error: Boolean(job.error),
+          executor: job.worker?.executor ?? null,
+          execution_id: job.worker?.execution_id ?? null,
+          selected_lora_count: job.worker?.loras.length ?? 0,
+        } satisfies api.JobStatus;
+      }),
   );
   app.post<Id>('/api/v1/jobs/:id/recover', emptyBody, (request, reply) =>
     conflict(reply, 'recovery_failed', () => reply.code(202).send(jobs.recover(request.params.id))),
   );
-  app.post<Id & { Body: { request: unknown } }>('/api/v1/jobs/:id/repeat', (request, reply) =>
-    conflict(reply, 'repeat_failed', () =>
-      jobs.serialize(async (): Promise<api.Submission> => {
-        const original = jobs.get(request.params.id);
-        if (!original) throw Error('Job not found.');
-        const staged = await jobs.prepareSubmission(request.body.request, key(request.headers), {
-          ...original.source,
-          job_id: original.id,
-        });
-        return db.transaction(staged.commit)();
-      }),
-    ),
+  app.post<Id & { Body: api.RepeatBody }>(
+    '/api/v1/jobs/:id/repeat',
+    { schema: { body: api.RepeatBody } },
+    (request, reply) =>
+      conflict(reply, 'repeat_failed', () =>
+        jobs.serialize(async (): Promise<api.Submission> => {
+          const original = jobs.open(request.params.id);
+          if (!original) throw Error('Job not found.');
+          const staged = await jobs.prepareSubmission(request.body.request, key(request.headers), {
+            ...original.source,
+            job_id: original.id,
+          });
+          return db.transaction(staged.commit)();
+        }),
+      ),
   );
   app.post<Id>('/api/v1/jobs/:id/cancel', (request, reply) => {
     const id = request.params.id;

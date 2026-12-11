@@ -1,0 +1,150 @@
+import type { Locator, Page } from '@playwright/test';
+import { test, expect } from './support/seed.js';
+import { expectWorkerStatus, send } from './support/ui.js';
+
+// Deciding on the requests the assistant prepares: several at once, starting them with or
+// without GPU workers, a start that fails, and reads that arrive after a newer decision.
+
+const request = (prompt: string) => ({
+  request: { prompt, aspect_ratio: '16:9', seed: '42', batch_size: 1 },
+});
+const cards = (page: Page) => page.getByRole('article', { name: 'Text to image request' });
+
+/** Holds the next read of the open chat until `release`, after the server has answered it.
+ *  The read after it arrives 1.5 s late, so for that long nothing newer corrects the held one.
+ *  The chat's event stream is closed first, so reads are the only updates. */
+async function holdChatRead(page: Page) {
+  let taken = () => {};
+  let release = () => {};
+  const read = new Promise<void>((resolve) => (taken = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let reads = 0;
+  await page.route(
+    /\/api\/v1\/chats\/[^/?]+$/,
+    async (route) => {
+      const response = await route.fetch();
+      if (++reads === 1) {
+        taken();
+        await released;
+      } else await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.fulfill({ response });
+    },
+    { times: 2 },
+  );
+  return { read, release };
+}
+
+/** The chat's live updates are cut off, as on a flaky connection, so it relies on reads. */
+const withoutLiveUpdates = (page: Page) =>
+  page.route('**/api/v1/chats/*/events', (route) => route.abort());
+
+/** Checks for a second that the shown state holds, rather than only that it appears. */
+async function expectSteady(shown: Locator, gone: Locator) {
+  for (let check = 0; check < 10; check++) {
+    await expect(shown).toBeVisible({ timeout: 100 });
+    await expect(gone).toBeHidden({ timeout: 100 });
+    await shown.page().waitForTimeout(100);
+  }
+}
+
+test('decide on two requests in turn and retry when they could not start', async ({
+  page,
+  seed,
+}) => {
+  seed.gpu.scenario.start = 'fail_once';
+  seed.chat.say(request('A quiet mountain lake at dawn'), request('A pine forest in morning fog'), {
+    text: 'I prepared two requests.',
+  });
+  await page.goto('/chat');
+  await send(page, 'A lake and a forest, please');
+  await expect(cards(page)).toHaveCount(2);
+  const [lake, forest] = [cards(page).first(), cards(page).last()];
+
+  // No worker can take it yet, so approving offers GPU workers.
+  await lake.getByRole('button', { name: 'Approve' }).click();
+  const workers = page.getByRole('dialog', { name: 'GPU workers' });
+  await expect(workers).toBeVisible();
+  await workers.getByRole('button', { name: 'Close GPU workers' }).click();
+  await expect(lake.getByText('Waiting for 1 other decision')).toBeVisible();
+  await expect(forest.getByText('Nothing runs until you approve.')).toBeVisible();
+
+  await lake.getByRole('button', { name: 'Review next request' }).click();
+  const review = page.getByRole('dialog', { name: 'Text to image' });
+  await expect(review.getByRole('textbox', { name: 'Prompt' })).toHaveValue(
+    'A pine forest in morning fog',
+  );
+  await review.getByRole('button', { name: 'Approve' }).click();
+  await workers.getByRole('button', { name: 'Close GPU workers' }).click();
+  // Starting failed: the review stays open with the reason, and approving becomes a retry.
+  await expect(review.getByText('The queue could not take this request.')).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Retry approved requests' })).toBeVisible();
+  await review.getByRole('button', { name: 'Close review' }).click();
+
+  for (const card of [lake, forest]) {
+    await expect(card.getByText('Couldn’t start')).toBeVisible();
+    await expect(card.getByText('The queue could not take this request.')).toBeVisible();
+  }
+  await forest.getByRole('button', { name: 'Retry approved requests' }).click();
+  await expect(workers).toBeVisible();
+  await workers.getByRole('button', { name: 'Close GPU workers' }).click();
+  for (const card of [lake, forest]) {
+    await expect(card.getByText('Couldn’t start')).toBeHidden();
+    await expect(card.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  }
+});
+
+test('with a worker ready, an approved request starts and a slower read does not hide it', async ({
+  page,
+  seed,
+}) => {
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
+  await withoutLiveUpdates(page);
+  seed.gpu.scenario.start = 'hold';
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await cards(page).getByRole('button', { name: 'Approve' }).click();
+  const preparing = cards(page).getByText('Preparing…');
+  await expect(preparing).toBeVisible();
+
+  // A read taken while the request is preparing comes back after the approval does.
+  const held = await holdChatRead(page);
+  await held.read;
+  seed.gpu.scenario.start = 'ok';
+  const started = cards(page).getByRole('button', { name: 'View job details' });
+  await expect(started).toBeVisible();
+  held.release();
+  await expectSteady(started, preparing);
+  await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeHidden();
+});
+
+test('stop a request while it prepares, and a slower read does not undo the stop', async ({
+  page,
+  seed,
+}) => {
+  await withoutLiveUpdates(page);
+  seed.gpu.scenario.start = 'hold';
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  const card = cards(page);
+  await card.getByRole('button', { name: 'Approve' }).click();
+  await expect(card.getByText('Preparing…')).toBeVisible();
+
+  const held = await holdChatRead(page);
+  await held.read;
+  // The card's own Stop works while its Approve still waits for the start.
+  await card.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
+  const stopped = card.getByText('Stopped');
+  await expect(stopped).toBeVisible();
+  seed.gpu.scenario.start = 'ok';
+  held.release();
+  await expectSteady(stopped, card.getByText('Preparing…'));
+  const composerStop = page.getByRole('form', { name: 'Message' }).getByRole('button', {
+    name: 'Stop',
+    exact: true,
+  });
+  await expect(composerStop).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeHidden();
+});

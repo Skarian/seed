@@ -1,18 +1,24 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import type { StartupLogSnapshot } from '../../shared/contracts/pool.js';
-import type { RentalRecord, ProviderDriver } from '../worker/contracts.js';
+import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
+import { StartupLogSnapshot } from '../../shared/contracts/pool.js';
+import { type ProviderDriver, type RentalRecord, rental } from '../worker/contracts.js';
+import { readRental } from './rentals.js';
 import { Diagnostics, sanitize } from '../core/diagnostics.js';
-import { LogCollectionError, lastLines } from './provider-logs.js';
-import { rental } from './worker-driver.js';
+import { matches } from '../core/storage.js';
+import { LogCollectionError, lastLines, plainText } from './provider-logs.js';
 
-type Record = StartupLogSnapshot & {
-  provider_closed?: boolean;
-  resource_id?: string;
-  cursor?: string;
-  progress_key?: string;
-  progress_at?: number;
-};
+const StartupRecord = Type.Object({
+  ...StartupLogSnapshot.properties,
+  provider_closed: Type.Optional(Type.Boolean()),
+  resource_id: Type.Optional(Type.String()),
+  cursor: Type.Optional(Type.String()),
+  progress_key: Type.Optional(Type.String()),
+  progress_at: Type.Optional(Type.Number()),
+});
+type StartupRecord = Static<typeof StartupRecord>;
+type Preparation = NonNullable<RentalRecord['preparation']>;
 const executed = (w: RentalRecord) =>
   !!(
     w.ready_at ||
@@ -36,6 +42,28 @@ const sealed = {
   released: 'Worker released before startup completed.',
   quit: 'Startup capture stopped. Worker shutdown requested.',
 };
+const labels: { [action: string]: string | undefined } = {
+  reconnect: 'Reconnecting to the worker.',
+  retry_preparation: 'Retrying model preparation.',
+  omit_loras: 'Skipping selected failed adapters.',
+  local_fallback: 'Retrying model download through this PC.',
+};
+/** One line per acquisition file that newly failed, was skipped or was verified. */
+function fileChanges(w: RentalRecord, prep: Preparation, previous: RentalRecord | null) {
+  const lines = [];
+  for (const file of prep.files) {
+    const old = previous?.preparation?.files.find((f) => f.path === file.path);
+    // Only files from the acquisition manifest, never job input files.
+    const known =
+      w.manifest.some((m) => m.path === file.path) ||
+      w.requested_loras.some((l) => file.path.endsWith('/' + l.filename));
+    if (!known) continue;
+    if (file.error && file.error !== old?.error) lines.push(`${file.name}: ${file.error}`);
+    else if (file.omitted && !old?.omitted) lines.push(`${file.name}: skipped.`);
+    else if (file.ready && !old?.ready) lines.push(`${file.name}: verified.`);
+  }
+  return lines;
+}
 
 /** Small durable startup archive; never reads general worker/job diagnostic history. */
 export class StartupLogs {
@@ -54,24 +82,33 @@ export class StartupLogs {
   private date() {
     return new Date(this.now()).toISOString();
   }
-  private worker(id: string): RentalRecord | null {
-    const row = this.db.prepare('SELECT snapshot_json FROM pool_workers WHERE id=?').get(id) as
-      { snapshot_json: string } | undefined;
-    return row ? JSON.parse(row.snapshot_json) : null;
+  private row(table: 'pool_workers' | 'worker_startup_logs', id: string) {
+    const key = table === 'pool_workers' ? 'id' : 'worker_id';
+    return this.db
+      .prepare<[string], { snapshot_json: string }>(
+        `SELECT snapshot_json FROM ${table} WHERE ${key}=?`,
+      )
+      .get(id)?.snapshot_json;
   }
-  private record(id: string): Record | null {
-    const row = this.db
-      .prepare('SELECT snapshot_json FROM worker_startup_logs WHERE worker_id=?')
-      .get(id) as { snapshot_json: string } | undefined;
-    return row ? JSON.parse(row.snapshot_json) : null;
+  private worker(id: string) {
+    const json = this.row('pool_workers', id);
+    return json ? readRental(json) : null;
+  }
+  private record(id: string) {
+    const json = this.row('worker_startup_logs', id);
+    let value: unknown = null;
+    try {
+      value = JSON.parse(json ?? 'null');
+    } catch {
+      // A damaged record reads as missing; `read` then reports it as not captured.
+    }
+    return matches(StartupRecord, value) ? value : null;
   }
   private clean(text: string) {
-    const result = this.diagnostics
-      ? this.diagnostics.clean({ message: text })
-      : sanitize({ message: text });
-    return String(result.message ?? '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+    const message = { message: text };
+    return plainText(this.diagnostics ? this.diagnostics.clean(message) : sanitize(message));
   }
-  private write(r: Record) {
+  private write(r: StartupRecord) {
     r.revision++;
     // Provider tails are already small; bound the entire serialized record as well.
     while (Buffer.byteLength(JSON.stringify(r)) > 64000) {
@@ -97,7 +134,16 @@ export class StartupLogs {
       });
     }
   }
-  private append(r: Record, text: string) {
+  /** Applies `change` to the saved record, if it still exists. */
+  private change(id: string, change: (r: StartupRecord) => void) {
+    this.protect(() => {
+      const current = this.record(id);
+      if (!current) return;
+      change(current);
+      this.write(current);
+    });
+  }
+  private append(r: StartupRecord, text: string) {
     const at = this.date();
     let section = r.sections.find((s) => s.source === 'Worker setup');
     if (!section) {
@@ -112,122 +158,114 @@ export class StartupLogs {
     section.captured_at = at;
     r.captured_at = at;
   }
+  private opened(worker_id: string) {
+    const r: StartupRecord = {
+      worker_id,
+      revision: 0,
+      phase: 'acquire',
+      collection: 'collecting',
+      availability: 'pending',
+      truncated: false,
+      sections: [],
+    };
+    this.append(r, 'Worker requested. Waiting for the provider.');
+    return r;
+  }
+  private seal(r: StartupRecord, w: RentalRecord) {
+    r.collection = 'sealed';
+    r.provider_closed = true;
+    r.sealed_at = this.date();
+    const reason = w.create_rejected
+      ? 'rejected'
+      : executed(w)
+        ? 'ready'
+        : w.released_at
+          ? 'released'
+          : 'quit';
+    r.sealed_reason = reason;
+    r.phase = 'complete';
+    this.append(r, sealed[reason]);
+    delete r.reason;
+  }
+  /** Notes preparation progress when it changes, and at least every 30 seconds. */
+  private prepared(
+    r: StartupRecord,
+    w: RentalRecord,
+    prep: Preparation,
+    previous: RentalRecord | null,
+  ) {
+    r.provider_closed = true;
+    r.phase = prep.stage === 'starting_engine' ? 'engine' : 'models';
+    r.availability = 'available';
+    delete r.reason;
+    const key = createHash('sha256')
+      .update(
+        JSON.stringify([
+          prep.stage,
+          prep.phase,
+          prep.error,
+          prep.stalled,
+          prep.files.map((f) => [f.path, f.state, f.ready, f.omitted, f.error]),
+        ]),
+      )
+      .digest('hex');
+    const changed = r.progress_key !== key;
+    if (!changed && this.now() - (r.progress_at ?? 0) < 30000) return;
+    r.checked_at = this.date();
+    const title =
+      r.phase === 'engine'
+        ? 'Starting generation engine.'
+        : prep.stage === 'verifying'
+          ? 'Verifying model files.'
+          : 'Preparing model files.';
+    this.append(r, `${title} ${bytes(prep.bytes_done)} of ${bytes(prep.bytes_total)}.`);
+    if (changed) {
+      if (prep.error) this.append(r, `Setup error: ${prep.error}`);
+      if (prep.stalled) this.append(r, 'Waiting for transfer updates.');
+      for (const line of fileChanges(w, prep, previous)) this.append(r, line);
+    }
+    r.progress_key = key;
+    r.progress_at = this.now();
+  }
   observe(w: RentalRecord, previous: RentalRecord | null) {
     // Always abort first, even if storage is unavailable.
     if (w.preparation || executed(w) || stopped(w)) this.running.get(w.id)?.abort();
     this.protect(() => {
-      let r = this.record(w.id);
-      if (!r) {
-        if (previous) return; // A worker already past launch does not gain a raw capture window.
-        r = {
-          worker_id: w.id,
-          revision: 0,
-          phase: 'acquire',
-          collection: 'collecting',
-          availability: 'pending',
-          truncated: false,
-          sections: [],
-        };
-        this.append(r, 'Worker requested. Waiting for the provider.');
-      }
+      // A worker already past launch does not gain a raw capture window.
+      const r = this.record(w.id) ?? (previous ? null : this.opened(w.id));
+      if (!r) return;
       if (r.collection === 'sealed') {
-        if (w.released_at && r.sealed_reason === 'quit') {
-          r.sealed_reason = 'released';
-          this.append(r, 'Worker released.');
-          this.write(r);
-        }
-        return;
+        if (!w.released_at || r.sealed_reason !== 'quit') return;
+        r.sealed_reason = 'released';
+        this.append(r, 'Worker released.');
+        return this.write(r);
       }
-      const before = JSON.stringify(r);
-      if (w.resource && !r.resource_id) r.resource_id = w.resource.id;
-      if (r.resource_id && w.resource && r.resource_id !== w.resource.id) {
+      const before = JSON.stringify(r),
+        resource = w.resource?.id;
+      r.resource_id ??= resource;
+      if (resource && r.resource_id !== resource) {
         r.provider_closed = true;
         r.reason = 'The provider resource changed. No further provider logs will be collected.';
       }
-      if (executed(w) || stopped(w)) {
-        r.collection = 'sealed';
-        r.provider_closed = true;
-        r.sealed_at = this.date();
-        const reason = w.create_rejected
-          ? 'rejected'
-          : executed(w)
-            ? 'ready'
-            : w.released_at
-              ? 'released'
-              : 'quit';
-        r.sealed_reason = reason;
-        r.phase = 'complete';
-        this.append(r, sealed[reason]);
-        delete r.reason;
-      } else if (w.preparation) {
-        const prep = w.preparation;
-        r.provider_closed = true;
-        r.phase = prep.stage === 'starting_engine' ? 'engine' : 'models';
-        r.availability = 'available';
-        const key = createHash('sha256')
-          .update(
-            JSON.stringify([
-              prep.stage,
-              prep.phase,
-              prep.error,
-              prep.stalled,
-              prep.files.map((f) => [f.path, f.state, f.ready, f.omitted, f.error]),
-            ]),
-          )
-          .digest('hex');
-        const changed = r.progress_key !== key;
-        if (changed || this.now() - (r.progress_at ?? 0) >= 30000) {
-          r.checked_at = this.date();
-          const title =
-            r.phase === 'engine'
-              ? 'Starting generation engine.'
-              : prep.stage === 'verifying'
-                ? 'Verifying model files.'
-                : 'Preparing model files.';
-          this.append(r, `${title} ${bytes(prep.bytes_done)} of ${bytes(prep.bytes_total)}.`);
-          if (changed) {
-            if (prep.error) this.append(r, `Setup error: ${prep.error}`);
-            if (prep.stalled) this.append(r, 'Waiting for transfer updates.');
-            for (const file of prep.files) {
-              const old = previous?.preparation?.files.find((f) => f.path === file.path);
-              // Only files from the acquisition manifest, never job input files.
-              const known =
-                w.manifest.some((m) => m.path === file.path) ||
-                w.requested_loras.some((l) => file.path.endsWith('/' + l.filename));
-              if (!known) continue;
-              if (file.error && file.error !== old?.error)
-                this.append(r, `${file.name}: ${file.error}`);
-              else if (file.omitted && !old?.omitted) this.append(r, `${file.name}: skipped.`);
-              else if (file.ready && !old?.ready) this.append(r, `${file.name}: verified.`);
-            }
-          }
-          r.progress_key = key;
-          r.progress_at = this.now();
-        }
-        delete r.reason;
-      } else if (w.issue && w.issue.code !== previous?.issue?.code) {
+      if (executed(w) || stopped(w)) this.seal(r, w);
+      else if (w.preparation) this.prepared(r, w, w.preparation, previous);
+      else if (w.issue && w.issue.code !== previous?.issue?.code)
         // Pool errors are controlled status messages, not raw job errors/stack traces.
         this.append(r, `Startup needs attention (${w.issue.code}). ${w.issue.message}`);
-      }
       if (JSON.stringify(r) !== before || !previous) this.write(r);
     });
   }
   action(id: string, action: string) {
-    const labels: { [key: string]: string } = {
-      reconnect: 'Reconnecting to the worker.',
-      retry_preparation: 'Retrying model preparation.',
-      omit_loras: 'Skipping selected failed adapters.',
-      local_fallback: 'Retrying model download through this PC.',
-    };
+    const label = labels[action];
+    if (!label) return;
     this.protect(() => {
       const r = this.record(id);
-      if (r?.collection === 'collecting' && labels[action]) {
-        this.append(r, labels[action]);
-        this.write(r);
-      }
+      if (r?.collection !== 'collecting') return;
+      this.append(r, label);
+      this.write(r);
     });
   }
-  private eligible(w: RentalRecord | null, r: Record | null): r is Record {
+  private eligible(w: RentalRecord | null, r: StartupRecord | null): r is StartupRecord {
     return Boolean(
       !this.closing &&
       w &&
@@ -271,8 +309,7 @@ export class StartupLogs {
     try {
       const result = await driver.collectStartupLogs(w, controller.signal, r.cursor);
       if (!valid()) return;
-      this.protect(() => {
-        const current = this.record(w.id)!;
+      this.change(w.id, (current) => {
         current.checked_at = this.date();
         current.availability = 'available';
         delete current.reason;
@@ -285,18 +322,16 @@ export class StartupLogs {
           w.provider === 'runpod' && section && incoming
             ? section.text + '\n' + incoming
             : incoming;
-        if (text && section?.text !== text) {
-          const tail = lastLines(text);
-          current.truncated ||= tail.truncated;
-          if (!section) {
-            section = { source: result.source, text: '', captured_at: this.date() };
-            current.sections.unshift(section);
-          }
-          section.text = tail.text;
-          section.captured_at = this.date();
-          current.captured_at = this.date();
+        if (!text || section?.text === text) return;
+        const tail = lastLines(text);
+        current.truncated ||= tail.truncated;
+        if (!section) {
+          section = { source: result.source, text: '', captured_at: this.date() };
+          current.sections.unshift(section);
         }
-        this.write(current);
+        section.text = tail.text;
+        section.captured_at = this.date();
+        current.captured_at = this.date();
       });
     } catch (error) {
       if (!valid()) return;
@@ -308,11 +343,9 @@ export class StartupLogs {
             );
       this.next.set(w.id, this.now() + known.retryAfterMs);
       if (known.auth) this.denied.add(w.id);
-      this.protect(() => {
-        const current = this.record(w.id)!;
+      this.change(w.id, (current) => {
         current.availability = 'unavailable';
         current.reason = known.message;
-        this.write(current);
         this.diagnostics?.event({
           category: 'startup',
           operation: 'startup.collection_unavailable',
@@ -327,11 +360,10 @@ export class StartupLogs {
   read(id: string): StartupLogSnapshot | null {
     const r = this.record(id);
     if (r) {
-      const { provider_closed, resource_id, cursor, progress_key, progress_at, ...snapshot } = r;
-      return snapshot;
+      const snapshot = Value.Clean(StartupLogSnapshot, r);
+      if (matches(StartupLogSnapshot, snapshot)) return snapshot;
     }
-    const w = this.worker(id);
-    return w
+    return this.row('pool_workers', id)
       ? {
           worker_id: id,
           revision: 0,

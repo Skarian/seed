@@ -6,12 +6,13 @@ import path from 'node:path';
 import { IdParams, Mode, ModeQuery } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/library.js';
 import { conflict, errorMessage, fail } from '../core/http.js';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, type StudioPaths } from '../core/storage.js';
 import { removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
 import { pickFrame } from './frames.js';
 import { assetFile, type Media } from './media.js';
 import {
   assetOrganization,
+  metadataSql,
   collection,
   collectionName,
   collections,
@@ -25,7 +26,6 @@ export type LibraryJobs = CacheJobs & {
   usesAsset(id: string): boolean;
   save(job: CachedJob): void;
 };
-type AssetRow = { relative_path: string; metadata_json: string };
 type Id = { Params: IdParams };
 
 export function listAssets(
@@ -40,12 +40,12 @@ export function listAssets(
     .prepare<[Record<string, unknown>], Omit<api.LibraryAsset, 'favorite'> & { favorite: number }>(
       `WITH items AS (
     SELECT a.id, a.kind, a.name, a.created_at,
-      json_extract(a.metadata_json, '$.executor') AS executor,
-      json_extract(a.metadata_json, '$.execution_profile') AS execution_profile,
-      COALESCE(json_extract(a.metadata_json, '$.mode'), 'sfw') AS mode,
+      json_extract(a.metadata, '$.executor') AS executor,
+      json_extract(a.metadata, '$.execution_profile') AS execution_profile,
+      COALESCE(json_extract(a.metadata, '$.mode'), 'sfw') AS mode,
       EXISTS(SELECT 1 FROM asset_favorites WHERE asset_id=a.id) AS favorite
-    FROM assets a
-    WHERE COALESCE(json_extract(a.metadata_json, '$.state'), 'ready')='ready'
+    FROM (SELECT *, ${metadataSql()} AS metadata FROM assets) a
+    WHERE COALESCE(json_extract(a.metadata, '$.state'), 'ready')='ready'
   ) SELECT * FROM items WHERE (@mode IS NULL OR mode=@mode) AND (@kind IS NULL OR kind=@kind)
     AND (@favorites=0 OR favorite=1)
     AND (@collection IS NULL OR EXISTS(SELECT 1 FROM collection_assets ca JOIN collections c ON c.id=ca.collection_id WHERE ca.asset_id=items.id AND c.id=@collection AND c.mode=items.mode))
@@ -68,7 +68,7 @@ export function listAssets(
   }));
 }
 
-export async function registerLibrary(
+export function registerLibrary(
   app: FastifyInstance,
   db: Database.Database,
   paths: StudioPaths,
@@ -77,11 +77,7 @@ export async function registerLibrary(
   jobs: LibraryJobs,
   sweepCaches: () => void,
 ) {
-  await media.register(app);
-  const asset = (id: string) =>
-    db
-      .prepare<[string], AssetRow>('SELECT relative_path, metadata_json FROM assets WHERE id=?')
-      .get(id);
+  media.register(app);
   app.get<{ Querystring: api.LibraryQuery }>(
     '/api/v1/assets',
     { schema: { querystring: api.LibraryQuery } },
@@ -98,7 +94,7 @@ export async function registerLibrary(
       const id = request.params.id;
       const row = db
         .prepare<[string], { relative_path: string; sha256: unknown }>(
-          "SELECT relative_path, json_extract(metadata_json,'$.sha256') AS sha256 FROM assets WHERE id=? AND kind='image' AND COALESCE(json_extract(metadata_json,'$.state'),'ready')='ready'",
+          `SELECT relative_path, json_extract(${metadataSql()},'$.sha256') AS sha256 FROM assets WHERE id=? AND kind='image' AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
         )
         .get(id);
       if (!row) return fail(reply, 404, 'not_found', 'Image not found.');
@@ -130,7 +126,10 @@ export async function registerLibrary(
     jobs.serialize(() => deleteAsset(request.params.id, reply)),
   );
   function deleteAsset(id: string, reply: FastifyReply) {
-    const row = asset(id);
+    // Only the path is read, so even a file with damaged details can be deleted.
+    const row = db
+      .prepare<[string], { relative_path: string }>('SELECT relative_path FROM assets WHERE id=?')
+      .get(id);
     if (!row) return reply.code(204).send();
     if (jobs.usesAsset(id))
       return fail(reply, 409, 'asset_busy', 'A job still needs this file. Wait for it to finish.');
@@ -154,7 +153,7 @@ export async function registerLibrary(
       try {
         unlinkSync(file);
       } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+        if (errorCode(error) !== 'ENOENT')
           return failed('Could not delete the file. Close any apps using it and try again.');
       }
       db.transaction(() => {
@@ -170,11 +169,14 @@ export async function registerLibrary(
     });
   }
   app.get<Id>('/api/v1/assets/:id/content', (request, reply) => {
-    const row = asset(request.params.id);
+    let row;
+    try {
+      row = media.get(request.params.id);
+    } catch (error) {
+      return fail(reply, 409, 'asset_damaged', errorMessage(error));
+    }
     if (!row) return fail(reply, 404, 'not_found', 'Image not found.');
-    const metadata: unknown = JSON.parse(row.metadata_json);
-    const { state, mime_type: mime = 'image/png' }: { state?: string; mime_type?: string } =
-      metadata && typeof metadata === 'object' ? metadata : {};
+    const { state, mime_type: mime = 'image/png' } = row.metadata;
     if (state && state !== 'ready')
       return fail(reply, 409, 'asset_not_ready', 'This file has not finished validation.');
     const file = assetFile(paths.data, row.relative_path);

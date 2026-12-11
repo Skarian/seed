@@ -48,8 +48,11 @@ export type DiagnosticEvent = Row & { category: string; level: string } & {
 };
 export type DiagnosticsPage = Cursor & { items: DiagnosticEvent[] };
 /** GET `/pool/workers/:id/history`. */
+export type AcquisitionFailure = { occurrences: number; data: unknown } & {
+  [key in 'worker_id' | 'signature' | 'first_at' | 'last_at' | 'operation']: string;
+};
 export type WorkerDiagnostics = Cursor & { worker: Open | null; milestones: Row[] } & {
-  failures: Open[];
+  failures: AcquisitionFailure[];
   events: DiagnosticEvent[];
 };
 /** GET `/pool/history`: open rental records with per-provider summaries. */

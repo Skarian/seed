@@ -1,6 +1,6 @@
 import { Type, type Static } from 'typebox';
 import { workflowIds } from '../studio.js';
-import { Closed, IdParams, MediaKind, Mode, Nullable, optional } from './common.js';
+import { Closed, IdParams, MediaKind, maybe, Mode, Nullable, optional } from './common.js';
 import { GenerationRequest } from './generation.js';
 import { JobRecord } from './jobs.js';
 
@@ -33,7 +33,7 @@ export const ChatRevision = Type.Object({
   approved_snapshot: optional.boolean,
   job_ids: strings,
   source_job_id: optional.string,
-  after_message_id: Type.Optional(Nullable(Type.String())),
+  after_message_id: maybe.string,
   run_id: optional.string,
 });
 export type ChatRevision = Static<typeof ChatRevision>;
@@ -46,7 +46,7 @@ export const ChatCard = Type.Object({
 export type ChatCard = Static<typeof ChatCard>;
 export const ChatGroup = Type.Object({
   id: Type.String(),
-  after_message_id: Type.Optional(Nullable(Type.String())),
+  after_message_id: maybe.string,
   workflow: Workflow,
   state: Type.Enum(['assembling', 'reviewing', 'revising', 'released', 'stopped']),
   cards: Type.Array(ChatCard),
@@ -144,7 +144,7 @@ export const ChatSummary = Type.Object({
   title: Type.String(),
   last_reply_id: Type.String(),
   activity: ChatActivity,
-  error: Type.Optional(Nullable(Type.String())),
+  error: maybe.string,
   status: Type.Enum(['Failed', 'Completed', '']),
   updated_at: Type.String(),
 });
@@ -161,7 +161,7 @@ export type BranchBody = Static<typeof BranchBody>;
 export const ChatSettings = Closed({
   version,
   title: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-  workflow: Type.Optional(Nullable(Workflow)),
+  workflow: maybe.of(Workflow),
   reasoning: optional.boolean,
 });
 export type ChatSettings = Static<typeof ChatSettings>;

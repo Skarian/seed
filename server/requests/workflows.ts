@@ -1,86 +1,111 @@
-import { invalidSeed, videoRequest, within } from './video.js';
+import {
+  checked,
+  extraSeeds,
+  invalidSeed,
+  oneOf,
+  onlyKeys,
+  videoRequest,
+  within,
+} from './video.js';
 import { editRequest } from './image-edit.js';
-import type { GenerationRequest } from '../../shared/contracts/generation.js';
-export type { GenerationRequest } from '../../shared/contracts/generation.js';
+import { ExecutionTarget, type GenerationRequest } from '../../shared/contracts/generation.js';
 import { randomBytes } from 'node:crypto';
 import { isResolutionSize } from '../../shared/resolution.js';
+import { isRecord } from '../core/storage.js';
 
-export function imageRequest(value: unknown): GenerationRequest {
-  const fields = value && typeof value === 'object' ? Object.keys(value) : [];
-  if (fields.includes('target')) {
-    const { target, ...rest } = value as GenerationRequest;
-    if (!['auto', 'local', 'cloud'].includes(target as string))
-      throw Error('Choose Auto, This PC, or Cloud.');
-    return { ...imageRequest(rest), target };
-  }
-  if (['note', 'resolved_seeds', 'loras'].some((k) => fields.includes(k))) {
-    const { note, resolved_seeds, loras, ...rest } = value as GenerationRequest;
-    const request = imageRequest(rest);
-    if (request.workflow === 'image-to-image' && loras?.length)
-      throw Error('Image editing does not support LoRAs.');
-    if (
-      loras !== undefined &&
-      (!Array.isArray(loras) ||
-        loras.length > 3 ||
-        loras.some(
-          (l) =>
-            !l ||
-            Object.keys(l).some((k) => !['id', 'revision', 'scale'].includes(k)) ||
-            typeof l.id !== 'string' ||
-            typeof l.revision !== 'string' ||
-            !Number.isFinite(l.scale) ||
-            l.scale < 0 ||
-            l.scale > 4,
-        ))
-    )
-      throw Error('Check the LoRA selection.');
-    if (note !== undefined && (typeof note !== 'string' || note.length > 4000))
-      throw Error('Keep the note under 4000 characters.');
-    if (
-      resolved_seeds !== undefined &&
-      (!Array.isArray(resolved_seeds) ||
-        resolved_seeds.length !== request.count ||
-        resolved_seeds.some((seed) => seed === 'random' || invalidSeed(seed)))
-    )
-      throw Error('Check the output seeds.');
-    return {
-      ...request,
-      ...(loras ? { loras } : {}),
-      ...(note?.trim() ? { note: note.trim() } : {}),
-      ...(resolved_seeds ? { resolved_seeds } : {}),
-    };
-  }
-  const v = value as GenerationRequest;
-  if (v?.workflow === 'image-to-image') return editRequest(v);
-  if (v?.workflow === 'text-to-video' || v?.workflow === 'reference-to-video')
-    return videoRequest(v);
-  const allowed = ['workflow', 'prompt', 'mode', 'output', 'seed', 'count'];
+/** Output values only releases before October 2026 saved, mapped to their current equivalents. */
+const retiredOutput: Record<string, Record<string, string> | undefined> = {
+  size: { '720p': '768p', native: '768p' },
+  format: { images: 'video' },
+};
+/** Parses a saved chat or job, giving each request output from an earlier release its current value. */
+export const parseSavedRequests = (text: string): unknown =>
+  JSON.parse(text, (key, value: unknown) =>
+    key === 'output' && isRecord(value)
+      ? Object.fromEntries(
+          Object.entries(value).map(([field, v]) => [
+            field,
+            (typeof v === 'string' && retiredOutput[field]?.[v]) || v,
+          ]),
+        )
+      : value,
+  );
+
+const validLora = (l: unknown) =>
+  isRecord(l) &&
+  onlyKeys(l, ['id', 'revision', 'scale']) &&
+  typeof l.id === 'string' &&
+  typeof l.revision === 'string' &&
+  within(l.scale, 0, 4, false);
+
+function textImageRequest(v: Record<string, unknown>) {
+  const { prompt, output } = v;
   if (
-    !v ||
-    Object.keys(v).some((k) => !allowed.includes(k)) ||
-    v.workflow !== 'text-to-image' ||
-    typeof v.prompt !== 'string' ||
-    !v.prompt.trim() ||
-    v.prompt.length > 5000 ||
-    !['sfw', 'nsfw'].includes(v.mode) ||
-    !v.output ||
-    Object.keys(v.output).some((k) => !['aspect', 'size'].includes(k)) ||
-    !['16:9', '9:16'].includes(v.output.aspect) ||
-    !isResolutionSize(v.workflow, v.output.size, process.env.SEED_QUALIFY_RESOLUTIONS === '1')
+    !onlyKeys(v, ['workflow', 'prompt', 'mode', 'output', 'seed', 'count']) ||
+    typeof prompt !== 'string' ||
+    !prompt.trim() ||
+    prompt.length > 5000 ||
+    !oneOf(v.mode, ['sfw', 'nsfw']) ||
+    !isRecord(output) ||
+    !onlyKeys(output, ['aspect', 'size']) ||
+    !oneOf(output.aspect, ['16:9', '9:16']) ||
+    !isResolutionSize('text-to-image', output.size, process.env.SEED_QUALIFY_RESOLUTIONS === '1')
   )
     throw new Error('Check the image settings.');
   const count = v.count ?? 1,
     seed = v.seed ?? 'random';
-  if (!within(count, 1, 16) || invalidSeed(seed, count - 1))
+  if (!within(count, 1, 16) || invalidSeed(seed, extraSeeds(count)))
     throw new Error('Check the generation count and seed.');
-  return {
-    workflow: v.workflow,
-    prompt: v.prompt,
+  const { aspect, size } = output;
+  return checked({
+    workflow: 'text-to-image',
+    prompt,
     mode: v.mode,
-    output: { aspect: v.output.aspect, size: v.output.size },
+    output: { aspect, size },
     seed,
     count,
-  };
+  });
+}
+
+/** The request without the fields every workflow shares: target, note, seeds and LoRAs. */
+function baseRequest(value: unknown) {
+  if (!isRecord(value)) throw new Error('Check the image settings.');
+  if (value.workflow === 'image-to-image') return editRequest(value);
+  if (value.workflow === 'text-to-video' || value.workflow === 'reference-to-video')
+    return videoRequest(value);
+  if (value.workflow !== 'text-to-image') throw new Error('Check the image settings.');
+  return textImageRequest(value);
+}
+
+export function imageRequest(value: unknown): GenerationRequest {
+  const { target, note, resolved_seeds, loras, ...rest } = isRecord(value) ? value : {};
+  if (target !== undefined && !oneOf(target, ExecutionTarget.enum))
+    throw Error('Choose Auto, This PC, or Cloud.');
+  const request = baseRequest(isRecord(value) ? rest : value);
+  checkShared(request, loras, note, resolved_seeds);
+  return checked({
+    ...request,
+    ...(target !== undefined ? { target } : {}),
+    ...(loras !== undefined ? { loras } : {}),
+    ...(typeof note === 'string' && note.trim() ? { note: note.trim() } : {}),
+    ...(resolved_seeds !== undefined ? { resolved_seeds } : {}),
+  });
+}
+
+function checkShared(request: GenerationRequest, loras: unknown, note: unknown, resolved: unknown) {
+  if (request.workflow === 'image-to-image' && Array.isArray(loras) && loras.length)
+    throw Error('Image editing does not support LoRAs.');
+  if (loras !== undefined && (!Array.isArray(loras) || loras.length > 3 || !loras.every(validLora)))
+    throw Error('Check the LoRA selection.');
+  if (note !== undefined && (typeof note !== 'string' || note.length > 4000))
+    throw Error('Keep the note under 4000 characters.');
+  if (
+    resolved !== undefined &&
+    (!Array.isArray(resolved) ||
+      resolved.length !== request.count ||
+      resolved.some((seed) => seed === 'random' || invalidSeed(seed)))
+  )
+    throw Error('Check the output seeds.');
 }
 
 export function seeds(request: GenerationRequest) {

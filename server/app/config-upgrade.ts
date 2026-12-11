@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readJson, writeJson as write, type StudioPaths } from '../core/storage.js';
+import { isRecord, readJson, writeJson as write, type StudioPaths } from '../core/storage.js';
 import { loraGroupId, sourceReady } from '../loras/loras.js';
 import type { LoraSource } from '../../shared/contracts/loras.js';
 
@@ -11,23 +11,21 @@ import type { LoraSource } from '../../shared/contracts/loras.js';
 const version = 1;
 
 type Saved = Record<string, unknown>;
-const isSaved = (value: unknown): value is Saved =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 
 const read = (file: string, description: string) =>
   readJson(file, `Cannot read ${description}. Repair ${path.basename(file)} before continuing.`);
-function list(file: string, description: string) {
+const list = (file: string, description: string) => {
   const value = read(file, description);
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw Error(`Cannot read ${description}.`);
-  return value.filter(isSaved);
-}
+  return value.filter(isRecord);
+};
 
 /** Older catalog entries may lack a source that their import history pinned. */
 function recoveredSource(entry: Saved, imports: Saved[]) {
   for (const job of imports) {
-    const file = (Array.isArray(job.files) ? job.files.filter(isSaved) : []).find(
+    const file = (Array.isArray(job.files) ? job.files.filter(isRecord) : []).find(
       (f) => f.lora_id === entry.id && f.sha256 === entry.revision,
     );
     const source: LoraSource = {
@@ -52,7 +50,7 @@ function upgradeLoras(entries: Saved[], imports: Saved[]) {
     for (const key of ['file', 'upload', 'conversion', 'source_sha256', 'format'])
       delete entry[key];
     // Only a verification on a pool worker counts. Older API endpoints do not.
-    const endpoint = isSaved(entry.verification) ? text(entry.verification.endpoint) : undefined;
+    const endpoint = isRecord(entry.verification) ? text(entry.verification.endpoint) : undefined;
     if (!endpoint?.startsWith('worker:')) {
       delete entry.verification;
       entry.compatibility = 'untested';
@@ -66,7 +64,7 @@ function upgradeImports(imports: Saved[], loras: Saved[]) {
   return imports.map(({ input: _input, ...old }) => {
     const entry = loras.find((e) => e.id === old.lora_id);
     const files = Array.isArray(old.files)
-      ? old.files.filter(isSaved)
+      ? old.files.filter(isRecord)
       : [
           {
             name: text(entry?.filename) ?? 'Imported adapter',
@@ -106,7 +104,7 @@ function upgradeImports(imports: Saved[], loras: Saved[]) {
 export function upgradeConfig(paths: StudioPaths) {
   const marker = path.join(paths.config, 'config-version.json');
   const current = read(marker, 'the config version');
-  if (isSaved(current) && current.version === version) return;
+  if (isRecord(current) && current.version === version) return;
   if (current !== undefined) throw Error('This config directory belongs to another Seed version.');
 
   const lorasFile = path.join(paths.config, 'loras.json'),
@@ -119,7 +117,7 @@ export function upgradeConfig(paths: StudioPaths) {
   if (imports) write(importsFile, upgradeImports(imports, upgraded));
 
   const credentials = read(credentialsFile, 'Seed credentials');
-  if (isSaved(credentials)) {
+  if (isRecord(credentials)) {
     // An explicit civitaiKey, including null for removed, wins over the old name.
     if (!Object.hasOwn(credentials, 'civitaiKey') && Object.hasOwn(credentials, 'civitaiApiToken'))
       credentials.civitaiKey = credentials.civitaiApiToken;

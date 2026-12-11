@@ -241,7 +241,6 @@ function CollectionRow(props: {
           );
         }}
       >
-        {/* oxlint-disable-next-line jsx-a11y/no-autofocus -- the row turned into this field */}
         <TextInput
           aria-label="New collection name"
           autoFocus

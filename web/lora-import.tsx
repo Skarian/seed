@@ -32,7 +32,8 @@ export function SectionHeading(props: {
   );
 }
 export const card = 'rounded-lg border border-line bg-surface';
-export const link = 'font-medium text-accent-ink hover:underline';
+export const link =
+  'inline-flex items-center font-medium text-accent-ink hover:underline pointer-coarse:min-h-11';
 
 /** The import runs in the background: Activity tracks it and the catalogue follows. */
 export function submitted(client: QueryClient) {

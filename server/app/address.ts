@@ -4,11 +4,11 @@ export function validateAddress(host: string, port: number) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
     throw new Error('Port must be an integer from 1024 to 65535.');
   if (host === '127.0.0.1') return;
-  const octets = host.split('.').map(Number);
+  const [first, second = 0] = host.split('.').map(Number);
   const privateAddress =
-    octets[0] === 10 ||
-    (octets[0] === 192 && octets[1] === 168) ||
-    (octets[0] === 172 && octets[1]! >= 16 && octets[1]! <= 31);
+    first === 10 ||
+    (first === 192 && second === 168) ||
+    (first === 172 && second >= 16 && second <= 31);
   const assigned = Object.values(networkInterfaces())
     .flat()
     .some((address) => address?.address === host);

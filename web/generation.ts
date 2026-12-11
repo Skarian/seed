@@ -70,6 +70,56 @@ type Attempt = {
 const local = new Set(['file', 'url', 'upload', 'progress', 'error']);
 const encode = encodeURIComponent;
 
+/** Sends `draft` from `scope`. An unanswered attempt of the same draft and inputs is resent as
+ *  it was; any other draft is a new request. A refusal ends the attempt, a lost reply keeps it. */
+export async function sendAttempt(
+  attempts: Map<string, Attempt>,
+  scope: string,
+  draft: GenerationDraft,
+  inputs?: Pick<Inputs, 'items' | 'commit'>,
+): Promise<{ jobs: JobRecord[] } | { error: string }> {
+  const frozen = structuredClone(draft);
+  const items = JSON.stringify(inputs?.items ?? [], (key, value: unknown) =>
+    local.has(key) ? undefined : value,
+  );
+  const fingerprint = JSON.stringify(frozen) + items;
+  let attempt = attempts.get(scope);
+  if (attempt?.fingerprint !== fingerprint) attempt = undefined;
+  try {
+    if (!attempt) {
+      const { request, sourceJob } = frozen;
+      const references = inputs && (await inputs.commit());
+      const sent =
+        request.workflow === 'image-to-image'
+          ? references?.map(({ id, asset_id, kind, role }) => ({ id, asset_id, kind, role }))
+          : references;
+      const body = { ...request, ...(sent ? { references: sent } : {}) };
+      attempt = {
+        fingerprint,
+        draft: frozen,
+        path: sourceJob ? `/jobs/${encode(sourceJob)}/repeat` : '/jobs',
+        body: sourceJob ? { request: body } : body,
+        key: newId(),
+      };
+      attempts.set(scope, attempt);
+    }
+    const { jobs } = await api<Pick<Submission, 'jobs'>>(attempt.path, ['jobs'], {
+      body: attempt.body,
+      idempotencyKey: attempt.key,
+    });
+    attempts.delete(scope);
+    return { jobs };
+  } catch (error) {
+    // The server answered and refused: the next try is a new request.
+    const refused = error instanceof ApiError && error.status > 0 && error.status < 500;
+    if (refused || !attempt) attempts.delete(scope);
+    const message = errorText(error, 'Could not submit generation.');
+    return {
+      error: attempts.has(scope) ? `${message} Retrying will check the same submission.` : message,
+    };
+  }
+}
+
 /** Submissions per `mode:workflow` scope: progress and errors show only in their own scope. */
 export function useSubmission() {
   const client = useQueryClient();
@@ -79,37 +129,14 @@ export function useSubmission() {
   async function submit(scope: string, draft: GenerationDraft, inputs?: Inputs) {
     if (busy.current) return undefined;
     busy.current = true;
-    const frozen = structuredClone(draft);
-    const items = JSON.stringify(inputs?.items ?? [], (key, value: unknown) =>
-      local.has(key) ? undefined : value,
-    );
-    const fingerprint = JSON.stringify(frozen) + items;
-    let attempt = attempts.current.get(scope);
-    if (attempt?.fingerprint !== fingerprint) attempt = undefined;
     setState({ scope });
     try {
-      if (!attempt) {
-        const { request, sourceJob } = frozen;
-        const references = inputs && (await inputs.commit());
-        const sent =
-          request.workflow === 'image-to-image'
-            ? references?.map(({ id, asset_id, kind, role }) => ({ id, asset_id, kind, role }))
-            : references;
-        const body = { ...request, ...(sent ? { references: sent } : {}) };
-        attempt = {
-          fingerprint,
-          draft: frozen,
-          path: sourceJob ? `/jobs/${encode(sourceJob)}/repeat` : '/jobs',
-          body: sourceJob ? { request: body } : body,
-          key: newId(),
-        };
-        attempts.current.set(scope, attempt);
+      const sent = await sendAttempt(attempts.current, scope, draft, inputs);
+      if ('error' in sent) {
+        setState({ scope, error: sent.error });
+        return undefined;
       }
-      const { jobs } = await api<Pick<Submission, 'jobs'>>(attempt.path, ['jobs'], {
-        body: attempt.body,
-        idempotencyKey: attempt.key,
-      });
-      attempts.current.delete(scope);
+      const { jobs } = sent;
       setState(undefined);
       await client.cancelQueries({ queryKey: keys.jobs });
       client.setQueryData<JobsPage>(keys.jobs, (page) => ({
@@ -121,17 +148,6 @@ export function useSubmission() {
       }));
       void client.invalidateQueries({ queryKey: keys.studio });
       return jobs;
-    } catch (error) {
-      // The server answered and refused: the next try is a new request.
-      const refused = error instanceof ApiError && error.status > 0 && error.status < 500;
-      if (refused || !attempt) attempts.current.delete(scope);
-      const message = errorText(error, 'Could not submit generation.');
-      const retained = attempts.current.has(scope);
-      setState({
-        scope,
-        error: retained ? `${message} Retrying will check the same submission.` : message,
-      });
-      return undefined;
     } finally {
       busy.current = false;
     }
@@ -189,6 +205,23 @@ function useRemember() {
   };
 }
 
+/** The remembered size to put in the draft now, if any. `touched` is the scope the user last
+ *  changed the form in. */
+export function sizeToApply(hold: {
+  scope: string;
+  touched: string;
+  draft: GenerationDraft;
+  pending?: GenerationDraft;
+  wanted?: ResolutionSize;
+  candidates: boolean;
+}) {
+  const { scope, touched, draft, pending, wanted, candidates } = hold;
+  const { workflow, output } = draft.request;
+  const supported = isResolutionSize(workflow, output.size, candidates);
+  const apply = !!scope && touched !== scope && !draft.sourceJob && !pending && supported;
+  return apply && wanted !== output.size ? wanted : undefined;
+}
+
 const { changeDraft, replaceDraft } = useStore.getState();
 /** The remembered resolution. When a workflow opens it applies the remembered size, unless the
  *  user has touched the form since, the draft is a branch or an attempt is pending, so it never
@@ -196,7 +229,7 @@ const { changeDraft, replaceDraft } = useStore.getState();
 export function useResolution(scope: string, draft: GenerationDraft, pending?: GenerationDraft) {
   const prefs = usePreferences();
   const saver = useRemember();
-  const { workflow, output } = draft.request;
+  const { workflow } = draft.request;
   const family = resolutionFamily(workflow);
   const wanted = remembered(prefs.data)?.[family];
   const [touched, setTouched] = useState('');
@@ -209,13 +242,11 @@ export function useResolution(scope: string, draft: GenerationDraft, pending?: G
     void refetch();
     restore();
   }, [scope, refetch]);
-  const supported = isResolutionSize(workflow, output.size, prefs.data?.candidates === true);
-  const apply =
-    !!scope && touched !== scope && !draft.sourceJob && !pending && supported && !!wanted;
+  const candidates = prefs.data?.candidates === true;
+  const change = !!sizeToApply({ scope, touched, draft, pending, wanted, candidates });
   const applySize = useEffectEvent(() => {
     if (wanted) changeDraft(workflow, outputPatch(draft.request, { size: wanted }));
   });
-  const change = apply && output.size !== wanted;
   useEffect(() => {
     if (change) applySize();
   }, [change]);

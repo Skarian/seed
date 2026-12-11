@@ -28,7 +28,8 @@ export function useLoraNames(mode: Mode, picks: LoraSelection[] = []) {
   });
 }
 
-const link = 'font-medium text-accent-ink hover:underline';
+const link =
+  'inline-flex items-center font-medium text-accent-ink hover:underline pointer-coarse:min-h-11';
 const AdminLink = ({ children }: { children: string }) => (
   <button type="button" className={link} onClick={() => navigate('/admin?section=loras')}>
     {children}

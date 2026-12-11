@@ -1,5 +1,5 @@
 import type { RentalRecord, WorkerDriver, WorkerProbe } from '../worker/contracts.js';
-import type { LocalWorkerRecord } from '../local/worker.js';
+import type { LocalWorkerRecord } from '../local/record.js';
 import type { LocalRuntime } from '../local/runtime.js';
 import { WorkerTransport } from '../worker/transport.js';
 
@@ -8,8 +8,9 @@ export const localExecutor = (worker: ExecutionWorker): worker is LocalWorkerRec
   'executor' in worker && worker.executor === 'local';
 type JobMethods = 'probe' | 'upload' | 'submit' | 'receipt' | 'cancel' | 'download' | 'acknowledge';
 export function bindExecutor<W>(driver: Pick<WorkerDriver<W>, JobMethods>, worker: W) {
+  const probe = driver.probe?.bind(driver);
   return {
-    probe: driver.probe ? () => driver.probe!(worker) : undefined,
+    probe: probe ? () => probe(worker) : undefined,
     upload: (job: string, file: string, name: string) => driver.upload(worker, job, file, name),
     submit: (body: Record<string, unknown>, options?: { beforePost?: () => void }) =>
       driver.submit(worker, body, options),
@@ -26,11 +27,16 @@ export class LocalTransport extends WorkerTransport<LocalWorkerRecord> {
     super();
     this.runtime = runtime;
   }
-  protected async connection(_worker: LocalWorkerRecord) {
-    return this.runtime.connection();
+  /** The runtime's connection. A sleeping or failed runtime rejects. */
+  protected connection() {
+    try {
+      return Promise.resolve(this.runtime.connection());
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
-  async probe(worker: LocalWorkerRecord): Promise<WorkerProbe> {
-    const connection = await this.connection(worker),
+  async probe(): Promise<WorkerProbe> {
+    const connection = await this.connection(),
       status = await connection.status({ fresh: true });
     if (status?.worker_class !== 'all')
       throw Error('The local engine identity could not be verified.');

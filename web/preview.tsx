@@ -199,6 +199,10 @@ export function MediaPreview(props: PreviewProps) {
   const { media, panels, change, size } = viewer;
   const close = useHistoryEntry(props.onClose);
   const dialog = useRef<HTMLDivElement>(null);
+  // Opened without a Radix trigger, so focus goes back to the opener by hand.
+  const [opener] = useState(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
   const nav = panels.picking || panels.organizing ? undefined : props.nav;
   const noteId = props.noteId ?? media?.id;
   useArrowKeys(dialog, nav);
@@ -211,6 +215,10 @@ export function MediaPreview(props: PreviewProps) {
           ref={dialog}
           aria-describedby={undefined}
           onInteractOutside={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener?.isConnected) opener.focus();
+          }}
           className="fixed inset-0 z-50 flex animate-fade flex-col text-white outline-none"
         >
           <Primitive.Title className="sr-only">{props.label}</Primitive.Title>
@@ -289,7 +297,8 @@ export function OutputPreview(props: { jobs: JobRecord[]; initial?: string; onCl
             ? 'Could not load this output. Please try again.'
             : undefined
       }
-      onRetry={() => void asset.refetch()}
+      // A deleted output cannot come back, so only a failed read offers Retry.
+      onRetry={gone ? undefined : () => void asset.refetch()}
       nav={{
         noun: 'output',
         index: Math.max(0, ids.indexOf(id ?? '')),

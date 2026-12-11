@@ -14,9 +14,10 @@ const cardSchema = <T>(body: T) => ({ schema: { params: api.CardParams, body } }
 const cardRequest = { bodyLimit: 64 * 1024, ...cardSchema(api.CardRequestBody) };
 export function registerChats(app: FastifyInstance, chats: Chats, configured: () => boolean) {
   const streams = new Set<ServerResponse>();
-  app.addHook('preClose', async () => {
+  app.addHook('preClose', (done) => {
     for (const stream of streams) stream.end();
     streams.clear();
+    done();
   });
   const perform =
     <Body = unknown, Query = unknown>(
@@ -52,14 +53,15 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     { schema: { body: ModeBody } },
     perform<ModeBody>((r) => chats.create(r.body.mode)),
   );
-  app.get<{ Params: IdParams }>('/api/v1/chats/:id/events', async (request, reply) => {
+  app.get<{ Params: IdParams }>('/api/v1/chats/:id/events', (request, reply) => {
     let unsubscribe: () => void;
     try {
       unsubscribe = chats.subscribe(request.params.id, (value) => {
         if (!reply.raw.destroyed) reply.raw.write('data: ' + JSON.stringify(value) + '\n\n');
       });
     } catch {
-      return reply.code(404).send({ error: { message: 'Chat not found.' } });
+      reply.code(404).send({ error: { message: 'Chat not found.' } });
+      return;
     }
     streams.add(reply.raw);
     reply.hijack();
@@ -127,8 +129,6 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   app.post(
     cards + 'repeat',
     cardSchema(api.CardRepeatBody),
-    perform<api.CardRepeatBody>((r, id, card) =>
-      chats.repeat(id, card, r.body.revision, r.body.fresh, r.body.failed_only, r.body.job_id),
-    ),
+    perform<api.CardRepeatBody>((r, id, card) => chats.repeat(id, card, r.body)),
   );
 }

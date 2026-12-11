@@ -103,6 +103,17 @@
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
+  /* On touch screens every control is a 44 × 44 px target. Checkboxes sit in larger labels. */
+  @media (pointer: coarse) {
+    :is(button, select, summary, input:not([type='checkbox'], [type='radio'])):not(
+      [role='checkbox']
+    ) {
+      min-height: 44px;
+    }
+    button:not([role='checkbox']) {
+      min-width: 44px;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,

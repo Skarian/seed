@@ -37,7 +37,7 @@ function unknownText(job: JobRecord) {
     'Seed still cannot confirm this request. View the original worker for its status.'
   );
 }
-function explanation(job: JobRecord, state: string) {
+export function explanation(job: JobRecord, state: string) {
   const media = isVideoWorkflow(job.request.workflow) ? 'video' : 'image';
   const texts: Record<string, string> = {
     blocked:
@@ -146,7 +146,7 @@ function Technical({ job }: { job: JobRecord }) {
       <ErrorText>{error}</ErrorText>
       <pre
         tabIndex={0}
-        className="max-h-64 overflow-auto rounded-md bg-sunken p-2.5 font-mono text-xs"
+        className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-sunken p-2.5 font-mono text-xs"
       >
         {json}
       </pre>
@@ -161,7 +161,7 @@ type Handlers = {
   viewWorker: (id: string) => void;
   openWorkers: () => void;
 };
-function outputButtons(job: JobRecord, state: string, checking: boolean, on: Handlers) {
+export function outputButtons(job: JobRecord, state: string, checking: boolean, on: Handlers) {
   const buttons: OutputButton[] = [];
   const primary = 'primary' as const;
   if (state === 'failed' && !job.recovery_blocked)

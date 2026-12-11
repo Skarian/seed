@@ -117,11 +117,9 @@ export function Checkbox(props: {
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
-  const id = useId();
   return (
-    <span className="inline-flex items-center gap-2.5">
+    <label className="inline-flex items-center gap-2.5 pointer-coarse:min-h-11">
       <RadixCheckbox.Root
-        id={id}
         checked={props.checked}
         disabled={props.disabled}
         onCheckedChange={(checked) => props.onCheckedChange(checked === true)}
@@ -131,8 +129,8 @@ export function Checkbox(props: {
           <CheckIcon />
         </RadixCheckbox.Indicator>
       </RadixCheckbox.Root>
-      <label htmlFor={id}>{props.label}</label>
-    </span>
+      {props.label}
+    </label>
   );
 }
 

@@ -9,7 +9,7 @@ import type {
   ProviderDriver,
   ProviderStartupLog,
 } from '../server/worker/contracts.js';
-import { tempStudio } from './fake-pool.js';
+import { rentalRecord, tempStudio } from './fake-pool.js';
 
 function setup() {
   const { root, paths } = tempStudio('startup-');
@@ -17,26 +17,23 @@ function setup() {
   let now = Date.now();
   const d = new Diagnostics(db, paths, () => now),
     logs = new StartupLogs(db, d, () => now);
-  const w = {
+  const w = rentalRecord({
     id: 'worker',
     provider: 'vast',
     state: 'starting',
-    manifest: [{ path: 'model.bin' }],
-    requested_loras: [],
-    resource: { id: 'resource' },
-    issue: undefined,
-  } as unknown as RentalRecord;
+    manifest: [{ path: 'model.bin', url: 'https://example.test/model', sha256: '0', size: 1 }],
+    resource: { id: 'resource', status: 'loading' },
+  });
+  // The saved snapshot is the worker as it stood before each change.
+  let saved: RentalRecord | null = null;
   function save(change: Partial<RentalRecord> = {}, observe = true) {
-    const old = db
-      .prepare<[string], { snapshot_json: string }>(
-        'SELECT snapshot_json FROM pool_workers WHERE id=?',
-      )
-      .get(w.id);
+    const old = saved;
     Object.assign(w, change);
     db.prepare(
       'INSERT INTO pool_workers VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json',
     ).run(w.id, JSON.stringify(w));
-    if (observe) logs.observe(w, old ? (JSON.parse(old.snapshot_json) as RentalRecord) : null);
+    saved = structuredClone(w);
+    if (observe) logs.observe(w, old);
   }
   save();
   return {
@@ -52,7 +49,7 @@ function setup() {
     restart: () => new StartupLogs(db, d, () => now),
   };
 }
-async function fixture(run: (f: ReturnType<typeof setup>) => Promise<void>) {
+async function fixture(run: (f: ReturnType<typeof setup>) => Promise<void> | void) {
   const f = setup();
   try {
     await run(f);
@@ -63,8 +60,15 @@ async function fixture(run: (f: ReturnType<typeof setup>) => Promise<void>) {
   }
 }
 const result = { source: 'Vast startup', text: 'Downloading container layer', truncated: false };
-const driver = (collect: ProviderDriver['collectStartupLogs']) =>
-  ({ collectStartupLogs: collect }) as ProviderDriver;
+const unused = () => Promise.reject(Error('Startup logs use only log collection.'));
+const driver = (collectStartupLogs: ProviderDriver['collectStartupLogs']): ProviderDriver => ({
+  configured: () => true,
+  offers: unused,
+  create: unused,
+  find: unused,
+  destroy: unused,
+  collectStartupLogs,
+});
 const modelFile = {
   path: 'model.bin',
   name: 'Model',
@@ -137,7 +141,7 @@ it('retains provider evidence, preparation failure and retry through readiness/r
   fixture(async ({ logs, w, save, advance, restart }) => {
     await logs.collect(
       w,
-      driver(async () => result),
+      driver(() => Promise.resolve(result)),
     );
     advance();
     save({
@@ -173,12 +177,10 @@ it('retains text on temporary errors and suspends auth failures until credential
   fixture(async ({ logs, w, advance }) => {
     await logs.collect(
       w,
-      driver(async () => result),
+      driver(() => Promise.resolve(result)),
     );
     advance();
-    const collect = vi.fn(async () => {
-      throw new LogCollectionError('Access denied', true);
-    });
+    const collect = vi.fn(() => Promise.reject(new LogCollectionError('Access denied', true)));
     await logs.collect(w, driver(collect));
     expect(logs.read(w.id)?.availability).toBe('unavailable');
     expect(JSON.stringify(logs.read(w.id))).toContain('container layer');
@@ -190,7 +192,7 @@ it('retains text on temporary errors and suspends auth failures until credential
     expect(collect).toHaveBeenCalledTimes(2);
   }));
 it('bounds retained data, avoids duplicate snapshots, and scrubs before persistence', () =>
-  fixture(async ({ logs, w, save, advance, db, d }) => {
+  fixture(({ logs, w, save, advance, db, d }) => {
     d.registerSecret('fixture-private-key');
     for (let i = 0; i < 120; i++) {
       advance();

@@ -59,7 +59,10 @@ class Recovery extends Component<{ children: ReactNode }, { failed: boolean }> {
             >
               Reload
             </button>
-            <a href="/" className="font-medium text-accent-ink hover:underline">
+            <a
+              href="/"
+              className="inline-flex items-center font-medium text-accent-ink hover:underline pointer-coarse:min-h-11"
+            >
               Open Generate
             </a>
           </div>

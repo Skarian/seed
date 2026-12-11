@@ -2,24 +2,36 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import type { StudioPaths } from '../core/storage.js';
+import { Type } from 'typebox';
+import { errorCode, isRecord, parseJson, type StudioPaths } from '../core/storage.js';
+import { credentialFields } from '../core/credential-store.js';
 
-export type Running = { port: number; token: string; url: string; pid: number };
+const integer = Type.Integer(),
+  text = Type.String();
+const Running = Type.Object({ port: integer, token: text, url: text, pid: integer });
 const stateFile = (paths: StudioPaths) => path.join(paths.config, 'running.json');
-/** @public scripts/windows-service.mjs imports this from dist/, which knip cannot trace. */
-export function readRunning(paths: StudioPaths): Running | null {
+/** The saved control state, or null when Seed has none. Throws when the file is damaged. */
+export function savedRunning(paths: StudioPaths) {
+  let saved: string;
   try {
-    return JSON.parse(readFileSync(stateFile(paths), 'utf8'));
+    saved = readFileSync(stateFile(paths), 'utf8');
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return null;
+    throw error;
+  }
+  return parseJson(saved, Running, `Seed's control state ${stateFile(paths)} is damaged.`);
+}
+/** The saved control state, or null when it is missing or damaged. */
+export function readRunning(paths: StudioPaths) {
+  try {
+    return savedRunning(paths);
   } catch {
     return null;
   }
 }
-export async function control(
-  paths: StudioPaths,
-  action: 'status' | 'stop',
-): Promise<Running | null> {
+export async function control(paths: StudioPaths, action: 'status' | 'stop') {
   const state = readRunning(paths);
-  if (!state || !Number.isInteger(state.port) || typeof state.token !== 'string') return null;
+  if (!state) return null;
   try {
     const response = await fetch(`http://127.0.0.1:${state.port}/${action}`, {
       method: 'POST',
@@ -27,8 +39,8 @@ export async function control(
       signal: AbortSignal.timeout(1500),
     });
     if (!response.ok) return null;
-    const result = (await response.json()) as { token: string };
-    return result.token === state.token ? state : null;
+    const result: unknown = await response.json();
+    return isRecord(result) && result.token === state.token ? state : null;
   } catch {
     return null;
   }
@@ -46,17 +58,16 @@ export async function startControl(paths: StudioPaths, url: string, stop: () => 
     }
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify({ token }));
-    if (request.url === '/stop')
-      setImmediate(() => {
-        void stop();
-      });
+    if (request.url === '/stop') setImmediate(() => void stop());
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const port = (server.address() as import('node:net').AddressInfo).port;
-  const state: Running = { token, port, url, pid: process.pid };
+  const address = server.address();
+  if (typeof address !== 'object' || !address) throw Error('The control server has no port.');
+  const port = address.port;
+  const state = { token, port, url, pid: process.pid };
   const file = stateFile(paths);
   writeFileSync(`${file}.${process.pid}`, JSON.stringify(state), { mode: 0o600 });
   renameSync(`${file}.${process.pid}`, file);
@@ -64,4 +75,13 @@ export async function startControl(paths: StudioPaths, url: string, stop: () => 
     if (readRunning(paths)?.token === token) unlinkSync(file);
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
+}
+/** The environment for the detached server: supported key fallbacks, but no other secrets. */
+export function webServerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const allowed = new Set<string>(Object.values(credentialFields));
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name]) => allowed.has(name.toUpperCase()) || !/_(KEY|TOKEN|SECRET|PASSWORD)$/i.test(name),
+    ),
+  );
 }

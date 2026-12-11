@@ -1,5 +1,5 @@
 import { test, expect } from './support/seed.js';
-import { openPreview } from './support/ui.js';
+import { openPreview, stepPreview } from './support/ui.js';
 
 test('favorite, collect and delete saved media', async ({ page, seed }) => {
   await seed.create('text-to-image', 2);
@@ -43,7 +43,7 @@ test('favorite, collect and delete saved media', async ({ page, seed }) => {
   await expect(cards).toHaveCount(1);
 });
 
-test('browse previews with the keyboard and keep a note', async ({ page, seed }) => {
+test('browse previews with the keyboard and keep a note @desktop', async ({ page, seed }) => {
   await seed.create('text-to-image', 3);
   await page.goto('/library');
   const preview = await openPreview(page, 'Generated image');
@@ -70,12 +70,31 @@ test('browse previews with the keyboard and keep a note', async ({ page, seed })
   );
   await page.keyboard.press('Escape');
   await expect(preview).toBeHidden();
+  // Focus goes back to the file that opened the preview.
+  await expect(
+    page.getByRole('button', { name: 'Generated image', exact: true }).first(),
+  ).toBeFocused();
 });
 
-test('Back closes the preview and stays in the Library', async ({ page, seed }) => {
+test('file information takes focus, and Back closes the preview', async ({ page, seed }) => {
   await seed.create('text-to-image');
   await Promise.all([page.waitForRequest(/\/preview$/), page.goto('/library')]); // Small tiles.
   const preview = await openPreview(page, 'Generated image');
+
+  // The information opens outside the preview's dialog, yet keyboard focus follows it.
+  // A click pins what hovering already showed, and still moves focus into it.
+  const button = preview.getByRole('button', { name: 'File information' });
+  const information = page.getByRole('dialog', { name: 'File information' });
+  await button.hover();
+  await expect(information).toBeVisible();
+  await button.click();
+  await expect(information).toContainText('1344 × 768');
+  await expect(information).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(information).toBeHidden();
+  await expect(preview).toBeVisible();
+  await expect(button).toBeFocused();
+
   await page.goBack();
   await expect(preview).toBeHidden();
   await expect(page).toHaveURL(/\/library$/);
@@ -92,4 +111,65 @@ test('filter by media type', async ({ page, seed }) => {
   await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Audio', exact: true }).click();
   await expect(page.getByText('No saved files yet.')).toBeVisible();
+});
+
+test('the preview steps onto older pages, and Load more recovers from a failed page', async ({
+  page,
+  seed,
+}) => {
+  await seed.saveImages(52); // A page holds 50.
+  await page.goto('/library');
+  const cards = page.getByRole('button', { name: /^Saved \d+$/ });
+  await expect(cards).toHaveCount(50);
+  const olderPages = '**/api/v1/assets?*cursor=*';
+  await page.route(olderPages, (route) => route.fulfill({ status: 500, json: {} }));
+
+  await cards.nth(49).click();
+  const preview = page.getByRole('dialog', { name: 'Saved image' });
+  await expect(preview.getByText('50 of 50+')).toBeVisible();
+  await stepPreview(page, preview, 'file', 1);
+  await expect(preview.getByText('Could not load older media. Try again.')).toBeVisible();
+  await expect(preview.getByText('50 of 50+')).toBeVisible();
+  await page.unroute(olderPages);
+  await stepPreview(page, preview, 'file', 1);
+  await expect(preview.getByText('51 of 52')).toBeVisible();
+  await expect(preview.getByText('Saved 2', { exact: true })).toBeVisible();
+  await expect(preview.getByText('Could not load older media. Try again.')).toBeHidden();
+  await page.getByRole('button', { name: 'Close preview' }).click();
+  await expect(cards).toHaveCount(52);
+
+  // A reload starts from the newest page again. The next one loads on demand.
+  await page.route(olderPages, (route) => route.fulfill({ status: 500, json: {} }));
+  await page.reload();
+  await expect(cards).toHaveCount(50);
+  const more = page.getByRole('button', { name: 'Load more' });
+  await more.click();
+  await expect(page.getByText('Could not load older media. Try again.')).toBeVisible();
+  await page.unroute(olderPages);
+  await more.click();
+  await expect(cards).toHaveCount(52);
+  await expect(more).toBeHidden();
+});
+
+test('unfavoriting the file on screen in Favorites moves to the next favorite', async ({
+  page,
+  seed,
+}) => {
+  await seed.create('text-to-image', 3);
+  await page.goto('/library');
+  for (const index of [0, 1])
+    await page.getByRole('button', { name: 'Add Generated image to favorites' }).nth(index).click();
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
+  const cards = page.getByRole('button', { name: 'Generated image', exact: true });
+  await expect(cards).toHaveCount(2);
+
+  const preview = await openPreview(page, 'Generated image');
+  await expect(preview.getByText('1 of 2')).toBeVisible();
+  await preview.getByRole('button', { name: 'Remove from favorites' }).click();
+  // The other favorite takes its place; the preview never shows a file outside the filter.
+  await expect(preview.getByText('1 of 2')).toBeHidden();
+  await expect(preview.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
+  await preview.getByRole('button', { name: 'Remove from favorites' }).click();
+  await expect(preview).toBeHidden();
+  await expect(page.getByText('No favorites yet.', { exact: false })).toBeVisible();
 });

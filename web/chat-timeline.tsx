@@ -4,6 +4,7 @@ import { workflowIds } from '../shared/studio.js';
 import { RequestCard } from './chat-cards.js';
 import { SentRequest } from './chat-request.js';
 import { Reply, Transcript } from './chat-transcript.js';
+import { ApiError } from './api.js';
 import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
 import { MediaThumb, content, thumbnail } from './media-files.js';
@@ -147,13 +148,20 @@ export function AssetPreview(props: { ids: string[]; initial: string; onClose: (
   const { ids } = props;
   const [id, setId] = useState(props.initial);
   const asset = useAsset(id);
+  const gone = asset.error instanceof ApiError && asset.error.status === 404;
   const nav = { noun: 'file' as const, index: Math.max(0, ids.indexOf(id)), total: ids.length };
   return (
     <MediaPreview
       label="Conversation asset"
       media={asset.data && { ...asset.data, id, url: content(id) }}
-      error={asset.error ? 'This file is no longer available.' : undefined}
-      onRetry={() => void asset.refetch()}
+      error={
+        gone
+          ? 'This file is no longer available.'
+          : asset.error
+            ? 'Could not load this file. Please try again.'
+            : undefined
+      }
+      onRetry={gone ? undefined : () => void asset.refetch()}
       nav={{ ...nav, go: (index) => setId(ids[index] ?? id) }}
       onClose={props.onClose}
     />

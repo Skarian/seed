@@ -1,9 +1,8 @@
 import { createApp } from './app/http.js';
-import { resolvePaths } from './core/storage.js';
+import { errorCode, resolvePaths } from './core/storage.js';
 import { settings } from './core/settings.js';
 import { validateAddress } from './app/address.js';
 import { startControl } from './app/lifecycle.js';
-import type { WorkerPool } from './pool/pool.js';
 
 const paths = resolvePaths(process.env.STUDIO_DEV_ROOT);
 const config = settings(paths);
@@ -28,10 +27,7 @@ async function stop() {
   clearTimeout(deadline);
   if (managed) process.exit(process.exitCode || 0);
 }
-for (const signal of ['SIGINT', 'SIGTERM'] as const)
-  process.once(signal, () => {
-    void stop();
-  });
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop());
 try {
   await app.listen({ host, port });
   if (process.env.SEED_MANAGED === '1')
@@ -39,14 +35,12 @@ try {
   console.log(`seed: http://${host}:${port}`);
 } catch (error) {
   process.exitCode = 1;
-  (app as typeof app & { seedPool: WorkerPool }).seedPool.diagnostics?.error(
-    'server.listen',
-    error,
-  );
-  await stop();
-  if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
+  app.seedDiagnostics.error('server.listen', error);
+  // Report before stopping: a managed stop exits the process.
+  if (errorCode(error) === 'EADDRINUSE')
     console.error(
       `Port ${port} is already in use. Use the existing seed instance or choose another port.`,
     );
   else console.error('seed could not start. Check its installation and data directory.');
+  await stop();
 }

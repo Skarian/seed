@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import * as api from '../../shared/contracts/admin.js';
-import type { AdminSettings } from '../../shared/credentials.js';
+import type { AdminSettings, CredentialField } from '../../shared/credentials.js';
 import type { StudioPaths } from '../core/storage.js';
 import { adminAction } from '../core/http.js';
 import type { HttpAccess } from './access.js';
@@ -10,8 +10,7 @@ import {
   credentialValue,
   saveCredential,
   recordCredentialCheck,
-  credentialFields,
-  type CredentialField,
+  isCredentialField,
 } from '../core/credential-store.js';
 
 export type AdminOptions = {
@@ -21,7 +20,6 @@ export type AdminOptions = {
   changeCredential?: (
     field: CredentialField,
     next: string | null,
-    previous: string,
     commit: () => void,
   ) => Promise<void>;
 };
@@ -34,8 +32,8 @@ const checkUrls: Record<CredentialField, string> = {
   huggingFaceToken: 'https://huggingface.co/api/whoami-v2',
 };
 const fieldOf = (value: string): CredentialField => {
-  if (!Object.hasOwn(credentialFields, value)) throw Error('Unknown credential.');
-  return value as CredentialField;
+  if (!isCredentialField(value)) throw Error('Unknown credential.');
+  return value;
 };
 
 export function registerAdmin(
@@ -75,8 +73,7 @@ export function registerAdmin(
           previous = credential(paths, field);
         if (next !== previous) {
           const commit = () => saveCredential(paths, field, next);
-          if (options.changeCredential)
-            await options.changeCredential(field, next, previous, commit);
+          if (options.changeCredential) await options.changeCredential(field, next, commit);
           else commit();
         }
         return { credentials: credentialStatus(paths) };

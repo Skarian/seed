@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type {
-  GeneratePreferences,
-  GenerationRequest,
-  ImageSize,
-  ResolutionSize,
+import {
+  isVideoSize,
+  type GeneratePreferences,
+  type GenerationRequest,
+  type ResolutionSize,
 } from '../shared/contracts/generation.js';
 import { isResolutionSize, resolutionOptions } from '../shared/resolution.js';
 import {
@@ -76,14 +76,13 @@ export function requestIssues(request: GenerationRequest, context: Context & { m
 }
 
 type OutputChange = { size?: ResolutionSize; aspect?: '16:9' | '9:16'; duration_seconds?: number };
-const isImageSize = (size: ResolutionSize): size is ImageSize => !size.endsWith('p');
 /** A change to the output settings that keeps each workflow's output shape. */
 export function outputPatch(
   request: GenerationRequest,
   change: OutputChange,
 ): Partial<GenerationRequest> {
   if (request.workflow !== 'image-to-image') return { output: { ...request.output, ...change } };
-  const size = change.size && isImageSize(change.size) ? change.size : request.output.size;
+  const size = change.size && !isVideoSize(change.size) ? change.size : request.output.size;
   return { output: { ...request.output, size } };
 }
 
@@ -133,7 +132,7 @@ function Orientation(props: { value: string; onChange: (aspect: '16:9' | '9:16')
   return (
     <div role="group" aria-label="Orientation" className="col-span-2 grid gap-1.5">
       <span className="text-sm font-medium">Orientation</span>
-      <div className="grid h-9 grid-cols-2 rounded-md bg-sunken p-0.5 ring-1 ring-line ring-inset">
+      <div className="grid min-h-9 grid-cols-2 rounded-md bg-sunken p-0.5 ring-1 ring-line ring-inset">
         {(['16:9', '9:16'] as const).map((aspect) => (
           <button
             key={aspect}
@@ -267,12 +266,18 @@ function Resolution(props: FormProps) {
           : []),
         ...sizes.options.map((option) => [option.size, option.label] as const),
       ]}
-      onChange={(value) => {
-        if (value && props.resolution) props.resolution.choose(value);
-        else if (value) props.onChange(outputPatch(request, { size: value }));
-      }}
+      onChange={(value) => value && pickSize(props, value)}
     />
   );
+}
+/** A picked size. Generate remembers it through `resolution`; Chat review, which passes none,
+ *  only changes its own request. */
+export function pickSize(
+  props: Pick<FormProps, 'request' | 'onChange' | 'resolution'>,
+  size: ResolutionSize,
+) {
+  if (props.resolution) props.resolution.choose(size);
+  else props.onChange(outputPatch(props.request, { size }));
 }
 
 /** The settings of one request, in the same order and layout in Generate and Chat review.

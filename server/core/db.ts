@@ -43,46 +43,54 @@ const schema = `
     PRIMARY KEY(collection_id,asset_id));
   CREATE INDEX asset_collections ON collection_assets(asset_id);`;
 
-const providerJobs = `SELECT id FROM jobs WHERE json_extract(snapshot_json,'$.worker') IS NULL`;
-const unrecoverable = `state='needs_attention' AND json_extract(snapshot_json,'$.worker.graph') IS NOT NULL
-  AND json_extract(snapshot_json,'$.worker.submission') IS NULL`;
+/**
+ * Reads a JSON column as SQL NULL unless it holds a JSON object, so one damaged row cannot
+ * fail the upgrade. CASE checks its branches in order, so json_type never sees damaged text.
+ */
+const valid = (column: string) =>
+  `(CASE WHEN NOT json_valid(${column}) THEN NULL WHEN json_type(${column})='object' THEN ${column} END)`;
+const providerJobs = `SELECT id FROM jobs WHERE ${valid('snapshot_json')} IS NOT NULL AND json_extract(${valid('snapshot_json')},'$.worker') IS NULL`;
+const unrecoverable = `state='needs_attention' AND json_extract(${valid('snapshot_json')},'$.worker.graph') IS NOT NULL
+  AND json_extract(${valid('snapshot_json')},'$.worker.submission') IS NULL`;
 
 /**
  * v11 retires records from older releases so read paths need no compatibility code:
  * jobs from the retired API provider, pre-envelope pool submissions, chat backfills,
  * assets without a mode, and frame sequences. Library assets and files are kept,
- * except frames whose deletion was already pending.
+ * except frames whose deletion was already pending. Rows whose JSON is damaged are left
+ * as they are; the read paths skip and report them.
  */
 function retireLegacyRecords(db: Database.Database, dataDirectory: string) {
   const now = new Date().toISOString();
   // Write each asset's mode first: retired jobs and sequences are its only other source.
   db.exec(`UPDATE assets SET metadata_json=json_set(metadata_json,'$.mode',COALESCE(
-      (SELECT json_extract(j.snapshot_json,'$.request.mode') FROM jobs j WHERE j.id=json_extract(assets.metadata_json,'$.job_id')),
+      (SELECT json_extract(${valid('j.snapshot_json')},'$.request.mode') FROM jobs j WHERE j.id=json_extract(assets.metadata_json,'$.job_id')),
       (SELECT s.mode FROM sequence_frames f JOIN sequences s ON s.id=f.sequence_id WHERE f.asset_id=assets.id),
       'sfw'))
-    WHERE json_extract(metadata_json,'$.mode') IS NULL;`);
+    WHERE ${valid('metadata_json')} IS NOT NULL AND json_extract(${valid('metadata_json')},'$.mode') IS NULL;`);
 
   // Chat-originated jobs record their source, and every group has a timeline position.
   db.exec(`WITH refs AS (
       SELECT j.value AS job_id, c.id AS chat_id, json_extract(card.value,'$.id') AS card_id,
         json_extract(revision.value,'$.number') AS revision
-      FROM chats c, json_each(c.body_json,'$.groups') g, json_each(g.value,'$.cards') card,
+      FROM chats c, json_each(${valid('c.body_json')},'$.groups') g, json_each(g.value,'$.cards') card,
         json_each(card.value,'$.revisions') revision, json_each(revision.value,'$.job_ids') j)
     UPDATE jobs SET snapshot_json=json_set(snapshot_json,'$.source',
       json_object('chat_id',refs.chat_id,'card_id',refs.card_id,'revision',refs.revision))
-    FROM refs WHERE jobs.id=refs.job_id AND json_type(jobs.snapshot_json,'$.source') IS NULL;
+    FROM refs WHERE jobs.id=refs.job_id AND ${valid('jobs.snapshot_json')} IS NOT NULL
+      AND json_type(${valid('jobs.snapshot_json')},'$.source') IS NULL;
     UPDATE chats SET body_json=json_set(body_json,'$.groups',json((
       SELECT json_group_array(CASE WHEN json_type(value,'$.after_message_id') IS NULL
         THEN json_set(value,'$.after_message_id',json_extract(chats.body_json,'$.messages[#-1].id'))
         ELSE json(value) END)
       FROM (SELECT value FROM json_each(chats.body_json,'$.groups') ORDER BY key))))
-    WHERE EXISTS(SELECT 1 FROM json_each(body_json,'$.groups') WHERE json_type(value,'$.after_message_id') IS NULL);`);
+    WHERE EXISTS(SELECT 1 FROM json_each(${valid('body_json')},'$.groups') WHERE json_type(value,'$.after_message_id') IS NULL);`);
 
   // Jobs from the retired API provider have no worker. Delete their history, not their outputs.
   db.exec(`DELETE FROM job_attempts WHERE job_id IN (${providerJobs});
     DELETE FROM job_cancel_intents WHERE id IN (${providerJobs});
-    DELETE FROM submissions WHERE id IN (SELECT submission_id FROM jobs WHERE json_extract(snapshot_json,'$.worker') IS NULL)
-      AND id NOT IN (SELECT submission_id FROM jobs WHERE json_extract(snapshot_json,'$.worker') IS NOT NULL);
+    DELETE FROM submissions WHERE id IN (SELECT submission_id FROM jobs WHERE id IN (${providerJobs}))
+      AND id NOT IN (SELECT submission_id FROM jobs WHERE id NOT IN (${providerJobs}));
     DELETE FROM jobs WHERE id IN (${providerJobs});`);
 
   // Unresolved submissions saved before their envelope was recorded cannot be retried.
@@ -98,7 +106,7 @@ function retireLegacyRecords(db: Database.Database, dataDirectory: string) {
   // Finish frame deletions that were pending, then make the rest ordinary Library images
   // that keep their sequence's note.
   db.exec(`CREATE TEMP TABLE retired_frames AS SELECT DISTINCT r.value AS id
-    FROM sequences s, json_each(s.pending_json,'$.remove') r WHERE s.pending_json IS NOT NULL`);
+    FROM sequences s, json_each(${valid('s.pending_json')},'$.remove') r`);
   const root = path.resolve(dataDirectory) + path.sep;
   const files = db
     .prepare<[], { relative_path: string }>(
@@ -111,7 +119,7 @@ function retireLegacyRecords(db: Database.Database, dataDirectory: string) {
     UPDATE jobs SET snapshot_json=json_set(snapshot_json,'$.outputs',json((
       SELECT json_group_array(value) FROM json_each(jobs.snapshot_json,'$.outputs')
       WHERE value NOT IN (SELECT id FROM retired_frames))))
-    WHERE EXISTS(SELECT 1 FROM json_each(snapshot_json,'$.outputs') WHERE value IN (SELECT id FROM retired_frames));
+    WHERE EXISTS(SELECT 1 FROM json_each(${valid('snapshot_json')},'$.outputs') WHERE value IN (SELECT id FROM retired_frames));
     DROP TABLE retired_frames;
     INSERT INTO asset_notes(id,note,revision)
       SELECT f.asset_id, n.note, 0 FROM sequence_frames f JOIN asset_notes n ON n.id=f.sequence_id WHERE n.note<>''
@@ -120,7 +128,7 @@ function retireLegacyRecords(db: Database.Database, dataDirectory: string) {
     DROP TABLE sequence_frames;
     DROP TABLE sequences;
     UPDATE acquisition_history SET snapshot_json=json_set(snapshot_json,'$.coverage','not_captured')
-      WHERE json_extract(snapshot_json,'$.coverage')='legacy_snapshot';`);
+      WHERE json_extract(${valid('snapshot_json')},'$.coverage')='legacy_snapshot';`);
   // Remove files only after the records are gone, so a failed migration keeps every file.
   return () => {
     for (const file of files)
@@ -131,6 +139,10 @@ function retireLegacyRecords(db: Database.Database, dataDirectory: string) {
       }
   };
 }
+
+/** Whether the user asked to cancel this job. */
+export const cancelIntent = (db: Database.Database, id: string) =>
+  Boolean(db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(id));
 
 export function openDatabase(dataDirectory: string) {
   const db = new Database(path.join(dataDirectory, 'studio.sqlite'));

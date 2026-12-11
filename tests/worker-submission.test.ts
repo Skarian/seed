@@ -2,18 +2,35 @@ import { expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { WorkerConnection } from '../server/worker/connection.js';
 import { PoolWorkerDriver } from '../server/pool/worker-driver.js';
 import { Diagnostics } from '../server/core/diagnostics.js';
 import { openDatabase } from '../server/core/db.js';
-import type { RentalRecord } from '../server/worker/contracts.js';
-import { tempStudio } from './fake-pool.js';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
+import { rentalRecord, serverPort, tempStudio } from './fake-pool.js';
 
-const worker = {
+const worker = rentalRecord({
   id: 'worker-fixture',
   worker_class: 'image',
   session_id: 'engine-fixture',
-} as RentalRecord;
+});
+const SubmissionEvent = Type.Object({
+  stage: Type.String(),
+  outcome: Type.String(),
+  post_invoked: Type.Boolean(),
+  error_class: Type.Optional(Type.String()),
+  status: Type.Optional(Type.Number()),
+});
+/** Always hands out one prepared connection instead of opening an SSH tunnel. */
+class FixtureDriver extends PoolWorkerDriver {
+  fixed?: WorkerConnection;
+  protected override connection() {
+    if (!this.fixed) throw Error('The fixture connection is not ready.');
+    return Promise.resolve(this.fixed);
+  }
+}
 const envelope = {
   prompt_id: 'cbe792a7-8e18-486f-87f4-7c90c9234694',
   prompt: { private_fixture: 'synthetic-private-graph' },
@@ -21,6 +38,7 @@ const envelope = {
   loras: [],
 };
 
+const statusRequest = { method: 'GET', url: '/worker/v1/status' };
 it('retains terminal persistence failures through the real status parser without exposing private fields', () =>
   fixture(async (f) => {
     f.state.identity.terminal_error = {
@@ -41,28 +59,7 @@ it('retains terminal persistence failures through the real status parser without
     expect(JSON.stringify(status)).not.toContain('synthetic-private');
     expect(f.posts).toEqual([]);
   }));
-async function fixture(
-  run: (f: {
-    connection: WorkerConnection;
-    driver: PoolWorkerDriver;
-    state: {
-      stall: boolean;
-      identity: Record<string, unknown>;
-      postStatus: number;
-      postBody: string;
-      statusGate?: Promise<void>;
-    };
-    requests: Array<{ method: string; url: string }>;
-    posts: unknown[];
-    events: () => Array<{
-      stage: string;
-      outcome: string;
-      post_invoked: boolean;
-      error_class?: string;
-      status?: number;
-    }>;
-  }) => Promise<void>,
-) {
+async function setup() {
   const { root, paths } = tempStudio('worker-submission-');
   const db = openDatabase(paths.data);
   const requests: Array<{ method: string; url: string }> = [],
@@ -73,6 +70,7 @@ async function fixture(
     postStatus: 200,
     postBody: '{}',
     statusGate: undefined as Promise<void> | undefined,
+    uploaded: {} as Record<string, unknown>,
   };
   const server = createServer((req, res) => {
     requests.push({ method: req.method!, url: req.url! });
@@ -97,6 +95,14 @@ async function fixture(
       });
       return;
     }
+    if (req.url === '/comfy/upload' && req.method === 'POST') {
+      req.resume();
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(state.uploaded));
+      });
+      return;
+    }
     if (req.url === '/comfy/prompt' && req.method === 'POST') {
       let raw = '';
       req.setEncoding('utf8');
@@ -114,7 +120,7 @@ async function fixture(
     res.end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const origin = 'http://127.0.0.1:' + serverPort(server);
   const savedConnection = JSON.stringify({
     endpoint: origin,
     worker_credential: 'synthetic-worker-credential-'.repeat(3),
@@ -127,24 +133,35 @@ async function fixture(
   mkdirSync(workerDirectory, { recursive: true });
   writeFileSync(path.join(workerDirectory, 'worker-connection.json'), savedConnection);
   const connection = new WorkerConnection(paths, origin),
-    driver = new PoolWorkerDriver(paths, new Diagnostics(db, paths));
-  vi.spyOn(driver as any, 'connection').mockResolvedValue(connection);
+    driver = new FixtureDriver(paths, new Diagnostics(db, paths));
+  driver.fixed = connection;
   const events = () =>
     db
-      .prepare(
+      .prepare<[], { data_json: string }>(
         "SELECT data_json FROM diagnostic_events WHERE operation='submission.transport' ORDER BY id",
       )
       .all()
-      .map((row) => JSON.parse((row as { data_json: string }).data_json));
-  try {
-    await run({ connection, driver, state, requests, posts, events });
-  } finally {
+      .map((row) => {
+        const event: unknown = JSON.parse(row.data_json);
+        if (!Value.Check(SubmissionEvent, event)) throw Error('Unexpected submission event.');
+        return event;
+      });
+  const close = async () => {
     await driver.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     vi.restoreAllMocks();
     db.close();
     rmSync(root, { recursive: true, force: true });
+  };
+  return { root, connection, driver, state, requests, posts, events, close };
+}
+async function fixture(run: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
+  const f = await setup();
+  try {
+    await run(f);
+  } finally {
+    await f.close();
   }
 }
 
@@ -155,7 +172,7 @@ it('distinguishes a cached verification timeout from an invoked POST and recover
     f.state.stall = true;
     expect(await f.connection.status()).toBeNull();
     await expect(f.driver.submit(worker, envelope)).rejects.toMatchObject({ name: 'TimeoutError' });
-    expect(f.requests).toEqual([{ method: 'GET', url: '/worker/v1/status' }]);
+    expect(f.requests).toEqual([statusRequest]);
     expect(f.posts).toEqual([]);
     const firstFailure = f.events().find((event) => event.outcome === 'failed');
     expect(firstFailure).toMatchObject({
@@ -174,8 +191,8 @@ it('distinguishes a cached verification timeout from an invoked POST and recover
     await f.driver.submit(worker, envelope);
     expect(f.posts).toEqual([envelope]);
     expect(f.requests).toEqual([
-      { method: 'GET', url: '/worker/v1/status' },
-      { method: 'GET', url: '/worker/v1/status' },
+      statusRequest,
+      statusRequest,
       { method: 'POST', url: '/comfy/prompt' },
     ]);
     expect(f.events()).toContainEqual(firstFailure);
@@ -195,10 +212,7 @@ it.each(['workspace_id', 'worker_instance_id'])(
         issue: { code: 'connection_failed' },
       });
       await expect(f.driver.submit(worker, envelope)).rejects.toThrow('identity');
-      expect(f.requests).toEqual([
-        { method: 'GET', url: '/worker/v1/status' },
-        { method: 'GET', url: '/worker/v1/status' },
-      ]);
+      expect(f.requests).toEqual([statusRequest, statusRequest]);
       expect(f.posts).toEqual([]);
       expect(f.events().at(-1)).toMatchObject({
         stage: 'identity_verification',
@@ -207,6 +221,47 @@ it.each(['workspace_id', 'worker_instance_id'])(
       });
     }),
 );
+
+it('rejects a status from another worker protocol and submits nothing', () =>
+  fixture(async (f) => {
+    f.state.identity.protocol_version = 1;
+    expect(await f.connection.status({ fresh: true })).toBeNull();
+    await expect(f.driver.probe(worker)).rejects.toMatchObject({
+      issue: { code: 'connection_failed' },
+    });
+    await expect(f.driver.submit(worker, envelope)).rejects.toThrow('Unexpected worker identity.');
+    expect(f.posts).toEqual([]);
+    expect(f.events().at(-1)).toMatchObject({
+      stage: 'identity_verification',
+      post_invoked: false,
+    });
+  }));
+
+it('accepts an uploaded reference only when the worker reports the same file', () =>
+  fixture(async (f) => {
+    const file = path.join(f.root, 'reference.png'),
+      bytes = Buffer.from('synthetic reference');
+    writeFileSync(file, bytes);
+    const stored = {
+      name: 'reference.png',
+      subfolder: 'seed/job-fixture',
+      type: 'input',
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+    f.state.uploaded = stored;
+    await f.connection.upload('job-fixture', file, 'reference.png');
+    for (const change of [
+      { sha256: 'a'.repeat(64) },
+      { size: String(bytes.length) },
+      { type: 1 },
+    ]) {
+      f.state.uploaded = { ...stored, ...change };
+      await expect(f.connection.upload('job-fixture', file, 'reference.png')).rejects.toThrow(
+        'Worker could not verify the uploaded reference.',
+      );
+    }
+  }));
 
 it('records an invoked POST rejection without retaining its private response body', () =>
   fixture(async (f) => {
@@ -239,15 +294,13 @@ it('runs the final cancellation fence after asynchronous verification and preven
     });
     const submitted = f.driver.submit(worker, envelope, { beforePost });
     try {
-      await vi.waitFor(() =>
-        expect(f.requests).toEqual([{ method: 'GET', url: '/worker/v1/status' }]),
-      );
+      await vi.waitFor(() => expect(f.requests).toEqual([statusRequest]));
       expect(beforePost).not.toHaveBeenCalled();
       cancelled = true;
       release();
       await expect(submitted).rejects.toThrow('cancelled before submission');
       expect(beforePost).toHaveBeenCalledOnce();
-      expect(f.requests).toEqual([{ method: 'GET', url: '/worker/v1/status' }]);
+      expect(f.requests).toEqual([statusRequest]);
       expect(f.posts).toEqual([]);
       expect(f.events().at(-1)).toMatchObject({
         stage: 'submission_gate',

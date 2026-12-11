@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { InjectOptions } from 'fastify';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { openDatabase } from '../server/core/db.js';
 import path from 'node:path';
 import { createApp } from '../server/app/http.js';
 import { resolvePaths } from '../server/core/storage.js';
 import sharp from 'sharp';
+import { Value } from 'typebox/value';
 import { workflowIds } from '../shared/studio.js';
+import { ClearedActivity, Submission } from '../shared/contracts/jobs.js';
+import { ChatView } from '../shared/contracts/chat.js';
 
 let app: Awaited<ReturnType<typeof createApp>>;
 let root: string;
@@ -19,6 +23,15 @@ beforeEach(async () => {
     webRoot: path.resolve('dist/web'),
   });
 });
+const status = async (options: InjectOptions) => (await app.inject(options)).statusCode;
+const get = async (url: string): Promise<unknown> =>
+  (await app.inject({ url, headers: { host } })).json();
+/** The job ids a submission reply accepted. */
+const submitted = (reply: { json: () => unknown }) => {
+  const body = reply.json();
+  if (!Value.Check(Submission, body)) throw Error('Not a submission: ' + JSON.stringify(body));
+  return body.jobs.map((job) => job.id);
+};
 afterEach(async () => {
   await app.close();
   await new Promise((resolve) => setTimeout(resolve, 30));
@@ -41,7 +54,7 @@ describe('local studio boundary', () => {
         count: 1,
       },
     });
-    const id = accepted.json().jobs[0].id;
+    const [id] = submitted(accepted);
     const response = await app.inject({ url: `/api/v1/jobs/${id}/status`, headers });
     expect(response.statusCode).toBe(200);
     expect(response.body).not.toContain('PRIVATE_SYNTHETIC_FIXTURE');
@@ -80,32 +93,28 @@ describe('local studio boundary', () => {
       payload: body,
     });
     expect(accepted.statusCode).toBe(202);
-    const [first, second] = accepted.json().jobs;
+    const [first, second] = submitted(accepted);
     await app.inject({
       method: 'POST',
-      url: '/api/v1/jobs/' + first.id + '/cancel',
+      url: `/api/v1/jobs/${first}/cancel`,
       headers,
       payload: {},
     });
     expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/activity/clear',
-          headers: { host },
-          payload: { mode: 'sfw' },
-        })
-      ).statusCode,
+      await status({
+        method: 'POST',
+        url: '/api/v1/activity/clear',
+        headers: { host },
+        payload: { mode: 'sfw' },
+      }),
     ).toBe(403);
     expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/api/v1/activity/clear',
-          headers,
-          payload: { mode: 'bad' },
-        })
-      ).statusCode,
+      await status({
+        method: 'POST',
+        url: '/api/v1/activity/clear',
+        headers,
+        payload: { mode: 'bad' },
+      }),
     ).toBe(400);
     const cleared = await app.inject({
       method: 'POST',
@@ -114,16 +123,12 @@ describe('local studio boundary', () => {
       payload: { mode: 'sfw' },
     });
     expect(cleared.statusCode).toBe(200);
-    expect(Object.keys(cleared.json().jobs)).toEqual([first.id]);
-    expect((await app.inject({ url: '/api/v1/activity/cleared', headers })).json()).toEqual(
-      cleared.json(),
-    );
-    expect((await app.inject({ url: '/api/v1/jobs/' + first.id, headers })).json().state).toBe(
-      'cancelled',
-    );
-    expect((await app.inject({ url: '/api/v1/jobs/' + second.id, headers })).json().state).toBe(
-      'queued',
-    );
+    const clearedBody: unknown = cleared.json();
+    const jobs = Value.Check(ClearedActivity, clearedBody) && Object.keys(clearedBody.jobs);
+    expect(jobs).toEqual([first]);
+    expect(await get('/api/v1/activity/cleared')).toEqual(clearedBody);
+    expect(await get(`/api/v1/jobs/${first}`)).toHaveProperty('state', 'cancelled');
+    expect(await get(`/api/v1/jobs/${second}`)).toHaveProperty('state', 'queued');
   });
   it('requires a same-origin request to delete a LoRA group and persists the deletion', async () => {
     const file = path.join(resolvePaths(root).config, 'loras.json');
@@ -140,26 +145,19 @@ describe('local studio boundary', () => {
       ),
     );
     const url = '/api/v1/admin/loras/adapter';
-    expect((await app.inject({ method: 'DELETE', url, headers: { host } })).statusCode).toBe(403);
+    expect(await status({ method: 'DELETE', url, headers: { host } })).toBe(403);
     expect(
-      (await app.inject({ method: 'DELETE', url, headers: { host, origin: 'https://other.test' } }))
-        .statusCode,
+      await status({ method: 'DELETE', url, headers: { host, origin: 'https://other.test' } }),
     ).toBe(403);
-    expect(
-      (await app.inject({ url: '/api/v1/loras', headers: { host } })).json().items,
-    ).toHaveLength(2);
+    expect(await get('/api/v1/loras')).toHaveProperty('items.length', 2);
     for (let i = 0; i < 2; i++)
       expect(
         (
           await app.inject({ method: 'DELETE', url, headers: { host, origin: `http://${host}` } })
         ).json(),
       ).toEqual({ deleted: true });
-    expect(
-      (await app.inject({ url: '/api/v1/admin/loras', headers: { host } })).json().items,
-    ).toEqual([]);
-    expect((await app.inject({ url: '/api/v1/loras', headers: { host } })).json().items).toEqual(
-      [],
-    );
+    expect(await get('/api/v1/admin/loras')).toHaveProperty('items', []);
+    expect(await get('/api/v1/loras')).toHaveProperty('items', []);
   });
   it('reads only the saved startup record and keeps internal collection fields private', async () => {
     const db = openDatabase(resolvePaths(root).data);
@@ -190,8 +188,7 @@ describe('local studio boundary', () => {
       expect(response.body).toContain('Pull complete');
       expect(response.body).not.toContain('PRIVATE_');
       expect(
-        (await app.inject({ url: '/api/v1/pool/workers/missing/startup-logs', headers: { host } }))
-          .statusCode,
+        await status({ url: '/api/v1/pool/workers/missing/startup-logs', headers: { host } }),
       ).toBe(404);
     } finally {
       db.close();
@@ -199,19 +196,23 @@ describe('local studio boundary', () => {
   });
   it('accepts every shared workflow through the Chat settings API', async () => {
     const headers = { host, origin: `http://${host}` };
-    let chat = (
-      await app.inject({ method: 'POST', url: '/api/v1/chats', headers, payload: { mode: 'sfw' } })
-    ).json();
+    let reply = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chats',
+      headers,
+      payload: { mode: 'sfw' },
+    });
     for (const workflow of workflowIds) {
-      const reply = await app.inject({
+      const chat: unknown = reply.json();
+      if (!Value.Check(ChatView, chat)) throw Error('Not a chat: ' + reply.body);
+      reply = await app.inject({
         method: 'PATCH',
         url: '/api/v1/chats/' + chat.id,
         headers,
         payload: { version: chat.version, workflow },
       });
       expect(reply.statusCode, reply.body).toBe(200);
-      chat = reply.json();
-      expect(chat.workflow).toBe(workflow);
+      expect(reply.json()).toHaveProperty('workflow', workflow);
     }
   });
   it('serves the entry page uncached and hashed scripts compressed and cached', async () => {
@@ -220,9 +221,9 @@ describe('local studio boundary', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-cache');
     const html = response.body,
-      script = html.match(/src="(\/assets\/[^\"]+\.js)"/)?.[1];
+      script = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1] ?? '';
     expect(script).toBeTruthy();
-    const asset = await app.inject({ url: script!, headers: { host, 'accept-encoding': 'gzip' } });
+    const asset = await app.inject({ url: script, headers: { host, 'accept-encoding': 'gzip' } });
     expect(asset.statusCode).toBe(200);
     expect(asset.headers['content-encoding']).toBe('gzip');
     expect(asset.headers['cache-control']).toContain('immutable');
@@ -242,30 +243,25 @@ describe('local studio boundary', () => {
       ]),
     );
     const standard = () => app.inject({ url: '/api/v1/loras', headers: { host } });
-    expect((await standard()).json().items).toEqual([]);
-    const spicy = (await app.inject({ url: '/api/v1/loras?mode=nsfw', headers: { host } })).json();
-    expect(spicy.items).toHaveLength(1);
+    expect((await standard()).json()).toHaveProperty('items', []);
+    expect(await get('/api/v1/loras?mode=nsfw')).toHaveProperty('items.length', 1);
     expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/loras/adapter',
-          headers: { host },
-          payload: { availability: 'all' },
-        })
-      ).statusCode,
+      await status({
+        method: 'PATCH',
+        url: '/api/v1/loras/adapter',
+        headers: { host },
+        payload: { availability: 'all' },
+      }),
     ).toBe(403);
     expect(
-      (
-        await app.inject({
-          method: 'PATCH',
-          url: '/api/v1/loras/adapter',
-          headers: { host, origin: `http://${host}` },
-          payload: { availability: 'all' },
-        })
-      ).statusCode,
+      await status({
+        method: 'PATCH',
+        url: '/api/v1/loras/adapter',
+        headers: { host, origin: `http://${host}` },
+        payload: { availability: 'all' },
+      }),
     ).toBe(200);
-    expect((await standard()).json().items[0]).toMatchObject({ availability: 'all' });
+    expect((await standard()).json()).toHaveProperty('items.0.availability', 'all');
   });
   it('lists saved images and deletes each through the asset endpoint', async () => {
     const paths = resolvePaths(root),
@@ -287,9 +283,7 @@ describe('local studio boundary', () => {
         new Date().toISOString(),
       );
     }
-    expect(
-      (await app.inject({ url: '/api/v1/assets?kind=image', headers: { host } })).json().items,
-    ).toHaveLength(3);
+    expect(await get('/api/v1/assets?kind=image')).toHaveProperty('items.length', 3);
     const preview = await app.inject({ url: '/api/v1/assets/frame0/preview', headers: { host } });
     expect(preview.statusCode).toBe(200);
     expect((await sharp(preview.rawPayload).metadata()).width).toBe(384);
@@ -307,25 +301,15 @@ describe('local studio boundary', () => {
     expect(
       (await app.inject({ url: '/api/v1/assets/frame0/content', headers: { host } })).rawPayload,
     ).toEqual(bytes);
-    expect(
-      (await app.inject({ method: 'DELETE', url: '/api/v1/assets/frame0', headers })).statusCode,
-    ).toBe(204);
-    expect(
-      (await app.inject({ url: '/api/v1/assets/frame0/content', headers: { host } })).statusCode,
-    ).toBe(404);
+    expect(await status({ method: 'DELETE', url: '/api/v1/assets/frame0', headers })).toBe(204);
+    expect(await status({ url: '/api/v1/assets/frame0/content', headers: { host } })).toBe(404);
     expect(
       (await app.inject({ url: '/api/v1/assets/frame1/content', headers: { host } })).rawPayload,
     ).toEqual(bytes);
-    expect(
-      (await app.inject({ url: '/api/v1/assets?kind=image', headers: { host } })).json().items,
-    ).toHaveLength(2);
+    expect(await get('/api/v1/assets?kind=image')).toHaveProperty('items.length', 2);
     for (const id of ['frame1', 'frame2'])
-      expect(
-        (await app.inject({ method: 'DELETE', url: '/api/v1/assets/' + id, headers })).statusCode,
-      ).toBe(204);
-    expect(
-      (await app.inject({ url: '/api/v1/assets', headers: { host } })).json().items,
-    ).toHaveLength(0);
+      expect(await status({ method: 'DELETE', url: '/api/v1/assets/' + id, headers })).toBe(204);
+    expect(await get('/api/v1/assets')).toHaveProperty('items.length', 0);
     db.close();
   });
   it('deletes a saved file and record, permits retry, and rejects paths outside storage', async () => {
@@ -343,25 +327,18 @@ describe('local studio boundary', () => {
       new Date().toISOString(),
     );
     const headers = { host, origin: `http://${host}` };
-    expect(
-      (await app.inject({ method: 'DELETE', url: '/api/v1/assets/test', headers: { host } }))
-        .statusCode,
-    ).toBe(403);
+    expect(await status({ method: 'DELETE', url: '/api/v1/assets/test', headers: { host } })).toBe(
+      403,
+    );
     expect(existsSync(file)).toBe(true);
-    expect(
-      (await app.inject({ method: 'DELETE', url: '/api/v1/assets/test', headers })).statusCode,
-    ).toBe(204);
+    expect(await status({ method: 'DELETE', url: '/api/v1/assets/test', headers })).toBe(204);
     expect(existsSync(file)).toBe(false);
     expect(db.prepare('SELECT id FROM assets WHERE id=?').get('test')).toBeUndefined();
-    expect(
-      (await app.inject({ method: 'DELETE', url: '/api/v1/assets/test', headers })).statusCode,
-    ).toBe(204);
+    expect(await status({ method: 'DELETE', url: '/api/v1/assets/test', headers })).toBe(204);
     const outside = path.join(root, 'keep.txt');
     writeFileSync(outside, 'keep');
     insert.run('outside', 'video', 'Outside', '../keep.txt', '{}', new Date().toISOString());
-    expect(
-      (await app.inject({ method: 'DELETE', url: '/api/v1/assets/outside', headers })).statusCode,
-    ).toBe(409);
+    expect(await status({ method: 'DELETE', url: '/api/v1/assets/outside', headers })).toBe(409);
     expect(existsSync(outside)).toBe(true);
     db.close();
   });
@@ -396,8 +373,7 @@ describe('local studio boundary', () => {
     const headers = { host, origin: `http://${host}` };
     for (const action of ['pause', 'resume'])
       expect(
-        (await app.inject({ method: 'POST', url: '/api/v1/queue/' + action, payload: {}, headers }))
-          .statusCode,
+        await status({ method: 'POST', url: '/api/v1/queue/' + action, payload: {}, headers }),
       ).toBe(404);
     const unexpected = await app.inject({
       method: 'POST',
@@ -413,16 +389,16 @@ describe('local studio boundary', () => {
       headers,
     });
     expect(resume.statusCode).toBe(409);
-    expect(resume.json().error.code).toBe('recovery_failed');
+    expect(resume.json()).toHaveProperty('error.code', 'recovery_failed');
   });
   it('does not serve private config or disguise unknown APIs as HTML', async () => {
     for (const url of ['/api/v1/connection', '/server/db.ts']) {
       const response = await app.inject({ url, headers: { host } });
       expect(response.statusCode).toBe(404);
-      expect(response.json().error.code).toBe('not_found');
+      expect(response.json()).toHaveProperty('error.code', 'not_found');
     }
     const secret = await app.inject({ url: '/.env', headers: { host } });
     expect(secret.statusCode).toBe(403);
-    expect(secret.json().error.code).toBe('invalid_request');
+    expect(secret.json()).toHaveProperty('error.code', 'invalid_request');
   });
 });

@@ -9,7 +9,7 @@ import {
 import { patchGeneration } from '../shared/generation.js';
 import { emptyDraft, restoreDrafts } from '../web/drafts.js';
 
-it('offers the approved catalog without flags and rejects internal or retired IDs', () => {
+it('offers the approved catalog and keeps legacy sizes valid only for saved requests', () => {
   expect(sizeChoices('text-to-image').map((p) => p.id)).toEqual([
     'image-480',
     'image-768',
@@ -18,8 +18,8 @@ it('offers the approved catalog without flags and rejects internal or retired ID
   ]);
   expect(sizeChoices('text-to-video').map((p) => p.id)).toEqual(['480p', '768p']);
   expect(isResolutionSize('image-to-image', '2mp')).toBe(true);
-  expect(isResolutionSize('text-to-image', '1mp')).toBe(false);
-  expect(isResolutionSize('text-to-image', '0.5mp', true)).toBe(false);
+  expect(isResolutionSize('text-to-image', '1mp')).toBe(true);
+  expect(isResolutionSize('text-to-video', '0.5mp', true)).toBe(false);
   expect(isResolutionSize('image-to-image', '2mp', true)).toBe(true);
   expect(isResolutionSize('image-to-image', '480p', true)).toBe(false);
   expect(isResolutionSize('text-to-video', null, true)).toBe(false);
@@ -42,7 +42,7 @@ it('preserves source rounding, area targets and small-image behavior', () => {
   expect(editDimensions(4000, 2000, '2mp')).toEqual({ width: 2048, height: 1024 });
   expect(editDimensions(50, 50)).toEqual({ width: 64, height: 64 });
   expect(editDimensions(48, 80)).toEqual({ width: 64, height: 96 });
-  expect(() => editDimensions(31, 80)).toThrow();
+  expect(() => editDimensions(31, 80)).toThrow('Choose an image at least 32 pixels');
   expect(() => resolveDimensions('image-to-image', 'image-768', 'source')).toThrow(
     'Choose a source',
   );

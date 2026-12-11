@@ -2,8 +2,10 @@ import { it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import sharp from 'sharp';
 import { Media, transcode, verifyMediaTools } from '../server/library/media.js';
+import { prepareReference } from '../server/library/prepare.js';
 import { openDatabase } from '../server/core/db.js';
-import { prepareStorage } from '../server/core/storage.js';
+import { Diagnostics } from '../server/core/diagnostics.js';
+import { isRecord, prepareStorage } from '../server/core/storage.js';
 import path from 'node:path';
 import { createApp } from '../server/app/http.js';
 import { resolvePaths } from '../server/core/storage.js';
@@ -58,14 +60,14 @@ it('resumes a real tus upload and makes a verified original available', async ()
       const head = await fetch(location, { method: 'HEAD', headers });
       expect(head.headers.get('upload-offset')).toBe(String(offset + chunk.length));
     }
-    let asset: any;
+    let asset: unknown;
     for (let i = 0; i < 30; i++) {
       asset = await (await fetch(origin + '/api/v1/assets/' + location.split('/').pop())).json();
-      if (asset.state === 'ready') break;
+      if (isRecord(asset) && asset.state === 'ready') break;
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(asset).toMatchObject({ state: 'ready', kind: 'image', width: 1, height: 1 });
-    expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(isRecord(asset) ? asset.sha256 : undefined).toMatch(/^[a-f0-9]{64}$/);
     expect((await fetch(content)).headers.get('content-type')).toBe('image/png');
     const cancelled = await fetch(origin + '/api/v1/uploads', {
       method: 'POST',
@@ -102,7 +104,8 @@ it('prepares oriented phone photos without stretching and expires abandoned rese
       JSON.stringify({ state: 'ready', sha256: 'a'.repeat(64) }),
       new Date().toISOString(),
     );
-    const prepared = await media.prepare(
+    const prepared = await prepareReference(
+      media,
       { id: 'ref', asset_id: 'photo', kind: 'image', role: 'reference' },
       '16:9',
       5,
@@ -120,6 +123,41 @@ it('prepares oriented phone photos without stretching and expires abandoned rese
     );
     await media.scan();
     expect(media.get('old')?.metadata.state).toBe('error');
+  } finally {
+    await media.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it('ends an upload with damaged details once, keeping its details', async () => {
+  const root = mkdtempSync(path.resolve('.local/tests/damaged-upload-')),
+    paths = resolvePaths(root);
+  prepareStorage(paths);
+  const db = openDatabase(paths.data),
+    media = new Media(db, paths, new Diagnostics(db, paths));
+  try {
+    const insert = db.prepare(
+      "INSERT INTO assets VALUES (?,'image','a.png','media/originals/a',?,?)",
+    );
+    insert.run(
+      'damaged',
+      JSON.stringify({ state: 'verifying', size: '100' }),
+      new Date().toISOString(),
+    );
+    await media.scan();
+    await media.scan();
+    expect(db.prepare("SELECT metadata_json AS json FROM assets WHERE id='damaged'").get()).toEqual(
+      {
+        json: JSON.stringify({
+          state: 'error',
+          size: '100',
+          error: 'The details of this upload are damaged. Choose the file again.',
+        }),
+      },
+    );
+    expect(db.prepare('SELECT operation, data_json FROM diagnostic_events').all()).toMatchObject([
+      { operation: 'upload.damaged', data_json: expect.stringContaining('damaged') as unknown },
+    ]);
   } finally {
     await media.close();
     db.close();
@@ -173,7 +211,8 @@ it('prepares a saved generation that has no upload state metadata', async () => 
       JSON.stringify({ sha256: 'b'.repeat(64), mime_type: 'image/png', job_id: 'old-job' }),
       new Date().toISOString(),
     );
-    const prepared = await media.prepare(
+    const prepared = await prepareReference(
+      media,
       { id: 'ref', asset_id: 'saved', kind: 'image', role: 'reference' },
       '16:9',
       5,
@@ -225,7 +264,8 @@ it('restores saved video metadata and prepares its soundtrack from the Library',
       height: 64,
       duration: 3,
     });
-    const prepared = await media.prepare(
+    const prepared = await prepareReference(
+      media,
       {
         id: 'video',
         asset_id: 'video',

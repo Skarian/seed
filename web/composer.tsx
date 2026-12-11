@@ -44,6 +44,8 @@ type Props = {
   onSubmit?: () => void;
   onFiles?: (files: File[]) => void;
   placeholder: string;
+  /** Opens the picker below the text, for an editor at the top of a page or dialog. */
+  pickerBelow?: boolean;
   ref?: React.Ref<ComposerHandle>;
 };
 
@@ -105,6 +107,7 @@ function chipNode(token: string, chip: Chip) {
 
 function Picker(props: {
   id: string;
+  below?: boolean;
   menu: ReturnType<typeof usePicker>;
   onChoose: (item: Choice) => void;
 }) {
@@ -115,7 +118,10 @@ function Picker(props: {
       role="listbox"
       aria-label={label}
       onPointerDown={(event) => event.preventDefault()}
-      className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-float"
+      className={cx(
+        'absolute inset-x-0 z-20 max-h-72 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-float',
+        props.below ? 'top-full mt-2' : 'bottom-full mb-2',
+      )}
     >
       {choices.map((item, index) => (
         <li
@@ -191,6 +197,21 @@ function useCaret(root: React.RefObject<HTMLDivElement | null>) {
     track(position);
   };
   return { at, caret, track, selection, place };
+}
+
+/**
+ * Where Home or End puts the caret. Chips are not editable, so the browser's own Home and End
+ * can stop short of them or not move at all. Ctrl goes to the start or end of the whole message.
+ * Takes over the key when it returns a position.
+ */
+function homeOrEnd(event: React.KeyboardEvent, value: string, start: number, end: number) {
+  if ((event.key !== 'Home' && event.key !== 'End') || event.shiftKey || event.altKey)
+    return undefined;
+  event.preventDefault();
+  const all = event.ctrlKey || event.metaKey;
+  if (event.key === 'Home') return all ? 0 : value.lastIndexOf('\n', start - 1) + 1;
+  const line = value.indexOf('\n', end);
+  return all || line === -1 ? value.length : line;
 }
 
 export function Composer({ value, onChange, chip, commands = [], ...props }: Props) {
@@ -277,6 +298,8 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
       return chip(target)?.onOpen?.();
     }
     const { start, end } = selection();
+    const jump = homeOrEnd(event, value, start, end);
+    if (jump !== undefined) return place(jump);
     if (event.key === 'Enter') {
       event.preventDefault();
       return event.shiftKey || !props.onSubmit ? replace(start, end, '\n') : props.onSubmit();
@@ -298,7 +321,7 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
 
   return (
     <div className="relative">
-      {picker && <Picker id={pickerId} menu={menu} onChoose={choose} />}
+      {picker && <Picker id={pickerId} below={props.pickerBelow} menu={menu} onChoose={choose} />}
       <div
         ref={root}
         id={props.id}
