@@ -346,6 +346,8 @@ export function Popover(props: {
 }) {
   const [open, setOpen] = useState(false);
   const pinned = useRef(false);
+  const content = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const point = (on: boolean) => (event: React.PointerEvent) => {
@@ -361,19 +363,22 @@ export function Popover(props: {
   return (
     <RadixPopover.Root open={open} onOpenChange={change}>
       <RadixPopover.Trigger
+        ref={trigger}
         asChild
         onPointerEnter={point(true)}
         onPointerLeave={point(false)}
         onClick={(event) => {
           if (!open || pinned.current) return;
-          event.preventDefault(); // Shown by hover: the click keeps it.
+          event.preventDefault(); // Shown by hover: the click keeps it and takes focus into it.
           pinned.current = true;
+          content.current?.focus();
         }}
       >
         {props.trigger}
       </RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content
+          ref={content}
           aria-label={props.label}
           align={props.align ?? 'center'}
           sideOffset={6}
@@ -381,7 +386,10 @@ export function Popover(props: {
           onPointerLeave={point(false)}
           onOpenAutoFocus={(event) => pinned.current || event.preventDefault()}
           onCloseAutoFocus={(event) => {
-            if (!pinned.current) event.preventDefault(); // Hover never moved focus.
+            // Hover never moved focus. When pinned, return it to the trigger by hand: Radix
+            // skips that once the trigger was clicked while hover had the popover open.
+            event.preventDefault();
+            if (pinned.current) trigger.current?.focus();
             pinned.current = false;
           }}
           className={cx(floating, 'w-72 p-3 text-sm')}

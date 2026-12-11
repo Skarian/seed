@@ -82,9 +82,12 @@ test('file information takes focus, and Back closes the preview', async ({ page,
   const preview = await openPreview(page, 'Generated image');
 
   // The information opens outside the preview's dialog, yet keyboard focus follows it.
+  // A click pins what hovering already showed, and still moves focus into it.
   const button = preview.getByRole('button', { name: 'File information' });
-  await button.click();
   const information = page.getByRole('dialog', { name: 'File information' });
+  await button.hover();
+  await expect(information).toBeVisible();
+  await button.click();
   await expect(information).toContainText('1344 × 768');
   await expect(information).toBeFocused();
   await page.keyboard.press('Escape');
