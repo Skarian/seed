@@ -47,7 +47,7 @@ async function expectSteady(shown: Locator, gone: Locator) {
   }
 }
 
-test('decide on two requests in turn and retry when they could not start', async ({
+test('decide on two requests one at a time, and retry the one that could not start', async ({
   page,
   seed,
 }) => {
@@ -59,38 +59,36 @@ test('decide on two requests in turn and retry when they could not start', async
   await send(page, 'A lake and a forest, please');
   await expect(cards(page)).toHaveCount(2);
   const [lake, forest] = [cards(page).first(), cards(page).last()];
+  // The last request waiting offers to approve both.
+  await expect(forest.getByRole('button', { name: 'Approve all 2' })).toBeVisible();
+  await expect(lake.getByRole('button', { name: 'Approve all 2' })).toBeHidden();
 
-  // No worker can take it yet, so approving offers GPU workers.
+  // No worker can take it yet, so approving offers GPU workers. It starts without waiting for
+  // the forest, and starting fails once.
   await lake.getByRole('button', { name: 'Approve' }).click();
   const workers = page.getByRole('dialog', { name: 'GPU workers' });
   await expect(workers).toBeVisible();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
-  await expect(lake.getByText('Waiting for 1 other decision')).toBeVisible();
+  await expect(lake.getByText('Couldn’t start')).toBeVisible();
+  await expect(lake.getByText('The queue could not take this request.')).toBeVisible();
   await expect(forest.getByText('Nothing runs until you approve.')).toBeVisible();
 
-  await lake.getByRole('button', { name: 'Review next request' }).click();
+  await forest.getByRole('button', { name: 'Review request' }).click();
   const review = page.getByRole('dialog', { name: 'Text to image' });
   await expect(review.getByRole('textbox', { name: 'Prompt' })).toHaveValue(
     'A pine forest in morning fog',
   );
   await review.getByRole('button', { name: 'Approve' }).click();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
-  // Starting failed: the review stays open with the reason, and approving becomes a retry.
-  await expect(review.getByText('The queue could not take this request.')).toBeVisible();
-  await expect(review.getByRole('button', { name: 'Retry approved requests' })).toBeVisible();
-  await review.getByRole('button', { name: 'Close review' }).click();
+  await expect(review).toBeHidden();
+  await expect(forest.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(lake.getByText('Couldn’t start')).toBeVisible();
 
-  for (const card of [lake, forest]) {
-    await expect(card.getByText('Couldn’t start')).toBeVisible();
-    await expect(card.getByText('The queue could not take this request.')).toBeVisible();
-  }
-  await forest.getByRole('button', { name: 'Retry approved requests' }).click();
+  await lake.getByRole('button', { name: 'Retry start' }).click();
   await expect(workers).toBeVisible();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
-  for (const card of [lake, forest]) {
-    await expect(card.getByText('Couldn’t start')).toBeHidden();
-    await expect(card.getByRole('button', { name: 'Cancel' })).toBeVisible();
-  }
+  await expect(lake.getByText('Couldn’t start')).toBeHidden();
+  await expect(lake.getByRole('button', { name: 'Cancel' })).toBeVisible();
 });
 
 test('with a worker ready, an approved request starts and a slower read does not hide it', async ({

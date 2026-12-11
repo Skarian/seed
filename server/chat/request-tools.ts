@@ -252,8 +252,8 @@ export function requestTools(
       initial.mode,
       store.eligibleLoras(initial.mode, workflow).length > 0,
     );
-    /** The open review and the card an edit names. A card outside the open review is the base of
-     *  a new one, so it is not returned as the card to amend. */
+    /** The open review and the card an edit names. A started card, or one outside the open
+     *  review, is the base of a new one, so it is not returned as the card to amend. */
     const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
       if (current.epoch !== turn.epoch) throw Error('This run is no longer active.');
       const group = openGroup(current);
@@ -268,7 +268,8 @@ export function requestTools(
         throw Error(
           `This request is ${named.workflow}. Call use_workflow with ${named.workflow} to edit it, or create a new request in ${workflow}.`,
         );
-      if (!group?.cards.includes(named)) return { group, base: named };
+      if (!group?.cards.includes(named) || latest(named).job_ids.length)
+        return { group, base: named };
       if (snapshots.get(named.id) !== latest(named).number)
         throw Error(
           'Request changed after this agent started. Read the current request before editing; no changes were saved.',
@@ -317,7 +318,6 @@ export function requestTools(
       if (!card) open.cards.push(saved);
       latest(saved).run_id = turn.runId;
       snapshots.set(saved.id, latest(saved).number);
-      delete open.submission_error;
       store.save(current);
       return {
         ok: true,
@@ -334,7 +334,7 @@ export function requestTools(
       description:
         operation === 'create'
           ? 'Prepare one new request for user review. Does not generate media.'
-          : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A request outside the current review stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
+          : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
       parameters: schemas[operation],
       execute: (_call: string, raw: unknown) => {
         try {

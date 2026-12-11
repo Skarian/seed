@@ -168,16 +168,13 @@ function mentionedRequest(chat: ChatDetails | undefined, text: string, draft: Ba
   return card?.revisions.at(-1)?.request ?? draft.branch?.jobs[0]?.request;
 }
 
-/** The slash commands: one per workflow, and reasoning on or off. */
-const commandChoices = (reasoning: boolean, toggle: () => void): Choice[] => [
-  ...workflowIds.map((id) => ({ id, token: `/${id}`, label: workflowNames[id], detail: `/${id}` })),
-  {
-    id: 'reasoning',
-    label: `Reasoning · ${reasoning ? 'on' : 'off'}`,
-    detail: '/reasoning',
-    onChoose: toggle,
-  },
-];
+/** The slash commands: one per workflow, naming it for one message. */
+const commands: Choice[] = workflowIds.map((id) => ({
+  id,
+  token: `/${id}`,
+  label: workflowNames[id],
+  detail: `/${id}`,
+}));
 
 type BarProps = {
   chat?: ChatDetails;
@@ -241,10 +238,6 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
     if (held || !configured || mentions.missing || !text.trim()) return;
     void send.submit(text, { workflow, reasoning }, draft.branch, mentions.binding);
   }
-  const commands = commandChoices(reasoning, () => {
-    settings({ reasoning: !reasoning });
-    toast.success(reasoning ? 'Reasoning disabled' : 'Reasoning enabled');
-  });
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;
   return (
     <div className="sticky bottom-0 z-10 bg-gradient-to-t from-canvas from-80% to-transparent pb-[max(16px,env(safe-area-inset-bottom))] pt-4">
@@ -298,7 +291,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           mentions={mentions.choices}
           onSubmit={submit}
           onFiles={(files) => !send.busy && void inputs.add(files)}
-          placeholder="Describe what you want to create… use / for workflows and commands"
+          placeholder="Describe what you want to create… use / to name a workflow"
         />
         <Actions
           connection={connection}
@@ -306,7 +299,16 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           error={error}
           ready={!held && configured && !!text.trim() && !mentions.missing}
           onStop={props.onStop}
-        />
+        >
+          <Button
+            variant="ghost"
+            aria-pressed={reasoning}
+            title="Let the assistant reason before it replies"
+            onClick={() => settings({ reasoning: !reasoning })}
+          >
+            {`Reasoning ${reasoning ? 'on' : 'off'}`}
+          </Button>
+        </Actions>
       </form>
     </div>
   );
@@ -319,6 +321,8 @@ function Actions(props: {
   error?: string;
   ready: boolean;
   onStop?: () => void;
+  /** Message settings, shown before Stop and Send. */
+  children: React.ReactNode;
 }) {
   const { connection, send } = props;
   const lost = connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed';
@@ -333,6 +337,7 @@ function Actions(props: {
           props.error && `Couldn’t send. ${props.error}`
         )}
       </span>
+      {props.children}
       {props.onStop && (
         <Button variant="danger-outline" onClick={props.onStop}>
           Stop

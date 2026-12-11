@@ -37,7 +37,10 @@ const requestNumber = (chat: ChatDetails, cardId: string) =>
 export const requestToken = (chat: ChatDetails, cardId: string) =>
   `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
 
-type Status = { label: string; error?: string; next?: ChatCard; retry?: string };
+type Status = { label: string; error?: string; retry?: string };
+/** Whether the assistant is changing this revision in the turn it is running. */
+const revising = (chat: ChatDetails, revision: ChatRevision) =>
+  chat.activity === 'thinking' && revision.run_id === chat.messages.at(-1)?.id;
 /** Where a request stands before it has jobs. Jobs report their own state. */
 export function requestStatus(
   chat: ChatDetails,
@@ -45,24 +48,23 @@ export function requestStatus(
   card: ChatCard,
   revision: ChatRevision,
 ): Status | undefined {
-  const latest = (item: ChatCard) => item.revisions.at(-1)?.decision;
   if (revision.job_ids.length) return undefined;
   if (revision.number !== card.revisions.at(-1)?.number) return { label: 'Replaced' };
   if (revision.decision === 'denied') return { label: 'Denied' };
   if (group.state === 'stopped') return { label: 'Stopped' };
-  if (group.state === 'revising') return { label: 'Revising…' };
-  if (group.state !== 'reviewing' || revision.decision === 'undecided') return undefined;
-  if (chat.activity === 'preparing') return { label: 'Preparing…' };
-  const others = group.cards.filter((item) => item.id !== card.id && latest(item) === 'undecided');
-  if (others.length)
-    return { label: `Waiting for ${plural(others.length, 'other decision')}`, next: others[0] };
-  const approved = group.cards.filter((item) => latest(item) === 'approved').length;
-  return {
-    label: 'Couldn’t start',
-    error: group.submission_error || 'These approved requests did not start. Retry to continue.',
-    retry: approved > 1 ? 'Retry approved requests' : 'Retry start',
-  };
+  if (revising(chat, revision)) return { label: 'Revising…' };
+  if (!reviewable(group) || revision.decision === 'undecided') return undefined;
+  if (!revision.start_error) return { label: 'Preparing…' };
+  return { label: 'Couldn’t start', error: revision.start_error, retry: 'Retry start' };
 }
+/** A review whose requests can be decided: one the assistant may still be adding to too. */
+const reviewable = (group: ChatGroup) => group.state === 'reviewing' || group.state === 'revising';
+/** The requests in a review still waiting for a decision. */
+const undecided = (chat: ChatDetails, group: ChatGroup) =>
+  group.cards.filter((item) => {
+    const revision = item.revisions.at(-1);
+    return revision?.decision === 'undecided' && !revising(chat, revision);
+  });
 
 /** Another request from these outputs: in Chat or Generate, with the same or a new seed. */
 function BranchChoices({ jobs }: { jobs: JobRecord[] }) {
@@ -84,6 +86,24 @@ function BranchChoices({ jobs }: { jobs: JobRecord[] }) {
       ))}
     </div>
   );
+}
+
+/** On the last request waiting in a review, approving them all, each starting in turn. */
+function approveAll(
+  chat: ChatDetails,
+  group: ChatGroup,
+  card: ChatCard,
+  decide: ReturnType<typeof useChatActions>['decide'],
+): Action[] {
+  const waiting = undecided(chat, group);
+  if (waiting.length < 2 || waiting.at(-1)?.id !== card.id) return [];
+  const run = async () => {
+    for (const item of waiting) {
+      const latest = item.revisions.at(-1);
+      if (latest) await decide(chat.id, item.id, latest.number, true);
+    }
+  };
+  return [{ label: `Approve all ${waiting.length}`, tone: 'primary', run }];
 }
 
 type Action = {
@@ -118,17 +138,16 @@ function useCardActions(
     (job) => job.recovery_blocked || ['unknown', 'blocked'].includes(jobState(job)),
   );
   const list: Action[] = [];
-  const pending = group.state === 'reviewing' && revision.decision === 'undecided' && !status;
+  const pending = reviewable(group) && revision.decision === 'undecided' && !status;
   if (pending)
     list.push(
       { label: 'Deny', run: () => decide(false), tone: 'danger-outline' },
       { label: 'Approve', run: () => decide(true), tone: 'primary' },
+      ...approveAll(chat, group, card, actions.decide),
     );
   if (status?.label === 'Preparing…' && onStop)
     // Approve is still waiting for the start it asked for, and Stop is how to end that wait.
     list.push({ label: 'Stop', run: onStop, tone: 'danger-outline', anytime: true });
-  const next = status?.next;
-  if (next) list.push({ label: 'Review next request', run: () => onReview(next.id) });
   if (status?.retry)
     list.push(
       { label: 'Edit request', run: () => onReview(card.id) },

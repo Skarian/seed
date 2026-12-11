@@ -103,7 +103,8 @@ it('anchors replacements below replies and keeps only the latest revision approv
     await expect(chats.decide(c.id, a!.id, 1, 'approved')).rejects.toThrow(
       'Review the current completed proposal.',
     );
-    expect(jobs.all()).toHaveLength(0);
+    // The approved sibling started at once.
+    expect(jobs.all()).toHaveLength(1);
     c = chats.revise(c.id, a!.id, 2, { ...request, prompt: 'Manual change' });
     expect(c.groups[0]!.cards[0]!.revisions[2]!.after_message_id).toBe(c.messages.at(-1)!.id);
     await chats.decide(c.id, a!.id, 3, 'approved');

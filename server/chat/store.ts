@@ -85,12 +85,19 @@ export function endRunning(
 export const groupTransitions = {
   assembling: ['reviewing', 'revising', 'stopped'],
   reviewing: ['revising', 'released', 'stopped'],
-  revising: ['reviewing', 'stopped'],
+  revising: ['reviewing', 'released', 'stopped'],
   released: [],
   stopped: [],
 } as const satisfies Transitions<ChatGroup['state']>;
 export const moveGroup = (group: ChatGroup, next: ChatGroup['state']) =>
   transition(groupTransitions, group, next);
+/** Closes a review once every request in it is denied or started, and says whether it did. */
+export function settle(group: ChatGroup) {
+  const done = (c: ChatCard) => latest(c).decision === 'denied' || latest(c).job_ids.length > 0;
+  if (!group.cards.every(done)) return false;
+  moveGroup(group, 'released');
+  return true;
+}
 export const review = (group: ChatGroup) => {
   moveGroup(group, 'reviewing');
   for (const card of group.cards)
@@ -114,26 +121,25 @@ export function preserveChatLabels(previous: GenerationRequest, next: Generation
     after = promptBindings(next.references ?? []);
   return { ...next, prompt: remapReferences(next.prompt, before, after) };
 }
-/** After a restart, a settled review either closes or reports that its jobs did not start. */
+/** After a restart, a review the agent was revising returns to review, a settled one closes,
+ *  and one with an approved request that did not start says so. */
 function recoverGroups(chat: StoredChat) {
   let changed = false;
   for (const group of chat.groups) {
-    const decided = group.cards.map(latest);
-    if (
-      group.state !== 'reviewing' ||
-      !decided.length ||
-      decided.some((r) => r.decision === 'undecided' || r.job_ids.length)
-    )
-      continue;
-    if (!decided.some((r) => r.decision === 'approved')) {
-      moveGroup(group, 'released');
-      delete group.submission_error;
+    if (group.state === 'revising') {
+      moveGroup(group, 'reviewing');
       changed = true;
-    } else if (!group.submission_error) {
-      group.submission_error =
+    }
+    if (group.state !== 'reviewing' || !group.cards.length) continue;
+    const unstarted = group.cards
+      .map(latest)
+      .filter((r) => r.decision === 'approved' && !r.job_ids.length);
+    if (!unstarted.length) changed = settle(group) || changed;
+    for (const revision of unstarted.filter((r) => !r.start_error)) {
+      revision.start_error =
         chat.activity === 'preparing'
           ? 'Preparation was interrupted by server restart. Retry to continue.'
-          : 'These approved requests did not start. Retry to continue.';
+          : 'This approved request did not start. Retry to continue.';
       changed = true;
     }
   }

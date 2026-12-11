@@ -35,6 +35,8 @@ export const ChatRevision = Type.Object({
   source_job_id: optional.string,
   after_message_id: maybe.string,
   run_id: optional.string,
+  /** Why this approved revision did not start. */
+  start_error: optional.string,
 });
 export type ChatRevision = Static<typeof ChatRevision>;
 export const ChatCard = Type.Object({
@@ -54,7 +56,6 @@ export const ChatGroup = Type.Object({
   after_message_id: maybe.string,
   state: Type.Enum(['assembling', 'reviewing', 'revising', 'released', 'stopped']),
   cards: Type.Array(ChatCard),
-  submission_error: optional.string,
 });
 export type ChatGroup = Static<typeof ChatGroup>;
 export const TurnStep = Type.Object({

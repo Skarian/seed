@@ -18,20 +18,6 @@ import { ErrorText, IconButton, icons } from './ui.js';
 
 type Open = (ids: string[], initial: string) => void;
 
-function RequestDialog(
-  props: React.ComponentProps<typeof RequestSummary> & { caption: string; onClose: () => void },
-) {
-  return (
-    <Dialog
-      title={workflowNames[props.request.workflow]}
-      description={props.caption}
-      onClose={props.onClose}
-    >
-      <RequestSummary {...props} />
-    </Dialog>
-  );
-}
-
 /** The first input of a request, opening the request's inputs. */
 export function FirstInput(props: { request: GenerationRequest; onOpen: Open }) {
   const refs = props.request.references ?? [];
@@ -140,13 +126,13 @@ export function AttachedRequest(props: { branch?: Branch; error?: string; onRemo
         {icons.close}
       </IconButton>
       {details && branch && first && (
-        <RequestDialog
-          caption="Draft · not sent"
-          request={{ ...first.request, count: branch.jobs.length }}
-          seed={branch.fresh ? 'Random' : branch.jobs.map((job) => job.seed).join(', ')}
-          inputs={first.input_snapshot}
-          onClose={() => setDetails(false)}
-        />
+        <Dialog title={name} description="Draft · not sent" onClose={() => setDetails(false)}>
+          <RequestSummary
+            request={{ ...first.request, count: branch.jobs.length }}
+            seed={branch.fresh ? 'Random' : branch.jobs.map((job) => job.seed).join(', ')}
+            inputs={first.input_snapshot}
+          />
+        </Dialog>
       )}
     </div>
   );

@@ -4,7 +4,6 @@ import {
   requestMentionPattern,
   type CardRepeatBody,
   type ChatCard,
-  type ChatRevision,
   type ChatMessageBody,
   type ChatSettings,
   type ChatView,
@@ -23,6 +22,7 @@ import {
   endRunning,
   latest,
   moveGroup,
+  settle,
   now,
   openGroup,
   type ChatUpdate,
@@ -109,7 +109,9 @@ export class Chats {
         activity: c.activity,
         error:
           c.error ??
-          c.groups.find((g) => g.state === 'reviewing' && g.submission_error)?.submission_error ??
+          c.groups
+            .flatMap((g) => (g.state === 'reviewing' ? g.cards.map(latest) : []))
+            .find((r) => r.start_error)?.start_error ??
           c.jobs.find((j) => j.state === 'failed')?.error,
         status: c.jobs.some((j) => j.state === 'failed')
           ? 'Failed'
@@ -181,7 +183,8 @@ export class Chats {
   send(id: string, input: ChatMessageBody) {
     const chat = this.store.get(id);
     this.checkVersion(chat, input.version);
-    if (this.busy(chat)) throw Error('This chat is busy. Stop it before sending another message.');
+    // Running jobs do not hold a message back: the user can still change the other requests.
+    if (this.working(id)) throw Error('This chat is busy. Stop it before sending another message.');
     if (!input.text.trim() || input.text.length > 16000)
       throw Error('Write a message of 1–16000 characters.');
     const key = chatCredential(this.paths);
@@ -207,88 +210,109 @@ export class Chats {
     if (this.working(id)) throw Error('Wait for the request to finish preparing.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
-    if (!group || !card || latest(card).number !== number)
+    if (!group || !card || latest(card).number !== number || latest(card).job_ids.length)
       throw Error('Request changed or already started.');
     this.store.amend(
       chat,
       card,
       this.store.request(chat, card.workflow, raw, latest(card).request),
     );
-    delete group.submission_error;
     return this.commit(chat);
   }
+  /** Decides one request. An approved request starts at once; the review closes when every
+   *  request is denied or started. While the agent works, only the requests it edits wait. */
   async decide(id: string, cardId: string, number: number, decision: 'approved' | 'denied') {
     const chat = this.store.get(id);
-    if (this.working(id)) throw Error('Wait for this chat to finish.');
+    if (this.preparing.has(id)) throw Error('Wait for the approved request to start.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
-    if (!group || group.state !== 'reviewing' || !card || latest(card).number !== number)
+    if (
+      !group ||
+      !['reviewing', 'revising'].includes(group.state) ||
+      !card ||
+      latest(card).number !== number
+    )
       throw Error('Review the current completed proposal.');
     const revision = latest(card);
+    if (revision.job_ids.length) throw Error('This request already started.');
+    if (revision.run_id && chat.runs.some((r) => r.id === revision.run_id && r.state === 'running'))
+      throw Error('Wait for the assistant to finish this request.');
     if (decision === 'approved' && !revision.approved_snapshot) {
       revision.notes = this.store.notes(chat, revision.request);
       revision.request.resolved_seeds = seeds(revision.request);
       revision.approved_snapshot = true;
     }
-    if (revision.decision !== decision) delete group.submission_error;
+    delete revision.start_error;
     revision.decision = decision;
-    const settled = group.cards.every((c) => latest(c).decision !== 'undecided'),
-      prepare = settled && group.cards.some((c) => latest(c).decision === 'approved');
-    if (settled) {
-      delete group.submission_error;
-      chat.activity = prepare ? 'preparing' : 'idle';
-      if (!prepare) moveGroup(group, 'released');
-    }
-    // Persist the handoff together with the final decision, before any async work.
+    const prepare = decision === 'approved';
+    if (prepare && chat.activity === 'idle') chat.activity = 'preparing';
+    if (!prepare) settle(group);
+    // Persist the decision before any async work.
     chat.version++;
     this.store.save(chat);
-    if (prepare) await this.release(id, group.id, chat.epoch);
+    if (prepare) await this.release(id, group.id, card.id, chat.epoch);
     return this.view(id);
   }
-  private async release(id: string, groupId: string, epoch: number) {
+  /** Starts one approved request's jobs. The chat is read again before they commit, since the
+   *  agent may save other changes while media is prepared. */
+  private async release(id: string, groupId: string, cardId: string, epoch: number) {
+    const find = (chat: StoredChat) => {
+      const group = chat.groups.find((g) => g.id === groupId);
+      return { group, card: group?.cards.find((c) => c.id === cardId) };
+    };
     this.preparing.add(id);
     try {
       await this.jobs.serialize(async () => {
         const chat = this.store.get(id),
-          group = chat.groups.find((g) => g.id === groupId);
-        if (chat.epoch !== epoch || group?.state !== 'reviewing') return;
-        const staged: Array<[ChatRevision, Awaited<ReturnType<Jobs['prepareSubmission']>>]> = [];
-        for (const card of group.cards.filter((c) => latest(c).decision === 'approved')) {
-          const revision = latest(card);
-          this.store.assertAssets(chat, assetIds(revision.request));
-          const submission = await this.jobs.prepareSubmission(
-            revision.request,
-            `${group.id}-${card.id}-${revision.number}`,
-            {
-              chat_id: id,
-              card_id: card.id,
-              revision: revision.number,
-              ...(revision.source_job_id ? { job_id: revision.source_job_id } : {}),
-            },
-          );
-          staged.push([revision, submission]);
-        }
-        // Recheck approval after asynchronous media preparation.
-        const final = this.store.get(id);
-        if (final.epoch !== chat.epoch || final.version !== chat.version)
-          throw Error('Review was stopped or changed.');
+          { group, card } = find(chat);
+        if (chat.epoch !== epoch || !group || !card || openGroup(chat) !== group) return;
+        const revision = latest(card);
+        if (revision.decision !== 'approved' || revision.job_ids.length) return;
+        this.store.assertAssets(chat, assetIds(revision.request));
+        const submission = await this.jobs.prepareSubmission(
+          revision.request,
+          `${group.id}-${card.id}-${revision.number}`,
+          {
+            chat_id: id,
+            card_id: card.id,
+            revision: revision.number,
+            ...(revision.source_job_id ? { job_id: revision.source_job_id } : {}),
+          },
+        );
         this.db.transaction(() => {
-          for (const [revision, submission] of staged)
-            revision.job_ids = submission.commit().jobs.map((j) => j.id);
-          moveGroup(group, 'released');
-          chat.activity = 'idle';
-          delete group.submission_error;
+          // Recheck approval after asynchronous media preparation.
+          const final = this.store.get(id),
+            found = find(final),
+            current = found.card && latest(found.card);
+          if (
+            final.epoch !== epoch ||
+            !found.group ||
+            openGroup(final) !== found.group ||
+            current?.number !== revision.number ||
+            current.decision !== 'approved'
+          )
+            throw Error('Review was stopped or changed.');
+          current.job_ids = submission.commit().jobs.map((j) => j.id);
+          if (final.activity === 'preparing') final.activity = 'idle';
+          settle(found.group);
           // A new version, so a read taken while preparing cannot replace the accepted jobs.
-          chat.version++;
-          this.store.save(chat);
+          final.version++;
+          this.store.save(final);
         })();
       });
     } catch (error) {
       const chat = this.store.get(id),
-        group = chat.groups.find((g) => g.id === groupId);
-      if (chat.epoch === epoch && group?.state === 'reviewing') {
-        group.submission_error = errorMessage(error);
-        chat.activity = 'idle';
+        { group, card } = find(chat),
+        revision = card && latest(card);
+      // A revision the agent replaced meanwhile keeps no error: the new one is undecided.
+      if (
+        chat.epoch === epoch &&
+        openGroup(chat) === group &&
+        revision?.decision === 'approved' &&
+        !revision.job_ids.length
+      ) {
+        revision.start_error = errorMessage(error);
+        if (chat.activity === 'preparing') chat.activity = 'idle';
         chat.version++;
         this.store.save(chat);
       }

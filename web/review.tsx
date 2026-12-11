@@ -104,7 +104,10 @@ function standing(chat: ChatDetails, group: ChatGroup, card: ChatCard, revision:
   const status = requestStatus(chat, group, card, revision);
   const decidable = revision.decision === 'undecided' || !!status?.retry;
   const approve = decidable ? (status?.retry ?? 'Approve') : '';
-  return { total, historical: revision.number !== total, status, approve };
+  const historical = revision.number !== total;
+  // A change to a started request makes a new request.
+  const editable = isOpen(group) && !historical && !revision.job_ids.length;
+  return { total, historical, status, approve, editable };
 }
 
 type Props = {
@@ -123,7 +126,7 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
   const { card, revision, request, inputs } = draft;
   const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
   if (!group || !card || !revision || !request) return null;
-  const { total, historical, status, approve } = standing(chat, group, card, revision);
+  const { total, historical, status, approve, editable } = standing(chat, group, card, revision);
   const working = ['thinking', 'preparing'].includes(chat.activity);
   const issues = requestIssues(request, {
     inputs: inputs?.items,
@@ -137,7 +140,7 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
   };
   const footer = (
     <Footer
-      editable={isOpen(group) && !historical}
+      editable={editable}
       historical={historical}
       dirty={draft.dirty}
       busy={busy || working}
@@ -153,7 +156,8 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
       onApprove={() =>
         run(async () => {
           const done = await actions.decide(chat.id, card.id, revision.number, true);
-          if (!done.groups.find((item) => item.id === group.id)?.submission_error) onClose();
+          const started = done.groups.flatMap((item) => item.cards).find((c) => c.id === card.id);
+          if (!started?.revisions.at(-1)?.start_error) onClose();
         })
       }
     />
