@@ -1,0 +1,156 @@
+@import 'tailwindcss' source(none);
+@source '.';
+
+/* Calm, editorial and media-first: warm neutral greys, one deep-green accent,
+   semantic colours only for state. Every colour is a token with a light and a dark value,
+   picked by the system colour scheme. */
+@theme static {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-white: #fff;
+  --color-black: #000;
+  --color-canvas: light-dark(#f8f7f4, #161614);
+  --color-panel: light-dark(#f1f0eb, #121210);
+  --color-surface: light-dark(#ffffff, #1d1d1a);
+  --color-sunken: light-dark(#f3f2ee, #121210);
+  --color-hover: light-dark(rgb(41 37 28 / 0.055), rgb(250 246 235 / 0.06));
+  --color-selected: light-dark(rgb(41 37 28 / 0.08), rgb(250 246 235 / 0.09));
+  --color-line: light-dark(#e5e2db, #2b2a26);
+  --color-line-strong: light-dark(#d4d0c6, #3b3a35);
+  --color-fg: light-dark(#1c1b18, #ecebe5);
+  --color-muted: light-dark(#5f5c55, #a8a499);
+  --color-subtle: light-dark(#8e8a80, #77736a);
+  --color-accent: light-dark(#2a5a40, #3b7553);
+  --color-accent-hover: light-dark(#224b35, #448660);
+  --color-on-accent: light-dark(#fbfcf9, #f4f8f3);
+  --color-accent-soft: light-dark(#e4ece4, #1e2c23);
+  --color-accent-ink: light-dark(#285639, #94c6a4);
+  --color-success: light-dark(#2f7a4d, #74bf8d);
+  --color-success-soft: light-dark(#e3efe5, #1b2a20);
+  --color-warn: light-dark(#946012, #ddb064);
+  --color-warn-soft: light-dark(#f5ecda, #2f2716);
+  --color-danger: light-dark(#b0392d, #ee8a7c);
+  --color-danger-soft: light-dark(#f7e5e1, #36211d);
+  --color-danger-fill: light-dark(#b0392d, #b9473a);
+  --color-danger-hover: light-dark(#973025, #c85546);
+  --color-scrim: light-dark(rgb(28 27 24 / 0.32), rgb(0 0 0 / 0.55));
+}
+:root {
+  color-scheme: light dark;
+  --shadow: 0 1px 2px rgb(28 27 24 / 0.04), 0 12px 32px -12px rgb(28 27 24 / 0.18);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shadow: 0 0 0 1px rgb(0 0 0 / 0.2), 0 16px 40px -12px rgb(0 0 0 / 0.6);
+  }
+}
+
+@theme inline {
+  --shadow-float: var(--shadow);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --breakpoint-wide: 1100px;
+  /* Type scale: 14px body, 13px secondary, 12px labels; titles stay restrained. */
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 22px;
+  --text-xl: 20px;
+  --text-xl--line-height: 26px;
+  --text-2xl: 26px;
+  --text-2xl--line-height: 32px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --animate-fade: fade 140ms ease-out;
+  --animate-pop: pop 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  --animate-slide: slide 200ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.98);
+    }
+  }
+  @keyframes slide {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-canvas font-sans text-base text-fg antialiased;
+    font-feature-settings: 'ss01', 'cv11';
+  }
+  ::selection {
+    background: var(--color-accent-soft);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  /* On touch screens every control is a 44 × 44 px target. Checkboxes sit in larger labels. */
+  @media (pointer: coarse) {
+    :is(button, select, summary, input:not([type='checkbox'], [type='radio'])):not(
+      [role='checkbox']
+    ) {
+      min-height: 44px;
+    }
+    button:not([role='checkbox']) {
+      min-width: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 1ms !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+/* Assistant replies: Streamdown's Markdown in the app's type. */
+@layer components {
+  .markdown {
+    @apply grid gap-3 leading-relaxed;
+    & a {
+      @apply font-medium text-accent-ink underline underline-offset-2;
+    }
+    & :is(ul, ol) {
+      @apply grid gap-1 pl-5;
+    }
+    & ul {
+      @apply list-disc;
+    }
+    & ol {
+      @apply list-decimal;
+    }
+    & :is(h1, h2, h3, h4) {
+      @apply font-semibold;
+    }
+    & code {
+      @apply rounded bg-sunken px-1 font-mono text-sm;
+    }
+    & pre {
+      @apply overflow-x-auto rounded-md bg-sunken p-3 text-sm;
+    }
+    & :is(th, td) {
+      @apply border border-line px-2 py-1 text-left;
+    }
+  }
+}

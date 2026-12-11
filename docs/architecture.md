@@ -102,6 +102,25 @@ Records with a lifecycle change state only through a transition table checked by
 (`rentalTransitions`), the local worker (`localTransitions`) and chat request
 groups (`groupTransitions`). An illegal move throws.
 
+## Web app
+
+[`web/`](../web/) is one React page built by Vite into `dist/web`. The server
+serves it for every client route (`/`, `/chat`, `/chat/:id`, `/library`,
+`/admin`), so deep links and reloads open the same view; any other path is a JSON 404. Each page load gets a fresh CSP style nonce, which `main.tsx` passes to the
+dialog scroll lock.
+
+- **Styling:** Tailwind CSS v4. Design tokens and base styles live in
+  `styles.css`; `ui.tsx` and `overlays.tsx` hold the shared primitives, built on
+  Radix (dialog, popover, menus, tabs, tooltip, checkbox).
+- **Server state:** TanStack Query. `api.ts` holds the fetch helper, query keys
+  and shared queries; `chat-api.ts` and `library-api.ts` cover their pages.
+- **Client state:** one zustand store in `store.ts` (mode, dialogs, Library
+  filters, Generate drafts). `drafts.ts` restores saved drafts.
+- **Routing:** `router.ts` maps the address to a page with the History API.
+  `shell.tsx` lays out the sidebar and page; each page has its own file
+  (`generate.tsx`, `chat.tsx`, `library.tsx`, `admin.tsx`) with feature files
+  beside it, such as `workers.tsx`, `preview.tsx` and `inputs.tsx`.
+
 ## Interfaces
 
 The HTTP API is internal to the bundled web application. Its authoritative

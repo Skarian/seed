@@ -3,9 +3,10 @@ import { statSync } from 'node:fs';
 import { mkdir, open, rename, statfs, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ModelSource } from './contracts.js';
-import type { StudioPaths } from '../core/storage.js';
+import { errorCode, type StudioPaths } from '../core/storage.js';
 import type { WorkerConnection } from './connection.js';
 import { PoolError } from './errors.js';
+import { idleTimer } from './transfer.js';
 
 const writers = new Map<string, Promise<void>>();
 function fault(message: string, code = 'model_transfer_failed', retryable = true) {
@@ -54,31 +55,133 @@ const length = (file: string) => statSync(file, { throwIfNoEntry: false })?.size
 const matches = async (file: string, item: ModelSource, signal?: AbortSignal) =>
   length(file) === item.size && (await fileDigest(file, signal)) === item.sha256;
 const reset = (file: string) => writeFile(file, '', { mode: 0o600 });
-function waitFor(task: Promise<void>, signal?: AbortSignal) {
+function waitFor<T>(task: Promise<T>, signal?: AbortSignal) {
   if (!signal) return task;
   signal.throwIfAborted();
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const cancel = () => reject(signal.reason);
     signal.addEventListener('abort', cancel, { once: true });
     task.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
   });
 }
 
+/** The pinned model's cached copy, or how many bytes of a partial copy can resume. */
+async function cached(item: ModelSource, target: string, partial: string, signal?: AbortSignal) {
+  if (await matches(target, item, signal)) return true;
+  if (length(target) > 0) await unlink(target);
+  const offset = length(partial);
+  if (offset === item.size && (await matches(partial, item, signal))) {
+    await rename(partial, target);
+    return true;
+  }
+  if (offset < item.size) return offset;
+  await reset(partial);
+  return 0;
+}
+const huggingFace = (url: URL) =>
+  url.protocol === 'https:' &&
+  !url.username &&
+  !url.password &&
+  !url.port &&
+  !url.hash &&
+  (url.hostname === 'huggingface.co' ||
+    url.hostname.endsWith('.huggingface.co') ||
+    url.hostname.endsWith('.hf.co'));
+/** Requests the model from `offset`, following at most five Hugging Face redirects. */
+async function request(
+  item: ModelSource,
+  offset: number,
+  token: string,
+  signal: AbortSignal,
+  touch: () => void,
+) {
+  let url = item.url;
+  for (let redirect = 0; redirect < 6; redirect++) {
+    signal.throwIfAborted();
+    touch();
+    const host = new URL(url);
+    if (!huggingFace(host))
+      throw fault(
+        'The model source returned an unsupported download address.',
+        'invalid_model_redirect',
+        false,
+      );
+    const response = await fetch(url, {
+      redirect: 'manual',
+      signal,
+      headers: {
+        ...(offset ? { Range: `bytes=${offset}-` } : {}),
+        ...(token && host.origin === 'https://huggingface.co'
+          ? { Authorization: 'Bearer ' + token }
+          : {}),
+      },
+    });
+    touch();
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get('Location');
+    await response.body?.cancel();
+    if (!location) throw fault('The model source returned an incomplete download address.');
+    url = new URL(location, url).href;
+  }
+  throw fault('The model source redirected too many times.');
+}
+/** The response body to write, and the offset it starts at. */
+async function accepted(response: Response, item: ModelSource, offset: number) {
+  if (![200, 206].includes(response.status) || !response.body) {
+    await response.body?.cancel();
+    const auth = [401, 403].includes(response.status);
+    throw fault(
+      auth
+        ? 'Hugging Face rejected the model download. Check its access and your Admin credential.'
+        : `Model download failed (HTTP ${response.status}).`,
+      auth ? 'model_access_denied' : 'model_source_unavailable',
+      !auth,
+    );
+  }
+  const start = response.status === 200 ? 0 : offset;
+  const announced = response.headers.get('Content-Length');
+  const problem =
+    response.status === 206 &&
+    response.headers.get('Content-Range') !== `bytes ${start}-${item.size - 1}/${item.size}`
+      ? 'The model source returned an invalid resume range.'
+      : announced !== null && Number(announced) !== item.size - start
+        ? 'The model source returned an unexpected file size.'
+        : undefined;
+  if (problem) {
+    await response.body.cancel();
+    throw corrupt(problem);
+  }
+  return { body: response.body, start };
+}
+/** Appends the body to the partial file and returns the bytes it then holds. */
+async function append(
+  body: ReadableStream<Uint8Array>,
+  partial: string,
+  offset: number,
+  size: number,
+  touch: () => void,
+) {
+  const file = await open(partial, offset ? 'a' : 'w', 0o600);
+  let written = offset;
+  try {
+    for await (const chunk of body) {
+      touch();
+      written += chunk.length;
+      if (written > size) throw corrupt('The downloaded model exceeded its pinned size.');
+      await file.writeFile(chunk);
+    }
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  return written;
+}
 async function acquire(item: ModelSource, directory: string, token: string, signal?: AbortSignal) {
   const target = path.join(directory, item.sha256 + '.safetensors'),
     partial = target + '.part';
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  if (await matches(target, item, signal)) return target;
-  if (length(target) > 0) await unlink(target);
-  let offset = length(partial);
-  if (offset === item.size && (await matches(partial, item, signal))) {
-    await rename(partial, target);
-    return target;
-  }
-  if (offset >= item.size) {
-    await reset(partial);
-    offset = 0;
-  }
+  const offset = await cached(item, target, partial, signal);
+  if (offset === true) return target;
   const disk = await statfs(directory, { bigint: true });
   if (disk.bavail * disk.bsize < BigInt(item.size - offset) + 128n * 1024n * 1024n)
     throw fault(
@@ -88,96 +191,15 @@ async function acquire(item: ModelSource, directory: string, token: string, sign
     );
   const controller = new AbortController(),
     combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  let timer: ReturnType<typeof setTimeout>;
-  const touch = () => {
-    clearTimeout(timer);
-    timer = setTimeout(
-      () => controller.abort(fault('The model download stopped making progress.')),
-      30000,
-    );
-    timer.unref?.();
-  };
+  const { touch, clear } = idleTimer(() =>
+    controller.abort(fault('The model download stopped making progress.')),
+  );
   try {
-    let url = item.url,
-      response: Response | undefined;
-    for (let redirect = 0; redirect < 6; redirect++) {
-      combined.throwIfAborted();
-      touch();
-      const host = new URL(url);
-      if (
-        host.protocol !== 'https:' ||
-        host.username ||
-        host.password ||
-        host.port ||
-        host.hash ||
-        !(
-          host.hostname === 'huggingface.co' ||
-          host.hostname.endsWith('.huggingface.co') ||
-          host.hostname.endsWith('.hf.co')
-        )
-      )
-        throw fault(
-          'The model source returned an unsupported download address.',
-          'invalid_model_redirect',
-          false,
-        );
-      response = await fetch(url, {
-        redirect: 'manual',
-        signal: combined,
-        headers: {
-          ...(offset ? { Range: `bytes=${offset}-` } : {}),
-          ...(token && host.origin === 'https://huggingface.co'
-            ? { Authorization: 'Bearer ' + token }
-            : {}),
-        },
-      });
-      touch();
-      if (![301, 302, 303, 307, 308].includes(response.status)) break;
-      const location = response.headers.get('Location');
-      await response.body?.cancel();
-      response = undefined;
-      if (!location) throw fault('The model source returned an incomplete download address.');
-      url = new URL(location, url).href;
-    }
-    if (!response) throw fault('The model source redirected too many times.');
-    if (![200, 206].includes(response.status) || !response.body) {
-      await response.body?.cancel();
-      const auth = [401, 403].includes(response.status);
-      throw fault(
-        auth
-          ? 'Hugging Face rejected the model download. Check its access and your Admin credential.'
-          : `Model download failed (HTTP ${response.status}).`,
-        auth ? 'model_access_denied' : 'model_source_unavailable',
-        !auth,
-      );
-    }
-    if (response.status === 200) offset = 0;
-    if (
-      response.status === 206 &&
-      response.headers.get('Content-Range') !== `bytes ${offset}-${item.size - 1}/${item.size}`
-    ) {
-      await response.body.cancel();
-      throw corrupt('The model source returned an invalid resume range.');
-    }
-    const announced = response.headers.get('Content-Length');
-    if (announced !== null && Number(announced) !== item.size - offset) {
-      await response.body.cancel();
-      throw corrupt('The model source returned an unexpected file size.');
-    }
-    const file = await open(partial, offset ? 'a' : 'w', 0o600);
-    try {
-      for await (const chunk of response.body) {
-        touch();
-        offset += chunk.length;
-        if (offset > item.size) throw corrupt('The downloaded model exceeded its pinned size.');
-        await file.writeFile(chunk);
-      }
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    clearTimeout(timer!);
-    if (offset < item.size) throw fault('The model download ended early. Retry to resume it.');
+    const response = await request(item, offset, token, combined, touch);
+    const { body, start } = await accepted(response, item, offset);
+    const written = await append(body, partial, start, item.size, touch);
+    clear();
+    if (written < item.size) throw fault('The model download ended early. Retry to resume it.');
     if (!(await matches(partial, item, signal))) {
       await reset(partial);
       throw fault(
@@ -192,7 +214,7 @@ async function acquire(item: ModelSource, directory: string, token: string, sign
     if (signal?.aborted) throw signal.reason;
     if (error instanceof PoolError) throw error;
     if (controller.signal.aborted) throw controller.signal.reason;
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errorCode(error);
     throw fault(
       ['ENOSPC', 'EDQUOT'].includes(code ?? '')
         ? 'Local storage filled during the model download.'
@@ -200,7 +222,7 @@ async function acquire(item: ModelSource, directory: string, token: string, sign
       code === 'ENOSPC' ? 'local_storage_full' : 'model_transfer_failed',
     );
   } finally {
-    clearTimeout(timer!);
+    clear();
     controller.abort();
   }
 }
@@ -217,27 +239,21 @@ export async function downloadAndRelayBaseModel(
   signal?.throwIfAborted();
   const directory = path.join(paths.cache, 'models'),
     key = path.join(directory, item.sha256);
-  const previous = writers.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tail = previous.catch(() => {}).then(() => held);
-  writers.set(key, tail);
-  let file: string;
-  try {
-    await waitFor(
-      previous.catch(() => {}),
-      signal,
-    );
+  // One writer per cached model; a later request waits its turn, or its own abort.
+  const previous = (writers.get(key) ?? Promise.resolve()).catch(() => {});
+  const task = previous.then(() => {
     signal?.throwIfAborted();
-    file = await acquire(item, directory, token, signal);
-  } finally {
-    release();
-    void tail.then(() => {
-      if (writers.get(key) === tail) writers.delete(key);
-    });
-  }
+    return acquire(item, directory, token, signal);
+  });
+  const settled = task.then(
+    () => {},
+    () => {},
+  );
+  writers.set(key, settled);
+  void settled.then(() => {
+    if (writers.get(key) === settled) writers.delete(key);
+  });
+  const file = await waitFor(task, signal);
   signal?.throwIfAborted();
-  await connection.uploadModel(item, file!, signal);
+  await connection.uploadModel(item, file, signal);
 }

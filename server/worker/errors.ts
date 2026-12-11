@@ -1,3 +1,4 @@
+import { isRecord } from '../core/storage.js';
 import type { PoolIssue, Provider } from '../../shared/contracts/pool.js';
 /** A bounded initial transport wait; retain evidence without declaring a fault. */
 export class WorkerStarting extends Error {}
@@ -52,11 +53,12 @@ const failures: Partial<Record<number, readonly [string, string, string, boolean
   422: rejected,
   429: ['rate_limited', 'The provider is receiving too many requests.', 'Retry', true],
 };
+const field = (value: unknown, key: string) => (isRecord(value) ? value[key] : undefined);
 export function providerFailure(status: number, provider: Provider, detail?: unknown): PoolError {
-  const data = detail as { [key: string]: { code?: unknown } | undefined } | undefined;
+  const error = field(detail, 'error');
   const reason = [
-    data?.error?.code ?? data?.error ?? data?.code,
-    data?.detail ?? data?.msg ?? data?.message,
+    field(error, 'code') ?? error ?? field(detail, 'code'),
+    field(detail, 'detail') ?? field(detail, 'msg') ?? field(detail, 'message'),
   ]
     .map((part) => (typeof part === 'string' || typeof part === 'number' ? String(part) : ''))
     .join(' ')
@@ -84,17 +86,14 @@ export function retryAfter(header: string | null) {
   if (!header) return NaN;
   return /^\d+(?:\.\d+)?$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
 }
+/** The issue of a worker Seed cannot reach. */
+export const unreachable: PoolIssue = {
+  code: 'connection_failed',
+  message: 'Cannot reach this worker. Reconnect or quit the rental; it may still be billed.',
+  retryable: true,
+  action: 'Reconnect',
+};
 export function poolIssue(error: unknown, worker_id?: string): PoolIssue {
-  return {
-    ...(error instanceof PoolError
-      ? error.issue
-      : {
-          code: 'connection_failed',
-          message:
-            'Cannot reach this worker. Reconnect or quit the rental; it may still be billed.',
-          retryable: true,
-          action: 'Reconnect',
-        }),
-    ...(worker_id ? { worker_id } : {}),
-  };
+  const issue = error instanceof PoolError ? error.issue : unreachable;
+  return { ...issue, ...(worker_id ? { worker_id } : {}) };
 }

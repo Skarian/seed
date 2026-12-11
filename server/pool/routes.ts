@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IdParams, Saved } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/pool.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import type { LocalSetup } from '../local/setup.js';
+import type { LocalSetupService } from '../local/setup.js';
 import { PoolError } from '../worker/errors.js';
 import type { WorkerPool } from './pool.js';
 
@@ -12,7 +12,7 @@ type Id = { Params: IdParams };
 export function registerPool(
   app: FastifyInstance,
   pool: WorkerPool,
-  localSetup: LocalSetup,
+  localSetup: LocalSetupService,
   diagnostics: Diagnostics,
 ) {
   /** Pool failures answer 409 with the pool issue itself as the error. */

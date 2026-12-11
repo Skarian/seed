@@ -1,14 +1,14 @@
 import { it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { imageRequest } from '../server/requests/workflows.js';
 import { editDimensions } from '../shared/resolution.js';
-import { prepareToolRequest, requestToolSchemas } from '../server/chat/request-tools.js';
+import { prepareToolRequest } from '../server/chat/request-tools.js';
+import { requestToolSchemas } from '../server/chat/prompts.js';
 import { openDatabase } from '../server/core/db.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { Jobs } from '../server/jobs/jobs.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { inputLabels, remapReferences } from '../shared/reference-labels.js';
 import { WorkerPool } from '../server/pool/pool.js';
 import { Loras } from '../server/loras/loras.js';
@@ -23,18 +23,20 @@ const request = {
 };
 it('requires exactly one image source and rejects unsupported controls', () => {
   expect(imageRequest(request).workflow).toBe('image-to-image');
-  for (const change of [
-    { references: [] },
-    { references: [{ ...request.references[0], kind: 'video' }] },
-    { references: [{ ...request.references[0], role: 'reference' }] },
-    { audio: { output: 'silent' } },
-    { output: { aspect: '16:9', size: 'image-768' } },
-    { loras: [{ id: 'krea', revision: 'v1', scale: 1 }] },
-    { references: [{ ...request.references[0], framing: 'fill' }] },
-    { count: 0 },
-    { seed: '9007199254740991', count: 2 },
-  ])
-    expect(() => imageRequest({ ...request, ...change })).toThrow();
+  const invalidInput = 'Choose a valid, distinct image input.',
+    oneSource = 'Choose exactly one source image to edit.';
+  for (const [change, message] of [
+    [{ references: [] }, oneSource],
+    [{ references: [{ ...request.references[0], kind: 'video' }] }, invalidInput],
+    [{ references: [{ ...request.references[0], role: 'reference' }] }, oneSource],
+    [{ audio: { output: 'silent' } }, 'Unsupported image editing setting.'],
+    [{ output: { aspect: '16:9', size: 'image-768' } }, 'editing follows the source shape'],
+    [{ loras: [{ id: 'krea', revision: 'v1', scale: 1 }] }, 'does not support LoRAs'],
+    [{ references: [{ ...request.references[0], framing: 'fill' }] }, invalidInput],
+    [{ count: 0 }, 'Choose a quantity from 1 to 16.'],
+    [{ seed: '9007199254740991', count: 2 }, 'Choose a valid seed or Random.'],
+  ] as const)
+    expect(() => imageRequest({ ...request, ...change })).toThrow(message);
 });
 it('bounds image size without cropping and rejects extreme inputs', () => {
   expect(editDimensions(4000, 2000)).toEqual({ width: 1440, height: 736 });
@@ -44,7 +46,7 @@ it('bounds image size without cropping and rejects extreme inputs', () => {
     [10000, 100],
     [20000, 20000],
   ])
-    expect(() => editDimensions(w!, h!)).toThrow();
+    expect(() => editDimensions(w!, h!)).toThrow('Choose an image at least 32 pixels');
 });
 it('Chat uses image handles, preserves the source during reordering and rejects video assets', () => {
   const assets = [
@@ -81,7 +83,7 @@ it('Chat uses image handles, preserves the source during reordering and rejects 
       },
       { prompt: 'Edit', inputs: [{ asset: 'input1', role: 'source' }] },
     ),
-  ).toThrow();
+  ).toThrow('Choose a valid, distinct image input.');
 });
 it('remaps source/reference mentions by identity when a new source is chosen', () => {
   const refs = [
@@ -97,11 +99,8 @@ it('remaps source/reference mentions by identity when a new source is chosen', (
   ).toBe('Edit <image2> using <image1>.');
 });
 
-async function fixture(run: (f: any) => Promise<void>) {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/qwen-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+async function setup() {
+  const { root, paths } = tempStudio('qwen-');
   const db = openDatabase(paths.data),
     fake = fakePool(db, paths),
     jobs = new Jobs(db, paths, fake.pool);
@@ -128,67 +127,85 @@ async function fixture(run: (f: any) => Promise<void>) {
   const settle = async () => {
     for (let i = 0; i < 5; i++) await jobs.reconcile();
   };
+  const read = (id: string) => {
+    const job = jobs.get(id);
+    if (!job) throw Error('Missing job.');
+    return job;
+  };
+  const one = async (body: unknown, key: string) => {
+    const job = (await jobs.submit(body, key)).jobs[0];
+    if (!job) throw Error('No job was submitted.');
+    return job;
+  };
+  const preparedFile = (id: string) => {
+    const prepared = read(id).prepared?.[0]?.file;
+    if (!prepared) throw Error('Missing prepared input.');
+    return prepared;
+  };
+  return { ...fake, root, jobs, db, paths, settle, read, one, preparedFile };
+}
+type Fixture = Awaited<ReturnType<typeof setup>>;
+async function fixture(run: (f: Fixture) => Promise<void>) {
+  const f = await setup();
   try {
-    await run({ ...fake, jobs, db, paths, settle });
+    await run(f);
   } finally {
-    await jobs.close();
-    await fake.pool.close();
-    await jobs.media.close();
-    db.close();
-    rmSync(root, { recursive: true, force: true });
+    await f.jobs.close();
+    await f.pool.close();
+    await f.jobs.media.close();
+    f.db.close();
+    rmSync(f.root, { recursive: true, force: true });
   }
 }
-it('waits for an editing-capable worker, preserves alpha and saves results with lineage', async () =>
+it('waits for an editing-capable worker, preserves alpha and saves results with lineage', () =>
   fixture(async (f) => {
     await f.ready();
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(request, 'qwen-idempotent-test');
+    const job = await f.one(request, 'qwen-idempotent-test');
     await f.settle();
-    expect(f.jobs.get(job.id).state).toBe('queued');
+    expect(f.read(job.id).state).toBe('queued');
     expect(f.worker.submit).not.toHaveBeenCalled();
     const original = f.worker.prepare.getMockImplementation();
-    f.worker.prepare.mockImplementation(async (w: any) => ({
+    if (!original) throw Error('Missing prepare mock.');
+    f.worker.prepare.mockImplementation(async (w) => ({
       ...(await original(w)),
       workflows: ['text-to-image', 'image-to-image'],
     }));
     await f.pool.tick();
     await f.settle();
-    const complete = f.jobs.get(job.id);
+    const complete = f.read(job.id);
     expect(complete.state).toBe('completed');
-    expect(f.worker.submit.mock.calls[0][1].route).toBe('image-edit');
-    const input = await sharp(complete.prepared[0].file).metadata();
+    expect(f.worker.submit.mock.calls[0]?.[1].route).toBe('image-edit');
+    const input = await sharp(f.preparedFile(job.id)).metadata();
     expect(input.hasAlpha).toBe(true);
-    expect(f.jobs.media.get(complete.outputs[0]).metadata).toMatchObject({
+    expect(f.jobs.media.get(complete.outputs[0] ?? '')?.metadata).toMatchObject({
       source_asset_id: 'photo',
       runtime_profile: 'qwen-edit-int8-v1',
       resolved_width: 256,
       resolved_height: 128,
     });
-    expect((await f.jobs.submit(request, 'qwen-idempotent-test')).jobs[0].id).toBe(job.id);
+    expect((await f.one(request, 'qwen-idempotent-test')).id).toBe(job.id);
     expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    const graph = complete.worker.graph;
-    expect(graph['4'].inputs['images.image_1']).toEqual(['100', 0]);
-    expect(graph['7'].inputs.latent_image).toEqual(['4', 2]);
+    expect(complete.worker?.graph).toMatchObject({
+      '4': { inputs: { 'images.image_1': ['100', 0] } },
+      '7': { inputs: { latent_image: ['4', 2] } },
+    });
   }));
-it('cancels queued edits without acquiring compute', async () =>
+it('cancels queued edits without acquiring compute', () =>
   fixture(async (f) => {
-    const {
-      jobs: [job],
-    } = await f.jobs.submit(request, 'qwen-cancellation-test');
-    await f.jobs.cancel(job.id);
+    const job = await f.one(request, 'qwen-cancellation-test');
+    f.jobs.cancel(job.id);
     await f.settle();
-    expect(f.jobs.get(job.id).state).toBe('cancelled');
+    expect(f.read(job.id).state).toBe('cancelled');
     expect(f.providers.vast.create).not.toHaveBeenCalled();
   }));
-it('rejects unavailable and hidden source assets before accepting a job', async () =>
+it('rejects unavailable and hidden source assets before accepting a job', () =>
   fixture(async (f) => {
     await expect(
       f.jobs.submit(
         { ...request, references: [{ ...request.references[0], asset_id: 'gone' }] },
         'qwen-missing-input-test',
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow('This input is unavailable.');
     f.db
       .prepare('UPDATE assets SET metadata_json=? WHERE id=?')
       .run(JSON.stringify({ state: 'ready', mode: 'nsfw' }), 'photo');
@@ -196,15 +213,18 @@ it('rejects unavailable and hidden source assets before accepting a job', async 
     expect(f.jobs.all()).toHaveLength(0);
   }));
 
-async function editingWorker(f: any) {
+async function editingWorker(f: Fixture) {
   const original = f.worker.prepare.getMockImplementation();
-  f.worker.prepare.mockImplementation(async (w: any) => ({
+  if (!original) throw Error('Missing prepare mock.');
+  f.worker.prepare.mockImplementation(async (w) => ({
     ...(await original(w)),
     workflows: ['text-to-image', 'image-to-image'],
   }));
-  return (await f.ready())[0];
+  const [worker] = await f.ready();
+  if (!worker) throw Error('No worker became ready.');
+  return worker;
 }
-it('routes Krea, quantity-four edits, and Krea again without leaking graph or seed state', async () =>
+it('routes Krea, quantity-four edits, and Krea again without leaking graph or seed state', () =>
   fixture(async (f) => {
     await editingWorker(f);
     const krea = {
@@ -221,9 +241,9 @@ it('routes Krea, quantity-four edits, and Krea again without leaking graph or se
     await f.settle();
     await f.jobs.submit(krea, 'krea-after-edit-test');
     await f.settle();
-    expect(f.jobs.all().every((j: any) => j.state === 'completed')).toBe(true);
-    expect(batch.jobs.map((j: any) => j.seed)).toEqual(['42', '43', '44', '45']);
-    expect(f.worker.submit.mock.calls.map((c: any) => c[1].route)).toEqual([
+    expect(f.jobs.all().every((j) => j.state === 'completed')).toBe(true);
+    expect(batch.jobs.map((j) => j.seed)).toEqual(['42', '43', '44', '45']);
+    expect(f.worker.submit.mock.calls.map((c) => c[1].route)).toEqual([
       'image',
       'image-edit',
       'image-edit',
@@ -231,10 +251,10 @@ it('routes Krea, quantity-four edits, and Krea again without leaking graph or se
       'image-edit',
       'image',
     ]);
-    expect(f.pool.all()[0].state).toBe('ready');
+    expect(f.pool.all()[0]?.state).toBe('ready');
     expect(f.providers.vast.destroy).not.toHaveBeenCalled();
   }));
-it('keeps a preparing Image worker for its accepted edits when finishing', async () =>
+it('keeps a preparing Image worker for its accepted edits when finishing', () =>
   fixture(async (f) => {
     const worker = await editingWorker(f);
     f.db.prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?').run(
@@ -247,34 +267,37 @@ it('keeps a preparing Image worker for its accepted edits when finishing', async
       }),
       worker.id,
     );
-    const accepted = await f.jobs.submit(request, 'edit-before-finish');
+    const accepted = await f.one(request, 'edit-before-finish');
     f.advance(1000);
     await f.pool.action(worker.id, 'finish');
     await f.pool.tick();
-    expect(f.pool.get(worker.id).state).not.toBe('released');
+    expect(f.pool.get(worker.id)?.state).not.toBe('released');
     expect(f.providers.vast.destroy).not.toHaveBeenCalled();
     await f.settle();
-    expect(f.jobs.get(accepted.jobs[0].id).state).toBe('completed');
+    expect(f.read(accepted.id).state).toBe('completed');
     await f.pool.tick();
-    expect(f.pool.get(worker.id).state).toBe('released');
+    expect(f.pool.get(worker.id)?.state).toBe('released');
   }));
-it('reconciles an accepted edit receipt after server restart without resubmission', async () =>
+it('reconciles an accepted edit receipt after server restart without resubmission', () =>
   fixture(async (f) => {
     await editingWorker(f);
     const receipt = f.worker.receipt.getMockImplementation();
-    f.worker.receipt.mockImplementation(async () => ({ submission: { graph_digest: 'fixture' } }));
-    const accepted = await f.jobs.submit(request, 'restart-qwen-edit');
+    if (!receipt) throw Error('Missing receipt mock.');
+    f.worker.receipt.mockImplementation(() =>
+      Promise.resolve({ submission: { graph_digest: 'fixture' } }),
+    );
+    const accepted = await f.one(request, 'restart-qwen-edit');
     await f.settle();
-    expect(f.jobs.get(accepted.jobs[0].id).state).toBe('running');
+    expect(f.read(accepted.id).state).toBe('running');
     await f.jobs.close();
     await f.pool.close();
     f.worker.receipt.mockImplementation(receipt);
-    const pool = new WorkerPool(f.db, f.paths, new Loras(f.paths), f.deps),
+    const pool = new WorkerPool(f.db, new Loras(f.paths), f.deps),
       jobs = new Jobs(f.db, f.paths, pool);
     try {
       await pool.tick();
       for (let i = 0; i < 5; i++) await jobs.reconcile();
-      expect(jobs.get(accepted.jobs[0].id)?.state).toBe('completed');
+      expect(jobs.get(accepted.id)?.state).toBe('completed');
       expect(f.worker.submit).toHaveBeenCalledTimes(1);
     } finally {
       await jobs.close();
@@ -282,7 +305,7 @@ it('reconciles an accepted edit receipt after server restart without resubmissio
       await pool.close();
     }
   }));
-it('prepares EXIF-rotated inputs with a separate image editing cache recipe', async () =>
+it('prepares EXIF-rotated inputs with a separate image editing cache recipe', () =>
   fixture(async (f) => {
     const file = path.join(f.paths.data, 'media/originals/photo');
     await sharp({ create: { width: 256, height: 128, channels: 3, background: '#123456' } })
@@ -293,9 +316,12 @@ it('prepares EXIF-rotated inputs with a separate image editing cache recipe', as
       .prepare('UPDATE assets SET relative_path=? WHERE id=?')
       .run('media/originals/photo.jpg', 'photo');
     await editingWorker(f);
-    const accepted = await f.jobs.submit(request, 'rotate-qwen-edit');
+    const accepted = await f.one(request, 'rotate-qwen-edit');
     await f.settle();
-    const job = f.jobs.get(accepted.jobs[0].id);
+    const job = f.read(accepted.id);
     expect(job.state).toBe('completed');
-    expect(await sharp(job.prepared[0].file).metadata()).toMatchObject({ width: 128, height: 256 });
+    expect(await sharp(f.preparedFile(job.id)).metadata()).toMatchObject({
+      width: 128,
+      height: 256,
+    });
   }));

@@ -5,18 +5,16 @@
     "server/cli.ts",
     "web/main.tsx",
     "shared/contracts/*.ts",
-    "scripts/*.{mjs,cjs}",
-    "scripts/local-lock.d.mts"
+    "scripts/*.{ts,mjs,cjs}"
   ],
   "project": [
     "server/**/*.ts",
     "shared/**/*.ts",
-    "web/**/*.{ts,tsx}",
-    "scripts/**/*.{mjs,cjs,mts}",
+    "web/**/*.{ts,tsx,css}",
+    "scripts/**/*.{ts,mjs,cjs}",
     "tests/**/*.ts"
   ],
   "ignoreBinaries": ["uvx"],
-  "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
   "playwright": {
     "config": ["playwright.config.ts"]
   }

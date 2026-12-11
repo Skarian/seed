@@ -4,7 +4,7 @@ import { existsSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path';
 import sharp from 'sharp';
 import { fileDigest as digest } from '../core/runtime.js';
-import { assetFile, probe, transcode } from './media.js';
+import { assetFile, probe, readAsset, transcode } from './media.js';
 import type { StudioPaths } from '../core/storage.js';
 
 // Called through the job mutation queue, so deleting the source cannot race extraction.
@@ -14,10 +14,9 @@ export async function pickFrame(
   sourceId: string,
   seconds: number,
 ) {
-  const source = db.prepare('SELECT * FROM assets WHERE id=?').get(sourceId) as
-    { kind: string; name: string; relative_path: string; metadata_json: string } | undefined;
+  const source = readAsset(db, sourceId);
   if (!source || source.kind !== 'video') throw Error('Choose a saved video.');
-  const metadata = JSON.parse(source.metadata_json);
+  const { metadata } = source;
   if (metadata.state && metadata.state !== 'ready')
     throw Error('Wait for the video to finish saving.');
   const original = assetFile(paths.data, source.relative_path);
@@ -38,9 +37,8 @@ export async function pickFrame(
       .digest('hex')
       .slice(0, 32);
   const url = '/api/v1/assets/' + id + '/content';
-  const existing = db.prepare('SELECT metadata_json FROM assets WHERE id=?').get(id) as
-    { metadata_json: string } | undefined;
-  if (existing) return { id, url, time_seconds: time, ...JSON.parse(existing.metadata_json) };
+  const existing = readAsset(db, id);
+  if (existing) return { id, url, time_seconds: time, ...existing.metadata };
   const file = path.join(paths.data, 'media/outputs', id + '.png'),
     temporary = file + '.tmp';
   try {
@@ -52,7 +50,7 @@ export async function pickFrame(
       throw Error('Could not read the selected frame.');
     renameSync(temporary, file);
     const saved = {
-      state: 'ready',
+      state: 'ready' as const,
       mode: metadata.mode ?? 'sfw',
       mime_type: 'image/png',
       width: image.width,
@@ -71,8 +69,9 @@ export async function pickFrame(
         JSON.stringify(saved),
         new Date().toISOString(),
       );
-      const note = db.prepare('SELECT note FROM asset_notes WHERE id=?').get(sourceId) as
-        { note: string } | undefined;
+      const note = db
+        .prepare<[string], { note: string }>('SELECT note FROM asset_notes WHERE id=?')
+        .get(sourceId);
       if (note?.note) db.prepare('INSERT INTO asset_notes VALUES (?,?,0)').run(id, note.note);
     })();
     return { id, url, time_seconds: time, ...saved };

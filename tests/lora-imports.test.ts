@@ -1,20 +1,17 @@
 import { it, expect, vi, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { Loras } from '../server/loras/loras.js';
 import { LoraImports, civitaiLocation } from '../server/loras/imports.js';
 import { credentialFields } from '../server/core/credential-store.js';
+import { tempStudio } from './fake-pool.js';
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/source-import-'));
+  const { root, paths } = tempStudio('source-import-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   writeFileSync(
     path.join(paths.config, 'credentials.json'),
     JSON.stringify({
@@ -39,10 +36,12 @@ function fixture() {
       },
     ],
   };
-  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
-    expect(String(url)).toBe('https://civitai.com/api/v1/model-versions/10');
+  const fetcher = vi.fn<typeof fetch>((url, init) => {
+    expect(url instanceof Request ? url.url : url.toString()).toBe(
+      'https://civitai.com/api/v1/model-versions/10',
+    );
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-civitai');
-    return Response.json(version);
+    return Promise.resolve(Response.json(version));
   });
   const loras = new Loras(paths),
     imports = new LoraImports(paths, loras, fetcher);
@@ -66,9 +65,42 @@ it('only accepts supported Civitai page URLs', () => {
     'http://civitai.com/models/1',
     'https://evil.test/models/1',
     'https://civitai.com@evil.test/models/1',
-    'https://civitai.com/api/v1/me',
   ])
-    expect(() => civitaiLocation(url)).toThrow();
+    expect(() => civitaiLocation(url)).toThrow('Use an HTTPS Civitai model URL.');
+  expect(() => civitaiLocation('https://civitai.com/api/v1/me')).toThrow(
+    'Choose a Civitai model or model-version page.',
+  );
+});
+it('previews a model page whose versions omit modelId and carry odd files', async () => {
+  const f = fixture();
+  const { id, name, baseModel, trainedWords, files } = f.version;
+  const odd = [
+    { id: 21, name: 'sizeless.safetensors', hashes: { SHA256: 'b'.repeat(64) } },
+    { id: '22', name: 'text-id.safetensors', sizeKB: 1 },
+    { id: 23, name: 'hashless.safetensors', sizeKB: '1024', hashes: null },
+  ];
+  // Civitai's /models/:id lists each version without its modelId or model.
+  const model = {
+    id: 5,
+    ...f.version.model,
+    modelVersions: [
+      { id, name, baseModel, trainedWords: [...trainedWords, 7], files: [...files, ...odd] },
+      { name: 'idless' },
+    ],
+  };
+  f.fetcher.mockImplementationOnce(() => Promise.resolve(Response.json(model)));
+  const preview = await f.imports.inspect('https://civitai.com/models/5');
+  expect(preview.versions).toHaveLength(1);
+  expect(preview.versions[0]).toMatchObject({
+    id: 10,
+    family: 'krea2',
+    trigger_words: ['watercolor'],
+  });
+  expect(preview.versions[0]!.files).toEqual([
+    { id: 20, name: 'arbitrary.safetensors', size_bytes: 1024 ** 2, supported: true },
+    { id: 21, name: 'sizeless.safetensors', size_bytes: 0, supported: false },
+    { id: 23, name: 'hashless.safetensors', size_bytes: 1024 ** 2, supported: false },
+  ]);
 });
 it('Apply pins metadata without downloading, uploading, or creating local adapter files', async () => {
   const f = fixture();
@@ -111,7 +143,7 @@ it('supports explicit mapping of one file to both video workflows without guessi
   };
   await f.imports.add(input);
   expect(f.loras.groups('sfw')).toHaveLength(1);
-  expect(f.loras.groups('sfw')[0]!.files.map((f) => f.route)).toEqual(['fl', 'ref']);
+  expect(f.loras.groups('sfw')[0]!.files.map((file) => file.route)).toEqual(['fl', 'ref']);
   expect(f.loras.manifestSources('video')).toHaveLength(2);
   await expect(
     f.imports.add({
@@ -144,10 +176,12 @@ it('rejects unsupported families, missing hashes, invalid source hosts and wrong
 });
 it('strips token query strings and preserves only immutable download selectors', async () => {
   const f = fixture();
-  f.version.files[0]!.downloadUrl += '&token=private-token&fp=bf16';
+  // Consecutive unsupported keys: deleting while iterating would skip the second.
+  f.version.files[0]!.downloadUrl += '&token=private-token&signature=private-sig&fp=bf16';
   await f.imports.add(f.input);
   const stored = readFileSync(path.join(f.paths.config, 'loras.json'), 'utf8');
   expect(stored).not.toContain('private-token');
+  expect(stored).not.toContain('private-sig');
   expect(f.loras.manifestSources('image')[0]!.url).toBe(
     'https://civitai.com/api/download/models/10?fileId=20',
   );
@@ -236,11 +270,11 @@ it('deletes all mappings in a group without changing other modes, worker snapsho
   expect(restored.groups('nsfw')).toEqual([privateGroup]);
   expect(restored.all()).toHaveLength(2);
   expect(restored.manifestSources('video').map((l) => l.id)).toEqual(
-    privateGroup.files.map((f) => f.id),
+    privateGroup.files.map((file) => file.id),
   );
   expect(() =>
     restored.resolve([{ id: snapshot[0]!.id, revision: snapshot[0]!.revision, scale: 1 }], 'fl'),
-  ).toThrow();
+  ).toThrow('LoRA version or model variant does not match');
   restored.markVerified(
     [{ id: snapshot[0]!.id, revision: snapshot[0]!.revision, scale: 1 }],
     'old-job',

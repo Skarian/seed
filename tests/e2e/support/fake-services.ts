@@ -5,8 +5,9 @@ type ChatBody = {
   messages: Array<{ role: string; content?: unknown }>;
   tools?: Array<{ function?: { name?: string; parameters?: unknown } }>;
 };
-/** One assistant step: plain text, or a create_request tool call with these arguments. */
-export type ChatReply = { text: string } | { request: Record<string, unknown> };
+/** One assistant step: plain text, a create_request tool call with these arguments, or a
+ *  reply that never comes, so the chat thinks until it is stopped. */
+export type ChatReply = { text: string } | { request: Record<string, unknown> } | 'until stopped';
 
 /** A one-tensor LoRA file in the given family's key layout. */
 function safetensors(keys: string[], value = 1) {
@@ -87,9 +88,17 @@ export const providerFetch: typeof fetch = async (input) => {
   }
   if (url.hostname === 'civitai.com' && url.pathname.includes('/models/')) {
     const id = Number(url.pathname.split('/').at(-1));
-    const version = versions.find((v) => v.modelId === id);
-    return version
-      ? Response.json({ ...version.model, id, modelVersions: [version] })
+    const own = versions.filter((v) => v.modelId === id);
+    // Like Civitai, a model lists its versions without their modelId or model.
+    const modelVersions = own.map((v) => ({
+      id: v.id,
+      name: v.name,
+      baseModel: v.baseModel,
+      trainedWords: v.trainedWords,
+      files: v.files,
+    }));
+    return own[0]
+      ? Response.json({ ...own[0].model, id, modelVersions })
       : new Response('Not found', { status: 404 });
   }
   // Key checks for Vast, RunPod, OpenRouter, Civitai and Hugging Face.
@@ -144,6 +153,12 @@ export function fakeChat() {
       return sse({ content: 'Mountain lake' });
     bodies.push(body);
     const next = reply(body);
+    if (next === 'until stopped')
+      return new Promise((_resolve, reject) => {
+        const signal = init.signal;
+        if (!signal) throw Error('The fake chat expected an abort signal.');
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
     if ('text' in next) return sse({ content: next.text });
     return sse({
       tool_calls: [

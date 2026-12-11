@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   rmdirSync,
@@ -13,14 +12,17 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
+import { Type } from 'typebox';
+import { checked } from './jobs-fixture.js';
 import { openDatabase } from '../server/core/db.js';
-import { Media, type PreparedReference } from '../server/library/media.js';
+import { Media } from '../server/library/media.js';
+import { prepareReference, type PreparedReference } from '../server/library/prepare.js';
 import { removeAssetCaches, sweepMediaCaches } from '../server/library/cache.js';
 import { Previews } from '../server/library/previews.js';
-import { Jobs, type Job } from '../server/jobs/jobs.js';
+import { Jobs } from '../server/jobs/jobs.js';
+import type { Job } from '../server/jobs/store.js';
 import { createApp } from '../server/app/http.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
-import { fakePool } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 
 const faults = vi.hoisted(() => ({
   locked: new Set<string>(),
@@ -67,10 +69,7 @@ function deferred() {
   return { promise, release };
 }
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/cache-')),
-    paths = resolvePaths(root);
-  prepareStorage(paths);
+  const { root, paths } = tempStudio('cache-');
   const db = openDatabase(paths.data),
     media = new Media(db, paths),
     records: Job[] = [],
@@ -84,19 +83,10 @@ function fixture() {
         .png()
         .toBuffer();
     writeFileSync(file, bytes);
-    db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
-      id,
-      'image',
-      'Fixture image',
-      'media/originals/' + id,
-      JSON.stringify({
-        state: 'ready',
-        width: 256,
-        height: 128,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-      }),
-      new Date().toISOString(),
-    );
+    const sha256 = createHash('sha256').update(bytes).digest('hex'),
+      metadata = JSON.stringify({ state: 'ready', width: 256, height: 128, sha256 }),
+      row = [id, 'image', 'Fixture image', 'media/originals/' + id, metadata];
+    db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(...row, new Date().toISOString());
     return file;
   }
   const ref = (asset_id: string) => ({
@@ -115,11 +105,11 @@ function fixture() {
         prompt: 'Fixture edit',
         count: 1,
         seed: '42',
-        references: prepared.map((ref) => ({
-          id: ref.id,
-          asset_id: ref.asset_id,
-          kind: ref.kind,
-          role: ref.role,
+        references: prepared.map((r) => ({
+          id: r.id,
+          asset_id: r.asset_id,
+          kind: r.kind,
+          role: r.role,
         })),
         output: { aspect: 'source', size: 'image-768' },
       },
@@ -166,7 +156,7 @@ it('deletes ordinary Library originals, both thumbnail sizes and their prepared 
   const headers = { host: '127.0.0.1:4371', origin: 'http://127.0.0.1:4371' };
   try {
     const original = await f.image('photo');
-    const prepared = await f.media.prepare(f.ref('photo'), 'source', 5);
+    const prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
     f.persist(f.job('completed-edit', [prepared]));
     for (const size of [384, 1280])
       expect(
@@ -197,8 +187,8 @@ it('retains a shared Qwen copy until its last live source is deleted', async () 
   try {
     await f.image('one');
     await f.image('two');
-    const first = await f.media.prepare(f.ref('one'), 'source', 5),
-      second = await f.media.prepare(f.ref('two'), 'source', 5);
+    const first = await prepareReference(f.media, f.ref('one'), 'source', 5),
+      second = await prepareReference(f.media, f.ref('two'), 'source', 5);
     expect(first.file).toBe(second.file);
     f.job('first', [first]);
     f.job('second', [second]);
@@ -274,12 +264,13 @@ it('keeps the original and record when a derivative unlink fails, then retries s
   const headers = { host: '127.0.0.1:4372', origin: 'http://127.0.0.1:4372' };
   try {
     const original = await f.image('photo'),
-      prepared = await f.media.prepare(f.ref('photo'), 'source', 5);
+      prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
     f.persist(f.job('completed-edit', [prepared]));
     faults.locked.add(prepared.file);
     const failed = await app.inject({ method: 'DELETE', url: '/api/v1/assets/photo', headers });
     expect(failed.statusCode).toBe(409);
-    expect(failed.json().error.message).toContain('cached copy');
+    const Failure = Type.Object({ error: Type.Object({ message: Type.String() }) });
+    expect(checked(Failure, failed.json()).error.message).toContain('cached copy');
     expect(existsSync(original)).toBe(true);
     expect(f.media.get('photo')).not.toBeNull();
     faults.locked.clear();
@@ -300,7 +291,7 @@ it.each(['queued', 'running', 'blocked', 'needs_attention', 'cancel_requested'] 
     const f = fixture();
     try {
       await f.image('photo');
-      const prepared = await f.media.prepare(f.ref('photo'), 'source', 5);
+      const prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
       f.job('using-file', [prepared], state);
       expect(() => removeAssetCaches(f.db, f.paths, f.jobs, ['photo'])).toThrow('still needs');
       expect(existsSync(prepared.file)).toBe(true);
@@ -366,7 +357,7 @@ it('sweeps abandoned preparations and deleted previews, retaining live cache fil
   const f = fixture();
   try {
     await f.image('live');
-    const ref = await f.media.prepare(f.ref('live'), 'source', 5);
+    const ref = await prepareReference(f.media, f.ref('live'), 'source', 5);
     f.job('live-job', [ref]);
     const abandoned = path.join(f.paths.data, 'media/prepared', 'a'.repeat(64) + '.png');
     writeFileSync(abandoned, 'abandoned preparation');

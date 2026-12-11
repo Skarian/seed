@@ -3,11 +3,20 @@ import { createHash } from 'node:crypto';
 import { existsSync, statSync, renameSync } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
 import type { WorkerConnection, WorkerStatus } from './connection.js';
-import type { WorkerReceipt, WorkerOutput, WorkerProbe } from './contracts.js';
+import { Type } from 'typebox';
+import {
+  JobRecord,
+  OutputManifest,
+  type WorkerReceipt,
+  type WorkerOutput,
+  type WorkerProbe,
+} from './contracts.js';
 import { WorkerHttpError, TransferIntegrityError } from './transfer.js';
 import { PoolError } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
+import { matches } from '../core/storage.js';
 
+const Cleaned = Type.Object({ cleanup_complete: Type.Literal(true) });
 const plainErrors = ['Error', 'TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'];
 /** Shared authenticated protocol, integrity checks and resumable output copy. */
 export abstract class WorkerTransport<W extends { id: string; session_id?: string }> {
@@ -20,7 +29,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
   protected probed(status: WorkerStatus): WorkerProbe {
     return {
       state: status.state,
-      session_id: status.engine_session_id,
+      session_id: status.engine_session_id ?? null,
       active_job_id: status.active_prompt_id ?? undefined,
       workspace_id: status.workspace_id,
       worker_instance_id: status.worker_instance_id,
@@ -96,56 +105,38 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     }
   }
   async receipt(w: W, job: string): Promise<WorkerReceipt | null> {
-    const connection = await this.connection(w);
-    let record: any;
+    const connection = await this.connection(w),
+      workspace = connection.identity?.workspace_id;
+    let record;
     try {
-      record = await connection.json('/worker/v1/jobs/' + job);
+      record = await connection.read('/worker/v1/jobs/' + job, JobRecord);
     } catch (error) {
       if (error instanceof WorkerHttpError && error.status === 404) return null;
       throw error;
     }
-    if (
-      record.submission?.job_id !== job ||
-      record.submission?.workspace_id !== connection.identity?.workspace_id
-    )
+    const { submission, manifest_bytes, manifest_digest } = record;
+    if (submission.job_id !== job || submission.workspace_id !== workspace)
       throw new TransferIntegrityError('Worker job identity does not match.');
-    if (record.manifest) {
-      if (
-        typeof record.manifest_bytes !== 'string' ||
-        createHash('sha256').update(record.manifest_bytes).digest('hex') !== record.manifest_digest
-      )
-        throw new TransferIntegrityError('Output manifest integrity failed.');
-      const manifest = JSON.parse(record.manifest_bytes);
-      if (
-        manifest.job_id !== job ||
-        manifest.workspace_id !== connection.identity?.workspace_id ||
-        manifest.engine_session_id !== record.submission.engine_session_id ||
-        !['completed', 'failed', 'cancelled'].includes(manifest.state) ||
-        !Array.isArray(manifest.outputs)
-      )
-        throw new TransferIntegrityError('Output identity does not match.');
-      record.manifest = manifest;
-    }
-    return record;
+    if (manifest_bytes === undefined) return { submission, manifest_digest };
+    if (createHash('sha256').update(manifest_bytes).digest('hex') !== manifest_digest)
+      throw new TransferIntegrityError('Output manifest integrity failed.');
+    const manifest: unknown = JSON.parse(manifest_bytes);
+    if (!matches(OutputManifest, manifest))
+      throw new TransferIntegrityError('Invalid output manifest.');
+    if (
+      manifest.job_id !== job ||
+      manifest.workspace_id !== workspace ||
+      manifest.engine_session_id !== submission.engine_session_id
+    )
+      throw new TransferIntegrityError('Output identity does not match.');
+    return { submission, manifest, manifest_digest };
   }
   async cancel(w: W, job: string) {
     await (
       await this.connection(w)
-    ).json('/comfy/cancel', {
-      method: 'POST',
-      body: { job_id: job },
-      session: w.session_id,
-    });
+    ).json('/comfy/cancel', { method: 'POST', body: { job_id: job }, session: w.session_id });
   }
   async download(w: W, job: string, output: WorkerOutput, target: string) {
-    if (
-      !/^\d+$/.test(output.id) ||
-      !Number.isSafeInteger(output.size) ||
-      output.size <= 0 ||
-      output.size > 20 * 1024 ** 3 ||
-      !/^[a-f0-9]{64}$/.test(output.sha256)
-    )
-      throw new TransferIntegrityError('Invalid output manifest.');
     const partial = target + '.part';
     let offset = existsSync(partial) ? statSync(partial).size : 0;
     if (offset > output.size) offset = 0;
@@ -187,12 +178,11 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     renameSync(partial, target);
   }
   async acknowledge(w: W, job: string, digest: string) {
-    const r = await (
-      await this.connection(w)
-    ).json(`/worker/v1/jobs/${job}/receipt`, {
+    const connection = await this.connection(w);
+    const reply = await connection.json(`/worker/v1/jobs/${job}/receipt`, {
       method: 'POST',
       body: { manifest_digest: digest },
     });
-    if (!r.cleanup_complete) throw Error('Worker cleanup is pending.');
+    if (!matches(Cleaned, reply)) throw Error('Worker cleanup is pending.');
   }
 }

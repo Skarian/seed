@@ -1,16 +1,14 @@
-import type { LoraFamily, LoraRoute, LoraSource } from './contracts/loras.js';
+import { Type, type Static } from 'typebox';
+import { Lora, LoraSource, type LoraFamily, type LoraRoute } from './contracts/loras.js';
 
-export type LoraSourceManifest = {
-  id: string;
-  name: string;
-  revision: string;
-  route: LoraRoute;
-  path: string;
-  url: string;
-  sha256: string;
-  size_bytes: number;
-  source: LoraSource;
-};
+/** The pinned LoRA source a request selected, and where a worker saves it. */
+export const LoraSourceManifest = Type.Object({
+  ...Type.Pick(Lora, ['id', 'name', 'revision', 'route']).properties,
+  ...Type.Pick(LoraSource, ['url', 'sha256', 'size_bytes']).properties,
+  path: Type.String(),
+  source: LoraSource,
+});
+export type LoraSourceManifest = Static<typeof LoraSourceManifest>;
 export const loraWorkflowLabels: Record<LoraRoute, string> = {
   image: 'Images',
   fl: 'Text / frame-guided video',

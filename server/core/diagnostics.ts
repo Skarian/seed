@@ -3,71 +3,91 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
-import type { StudioPaths } from './storage.js';
+import { errorCode, parseJson, type StudioPaths } from './storage.js';
 import { credentialFields, storedCredentials } from './credential-store.js';
+import { acquisitionReport, isSnapshot, nextSnapshot, parseSnapshot } from './acquisitions.js';
 import type { RentalRecord } from '../worker/contracts.js';
 import type { Annotation } from '../../shared/contracts/pool.js';
+import type {
+  AcquisitionFailure,
+  DiagnosticEvent,
+  DiagnosticsPage,
+  WorkerDiagnostics,
+} from '../../shared/contracts/admin.js';
 
 type Context = { worker_id?: string; provider?: string; request_id?: string; job_id?: string };
 type Event = Context & {
   category: string;
   operation: string;
   level?: 'info' | 'warn' | 'error';
-  data?: unknown;
+  data?: object;
 };
+type Fields = Record<string, unknown>;
+/** A diagnostics table row: its `data` is stored as sanitized JSON. */
+type Stored<T> = Omit<T, 'data'> & { data_json: string };
 const secretField =
   /authorization|cookie|password|secret|token|credential|api.?key|private.?key|public.?key|ssh.?key|(?:^|_)env$|environment|prompt|references|^input$|^body$/i;
 
+function sanitizeText(value: string, secrets: string[], depth: number) {
+  // Vast's SSH attachment response nests a JSON object inside a string.
+  // Apply the same structural redaction to that object before persisting it.
+  if (value.trimStart().startsWith('{') || value.trimStart().startsWith('[')) {
+    try {
+      return JSON.stringify(sanitize(parseJson(value), secrets, depth + 1));
+    } catch {
+      /* Not JSON after all: redact it as text. */
+    }
+  }
+  let text = value;
+  for (const secret of secrets.filter((s) => s.length >= 4).sort((a, b) => b.length - a.length))
+    for (const form of new Set([secret, encodeURIComponent(secret)]))
+      text = text.split(form).join('[REDACTED]');
+  return text
+    .replace(
+      /-----BEGIN[^\n]*PRIVATE KEY-----[\s\S]*?-----END[^\n]*PRIVATE KEY-----/g,
+      '[REDACTED KEY]',
+    )
+    .replace(/\bBearer\s+[^\s"',;]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(?:hf_|sk-|rpa_)[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
+    .replace(/(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/g, '$1?[REDACTED]')
+    .replace(
+      /((?:api[_-]?key|token|secret|password|authorization)\s*[=:]\s*)(?:(["']).*?\2|[^\s,;"']+)/gi,
+      (_match, prefix: string, quote = '') => prefix + quote + '[REDACTED]' + quote,
+    )
+    .slice(0, 8192);
+}
+function sanitizeFields(value: object, secrets: string[], depth: number): Fields {
+  const entries = Object.entries(value);
+  const result = Object.fromEntries(
+    entries
+      .slice(0, 256)
+      .map(([k, v]) => [k, secretField.test(k) ? '[REDACTED]' : sanitize(v, secrets, depth + 1)]),
+  );
+  if (entries.length > 256) result.truncated_fields = entries.length - 256;
+  return result;
+}
 /** Sanitize before persistence, not just when displaying/exporting. Never retain request headers. */
-export function sanitize(value: unknown, secrets: string[] = [], depth = 0): any {
+export function sanitize(value: string, secrets?: string[]): string;
+export function sanitize(value: object, secrets?: string[]): Fields;
+export function sanitize(value: unknown, secrets?: string[], depth?: number): unknown;
+export function sanitize(value: unknown, secrets: string[] = [], depth = 0): unknown {
   if (depth > 8) return '[depth limit]';
   if (value instanceof Error) {
     const { name, message, stack, cause } = value;
-    return sanitize({ name, message, code: (value as any).code, stack, cause }, secrets, depth + 1);
+    const fields = { name, message, code: errorCode(value), stack, cause };
+    return sanitizeFields(fields, secrets, depth + 1);
   }
-  if (typeof value === 'string') {
-    // Vast's SSH attachment response nests a JSON object inside a string.
-    // Apply the same structural redaction to that object before persisting it.
-    if (value.trimStart().startsWith('{') || value.trimStart().startsWith('[')) {
-      try {
-        return JSON.stringify(sanitize(JSON.parse(value), secrets, depth + 1));
-      } catch {}
-    }
-    let text = value;
-    for (const secret of secrets.filter((s) => s.length >= 4).sort((a, b) => b.length - a.length))
-      for (const form of new Set([secret, encodeURIComponent(secret)]))
-        text = text.split(form).join('[REDACTED]');
-    return text
-      .replace(
-        /-----BEGIN[^\n]*PRIVATE KEY-----[\s\S]*?-----END[^\n]*PRIVATE KEY-----/g,
-        '[REDACTED KEY]',
-      )
-      .replace(/\bBearer\s+[^\s"',;]+/gi, 'Bearer [REDACTED]')
-      .replace(/\b(?:hf_|sk-|rpa_)[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
-      .replace(/(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/g, '$1?[REDACTED]')
-      .replace(
-        /((?:api[_-]?key|token|secret|password|authorization)\s*[=:]\s*)(?:(["']).*?\2|[^\s,;"']+)/gi,
-        (_match, prefix: string, quote = '') => prefix + quote + '[REDACTED]' + quote,
-      )
-      .slice(0, 8192);
-  }
+  if (typeof value === 'string') return sanitizeText(value, secrets, depth);
   if (Array.isArray(value)) {
     const result = value.slice(0, 50).map((v) => sanitize(v, secrets, depth + 1));
     if (value.length > 50) result.push({ truncated_items: value.length - 50 });
     return result;
   }
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value);
-    const result = Object.fromEntries(
-      entries
-        .slice(0, 256)
-        .map(([k, v]) => [k, secretField.test(k) ? '[REDACTED]' : sanitize(v, secrets, depth + 1)]),
-    );
-    if (entries.length > 256) result.truncated_fields = entries.length - 256;
-    return result;
-  }
-  return value;
+  return value && typeof value === 'object' ? sanitizeFields(value, secrets, depth) : value;
 }
+
+const nextCursor = (rows: { id: number }[]) =>
+  rows.length === 500 ? (rows.at(-1)?.id ?? null) : null;
 
 export class Diagnostics {
   private context = new AsyncLocalStorage<Context>();
@@ -103,15 +123,22 @@ export class Diagnostics {
       appendFileSync(path.join(this.paths.log, 'diagnostics-errors.jsonl'), message, {
         mode: 0o600,
       });
-    } catch {}
+    } catch {
+      /* stderr already carries the failure. */
+    }
   }
   private write(fn: () => void) {
+    // Once the server has stopped there is nowhere to record; that is not a storage failure.
+    if (!this.db.open) return;
     try {
       fn();
     } catch {
       this.writeFailed();
     }
   }
+  clean(value: string): string;
+  clean(value: object): Fields;
+  clean(value: unknown): unknown;
   clean(value: unknown) {
     let saved: unknown[] = [];
     try {
@@ -119,13 +146,14 @@ export class Diagnostics {
     } catch {
       /* No secrets read: still apply structural/pattern filtering. */
     }
+    const secrets = [
+      ...saved,
+      ...Object.values(credentialFields).map((k) => process.env[k]),
+      ...this.extraSecrets,
+    ];
     return sanitize(
       value,
-      [
-        ...saved,
-        ...Object.values(credentialFields).map((k) => process.env[k]),
-        ...this.extraSecrets,
-      ].filter((s): s is string => typeof s === 'string' && !!s),
+      secrets.filter((s): s is string => typeof s === 'string' && !!s),
     );
   }
   within<T>(context: Context, fn: () => T): T {
@@ -136,10 +164,7 @@ export class Diagnostics {
       at = this.stamp();
     // Diagnostics must never prevent shutdown. Signal failure without leaking the original payload.
     this.write(() => {
-      const cleaned = this.clean({
-          ...(e.data as object),
-          ...(e.job_id ? { job_id: e.job_id } : {}),
-        }),
+      const cleaned = this.clean({ ...e.data, ...(e.job_id ? { job_id: e.job_id } : {}) }),
         serialized = JSON.stringify(cleaned);
       const bounded = (text: string, size: number) =>
         size <= 65536 ? text : JSON.stringify({ truncated: true, preview: text.slice(0, 24000) });
@@ -159,11 +184,9 @@ export class Diagnostics {
         );
       if (e.category === 'job' && e.operation === 'state_changed' && e.worker_id)
         this.milestone(e.worker_id, 'job.state_changed', cleaned);
-      if (
-        e.worker_id &&
-        (e.level === 'error' || e.level === 'warn') &&
-        !(e.category === 'provider' && e.operation.startsWith('GET ') && cleaned.status === 404)
-      ) {
+      const notFound =
+        e.category === 'provider' && e.operation.startsWith('GET ') && cleaned.status === 404;
+      if (e.worker_id && (e.level === 'error' || e.level === 'warn') && !notFound) {
         const { status, response, error, message, files, capabilities } = cleaned;
         // Timings/request IDs vary on each retry; fingerprint the actual failure instead.
         const failure = JSON.stringify({ status, response, error, message, files, capabilities }),
@@ -192,53 +215,18 @@ export class Diagnostics {
   }
   private snapshot(worker_id: string) {
     const row = this.db
-      .prepare('SELECT snapshot_json FROM acquisition_history WHERE worker_id=?')
-      .get(worker_id) as { snapshot_json: string } | undefined;
-    return row ? JSON.parse(row.snapshot_json) : undefined;
+      .prepare<[string], { snapshot_json: string }>(
+        'SELECT snapshot_json FROM acquisition_history WHERE worker_id=?',
+      )
+      .get(worker_id);
+    return row && parseSnapshot(row.snapshot_json);
   }
   acquisition(w: RentalRecord, previous?: RentalRecord | null) {
     this.write(() => this.writeAcquisition(w, previous));
   }
   private writeAcquisition(w: RentalRecord, previous?: RentalRecord | null) {
-    const history = this.snapshot(w.id) ?? {};
-    const issue = this.clean(w.issue),
-      phase = w.preparation?.stage ?? w.preparation?.phase;
-    const errors = history.errors ?? [];
-    if (issue && !errors.some((e: any) => e.code === issue.code && e.message === issue.message))
-      errors.push({ ...issue, first_at: this.stamp() });
-    const snapshot = {
-      ...history,
-      worker_id: w.id,
-      launch_id: w.launch_id,
-      provider: w.provider,
-      worker_class: w.worker_class,
-      gpu: w.gpu,
-      region: w.region,
-      image: w.offer.image,
-      host_id: w.resource?.host_id ?? history.host_id,
-      provider_id: w.provider_id ?? history.provider_id,
-      created_at: w.created_at,
-      allocated_at: w.allocated_at,
-      ready_at: w.ready_at,
-      released_at: w.released_at,
-      state: w.state,
-      phase,
-      create_sent: w.create_sent,
-      create_rejected: w.create_rejected,
-      hourly: w.hourly,
-      compute_hourly: w.compute_hourly,
-      storage_hourly: w.storage_hourly,
-      disk_gb: w.offer.disk_gb,
-      transfer_per_gb: w.offer.transfer_per_gb,
-      issue,
-      errors: errors.slice(0, 100),
-      observed_since: history.observed_since ?? this.stamp(),
-      coverage: history.coverage ?? 'full',
-      ready_without_recovery:
-        history.ready_without_recovery ??
-        (w.ready_at ? !(history.recovery_actions > 0) : undefined),
-      updated_at: this.stamp(),
-    };
+    const issue = w.issue && this.clean(w.issue),
+      snapshot = nextSnapshot(w, this.snapshot(w.id), issue, this.stamp());
     this.db
       .prepare(
         'INSERT INTO acquisition_history VALUES (?,?,?,?,?) ON CONFLICT(worker_id) DO UPDATE SET snapshot_json=excluded.snapshot_json',
@@ -256,7 +244,7 @@ export class Diagnostics {
     if (!previous || state(previous) !== state(w))
       this.milestone(w.id, 'state_changed', {
         state: w.state,
-        phase,
+        phase: snapshot.phase,
         issue,
         provider_id: w.provider_id,
         bytes_done: w.preparation?.bytes_done,
@@ -301,7 +289,7 @@ export class Diagnostics {
   }
   history(filters: { from?: string; to?: string; provider?: string; worker_class?: string } = {}) {
     const rows = this.db
-      .prepare(
+      .prepare<[Record<string, string | null>], { snapshot_json: string }>(
         `SELECT snapshot_json FROM acquisition_history WHERE (@from IS NULL OR created_at>=@from)
       AND (@to IS NULL OR created_at<@to) AND (@provider IS NULL OR provider=@provider)
       AND (@worker_class IS NULL OR worker_class=@worker_class) ORDER BY created_at DESC`,
@@ -310,80 +298,13 @@ export class Diagnostics {
         Object.fromEntries(
           (['from', 'to', 'provider', 'worker_class'] as const).map((k) => [k, filters[k] ?? null]),
         ),
-      ) as { snapshot_json: string }[];
-    const items = rows.map((row) => {
-      const w = JSON.parse(row.snapshot_json);
-      return {
-        ...w,
-        acquisition_seconds: w.ready_at
-          ? Math.max(0, (Date.parse(w.ready_at) - Date.parse(w.created_at)) / 1000)
-          : null,
-        estimated_spend:
-          w.create_sent && !w.create_rejected
-            ? Math.max(
-                0,
-                ((Date.parse(w.released_at ?? this.stamp()) -
-                  Date.parse(w.allocated_at ?? w.created_at)) /
-                  3600000) *
-                  w.hourly,
-              )
-            : 0,
-        outcome: w.create_rejected
-          ? 'rejected'
-          : w.ready_at
-            ? 'ready'
-            : w.released_at
-              ? w.coverage === 'not_captured'
-                ? 'not_captured'
-                : 'released_before_ready'
-              : 'unresolved',
-      };
-    });
-    const summarize = (list: any[]) => {
-      const durations = list
-        .filter((w) => w.ready_at)
-        .map((w) => w.acquisition_seconds)
-        .sort((a, b) => a - b);
-      const count = (test: (w: any) => unknown) => list.filter(test).length,
-        outcomes = (outcome: string) => count((w) => w.outcome === outcome);
-      return {
-        attempts: list.length,
-        ready: count((w) => w.ready_at),
-        rejected: count((w) => w.create_rejected),
-        released_before_ready: outcomes('released_before_ready'),
-        unresolved: outcomes('unresolved'),
-        ready_without_recovery: count(
-          (w) =>
-            w.coverage === 'full' &&
-            w.ready_at &&
-            w.ready_without_recovery &&
-            !w.manual_intervention,
-        ),
-        manually_assisted: count((w) => w.manual_intervention),
-        not_captured: count((w) => w.coverage !== 'full'),
-        not_captured_unknown: outcomes('not_captured'),
-        median_ready_seconds: durations.length
-          ? (durations[Math.floor((durations.length - 1) / 2)] +
-              durations[Math.floor(durations.length / 2)]) /
-            2
-          : null,
-        estimated_spend: list.reduce((n, w) => n + w.estimated_spend, 0),
-      };
-    };
+      );
+    const now = this.stamp();
     return {
-      generated_at: this.stamp(),
+      generated_at: now,
       filters,
-      summary: summarize(items),
-      groups: ['vast', 'runpod'].flatMap((provider) =>
-        ['image', 'video'].map((worker_class) => ({
-          provider,
-          worker_class,
-          ...summarize(
-            items.filter((w) => w.provider === provider && w.worker_class === worker_class),
-          ),
-        })),
-      ),
-      items,
+      // A damaged snapshot is left out of the report; opening that worker shows the error.
+      ...acquisitionReport(rows.map((row) => parseJson(row.snapshot_json)).filter(isSnapshot), now),
       retention: {
         acquisitions: 'Retained until explicitly removed with application data.',
         details: '90 days, up to 10,000 events; lifecycle milestones retained separately.',
@@ -391,42 +312,40 @@ export class Diagnostics {
       diagnostics_write_failed: this.failed,
     };
   }
-  private rows(sql: string, ...values: unknown[]) {
-    const rows = this.db.prepare(sql).all(...values) as any[];
-    return rows.map(({ data_json, ...r }) => ({ ...r, data: JSON.parse(data_json) }));
+  private rows<R extends { data_json: string }>(sql: string, ...values: unknown[]) {
+    return this.db
+      .prepare<unknown[], R>(sql)
+      .all(...values)
+      .map(({ data_json, ...row }) => ({ ...row, data: parseJson(data_json) }));
   }
-  details(worker_id: string, after = 0) {
-    const events = this.rows(
+  details(worker_id: string, after = 0): WorkerDiagnostics {
+    const events = this.rows<Stored<DiagnosticEvent>>(
       'SELECT * FROM diagnostic_events WHERE worker_id=? AND id>? ORDER BY id LIMIT 500',
       worker_id,
       after,
     );
     return {
       worker: this.snapshot(worker_id) ?? null,
-      milestones: this.rows(
+      milestones: this.rows<Stored<WorkerDiagnostics['milestones'][number]>>(
         'SELECT * FROM acquisition_events WHERE worker_id=? ORDER BY id',
         worker_id,
       ),
-      failures: this.rows(
+      failures: this.rows<Stored<AcquisitionFailure>>(
         'SELECT * FROM acquisition_failures WHERE worker_id=? ORDER BY first_at',
         worker_id,
       ),
       events,
-      next_cursor: events.length === 500 ? events.at(-1).id : null,
+      next_cursor: nextCursor(events),
     };
   }
-  events(after = 0, level?: string) {
-    const items = this.rows(
+  events(after = 0, level?: string): DiagnosticsPage {
+    const items = this.rows<Stored<DiagnosticEvent>>(
       'SELECT * FROM diagnostic_events WHERE id>? AND (? IS NULL OR level=?) ORDER BY id LIMIT 500',
       after,
       level ?? null,
       level ?? null,
     );
-    return {
-      items,
-      next_cursor: items.length === 500 ? items.at(-1).id : null,
-      diagnostics_write_failed: this.failed,
-    };
+    return { items, next_cursor: nextCursor(items), diagnostics_write_failed: this.failed };
   }
 }
 

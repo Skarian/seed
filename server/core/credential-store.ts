@@ -1,21 +1,23 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { Type } from 'typebox';
 import { readJson, writeJson, type StudioPaths } from './storage.js';
 import type { CredentialField, CredentialStatuses } from '../../shared/credentials.js';
-export type { CredentialField } from '../../shared/credentials.js';
 export const credentialFields = {
   vastApiKey: 'VAST_API_KEY',
   runpodApiKey: 'RUNPOD_API_KEY',
   openrouterApiKey: 'OPENROUTER_API_KEY',
   civitaiKey: 'CIVITAI_API_KEY',
   huggingFaceToken: 'HF_TOKEN',
-} as const;
+} as const satisfies Record<CredentialField, string>;
+const Credentials = Type.Record(Type.String(), Type.Unknown());
 const checks = new Map<string, { fingerprint: string; valid: boolean; at: string }>();
+export const isCredentialField = (value: string): value is CredentialField =>
+  Object.hasOwn(credentialFields, value);
 export function storedCredentials(paths: StudioPaths): Record<string, unknown> {
   const message = 'Cannot read Seed credentials. Repair credentials.json before continuing.';
-  const value = readJson(path.join(paths.config, 'credentials.json'), message) ?? {};
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(message);
-  return value as Record<string, unknown>;
+  const file = path.join(paths.config, 'credentials.json');
+  return readJson(file, message, Credentials) ?? {};
 }
 export function credential(
   paths: StudioPaths,
@@ -31,22 +33,23 @@ export function credentialStatus(
   paths: StudioPaths,
   env: NodeJS.ProcessEnv = process.env,
 ): CredentialStatuses {
-  return Object.fromEntries(
-    Object.keys(credentialFields).map((raw) => {
-      const field = raw as CredentialField,
-        value = credential(paths, field, env),
-        check = checks.get(paths.config + '|' + field);
-      const valid = check?.fingerprint === fingerprint(value) ? check.valid : undefined;
-      return [
-        field,
-        {
-          configured: Boolean(value),
-          validation: valid === undefined ? 'unchecked' : valid ? 'valid' : 'invalid',
-          ...(valid === undefined ? {} : { checked_at: check?.at }),
-        },
-      ];
-    }),
-  ) as CredentialStatuses;
+  const status = (field: CredentialField) => {
+    const value = credential(paths, field, env),
+      check = checks.get(paths.config + '|' + field);
+    const valid = check?.fingerprint === fingerprint(value) ? check.valid : undefined;
+    return {
+      configured: Boolean(value),
+      validation: valid === undefined ? 'unchecked' : valid ? 'valid' : 'invalid',
+      ...(valid === undefined ? {} : { checked_at: check?.at }),
+    } as const;
+  };
+  const fields = Object.keys(credentialFields).filter(isCredentialField);
+  const statuses: Partial<CredentialStatuses> = {};
+  for (const field of fields) statuses[field] = status(field);
+  const complete = (s: Partial<CredentialStatuses>): s is CredentialStatuses =>
+    fields.every((field) => s[field] !== undefined);
+  if (!complete(statuses)) throw Error('Every credential field needs a status.');
+  return statuses;
 }
 export function recordCredentialCheck(
   paths: StudioPaths,
@@ -69,7 +72,7 @@ export function credentialValue(value: unknown): string | null {
   return typeof value === 'string' ? value.trim() : null;
 }
 export function saveCredential(paths: StudioPaths, field: CredentialField, value: unknown) {
-  if (!Object.hasOwn(credentialFields, field)) throw Error('Unknown credential.');
+  if (!isCredentialField(field)) throw Error('Unknown credential.');
   const next = credentialValue(value),
     saved = storedCredentials(paths);
   saved[field] = next;

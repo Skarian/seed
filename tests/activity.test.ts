@@ -1,27 +1,24 @@
 import { afterEach, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, readFileSync, renameSync } from 'node:fs';
+import { rmSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { Activity } from '../server/jobs/activity.js';
-import { prepareStorage, resolvePaths } from '../server/core/storage.js';
-import type { Job } from '../server/jobs/jobs.js';
+import type { Job } from '../server/jobs/store.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
-import type { PoolSnapshot, PoolWorker } from '../shared/contracts/pool.js';
 import {
+  type ActivityWorker,
   visibleActivityJob,
   visibleActivityImport,
   visibleActivityWorker,
 } from '../shared/activity.js';
+import { tempStudio } from './fake-pool.js';
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 function fixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/activity-'));
+  const { root, paths } = tempStudio('activity-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   const jobs: Job[] = (
     [
       'completed',
@@ -55,27 +52,25 @@ function fixture() {
   }));
   jobs.push({ ...jobs[1]!, id: 'save-recovery', recovery_blocked: true });
   jobs.push({ ...jobs[0]!, id: 'private', request: { ...jobs[0]!.request, mode: 'nsfw' } });
-  const imports: LoraImportActivity[] = ['ready', 'failed'].map((state, i) => ({
+  const imports: LoraImportActivity[] = (['ready', 'failed'] as const).map((state, i) => ({
     id: 'import-' + i,
     name: 'Keep adapter',
-    state: state as LoraImportActivity['state'],
+    state,
     created_at: 'before',
     updated_at: 'revision-1',
     files: [],
   }));
-  const workers = ['released', 'ready', 'releasing', 'needs_attention'].map(
-    (state, i) =>
-      ({
-        id: 'worker-' + i,
-        state,
-        created_at: 'before',
-        released_at: state === 'released' ? 'release-1' : undefined,
-      }) as PoolWorker,
-  );
+  const states = ['released', 'ready', 'releasing', 'needs_attention'] as const;
+  const workers: ActivityWorker[] = states.map((state, i) => ({
+    id: 'worker-' + i,
+    state,
+    created_at: 'before',
+    released_at: state === 'released' ? 'release-1' : undefined,
+  }));
   const sources = [
     { all: () => jobs },
     { list: () => imports },
-    { snapshot: () => ({ workers }) as PoolSnapshot },
+    { snapshot: () => ({ workers }) },
   ] as const;
   return { paths, jobs, imports, workers, sources, activity: new Activity(paths) };
 }
@@ -120,7 +115,7 @@ it('retains the last saved clear state when a write fails', () => {
     original = readFileSync(file, 'utf8');
   renameSync(f.paths.config, f.paths.config + '-unavailable');
   try {
-    expect(() => f.activity.clear('nsfw', ...f.sources)).toThrow();
+    expect(() => f.activity.clear('nsfw', ...f.sources)).toThrow('ENOENT');
     expect(f.activity.snapshot()).toEqual(before);
     expect(
       readFileSync(path.join(f.paths.config + '-unavailable', 'activity-cleared.json'), 'utf8'),

@@ -108,16 +108,20 @@ export const LoraPreview = Type.Object({
   versions: Type.Array(LoraVersionPreview),
 });
 export type LoraPreview = Static<typeof LoraPreview>;
-/** POST `/admin/loras/import` and PATCH `/admin/loras/:id`; the handler checks each field. */
-export type LoraImportRequest = LoraGuidance & {
-  mode: Mode;
-  version_id: number;
-  files: Array<{ file_id: number; route: LoraRoute }>;
-};
-export type LoraEditRequest = LoraGuidance & {
-  enabled?: boolean;
-  files: Array<{ id: string; route: LoraRoute }>;
-};
+/** POST `/admin/loras/import` and PATCH `/admin/loras/:id`; the handler checks each part. */
+export const LoraImportRequest = Type.Object({
+  ...LoraGuidance.properties,
+  mode: Mode,
+  version_id: Type.Integer({ minimum: 1 }),
+  files: Type.Array(Type.Object({ file_id: Type.Number(), route: LoraRoute })),
+});
+export type LoraImportRequest = Static<typeof LoraImportRequest>;
+export const LoraEditRequest = Type.Object({
+  ...LoraGuidance.properties,
+  enabled: Type.Optional(Type.Boolean()),
+  files: Type.Array(Type.Object({ id: Type.String(), route: LoraRoute })),
+});
+export type LoraEditRequest = Static<typeof LoraEditRequest>;
 
 export const ImportState = Type.Enum(['ready', 'failed']);
 export type ImportState = Static<typeof ImportState>;

@@ -33,7 +33,7 @@ export class Previews {
       existing = this.pending.get(key);
     if (this.blocked.has(id + '-')) return Promise.reject(Error('This image is being deleted.'));
     if (existing) return existing;
-    if (this.pending.size >= 32) return Promise.reject(Error('Preview queue is busy.'));
+    if (this.pending.size >= 128) return Promise.reject(Error('Preview queue is busy.'));
     const operation = this.chain.then(async () => {
       const file = path.resolve(this.data, relative),
         root = realpathSync(this.data) + path.sep;

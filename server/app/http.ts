@@ -1,7 +1,8 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Health } from '../../shared/contracts/admin.js';
 import { HttpAccess } from '../admin/access.js';
@@ -14,14 +15,14 @@ import { openDatabase } from '../core/db.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { fail } from '../core/http.js';
 import { packageRoot } from '../core/runtime.js';
-import { prepareStorage, type StudioPaths } from '../core/storage.js';
+import { isRecord, parseJson, prepareStorage, type StudioPaths } from '../core/storage.js';
 import { Activity } from '../jobs/activity.js';
 import { Jobs } from '../jobs/jobs.js';
 import { registerJobs } from '../jobs/routes.js';
 import { sweepMediaCaches } from '../library/cache.js';
 import { Previews } from '../library/previews.js';
 import { registerLibrary } from '../library/routes.js';
-import { LocalSetup } from '../local/setup.js';
+import { LocalSetup, type LocalSetupService } from '../local/setup.js';
 import { LocalWorker } from '../local/worker.js';
 import { LoraImports } from '../loras/imports.js';
 import { Loras } from '../loras/loras.js';
@@ -34,9 +35,73 @@ import type { PoolDependencies } from '../worker/contracts.js';
 import { upgradeConfig } from './config-upgrade.js';
 import { acquireCoordinator } from './coordinator-lock.js';
 
-const pages = ['/library', '/chat', '/admin'];
-const contentSecurityPolicy =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** Lets the entry point record failures that happen after the app is built. */
+    seedDiagnostics: Diagnostics;
+  }
+}
+
+// The web app's client routes. A reload or deep link to any of them opens the app.
+const pages = ['/', '/index.html', '/library', '/chat', '/chat/:id', '/admin'];
+/** `styleNonce` admits the <style> elements the page's dialogs add to lock scrolling. */
+const contentSecurityPolicy = (styleNonce?: string) =>
+  `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ''}; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+
+/** Why `request` must be refused: a loopback bind alone does not stop DNS rebinding or hostile sites. */
+function untrusted(access: HttpAccess, request: FastifyRequest): [string, string] | undefined {
+  const origin = access.originFor(request.headers.host);
+  if (!origin)
+    return ['untrusted_host', 'Open Seed using its local address or configured remote URL.'];
+  const site = request.headers['sec-fetch-site'];
+  const read = ['GET', 'HEAD'].includes(request.method);
+  // Identity-provider redirects retain cross-site metadata on the return navigation.
+  // Allow only the HTML entry pages; API/media reads and all writes remain isolated.
+  const pageNavigation =
+    read &&
+    /^\/(?:index\.html|library|chat(?:\/[\w-]+)?|admin)?$/.test(request.url.split('?')[0] ?? '') &&
+    request.headers['sec-fetch-mode'] === 'navigate' &&
+    request.headers['sec-fetch-dest'] === 'document';
+  if (
+    (site && site !== 'same-origin' && site !== 'none' && !pageNavigation) ||
+    (request.headers.origin && request.headers.origin !== origin)
+  )
+    return ['untrusted_origin', 'Cross-site access is not allowed.'];
+  if (!read && request.headers.origin !== origin)
+    return ['origin_required', 'A same-origin request is required.'];
+  return undefined;
+}
+
+/** Serves the built web app, giving every page a fresh style nonce for the scroll lock. */
+async function serveWebApp(app: FastifyInstance, webRoot: string) {
+  if (!existsSync(path.join(webRoot, 'index.html'))) return;
+  await app.register(fastifyStatic, {
+    root: webRoot,
+    dotfiles: 'deny',
+    index: false,
+    preCompressed: true,
+    cacheControl: false,
+    setHeaders(response, file) {
+      response.header(
+        'Cache-Control',
+        path.relative(webRoot, file).startsWith('assets' + path.sep)
+          ? 'public, max-age=31536000, immutable'
+          : 'no-cache',
+      );
+    },
+  });
+  // The placeholder is the csp-nonce meta tag in web/index.html.
+  for (const page of pages)
+    app.get(page, async (_request, reply) => {
+      const nonce = randomBytes(16).toString('base64');
+      const html = await readFile(path.join(webRoot, 'index.html'), 'utf8');
+      return reply
+        .header('Content-Security-Policy', contentSecurityPolicy(nonce))
+        .header('Cache-Control', 'no-cache')
+        .type('text/html; charset=utf-8')
+        .send(html.replace('content="seed-csp-nonce"', `content="${nonce}"`));
+    });
+}
 
 export async function createApp(options: {
   paths: StudioPaths;
@@ -46,6 +111,7 @@ export async function createApp(options: {
   poolDependencies?: PoolDependencies;
   providerFetch?: typeof fetch;
   chatFetch?: typeof fetch;
+  localSetup?: LocalSetupService;
 }) {
   const { paths } = options;
   const access = new HttpAccess(paths, options.host ?? '127.0.0.1', options.port);
@@ -67,9 +133,9 @@ export async function createApp(options: {
       providers: createProviders(paths, options.providerFetch, diagnostics),
       worker: new PoolWorkerDriver(paths, diagnostics),
     };
-    const pool = new WorkerPool(db, paths, new Loras(paths), dependencies, diagnostics);
-    const localSetup = new LocalSetup(paths);
-    if (!options.poolDependencies) pool.local = new LocalWorker(db, paths);
+    const pool = new WorkerPool(db, new Loras(paths), dependencies, diagnostics);
+    const localSetup = options.localSetup ?? new LocalSetup(paths);
+    if (!options.poolDependencies) pool.local = new LocalWorker(db, paths, { diagnostics });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
     const activity = new Activity(paths);
@@ -89,37 +155,21 @@ export async function createApp(options: {
       trustProxy: false,
       ajv: { customOptions: { removeAdditional: false } },
     });
-    app.decorate('seedPool', pool);
+    app.decorate('seedDiagnostics', diagnostics);
     const instanceId = randomUUID();
 
-    app.addHook('onRequest', async (request, reply) => {
-      // A loopback bind alone does not protect against DNS rebinding or hostile websites.
-      const origin = access.originFor(request.headers.host);
-      const untrusted = 'Open Seed using its local address or configured remote URL.';
-      if (!origin) return fail(reply, 403, 'untrusted_host', untrusted);
-      const site = request.headers['sec-fetch-site'];
-      const read = ['GET', 'HEAD'].includes(request.method);
-      // Identity-provider redirects retain cross-site metadata on the return navigation.
-      // Allow only the HTML entry pages; API/media reads and all writes remain isolated.
-      const pageNavigation =
-        read &&
-        ['/', '/index.html', ...pages].includes(request.url.split('?')[0] ?? '') &&
-        request.headers['sec-fetch-mode'] === 'navigate' &&
-        request.headers['sec-fetch-dest'] === 'document';
-      if (
-        (site && site !== 'same-origin' && site !== 'none' && !pageNavigation) ||
-        (request.headers.origin && request.headers.origin !== origin)
-      )
-        return fail(reply, 403, 'untrusted_origin', 'Cross-site access is not allowed.');
-      if (!read && request.headers.origin !== origin)
-        return fail(reply, 403, 'origin_required', 'A same-origin request is required.');
+    // A hook that sends a reply ends the request without calling done.
+    app.addHook('onRequest', (request, reply, done) => {
+      const refusal = untrusted(access, request);
+      if (refusal) void fail(reply, 403, ...refusal);
+      else done();
     });
-    app.addHook('onSend', async (request, reply, payload) => {
+    app.addHook('onSend', (request, reply, payload, done) => {
       if (reply.statusCode >= 400 && request.routeOptions.url !== clientFailurePath) {
         let detail: unknown;
         try {
-          if (typeof payload === 'string')
-            detail = (JSON.parse(payload) as { error?: unknown }).error;
+          const body = typeof payload === 'string' ? parseJson(payload) : undefined;
+          if (isRecord(body)) detail = body.error;
         } catch {
           /* Not a JSON error body. */
         }
@@ -135,19 +185,21 @@ export async function createApp(options: {
       }
       reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Referrer-Policy', 'no-referrer');
-      reply.header('Content-Security-Policy', contentSecurityPolicy);
-      if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
-      return payload;
+      if (!reply.hasHeader('Content-Security-Policy'))
+        reply.header('Content-Security-Policy', contentSecurityPolicy());
+      // API responses are private and live; only routes that set their own policy (image previews) differ.
+      if (request.url.startsWith('/api/') && !reply.hasHeader('Cache-Control'))
+        reply.header('Cache-Control', 'no-store');
+      done(null, payload);
     });
     app.setErrorHandler((error, request, reply) => {
       diagnostics.error('http.exception', error, { request_id: request.id });
-      const statusCode =
-        error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
+      const statusCode = isRecord(error) ? error.statusCode : undefined;
       return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500
         ? fail(reply, statusCode, 'invalid_request', 'Check the request and try again.')
         : fail(reply, 500, 'internal_error', 'seed could not complete this request.');
     });
-    await registerLibrary(app, db, paths, jobs.media, previews, jobs, sweepCaches);
+    registerLibrary(app, db, paths, jobs.media, previews, jobs, sweepCaches);
     registerDiagnostics(app, diagnostics);
     registerJobs(app, db, paths, jobs, { activity, imports, pool });
     registerLoras(app, jobs.loras, imports);
@@ -155,8 +207,7 @@ export async function createApp(options: {
     registerAdmin(app, paths, {
       access,
       fetcher: options.providerFetch,
-      changeCredential: (field, next, previous, commit) =>
-        pool.withCredentialChange(field, next, previous, commit),
+      changeCredential: (field, next, commit) => pool.withCredentialChange(field, next, commit),
     });
     registerChats(app, chats, () => Boolean(chatCredential(paths)));
     app.get('/api/v1/health', (): Health => ({
@@ -164,17 +215,18 @@ export async function createApp(options: {
       version: '0.1.0',
       instance_id: instanceId,
     }));
-    app.addHook('onReady', async () => {
+    app.addHook('onReady', (done) => {
       record('started', { instance_id: instanceId });
       pool.start();
       jobs.start();
+      done();
     });
     app.addHook('preClose', async () => {
       // Every shutdown stage runs even if another fails. Diagnostics never throw.
       const attempt = (stage: string, close: () => Promise<unknown>) =>
         close().catch(() => record('close.incomplete', { stage }));
       await Promise.all([
-        attempt('local', async () => pool.local?.close()),
+        attempt('local', () => pool.local?.close() ?? Promise.resolve()),
         attempt('background_0', () => localSetup.close()),
         attempt('background_1', () => imports.close()),
         attempt('background_2', () => chats.close()),
@@ -189,25 +241,7 @@ export async function createApp(options: {
       releaseCoordinator();
     });
 
-    const webRoot = options.webRoot ?? path.join(packageRoot, 'web');
-    if (existsSync(path.join(webRoot, 'index.html'))) {
-      await app.register(fastifyStatic, {
-        root: webRoot,
-        dotfiles: 'deny',
-        index: ['index.html'],
-        preCompressed: true,
-        cacheControl: false,
-        setHeaders(response, file) {
-          response.header(
-            'Cache-Control',
-            path.relative(webRoot, file).startsWith('assets' + path.sep)
-              ? 'public, max-age=31536000, immutable'
-              : 'no-cache',
-          );
-        },
-      });
-      for (const page of pages) app.get(page, (_request, reply) => reply.sendFile('index.html'));
-    }
+    await serveWebApp(app, options.webRoot ?? path.join(packageRoot, 'web'));
     app.setNotFoundHandler((_request, reply) =>
       fail(reply, 404, 'not_found', 'This page or operation is not available.'),
     );

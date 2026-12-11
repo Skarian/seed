@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import path from 'node:path';
 import { openDatabase } from '../server/core/db.js';
 import { listAssets } from '../server/library/routes.js';
-import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { upgradeConfig } from '../server/app/config-upgrade.js';
 import { Loras } from '../server/loras/loras.js';
 import { LoraImports } from '../server/loras/imports.js';
+import { tempStudio } from './fake-pool.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -208,6 +208,40 @@ it('upgrades a version 10 database once, keeping Library assets and their files'
   }
 });
 
+it('upgrades past rows whose saved JSON is damaged and leaves them as they were', () => {
+  const f = fixture();
+  const truncated = '{"request":';
+  const insertJob = f.db.prepare('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)');
+  insertJob.run('damaged-job', 'text-to-image', 'completed', truncated, at, at, 'sub-1', 0);
+  insertJob.run('array-job', 'text-to-image', 'completed', '[]', at, at, 'sub-2', 0);
+  f.insert('chats', 'damaged-chat', 'sfw', truncated);
+  f.asset('damaged-asset');
+  f.db.prepare("UPDATE assets SET metadata_json=? WHERE id='damaged-asset'").run(truncated);
+  f.asset('array-asset');
+  f.db.prepare("UPDATE assets SET metadata_json='[1]' WHERE id='array-asset'").run();
+  f.asset('good-asset');
+  f.insert('sequences', 'damaged-sequence', 'sfw', at, 1, truncated);
+  f.insert('acquisition_history', 'worker', at, 'vast', 'image', truncated);
+  f.job('pool', 'completed', { request: request('sfw'), worker: { loras: [] } });
+  f.db.close();
+
+  const db = openDatabase(f.data);
+  try {
+    const text = (sql: string) => db.prepare<[], { v: string }>(sql).get()?.v;
+    expect(text('SELECT MAX(version) AS v FROM schema_migrations')).toBe(11);
+    expect(text("SELECT snapshot_json AS v FROM jobs WHERE id='damaged-job'")).toBe(truncated);
+    expect(text("SELECT snapshot_json AS v FROM jobs WHERE id='array-job'")).toBe('[]');
+    expect(text("SELECT body_json AS v FROM chats WHERE id='damaged-chat'")).toBe(truncated);
+    expect(text("SELECT metadata_json AS v FROM assets WHERE id='damaged-asset'")).toBe(truncated);
+    expect(text("SELECT metadata_json AS v FROM assets WHERE id='array-asset'")).toBe('[1]');
+    expect(text('SELECT snapshot_json AS v FROM acquisition_history')).toBe(truncated);
+    // Damaged assets drop out of the Library instead of failing it.
+    expect(listAssets(db, '', 50).map((a) => a.id)).toEqual(['good-asset']);
+  } finally {
+    db.close();
+  }
+});
+
 it('creates the current schema for a new database and refuses older or newer schemas', () => {
   mkdirSync('.local/tests', { recursive: true });
   const fresh = mkdtempSync(path.resolve('.local/tests/migration-'));
@@ -236,11 +270,8 @@ it('creates the current schema for a new database and refuses older or newer sch
 });
 
 function configFixture() {
-  mkdirSync('.local/tests', { recursive: true });
-  const root = mkdtempSync(path.resolve('.local/tests/config-upgrade-'));
+  const { root, paths } = tempStudio('config-upgrade-');
   roots.push(root);
-  const paths = resolvePaths(root);
-  prepareStorage(paths);
   const file = (name: string) => path.join(paths.config, name);
   const write = (name: string, value: unknown) => writeFileSync(file(name), JSON.stringify(value));
   const read = (name: string): unknown => {

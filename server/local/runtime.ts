@@ -1,15 +1,18 @@
 import { spawn, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:net';
+import { createInterface } from 'node:readline';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, cp } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { StudioPaths } from '../core/storage.js';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
+import { errorCode, isRecord, parseJson, type StudioPaths } from '../core/storage.js';
 import { WorkerConnection } from '../worker/connection.js';
-import { engineSpec } from '../core/hardware.js';
+import { engineSpec } from '../../shared/hardware.js';
 import { ffmpegPath as ffmpeg, packageRoot } from '../core/runtime.js';
-import { localLease } from '../../scripts/local-lock.mjs';
+import { LocalInstallation, localLease } from './installation.js';
 import {
   childEnvironment,
   prepareLocalAdapters,
@@ -18,19 +21,6 @@ import {
 } from './adapters.js';
 import type { LoraSourceManifest } from '../../shared/loras.js';
 
-export type LocalInstallation = {
-  revision: string;
-  source: string;
-  python: string;
-  base_python: string;
-  gpu: string;
-  gpu_uuid: string;
-  vram_bytes: number;
-  device_count: number;
-  torch: string;
-  kitchen: string;
-  aimdo: string;
-};
 export type StopOutcome = { outcome: 'stopped' | 'stop_pending' };
 type Session = {
   process: ChildProcessWithoutNullStreams;
@@ -47,18 +37,76 @@ type Session = {
 };
 
 const execute = promisify(execFile);
-/** The managed local installation directory. */
 export const localRoot = (paths: StudioPaths, root?: string) =>
   path.resolve(root ?? process.env.SEED_LOCAL_ROOT ?? path.join(paths.data, 'local-worker'));
+/** Whether `file` resolves outside `root`, or to `root` itself. */
+function outside(root: string, file: string) {
+  const relative = path.relative(root, path.resolve(file));
+  return !relative || relative.split(path.sep)[0] === '..' || path.isAbsolute(relative);
+}
 async function availablePort() {
   const server = createServer();
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const port = (server.address() as { port: number }).port;
+  const address = server.address();
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
+  if (typeof address !== 'object' || !address) throw Error('No local port is available.');
+  return address.port;
+}
+/** Waits until the gateway answers; it refuses status to an unpaired caller with 401. */
+async function awaitGateway(session: Session, origin: string, stderr: () => string) {
+  const deadline = Date.now() + 30000;
+  const status = () =>
+    fetch(origin + '/worker/v1/status', { signal: AbortSignal.timeout(1000), redirect: 'error' })
+      .then(async (response) => {
+        await response.body?.cancel();
+        return response.status;
+      })
+      .catch(() => undefined);
+  while (!session.started || (await status()) !== 401) {
+    if (session.exited)
+      throw (
+        session.error ??
+        Error(
+          stderr().includes('already belongs')
+            ? 'This GPU belongs to another Seed profile.'
+            : 'The local worker could not start. Inspect its local log.',
+        )
+      );
+    if (Date.now() >= deadline) throw Error('The local worker did not start in time.');
+    await delay(100);
+  }
+}
+const PairingCode = Type.Object({ connection_code: Type.String() });
+/** Unlocks a fresh gateway with its launch secret, then pairs with a code it mints. */
+async function pairGateway(connection: WorkerConnection, origin: string, pairingSecret: string) {
+  const post = async (route: string, body: string, failure: string, cookie?: string) => {
+    const headers = { 'Content-Type': 'application/json', Origin: origin };
+    const response = await fetch(origin + '/worker/v1/' + route, {
+      method: 'POST',
+      headers: cookie === undefined ? headers : { ...headers, Cookie: cookie },
+      body,
+      signal: AbortSignal.timeout(5000),
+      redirect: 'error',
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error(failure);
+    }
+    return response;
+  };
+  const secret = JSON.stringify({ pairing_secret: pairingSecret });
+  const unlock = await post('unlock', secret, 'Local worker authentication failed.');
+  const cookie = unlock.headers
+    .getSetCookie()
+    .map((value) => value.split(';')[0])
+    .join(';');
+  await unlock.body?.cancel();
+  const mint = await post('pairing-codes', '{}', 'Local worker pairing failed.', cookie);
+  const code = parseJson(await mint.text(), PairingCode, 'Local worker pairing failed.');
+  await connection.pair(code.connection_code);
 }
 
 /** Owns one engine process; reservations and idle policy belong to LocalWorker. */
@@ -78,13 +126,14 @@ export class LocalRuntime {
   }
   async installation(): Promise<LocalInstallation | null> {
     try {
-      const value = JSON.parse(
+      const value: unknown = JSON.parse(
         await readFile(path.join(this.root, 'runtime-ready.json'), 'utf8'),
-      ) as LocalInstallation;
+      );
       const spec = engineSpec();
-      if (value.revision !== spec.revision)
+      if (!isRecord(value) || value.revision !== spec.revision)
         throw Error('The local engine changed. Run setup again.');
       if (
+        !Value.Check(LocalInstallation, value) ||
         value.device_count !== 1 ||
         value.torch !== spec.packages.torch ||
         value.kitchen !== spec.packages['comfy-kitchen'] ||
@@ -92,16 +141,8 @@ export class LocalRuntime {
         !/^[\da-f-]{36}$/i.test(value.gpu_uuid)
       )
         throw Error('Local runtime metadata does not match the release.');
-      for (const file of [value.python, value.base_python, value.source]) {
-        const relative = path.relative(this.root, path.resolve(file));
-        if (
-          !relative ||
-          relative.startsWith('..' + path.sep) ||
-          relative === '..' ||
-          path.isAbsolute(relative)
-        )
-          throw Error('Local runtime path leaves its managed directory.');
-      }
+      if ([value.python, value.base_python, value.source].some((file) => outside(this.root, file)))
+        throw Error('Local runtime path leaves its managed directory.');
       const { stdout } = await execute(
         'nvidia-smi.exe',
         ['--query-gpu=uuid', '--format=csv,noheader'],
@@ -110,14 +151,14 @@ export class LocalRuntime {
       const devices = stdout
         .trim()
         .split(/\r?\n/)
-        .map((item) => item.trim().replace(/^GPU-/i, ''));
-      if (devices.length !== 1 || value.gpu_uuid.toLowerCase() !== devices[0]!.toLowerCase())
+        .map((item) => item.trim().replace(/^GPU-/i, '').toLowerCase());
+      if (devices.length !== 1 || devices[0] !== value.gpu_uuid.toLowerCase())
         throw Error(
           'The installed local runtime belongs to different GPU hardware. Run setup again.',
         );
       return value;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if (errorCode(error) === 'ENOENT') return null;
       throw error;
     }
   }
@@ -149,12 +190,11 @@ export class LocalRuntime {
         signal: controller.signal,
       });
     })();
-    const transfer = { controller, task };
-    this.adapterTransfer = transfer;
+    this.adapterTransfer = { controller, task };
     try {
       return await task;
     } finally {
-      if (this.adapterTransfer === transfer) this.adapterTransfer = undefined;
+      this.adapterTransfer = undefined;
     }
   }
   async cancelPreparation() {
@@ -163,12 +203,10 @@ export class LocalRuntime {
   }
   async start(recoverOnly = false): Promise<WorkerConnection> {
     if (this.closing) throw Error('Local worker is closing.');
-    if (this.changing) return this.changing;
-    const task = this.launch(recoverOnly).finally(() => {
-      if (this.changing === task) this.changing = undefined;
+    this.changing ??= this.launch(recoverOnly).finally(() => {
+      this.changing = undefined;
     });
-    this.changing = task;
-    return task;
+    return await this.changing;
   }
   private async launch(recoverOnly: boolean) {
     const running = this.current;
@@ -184,143 +222,12 @@ export class LocalRuntime {
     if (!installed) throw Error('Set up this local worker first.');
     this.release = await localLease(this.root);
     try {
-      const directory = path.join(this.root, 'instances', randomUUID());
-      await mkdir(directory, { recursive: true });
-      await mkdir(this.workspace, { recursive: true });
-      if (!recoverOnly) {
-        const nodes = path.join(installed.source, 'custom_nodes/comfy_seed');
-        await cp(path.join(packageRoot, 'worker/comfy_seed'), nodes, {
-          recursive: true,
-          filter: (source) => !source.includes('__pycache__'),
-        });
-        await cp(path.join(packageRoot, 'worker/spool.py'), path.join(nodes, 'spool.py'));
-      }
-      const port = await availablePort();
-      let enginePort = await availablePort();
-      while (enginePort === port) enginePort = await availablePort();
-      const origin = 'http://127.0.0.1:' + port,
-        comfyOrigin = 'http://127.0.0.1:' + enginePort;
-      const pairingSecret = randomBytes(32).toString('base64url'),
-        engineToken = randomBytes(32).toString('base64url');
-      const config = path.join(directory, 'launch.json');
-      await writeFile(
-        config,
-        JSON.stringify({
-          workspace: this.workspace,
-          runtime: directory,
-          models: path.join(this.root, 'models'),
-          source: installed.source,
-          python: installed.python,
-          origin,
-          comfy_origin: comfyOrigin,
-          pairing_secret: pairingSecret,
-          engine_token: engineToken,
-          start_engine: !recoverOnly,
-        }),
-        { flag: 'wx', mode: 0o600 },
-      );
-      if (this.closing) throw Error('Local worker is closing.');
-      const log = path.join(directory, 'gateway.log');
-      const supervisor = ['-m', 'worker.local_supervisor', '--device-id', installed.gpu_uuid],
-        options = ['--cwd', packageRoot, '--log', log, '--venv-python', installed.python],
-        gateway = [installed.base_python, '-m', 'worker.run', '--config', config];
-      const child = spawn(installed.base_python, [...supervisor, ...options, '--', ...gateway], {
-        cwd: packageRoot,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          ...childEnvironment(),
-          PYTHONUNBUFFERED: '1',
-          PYTHONPATH: packageRoot,
-          PATH: path.dirname(ffmpeg!) + path.delimiter + (process.env.PATH ?? ''),
-        },
-      });
-      const session: Session = {
-        process: child,
-        connection: new WorkerConnection({ ...this.paths, config: directory }, origin),
+      const { session, origin, pairingSecret, stderr } = await this.spawnEngine(
+        installed,
         recoverOnly,
-        comfyOrigin,
-        engineToken,
-      };
-      this.current = session;
-      let buffer = '',
-        stderr = '';
-      child.stdin.on('error', () => {});
-      child.on('error', (error) => {
-        session.error = error;
-        session.exited = true;
-      });
-      child.on('close', () => (session.exited = true));
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr = (stderr + chunk.toString()).slice(-4000);
-      });
-      child.stdout.on('data', (chunk: Buffer) => {
-        buffer += chunk.toString();
-        let end;
-        while ((end = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, end);
-          buffer = buffer.slice(end + 1);
-          try {
-            const value = JSON.parse(line);
-            if (value.event === 'started') session.started = true;
-            else if (value.event === 'gateway_exit' && !session.stop) {
-              session.error = Error('The local gateway stopped unexpectedly.');
-              void this.stop().catch(() => {});
-            }
-          } catch {
-            session.error = Error('Invalid local supervisor response.');
-          }
-        }
-      });
-      const deadline = Date.now() + 30000;
-      for (;;) {
-        if (session.exited)
-          throw (
-            session.error ??
-            Error(
-              stderr.includes('already belongs')
-                ? 'This GPU belongs to another Seed profile.'
-                : 'The local worker could not start. Inspect its local log.',
-            )
-          );
-        if (Date.now() >= deadline) throw Error('The local worker did not start in time.');
-        if (session.started) {
-          try {
-            const response = await fetch(origin + '/worker/v1/status', {
-              signal: AbortSignal.timeout(1000),
-              redirect: 'error',
-            });
-            await response.body?.cancel();
-            if (response.status === 401) break;
-          } catch {}
-        }
-        await delay(100);
-      }
-      const post = async (route: string, body: string, failure: string, cookie?: string) => {
-        const headers = { 'Content-Type': 'application/json', Origin: origin };
-        const response = await fetch(origin + '/worker/v1/' + route, {
-          method: 'POST',
-          headers: cookie === undefined ? headers : { ...headers, Cookie: cookie },
-          body,
-          signal: AbortSignal.timeout(5000),
-          redirect: 'error',
-        });
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw Error(failure);
-        }
-        return response;
-      };
-      const secret = JSON.stringify({ pairing_secret: pairingSecret });
-      const unlock = await post('unlock', secret, 'Local worker authentication failed.');
-      const cookie = unlock.headers
-        .getSetCookie()
-        .map((value) => value.split(';')[0])
-        .join(';');
-      await unlock.body?.cancel();
-      const mint = await post('pairing-codes', '{}', 'Local worker pairing failed.', cookie);
-      const body = (await mint.json()) as { connection_code: string };
-      await session.connection.pair(body.connection_code);
+      );
+      await awaitGateway(session, origin, stderr);
+      await pairGateway(session.connection, origin, pairingSecret);
       session.paired = true;
       return session.connection;
     } catch (error) {
@@ -328,6 +235,92 @@ export class LocalRuntime {
       await this.stop();
       throw error;
     }
+  }
+  /** Writes a one-time launch config, then starts the supervised gateway and engine. */
+  private async spawnEngine(installed: LocalInstallation, recoverOnly: boolean) {
+    const directory = path.join(this.root, 'instances', randomUUID());
+    await mkdir(directory, { recursive: true });
+    await mkdir(this.workspace, { recursive: true });
+    if (!recoverOnly) {
+      const nodes = path.join(installed.source, 'custom_nodes/comfy_seed');
+      await cp(path.join(packageRoot, 'worker/comfy_seed'), nodes, {
+        recursive: true,
+        filter: (source) => !source.includes('__pycache__'),
+      });
+      await cp(path.join(packageRoot, 'worker/spool.py'), path.join(nodes, 'spool.py'));
+    }
+    const port = await availablePort();
+    let enginePort = await availablePort();
+    while (enginePort === port) enginePort = await availablePort();
+    const origin = 'http://127.0.0.1:' + port,
+      comfyOrigin = 'http://127.0.0.1:' + enginePort;
+    const pairingSecret = randomBytes(32).toString('base64url'),
+      engineToken = randomBytes(32).toString('base64url');
+    const config = path.join(directory, 'launch.json');
+    await writeFile(
+      config,
+      JSON.stringify({
+        workspace: this.workspace,
+        runtime: directory,
+        models: path.join(this.root, 'models'),
+        source: installed.source,
+        python: installed.python,
+        origin,
+        comfy_origin: comfyOrigin,
+        pairing_secret: pairingSecret,
+        engine_token: engineToken,
+        start_engine: !recoverOnly,
+      }),
+      { flag: 'wx', mode: 0o600 },
+    );
+    if (this.closing) throw Error('Local worker is closing.');
+    if (!ffmpeg) throw Error('This installation has no ffmpeg.');
+    const log = path.join(directory, 'gateway.log');
+    const supervisor = ['-m', 'worker.local_supervisor', '--device-id', installed.gpu_uuid],
+      options = ['--cwd', packageRoot, '--log', log, '--venv-python', installed.python],
+      gateway = [installed.base_python, '-m', 'worker.run', '--config', config];
+    const child = spawn(installed.base_python, [...supervisor, ...options, '--', ...gateway], {
+      cwd: packageRoot,
+      windowsHide: true,
+      env: {
+        ...childEnvironment(),
+        PYTHONUNBUFFERED: '1',
+        PYTHONPATH: packageRoot,
+        PATH: path.dirname(ffmpeg) + path.delimiter + (process.env.PATH ?? ''),
+      },
+    });
+    const session: Session = {
+      process: child,
+      connection: new WorkerConnection({ ...this.paths, config: directory }, origin),
+      recoverOnly,
+      comfyOrigin,
+      engineToken,
+    };
+    this.current = session;
+    let stderr = '';
+    child.stdin.on('error', () => {});
+    child.on('error', (error) => {
+      session.error = error;
+      session.exited = true;
+    });
+    child.on('close', () => (session.exited = true));
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-4000);
+    });
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      try {
+        const value: unknown = JSON.parse(line);
+        const event = isRecord(value) && value.event;
+        if (event === 'started') session.started = true;
+        else if (event === 'gateway_exit' && !session.stop) {
+          session.error = Error('The local gateway stopped unexpectedly.');
+          void this.stop().catch(() => {});
+        }
+      } catch {
+        session.error = Error('Invalid local supervisor response.');
+      }
+    });
+    return { session, origin, pairingSecret, stderr: () => stderr };
   }
   connection() {
     const current = this.current;
@@ -375,7 +368,7 @@ export class LocalRuntime {
     this.release = undefined;
     return { outcome: 'stopped' };
   }
-  async close() {
+  close() {
     this.closing = true;
     void this.cancelPreparation().catch(() => {});
     return this.stop();

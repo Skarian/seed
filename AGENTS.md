@@ -40,10 +40,10 @@ CI enforces these on every pull request. Run `npm run check` before pushing.
   Prefer deleting and reusing code to adding it. Raising a budget needs a reason
   in the pull request description. Lower it with `npm run budget -- --write` after
   a cut.
-- **No new lint debt.** `npm run lint` runs oxlint with type information.
-  `lint-baseline.json` lists older violations per file and rule, and those counts
-  may only fall. Never add entries to it, and never add disable comments to get
-  past a rule. Run `npm run lint -- --update` after fixing old violations.
+- **Zero lint violations.** `npm run lint` runs oxlint with type information and
+  fails on any violation. Fix the cause: type data where it enters (TypeBox
+  schemas), restructure code that trips complexity or size limits. Never add
+  disable comments, `@ts-` directives or casts that hide unvalidated data.
 - **No dead code.** `npm run knip` fails on unused files, exports and
   dependencies. Delete them; do not export something only for later.
 - **No new dependencies** without the owner's approval in the pull request.

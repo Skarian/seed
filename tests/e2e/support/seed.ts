@@ -22,7 +22,7 @@ export const test = base.extend<{ keys: Keys; seed: Backend }>({
       outside.push(url.origin);
       return route.abort('blockedbyclient');
     });
-    await page.goto(seed.url);
+    await page.goto(seed.url + '/');
     await use(page);
     expect(outside, 'The app must not call outside services').toEqual([]);
   },

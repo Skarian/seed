@@ -1,11 +1,27 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
-import type { LoraSourceManifest } from '../../shared/loras.js';
+import { Type, type Static } from 'typebox';
+import { Value } from 'typebox/value';
+import { LoraSourceManifest } from '../../shared/loras.js';
 import type { StudioPaths } from '../core/storage.js';
 import { credential } from '../core/credential-store.js';
+import { LoraFile, type ModelSource } from '../worker/contracts.js';
 
-export type AdapterInventory = Array<{ filename: string; sha256: string; routes: string[] }>;
+export type AdapterInventory = Static<typeof LoraFile>[];
 export type AdapterProgress = { phase: string; bytes_done: number; bytes_total: number };
+/** One line from worker/download_process.py: a file's progress, a failure or the result. */
+const Message = Type.Object({
+  path: Type.Optional(Type.String()),
+  state: Type.Optional(Type.String()),
+  ready: Type.Optional(Type.Boolean()),
+  bytes_done: Type.Optional(Type.Number()),
+  http_status: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
+  error: Type.Optional(Type.Unknown()),
+  complete: Type.Optional(Type.Boolean()),
+  installed_loras: Type.Optional(Type.Array(LoraFile)),
+});
+type Message = Static<typeof Message>;
 type Options = {
   python: string;
   workspace: string;
@@ -18,7 +34,7 @@ type Options = {
 type Spawn = (
   python: string,
   args: string[],
-  options: Parameters<typeof spawn>[2],
+  options: SpawnOptionsWithoutStdio,
 ) => ChildProcessWithoutNullStreams;
 
 /** The parent environment without credentials, for local helper processes. */
@@ -28,37 +44,32 @@ export const childEnvironment = () =>
       ([key]) => !/(KEY|TOKEN|SECRET|PASSWORD)/i.test(key) && !key.startsWith('T3_'),
     ),
   );
+/** Exactly one pinned Civitai file, with nothing that could redirect or leak credentials. */
+const civitaiFile = /^https:\/\/civitai\.com\/api\/download\/models\/\d+\?fileId=\d+$/;
 /** CPU-only transfer process. It uses the cloud worker's pinned, resumable downloader. */
 export async function prepareLocalAdapters(
   options: Options,
-  spawnProcess: Spawn = spawn as Spawn,
+  spawnProcess: Spawn = spawn,
 ): Promise<AdapterInventory> {
   const { sources, signal } = options;
   if (!sources.length) return [];
   signal?.throwIfAborted();
-  type Entry = { path: string; url: string; sha256: string; size: number; routes: string[] };
-  const entries = new Map<string, Entry>();
-  for (const { sha256, revision, route, path: file, size_bytes: size, url } of sources) {
+  // Each pinned Civitai source transfers once, with every route it serves.
+  const entries = new Map<string, Required<ModelSource>>();
+  for (const source of sources) {
+    // Callers pass saved records, so check the shape (including the route) at run time too.
+    if (!Value.Check(LoraSourceManifest, source))
+      throw Error('This LoRA needs a valid pinned source. Update it in Admin.');
+    const { sha256, revision, route, path: file, size_bytes: size, url } = source;
     const sized = Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 ** 3;
     if (
       !/^[a-f0-9]{64}$/.test(sha256) ||
       revision !== sha256 ||
-      !['image', 'fl', 'ref'].includes(route) ||
       file !== `loras/seed-${sha256}.safetensors` ||
       !sized
     )
       throw Error('This LoRA needs a valid pinned source. Update it in Admin.');
-    const location = new URL(url);
-    if (
-      location.protocol !== 'https:' ||
-      location.host !== 'civitai.com' ||
-      location.username ||
-      location.password ||
-      location.hash ||
-      !/^\/api\/download\/models\/\d+$/.test(location.pathname) ||
-      [...location.searchParams.keys()].join(',') !== 'fileId' ||
-      !/^\d+$/.test(location.searchParams.get('fileId') ?? '')
-    )
+    if (!civitaiFile.test(url))
       throw Error('This LoRA needs an exact Civitai file source. Update it in Admin.');
     const prior = entries.get(file);
     if (prior && (prior.url !== url || prior.size !== size))
@@ -69,7 +80,7 @@ export async function prepareLocalAdapters(
   await mkdir(options.workspace, { recursive: true });
   const token = credential(options.paths, 'civitaiKey');
   signal?.throwIfAborted();
-  const files = new Map<string, any>();
+  const files = new Map<string, Message>();
   const total = [...entries.values()].reduce((sum, item) => sum + item.size, 0);
   const report = (phase: string) =>
     options.onProgress?.({
@@ -77,7 +88,7 @@ export async function prepareLocalAdapters(
       bytes_total: total,
       bytes_done: [...entries.values()].reduce((sum, { path: file, size }) => {
         const state = files.get(file),
-          done = state?.ready ? size : Number(state?.bytes_done) || 0;
+          done = state?.ready ? size : (state?.bytes_done ?? 0);
         return sum + Math.max(0, Math.min(size, done));
       }, 0),
     });
@@ -85,7 +96,6 @@ export async function prepareLocalAdapters(
   const child = spawnProcess(options.python, ['-m', 'worker.download_process'], {
     cwd: options.packageRoot,
     windowsHide: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...childEnvironment(), PYTHONPATH: options.packageRoot, PYTHONUNBUFFERED: '1' },
   });
   return await new Promise<AdapterInventory>((resolve, reject) => {
@@ -105,6 +115,22 @@ export async function prepareLocalAdapters(
       signal?.removeEventListener('abort', abort);
       reject(Error('The local LoRA downloader could not start. Check local setup.'));
     });
+    /** Records a file's progress; returns the failure a message reports, if any. */
+    const receive = (message: Message) => {
+      const { path: file, state, http_status: status } = message;
+      const source = file && entries.has(file) && sources.find((item) => item.path === file);
+      if (source) {
+        files.set(source.path, message);
+        const verb =
+          state === 'downloading' ? 'Downloading' : state === 'ready' ? 'Ready:' : 'Checking';
+        report(`${verb} ${source.name}`);
+        if (state === 'needs_source')
+          return `Could not download or verify ${source.name}${status ? ` (HTTP ${status})` : ''}. Check the Civitai key and source in Admin, then retry the download.`;
+      }
+      if (message.error && !file)
+        return 'The local LoRA download stopped. Check credentials, source access and disk space, then retry the download.';
+      return undefined;
+    };
     child.stdout.on('data', (chunk: Buffer) => {
       buffer += chunk.toString();
       if (buffer.length > 1024 * 1024) {
@@ -117,21 +143,11 @@ export async function prepareLocalAdapters(
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
         try {
-          const value = JSON.parse(line);
-          if (value.path && entries.has(value.path)) {
-            files.set(value.path, value);
-            const source = sources.find((item) => item.path === value.path)!;
-            report(
-              `${value.state === 'downloading' ? 'Downloading' : value.state === 'ready' ? 'Ready:' : 'Checking'} ${source.name}`,
-            );
-            if (value.state === 'needs_source')
-              failure = `Could not download or verify ${source.name}${value.http_status ? ` (HTTP ${value.http_status})` : ''}. Check the Civitai key and source in Admin, then retry the download.`;
-          }
-          if (value.error && !value.path)
-            failure =
-              'The local LoRA download stopped. Check credentials, source access and disk space, then retry the download.';
-          if (value.complete === true && Array.isArray(value.installed_loras))
-            inventory = value.installed_loras;
+          const message: unknown = JSON.parse(line);
+          if (!Value.Check(Message, message)) throw Error('Unexpected downloader message.');
+          failure = receive(message) ?? failure;
+          if (message.complete === true && message.installed_loras)
+            inventory = message.installed_loras;
         } catch {
           failure = 'Invalid response from the local LoRA downloader.';
           child.kill();
@@ -145,16 +161,15 @@ export async function prepareLocalAdapters(
           (item) =>
             item.sha256 === source.sha256 &&
             item.filename === `seed-${source.sha256}.safetensors` &&
-            item.routes?.includes(source.route),
+            item.routes.includes(source.route),
         ),
       );
-      const error = aborted
-        ? 'LoRA download cancelled. Downloaded files are kept for the next attempt.'
-        : code !== 0 || !inventory || failure
-          ? (failure ?? 'LoRA preparation did not finish. Retry the download.')
-          : !verified && 'The downloader did not verify every selected LoRA. Retry the download.';
-      if (error || !inventory) {
-        reject(Error(error || 'LoRA preparation did not finish. Retry the download.'));
+      if (aborted)
+        failure = 'LoRA download cancelled. Downloaded files are kept for the next attempt.';
+      else if (code === 0 && inventory && !verified)
+        failure ??= 'The downloader did not verify every selected LoRA. Retry the download.';
+      if (failure || code !== 0 || !inventory) {
+        reject(Error(failure ?? 'LoRA preparation did not finish. Retry the download.'));
         return;
       }
       report('Selected LoRAs are ready');

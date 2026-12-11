@@ -20,6 +20,10 @@ npm run build
 npm test
 ```
 
+The web app in `web/` uses React, Tailwind CSS, Radix, TanStack Query and
+zustand; see the [architecture](architecture.md#web-app) for its layout. Vite
+builds it into `dist/web`, which the server serves.
+
 `npm run dev` builds and starts Seed. Set `STUDIO_DEV_ROOT` to an isolated
 directory when developing against disposable application data. Provider and
 worker tests use injected transports and fixtures unless a command explicitly
@@ -30,16 +34,16 @@ states that it performs paid live qualification.
 `npm run check` runs everything CI runs on a pull request, except the worker
 tests:
 
-| Command                     | What it enforces                                                                                                                                                   |
-| :-------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run format:check`      | Prettier for TypeScript, CSS, JSON and Markdown; Ruff for Python. `npm run format` fixes it.                                                                       |
-| `npm run lint`              | oxlint with type information. Older violations are listed in `lint-baseline.json`; a file's count may only fall. `npm run lint -- --update` lowers it after fixes. |
-| `npm run lint:py`           | Ruff lint rules for the worker.                                                                                                                                    |
-| `npm run typecheck`         | TypeScript, strict.                                                                                                                                                |
-| `npm run knip`              | No unused files, exports or dependencies.                                                                                                                          |
-| `npm run budget`            | File and line budgets per area in `budget.json`. `npm run budget -- --write` lowers them after a cut.                                                              |
-| `npm test`                  | Unit tests.                                                                                                                                                        |
-| `npm run check:publication` | No credentials, personal details or local paths in tracked files.                                                                                                  |
+| Command                     | What it enforces                                                                                      |
+| :-------------------------- | :---------------------------------------------------------------------------------------------------- |
+| `npm run format:check`      | Prettier for TypeScript, CSS, JSON and Markdown; Ruff for Python. `npm run format` fixes it.          |
+| `npm run lint`              | oxlint with type information. Any violation fails.                                                    |
+| `npm run lint:py`           | Ruff lint rules for the worker.                                                                       |
+| `npm run typecheck`         | TypeScript, strict.                                                                                   |
+| `npm run knip`              | No unused files, exports or dependencies.                                                             |
+| `npm run budget`            | File and line budgets per area in `budget.json`. `npm run budget -- --write` lowers them after a cut. |
+| `npm test`                  | Unit tests.                                                                                           |
+| `npm run check:publication` | No credentials, personal details or local paths in tracked files.                                     |
 
 Ruff runs through `uvx`, so install [uv](https://docs.astral.sh/uv/). Run the
 worker tests with:
@@ -61,7 +65,10 @@ renting and quitting workers, generating, chat requests, the Library, inputs,
 Admin and recovery after a restart. Each test starts its own Seed server from
 source with a fresh profile under `.local/e2e/`, fake GPU providers and workers,
 a fake Civitai and a fake OpenRouter. The server and the browser reject every
-outside call. Tests run in parallel; the suite takes about 15 seconds.
+outside call. Every journey runs twice, on a desktop window and on a Pixel 7 phone,
+where the sidebar is a drawer. Tag a journey `@desktop` only when the behavior does
+not exist on a phone, such as arrow keys, and `@phone` for touch gestures and the
+phone layout checks. Tests run in parallel; the suite takes about 30 seconds.
 
 The fakes live in `tests/e2e/support/`. Set a scenario on `seed.gpu.scenario`
 (for example `preparation = 'lora_failure'` or `generation = 'failure'`) to
