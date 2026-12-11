@@ -86,6 +86,50 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     expect(partText(last())).toContain('A quiet landscape');
   }));
 
+it('a mentioned request brings only its own images, not those of the latest review', () =>
+  scripted(async (studio) => {
+    const { chats, db, requests, store } = studio;
+    const ids = ['old', ...Array.from({ length: 9 }, (_, i) => `new${i}`)];
+    let c = await referenceChat(studio, ids);
+    const stored = store.get(c.id);
+    const group = (id: string, assets: string[]) => ({
+      id,
+      state: 'released' as const,
+      after_message_id: null,
+      cards: [
+        {
+          id,
+          workflow: 'reference-to-video' as const,
+          revisions: [
+            {
+              number: 1,
+              decision: 'approved' as const,
+              job_ids: [],
+              notes: {},
+              request: {
+                ...request,
+                mode: 'sfw' as const,
+                workflow: 'reference-to-video' as const,
+                references: assets.map((asset) => ({
+                  id: asset,
+                  asset_id: asset,
+                  kind: 'image' as const,
+                  role: 'reference' as const,
+                })),
+              },
+            },
+          ],
+        },
+      ],
+    });
+    stored.groups = [group('first', ['old']), group('latest', ids.slice(1))];
+    db.prepare('UPDATE chats SET body_json=? WHERE id=?').run(JSON.stringify(stored), c.id);
+    chats.send(c.id, { version: c.version, text: '[Request 1](request:first) Again', assets: [] });
+    c = await idle(chats, c.id);
+    expect(c.error).toBeNull();
+    expect(images(requests.at(-1)!)).toHaveLength(1);
+  }));
+
 it('a follow-up after rejected create restores real images and the failed attempt, while settings-only keeps the context without images', () => {
   const requests: ProviderBody[] = [];
   const invalid = {

@@ -225,10 +225,10 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
     else unsaved = next;
     setText(next);
   }
-  // A busy chat, a loading attachment or draft, or a lost connection holds the message back.
+  // A thinking chat, a loading attachment or draft, or a lost connection holds the message back.
   const held =
     send.busy ||
-    (!!chat && chat.activity !== 'idle') ||
+    (!!chat && chat.activity !== 'idle' && chat.activity !== 'generating') ||
     inputs.busy ||
     (draft.pending && !draft.branch) ||
     connection.state !== 'online';

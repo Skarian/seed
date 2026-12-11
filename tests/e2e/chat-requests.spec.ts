@@ -89,6 +89,11 @@ test('decide on two requests one at a time, and retry the one that could not sta
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(lake.getByText('Couldn’t start')).toBeHidden();
   await expect(lake.getByRole('button', { name: 'Cancel' })).toBeVisible();
+
+  // Generating requests do not hold back the next message.
+  seed.chat.say({ text: 'Both are on their way.' });
+  await send(page, 'How long will these take?');
+  await expect(page.getByText('Both are on their way.')).toBeVisible();
 });
 
 test('with a worker ready, an approved request starts and a slower read does not hide it', async ({

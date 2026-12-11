@@ -81,7 +81,7 @@ export class ChatTurns {
     this.agents.get(id)?.abort();
   }
   /** Starts a turn on a message. The agent sees the requests it mentions in full, with the open
-   *  review and the latest requests. */
+   *  review and the latest requests. Inputs come from mentioned requests, else the latest. */
   start(chat: StoredChat, input: ChatMessageBody, key: string, requests: ChatCard[] = []) {
     const group = openGroup(chat);
     const recent = (group ?? chat.groups.at(-1))?.cards ?? [];
@@ -98,7 +98,7 @@ export class ChatTurns {
     );
     const mentioned = mentionBindings.map((binding) => binding.asset_id);
     this.store.assertAssets(chat, mentioned);
-    const selected = this.selectedAssets(chat, input, mentioned, contextCards);
+    const selected = this.selectedAssets(chat, input, mentioned, requests[0] ? requests : recent);
     const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, workflow ?? null);
     chat.messages.push({
       id: randomUUID(),
