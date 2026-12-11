@@ -143,6 +143,7 @@ export function ReviewDialog({ chat, cardId, onClose, onFeedback, ...props }: Pr
       busy={busy || working}
       approve={approve}
       blocked={issues.length > 0}
+      missingInput={!!draft.missing}
       onRestore={() => run(() => send(true).then(onClose))}
       onSave={() => run(() => send(false).then(() => draft.show(total + 1)))}
       onFeedback={() => {
@@ -281,6 +282,8 @@ function Footer(props: {
   /** The approve button's label, or empty when there is nothing to decide. */
   approve: string;
   blocked: boolean;
+  /** The prompt names an input that is gone: saving it would only be refused. */
+  missingInput: boolean;
   onRestore: () => void;
   onSave: () => void;
   onFeedback: () => void;
@@ -288,14 +291,18 @@ function Footer(props: {
 }) {
   if (!props.editable)
     return (
-      <Button variant="primary" disabled={props.busy} onClick={props.onRestore}>
+      <Button
+        variant="primary"
+        disabled={props.busy || props.missingInput}
+        onClick={props.onRestore}
+      >
         {props.historical ? 'Restore revision' : 'Restore request'}
       </Button>
     );
   return (
     <>
       {props.dirty ? (
-        <Button disabled={props.busy} onClick={props.onSave}>
+        <Button disabled={props.busy || props.missingInput} onClick={props.onSave}>
           Save changes
         </Button>
       ) : (

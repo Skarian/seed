@@ -130,11 +130,11 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   const card = cards(page);
   await card.getByRole('button', { name: 'Approve' }).click();
   await expect(card.getByText('Preparing…')).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Stop' })).toBeVisible();
 
   const held = await holdChatRead(page);
   await held.read;
-  await page.getByRole('form', { name: 'Message' }).getByRole('button', { name: 'Stop' }).click();
+  // The card's own Stop works while its Approve still waits for the start.
+  await card.getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
   const stopped = card.getByText('Stopped');
   await expect(stopped).toBeVisible();

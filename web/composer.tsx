@@ -199,6 +199,21 @@ function useCaret(root: React.RefObject<HTMLDivElement | null>) {
   return { at, caret, track, selection, place };
 }
 
+/**
+ * Where Home or End puts the caret. Chips are not editable, so the browser's own Home and End
+ * can stop short of them or not move at all. Ctrl goes to the start or end of the whole message.
+ * Takes over the key when it returns a position.
+ */
+function homeOrEnd(event: React.KeyboardEvent, value: string, start: number, end: number) {
+  if ((event.key !== 'Home' && event.key !== 'End') || event.shiftKey || event.altKey)
+    return undefined;
+  event.preventDefault();
+  const all = event.ctrlKey || event.metaKey;
+  if (event.key === 'Home') return all ? 0 : value.lastIndexOf('\n', start - 1) + 1;
+  const line = value.indexOf('\n', end);
+  return all || line === -1 ? value.length : line;
+}
+
 export function Composer({ value, onChange, chip, commands = [], ...props }: Props) {
   const pickerId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -283,6 +298,8 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
       return chip(target)?.onOpen?.();
     }
     const { start, end } = selection();
+    const jump = homeOrEnd(event, value, start, end);
+    if (jump !== undefined) return place(jump);
     if (event.key === 'Enter') {
       event.preventDefault();
       return event.shiftKey || !props.onSubmit ? replace(start, end, '\n') : props.onSubmit();

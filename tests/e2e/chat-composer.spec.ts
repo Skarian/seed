@@ -21,10 +21,14 @@ async function attachImage(page: Page) {
   await expect(notes).toBeHidden();
 }
 
-/** Puts the caret after the last word of a one-line editor, as a tap there does. */
-async function tapEnd(editor: Locator) {
+/** Puts the caret at the end of a one-line editor: End on a keyboard, a tap there on a phone. */
+async function toEnd(editor: Locator) {
   const box = await editor.boundingBox();
   if (!box) throw new Error('The editor is not on screen');
+  if ((editor.page().viewportSize()?.width ?? 0) >= 1100) {
+    await editor.focus();
+    return editor.press('End');
+  }
   await editor.click({ position: { x: box.width - 4, y: box.height - 4 } });
 }
 
@@ -129,11 +133,11 @@ test('mention inputs in a message and in a request, then branch it with the same
   await expect(missing).toBeVisible();
   await expect(page.getByText('Remove or replace the missing input mentions.')).toBeVisible();
   await expect(sendButton).toBeDisabled();
-  await tapEnd(composer(page));
+  await toEnd(composer(page));
   await composer(page).press('Backspace');
   await expect(missing).toBeHidden();
   await attachImage(page);
-  await tapEnd(composer(page));
+  await toEnd(composer(page));
   await mention(page, composer(page), 'Picture 1');
   await composer(page).pressSequentially('pink');
   await sendButton.click();
@@ -143,7 +147,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   const review = page.getByRole('dialog', { name: 'Image to image' });
   const prompt = review.getByRole('combobox', { name: 'Prompt' });
   await expect(prompt.getByRole('button', { name: 'image1' })).toBeVisible();
-  await tapEnd(prompt);
+  await toEnd(prompt);
   await prompt.pressSequentially(' like ');
   await mention(page, prompt, 'image1');
   await expect(prompt.getByRole('button', { name: 'image1' })).toHaveCount(2);
@@ -163,10 +167,8 @@ test('mention inputs in a message and in a request, then branch it with the same
   await expect(
     review.getByText('Edit the prompt to replace or remove its missing reference.'),
   ).toBeVisible();
-  await review.getByRole('button', { name: 'Save changes' }).click();
-  await expect(
-    review.getByText('Update the prompt to replace its missing reference labels.'),
-  ).toBeVisible();
+  // Saving would only be refused, so Save waits for the prompt to be fixed.
+  await expect(review.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   await expect(review.getByRole('button', { name: 'Previous revision' })).toBeHidden();
   await review.getByRole('button', { name: 'Close review' }).click();
 

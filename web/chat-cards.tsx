@@ -80,7 +80,13 @@ function BranchChoices({ jobs }: { jobs: JobRecord[] }) {
   );
 }
 
-type Action = { label: string; run: () => unknown; tone?: 'primary' | 'danger-outline' };
+type Action = {
+  label: string;
+  run: () => unknown;
+  tone?: 'primary' | 'danger-outline';
+  /** Usable while another action on this card is still running. */
+  anytime?: boolean;
+};
 type CardProps = {
   chat: ChatDetails;
   group: ChatGroup;
@@ -112,7 +118,8 @@ function useCardActions(
       { label: 'Approve', run: () => decide(true), tone: 'primary' },
     );
   if (status?.label === 'Preparing…' && onStop)
-    list.push({ label: 'Stop', run: onStop, tone: 'danger-outline' });
+    // Approve is still waiting for the start it asked for, and Stop is how to end that wait.
+    list.push({ label: 'Stop', run: onStop, tone: 'danger-outline', anytime: true });
   const next = status?.next;
   if (next) list.push({ label: 'Review next request', run: () => onReview(next.id) });
   if (status?.retry)
@@ -289,7 +296,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
             key={action.label}
             size="sm"
             variant={action.tone}
-            disabled={busy}
+            disabled={busy && !action.anytime}
             onClick={() => run(action.run)}
           >
             {action.label}
