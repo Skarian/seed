@@ -256,4 +256,22 @@ it('Chat supplies owner LoRA guidance and approves without a pricing service', (
     await chats.decide(chat.id, card.id, 1, 'approved');
     expect(jobs.all()[0]).toMatchObject({ request: { loras: proposal.loras } });
     expect(jobs.all()[0]).not.toHaveProperty('estimate');
+    queue.push([
+      { operation: 'create', request },
+      { operation: 'create', request: { ...request, loras: [] } },
+      { operation: 'create', request },
+    ]);
+    chats.send(chat.id, {
+      version: chats.view(chat.id).version,
+      text: 'Three more shots',
+      assets: [],
+      workflow: 'text-to-image',
+    });
+    chat = await idle(chats, chat.id);
+    expect(
+      chat.groups
+        .at(-1)
+        ?.cards.slice(-3)
+        .map((c) => c.revisions[0]?.request.loras),
+    ).toEqual([proposal.loras, [], []]);
   }));

@@ -4,7 +4,7 @@ import { Value } from 'typebox/value';
 import type { ChatCard, ChatGroup } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
-import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
+import { isVideoWorkflow, loraRoute, usesInputs } from '../../shared/workflows.js';
 import {
   inputLabels,
   promptBindings,
@@ -299,6 +299,16 @@ export function requestTools(
         },
         args,
       );
+      const prior = operation === 'create' && allCards(current).at(-1);
+      if (prior && !Object.hasOwn(args, 'loras') && workflow !== 'image-to-image') {
+        const route = loraRoute(request),
+          catalog = store.eligibleLoras(request.mode, workflow);
+        request.loras = latest(prior).request.loras?.filter(({ id, revision }) =>
+          catalog.some(
+            (entry) => entry.route === route && entry.id === id && entry.revision === revision,
+          ),
+        );
+      }
       store.checkRequest(current, request, 'Input is not attached to this chat.');
       const open: ChatGroup = group ?? {
         id: randomUUID(),
