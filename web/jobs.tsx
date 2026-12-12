@@ -65,7 +65,7 @@ const dots: Record<string, string> = {
   blocked: 'bg-warn',
   cancelled: 'bg-line-strong',
 };
-function TileBody({ job, state, large }: { job: JobRecord; state: string; large?: boolean }) {
+function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: string }) {
   const asset = job.outputs[0];
   const [missing, setMissing] = useState('');
   const failed = () => setMissing(asset ?? '');
@@ -94,7 +94,7 @@ function TileBody({ job, state, large }: { job: JobRecord; state: string; large?
         className="size-full object-cover"
       />
     );
-  if (large && jobActive(job)) {
+  if (card && jobActive(job)) {
     const percent = job.progress?.percent;
     return (
       <span className="request-shimmer text-2xl font-semibold tabular-nums">
@@ -110,27 +110,30 @@ function TileBody({ job, state, large }: { job: JobRecord; state: string; large?
       </span>
     );
   }
-  return <TilePlaceholder job={job} state={state} large={large} />;
+  if (card)
+    return (
+      <span
+        className={cx(
+          'grid justify-items-center gap-1 px-1 text-center text-xs',
+          state === 'failed' ? 'text-danger' : 'text-muted',
+        )}
+      >
+        {icons.info}
+        {state === 'completed' ? 'Missing' : state !== card && jobStateLabels[state]}
+      </span>
+    );
+  return <TilePlaceholder job={job} state={state} />;
 }
-type Placeholder = { job: JobRecord; state: string; large?: boolean };
-function TilePlaceholder({ job, state, large }: Placeholder) {
-  const label =
-    state === 'completed' ? (large ? 'Missing' : 'No longer available') : jobStateLabels[state];
+function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
+  const label = state === 'completed' ? 'No longer available' : jobStateLabels[state];
   const now = useProgressClock(job);
   const stage =
     jobActive(job) && job.progress
       ? progressParts(job.progress, job.request.workflow, now)
       : undefined;
   return (
-    <span
-      className={cx(
-        'grid justify-items-center gap-1 px-1 text-center text-xs',
-        large && state === 'failed' ? 'text-danger' : 'text-muted',
-      )}
-    >
-      {large ? (
-        icons.info
-      ) : jobActive(job) && state !== 'queued' ? (
+    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted">
+      {jobActive(job) && state !== 'queued' ? (
         <Spinner />
       ) : (
         <span aria-hidden="true">{state === 'queued' ? '◷' : 'ⓘ'}</span>
@@ -146,7 +149,7 @@ export const requestJobState = (job: JobRecord) =>
 export function OutputTile(props: {
   job: JobRecord;
   onSelect: () => void;
-  requestCard?: boolean;
+  requestCard?: string;
   selected?: boolean;
   label?: string;
   className?: string;
@@ -174,7 +177,7 @@ export function OutputTile(props: {
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
-      <TileBody job={props.job} state={state} large={props.requestCard} />
+      <TileBody job={props.job} state={state} card={props.requestCard} />
       {!props.requestCard && (
         <span
           title={label}

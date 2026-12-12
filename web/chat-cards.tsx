@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobActive, jobNeedsAttention, jobState, jobStateLabels } from '../shared/jobs.js';
+import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
@@ -37,7 +37,32 @@ const requestNumber = (chat: ChatDetails, cardId: string) =>
 export const requestToken = (chat: ChatDetails, cardId: string) =>
   `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
 
-type Status = { label: string; error?: string; retry?: string };
+type Presentation = {
+  label: string;
+  tone: React.ComponentProps<typeof Badge>['tone'];
+  dimmed?: boolean;
+};
+const presentation = {
+  review: { label: 'Review', tone: 'accent' },
+  preparing: { label: 'Preparing', tone: 'accent' },
+  revising: { label: 'Revising', tone: 'accent' },
+  refused: { label: 'Couldn’t start', tone: 'danger' },
+  replaced: { label: 'Replaced', tone: 'neutral', dimmed: true },
+  denied: { label: 'Denied', tone: 'danger', dimmed: true },
+  stopped: { label: 'Stopped', tone: 'neutral' },
+  queued: { label: 'Queued', tone: 'neutral' },
+  starting: { label: 'Starting', tone: 'accent' },
+  running: { label: 'Generating', tone: 'accent' },
+  saving: { label: 'Saving', tone: 'accent' },
+  cancelling: { label: 'Cancelling', tone: 'warn' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  failed: { label: 'Failed', tone: 'danger' },
+  blocked: { label: 'Needs action', tone: 'warn' },
+  unknown: { label: 'Status unknown', tone: 'warn' },
+  completed: { label: 'Done', tone: 'success' },
+  mixed: { label: 'Mixed results', tone: 'warn' },
+} satisfies Record<string, Presentation>;
+type State = keyof typeof presentation;
 /** Whether the assistant is changing this revision in the turn it is running. */
 const revising = (chat: ChatDetails, revision: ChatRevision) =>
   chat.activity === 'thinking' && revision.run_id === chat.messages.at(-1)?.id;
@@ -47,15 +72,15 @@ export function requestStatus(
   group: ChatGroup,
   card: ChatCard,
   revision: ChatRevision,
-): Status | undefined {
+): State | undefined {
   if (revision.job_ids.length) return undefined;
-  if (revision.number !== card.revisions.at(-1)?.number) return { label: 'Replaced' };
-  if (revision.decision === 'denied') return { label: 'Denied' };
-  if (group.state === 'stopped') return { label: 'Stopped' };
-  if (revising(chat, revision)) return { label: 'Revising' };
+  if (revision.number !== card.revisions.at(-1)?.number) return 'replaced';
+  if (revision.decision === 'denied') return 'denied';
+  if (group.state === 'stopped') return 'stopped';
+  if (revising(chat, revision)) return 'revising';
   if (!reviewable(group) || revision.decision === 'undecided') return undefined;
-  if (!revision.start_error) return { label: 'Preparing' };
-  return { label: 'Couldn’t start', error: revision.start_error, retry: 'Retry' };
+  if (!revision.start_error) return 'preparing';
+  return 'refused';
 }
 /** A review whose requests can be decided: one the assistant may still be adding to too. */
 const reviewable = (group: ChatGroup) => group.state === 'reviewing' || group.state === 'revising';
@@ -110,10 +135,10 @@ function approveAll(
     }
   };
   const label = targets.length > 1 ? `Approve all ${targets.length}` : 'Approve';
-  return [label, run, 'primary'];
+  return { label, run, tone: 'primary' };
 }
 
-type Action = [label: string, run: () => unknown, tone?: 'primary'];
+type Action = { label: string; run: () => unknown; tone?: 'primary'; anytime?: boolean };
 type CardProps = {
   chat: ChatDetails;
   group: ChatGroup;
@@ -141,21 +166,30 @@ function useCardActions(
   const list: Action[] = [];
   const pending = reviewable(group) && revision.decision === 'undecided' && !status;
   if (pending)
-    list.push(['Deny', () => decide(false)], approveAll(chat, group, card, actions.decide));
-  if (status?.label === 'Preparing' && onStop)
+    list.push(
+      { label: 'Deny', run: () => decide(false) },
+      approveAll(chat, group, card, actions.decide),
+    );
+  if (status === 'preparing' && onStop)
     // Allow cancellation while approval is still awaiting a start.
-    list.push(['Cancel', onStop]);
-  if (status?.retry) list.push([status.retry, () => decide(true), 'primary']);
+    list.push({ label: 'Cancel', run: onStop, anytime: true });
+  if (status === 'refused') list.push({ label: 'Retry', run: () => decide(true), tone: 'primary' });
   if (running.length)
-    list.push([
-      'Cancel',
-      () => Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
-    ]);
+    list.push({
+      label: 'Cancel',
+      run: () =>
+        Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
+    });
   if (jobs.length && !attention && jobs.every((job) => jobState(job) === 'failed'))
-    list.push(['Retry', () => actions.retry(chat.id, card.id, revision.number), 'primary']);
-  if (attention) list.push(['Resolve issue', () => show(attention.id), 'primary']);
+    list.push({
+      label: 'Retry',
+      run: () => actions.retry(chat.id, card.id, revision.number),
+      tone: 'primary',
+    });
+  if (attention)
+    list.push({ label: 'Resolve issue', run: () => show(attention.id), tone: 'primary' });
   const branch = jobs.length > 0 && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
-  const editable = pending || running.length > 0 || !!status?.retry;
+  const editable = pending || running.length > 0 || status === 'refused';
   return { list, status, pending, branch, editable };
 }
 
@@ -226,21 +260,13 @@ function Revisions({ revision, revisions }: { revision: ChatRevision; revisions:
   ) : null;
 }
 
-function cardLabel(states: Set<string>, status: Status | undefined, pending: boolean) {
-  for (const key of ['cancelling', 'running', 'saving', 'starting', 'queued'])
-    if (states.has(key)) return jobStateLabels[key] ?? key;
-  if (states.has('completed')) return 'Done';
-  if (states.size > 1) return 'Mixed results';
-  for (const key of states) return jobStateLabels[key] ?? key;
-  return status?.label ?? (pending ? 'Review' : 'Preparing');
-}
-function chipTone(label: string) {
-  if (['Review', 'Starting', 'Preparing', 'Revising', 'Saving', 'Generating'].includes(label))
-    return 'accent';
-  if (['Cancelling', 'Needs action', 'Status unknown', 'Mixed results'].includes(label))
-    return 'warn';
-  if (['Denied', 'Failed', 'Couldn’t start'].includes(label)) return 'danger';
-  return label === 'Done' ? 'success' : 'neutral';
+function cardState(states: Set<string>, proposal: State): State {
+  if (states.has('blocked') || (states.has('unknown') && states.size > 1)) return 'blocked';
+  for (const key of ['cancelling', 'running', 'saving', 'starting', 'queued', 'completed'] as const)
+    if (states.has(key)) return key;
+  if (states.size > 1) return 'mixed';
+  for (const key of ['failed', 'unknown', 'cancelled'] as const) if (states.has(key)) return key;
+  return proposal;
 }
 type Shown = ReturnType<typeof useShownRevision>;
 export function RequestCard(props: CardProps) {
@@ -259,7 +285,8 @@ export function RequestCard(props: CardProps) {
     setDetails,
   );
   const states = new Set(jobs.map(requestJobState));
-  const label = cardLabel(states, status, pending);
+  const state = cardState(states, status ?? (pending ? 'review' : 'preparing'));
+  const chip: Presentation = presentation[state];
   return (
     <ContextMenu items={[{ label: 'Mention in chat', onSelect: () => onMention(card.id) }]}>
       <article
@@ -267,7 +294,7 @@ export function RequestCard(props: CardProps) {
         className={cx(
           requestWidth,
           'overflow-hidden rounded-lg border bg-surface',
-          ['Denied', 'Replaced'].includes(label) && 'opacity-70',
+          chip.dimmed && 'opacity-70',
           pending ? 'border-accent/40 shadow-float' : 'border-line',
         )}
       >
@@ -278,7 +305,7 @@ export function RequestCard(props: CardProps) {
           onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
         >
           <Revisions revision={revision} revisions={revisions} />
-          <Badge tone={chipTone(label)}>{label}</Badge>
+          <Badge tone={chip.tone}>{chip.label}</Badge>
         </RequestHeader>
         {(states.size > 1 || states.has('completed') || jobs.some(jobActive)) && (
           <div
@@ -291,7 +318,7 @@ export function RequestCard(props: CardProps) {
               <OutputTile
                 key={job.id}
                 job={job}
-                requestCard
+                requestCard={state}
                 onSelect={() =>
                   job.state === 'completed' && job.outputs[0]
                     ? setPreview(job.outputs[0])
@@ -301,13 +328,15 @@ export function RequestCard(props: CardProps) {
             ))}
           </div>
         )}
-        <ErrorText className="px-4 pb-3">{error || status?.error}</ErrorText>
+        <ErrorText className="px-4 pb-3">
+          {error || (state === 'refused' && revision.start_error)}
+        </ErrorText>
         {(list.length > 0 || editable || branch) && (
           <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
             {editable && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => onReview(card.id)}>
                 {icons.edit}
-                {status?.retry ? 'Edit request' : 'Edit'}
+                {state === 'refused' ? 'Edit request' : 'Edit'}
               </Button>
             )}
             {branch && (
@@ -323,16 +352,16 @@ export function RequestCard(props: CardProps) {
                 <BranchChoices jobs={jobs} />
               </Popover>
             )}
-            {list.map(([name, perform, tone], index) => (
+            {list.map(({ label, run: perform, tone, anytime }, index) => (
               <Button
-                key={name}
-                className={index === 0 && (editable || tone) ? 'ml-auto' : undefined}
+                key={label}
+                className={index === 0 ? 'ml-auto' : undefined}
                 size="sm"
                 variant={tone}
-                disabled={busy && !(name === 'Cancel' && status?.label === 'Preparing')}
+                disabled={busy && !anytime}
                 onClick={() => run(perform)}
               >
-                {name}
+                {label}
               </Button>
             ))}
           </footer>

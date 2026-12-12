@@ -102,8 +102,8 @@ function useDraft(chat: ChatDetails, cardId: string, initial?: number) {
 function standing(chat: ChatDetails, group: ChatGroup, card: ChatCard, revision: ChatRevision) {
   const total = card.revisions.length;
   const status = requestStatus(chat, group, card, revision);
-  const decidable = revision.decision === 'undecided' || !!status?.retry;
-  const approve = decidable ? (status?.retry ?? 'Approve') : '';
+  const approve =
+    status === 'refused' ? 'Retry' : revision.decision === 'undecided' ? 'Approve' : '';
   const historical = revision.number !== total;
   // A change to a started request makes a new request.
   const editable = isOpen(group) && !historical && !revision.job_ids.length;
@@ -163,7 +163,8 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
       }
     />
   );
-  const notice = error || (!historical && (status?.error || issues[0]));
+  const notice =
+    error || (!historical && ((status === 'refused' && revision.start_error) || issues[0]));
   const stop = props.onStop;
   return (
     <Dialog

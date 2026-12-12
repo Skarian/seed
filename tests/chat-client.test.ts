@@ -120,18 +120,16 @@ describe('request card status', () => {
     const replaced = card('a', revision(1, 'undecided'), revision(2, 'undecided'));
     const [older] = replaced.revisions;
     if (!older) throw Error('Missing revision.');
-    expect(requestStatus(chat(3), group('reviewing', [replaced]), replaced, older)).toEqual({
-      label: 'Replaced',
-    });
-    expect(statusOf('reviewing', [card('a', revision(1, 'denied'))])).toEqual({ label: 'Denied' });
-    expect(statusOf('stopped', [card('a', revision(1, 'approved'))])).toEqual({
-      label: 'Stopped',
-    });
+    expect(requestStatus(chat(3), group('reviewing', [replaced]), replaced, older)).toBe(
+      'replaced',
+    );
+    expect(statusOf('reviewing', [card('a', revision(1, 'denied'))])).toBe('denied');
+    expect(statusOf('stopped', [card('a', revision(1, 'approved'))])).toBe('stopped');
     // Only a request the assistant is changing in its running turn waits for it.
     const editing = card('a', { ...revision(1, 'undecided'), run_id: 'turn' });
     const turn = { id: 'turn', role: 'assistant' as const, text: '', assets: [], created_at: '' };
     const thinking = { activity: 'thinking' as const, messages: [turn] };
-    expect(statusOf('revising', [editing], thinking)).toEqual({ label: 'Revising' });
+    expect(statusOf('revising', [editing], thinking)).toBe('revising');
     expect(statusOf('revising', [card('b', revision(1, 'undecided'))], thinking)).toBeUndefined();
   });
 
@@ -144,15 +142,11 @@ describe('request card status', () => {
   it('shows an approved request preparing, without waiting for the others', () => {
     const approved = card('a', revision(1, 'approved'));
     const others = [approved, card('b', revision(1, 'undecided'))];
-    expect(statusOf('reviewing', others)).toEqual({ label: 'Preparing' });
+    expect(statusOf('reviewing', others)).toBe('preparing');
   });
 
   it('offers to retry a request that could not start', () => {
     const failed = { ...revision(1, 'approved'), start_error: 'No worker accepted it.' };
-    expect(statusOf('reviewing', [card('a', failed)])).toEqual({
-      label: 'Couldn’t start',
-      error: 'No worker accepted it.',
-      retry: 'Retry',
-    });
+    expect(statusOf('reviewing', [card('a', failed)])).toBe('refused');
   });
 });
