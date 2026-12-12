@@ -38,7 +38,7 @@ export const SelectionRequest = Closed({
     'read',
     'inspect',
     'preview',
-    'forget',
+    'delete',
     'toggle',
     'range',
     'day',

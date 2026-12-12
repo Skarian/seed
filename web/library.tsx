@@ -258,7 +258,7 @@ function LibraryHeader({
     count,
     clear,
     changeItems,
-    visit,
+    download,
   } = state;
   const phone = useMediaQuery('(max-width:639px)');
   const selectButton = (
@@ -292,7 +292,7 @@ function LibraryHeader({
           <Button disabled={busy} variant="ghost" aria-label="Clear selection" onClick={clear}>
             {icons.close}
           </Button>
-          <strong role="status">{state.progress ?? count + ' selected'}</strong>
+          <strong role="status">{count + ' selected'}</strong>
           {phone && selectButton}
           <div className="ml-auto flex items-center justify-around bg-canvas max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:min-h-[calc(64px+env(safe-area-inset-bottom))] max-sm:border-t max-sm:border-line max-sm:pb-[env(safe-area-inset-bottom)]">
             {act(
@@ -323,7 +323,7 @@ function LibraryHeader({
             {act(
               'Download',
               icons.download,
-              () => void visit(false).catch(() => toast.error('Could not download items')),
+              () => void download().catch(() => toast.error('Could not download items')),
             )}
             {act('Delete', icons.trash, () => setDialog('delete'))}
           </div>

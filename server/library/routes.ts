@@ -9,7 +9,7 @@ import { IdParams, Mode, ModeQuery } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/library.js';
 import { conflict, errorMessage, fail } from '../core/http.js';
 import { errorCode, type StudioPaths } from '../core/storage.js';
-import { removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
+import { bulkDeletion, removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
 import { pickFrame } from './frames.js';
 import { assetFile, orientedSize, probe, type Media } from './media.js';
 import {
@@ -180,11 +180,16 @@ export function registerLibrary(
   media: Media,
   previews: Previews,
   jobs: LibraryJobs,
-  sweepCaches: () => void,
+  sweepCaches: () => Promise<unknown>,
+  cleanupFailed: (code: string) => void,
 ) {
   media.register(app);
   registerAssetLists(app, db, media, paths.data);
-  registerSelections(app, db);
+  registerSelections(
+    app,
+    db,
+    bulkDeletion(app, db, paths, jobs, previews, sweepCaches, cleanupFailed),
+  );
   registerPreviews(app, db, previews);
   app.post<Id & { Body: api.FrameBody }>(
     '/api/v1/assets/:id/frames',
@@ -217,7 +222,7 @@ export function registerLibrary(
     )
       return fail(reply, 409, 'invalid_asset', 'Cannot delete this file location.');
     const failed = (message: string) => fail(reply, 409, 'delete_failed', message);
-    return previews.withDeletion([id], () => {
+    return previews.withDeletion([id], async () => {
       try {
         removeAssetCaches(db, paths, jobs, [id]);
       } catch {
@@ -238,7 +243,7 @@ export function registerLibrary(
           jobs.save(job);
         }
       })();
-      sweepCaches();
+      await sweepCaches();
       return reply.code(204).send();
     });
   }

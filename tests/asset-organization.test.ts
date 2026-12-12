@@ -60,6 +60,81 @@ const organization = (id: string) =>
   app.inject({ url: `/api/v1/assets/${id}/organization`, headers: { host } });
 const listing = (query = '') => app.inject({ url: '/api/v1/assets' + query, headers: { host } });
 
+const select = (action: string, token?: string, mode = 'sfw') =>
+  send('POST', 'assets/selection', { action, mode, token, visible: [] });
+it('skips active inputs and unfinished outputs, and updates completed owners', async () => {
+  const input = asset('input'),
+    saving = asset('saving'),
+    first = asset('first'),
+    second = asset('second');
+  const time = '2026-09-25T00:00:00Z';
+  for (const state of ['needs_attention', 'completed']) {
+    const job = {
+      id: state,
+      state,
+      request: {
+        workflow: 'image-to-image',
+        mode: 'sfw',
+        prompt: 'Fixture',
+        count: 1,
+        seed: '42',
+        references: [{ id: 'input', asset_id: 'input', kind: 'image', role: 'source' }],
+        output: { aspect: 'source', size: 'image-768' },
+      },
+      outputs: state === 'completed' ? ['first', 'second'] : ['saving'],
+      created_at: time,
+      updated_at: time,
+      seed: '42',
+      submission_id: state,
+      submission_index: 0,
+      error: null,
+    };
+    db.prepare('INSERT INTO submissions VALUES (?,?,?)').run(state, state, '{}');
+    const insert = db.prepare('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)');
+    insert.run(state, job.request.workflow, state, JSON.stringify(job), time, time, state, 0);
+  }
+
+  const { token } = (await select('all')).json<{ token: string }>();
+  expect((await select('delete', token)).json()).toMatchObject({
+    count: 2,
+    ids: ['input', 'saving'],
+  });
+  expect(
+    db
+      .prepare(
+        "SELECT json_extract(snapshot_json,'$.deleted_outputs') FROM jobs WHERE id='completed'",
+      )
+      .pluck()
+      .get(),
+  ).toBe('["first","second"]');
+  await expect
+    .poll(() => [input, saving, first, second].map((file) => existsSync(file)))
+    .toEqual([true, true, false, false]);
+});
+it('resumes unfinished file cleanup on startup', async () => {
+  const original = asset('queued');
+  db.exec('INSERT INTO pending_unlinks SELECT relative_path FROM assets; DELETE FROM assets');
+  await app.close();
+  app = await createApp({ paths: resolvePaths(root), port: 4311 });
+  await app.ready();
+  await expect.poll(() => existsSync(original)).toBe(false);
+});
+it('consumes a 100k selection once, leaving later arrivals and other modes alone', async () => {
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+    INSERT INTO assets SELECT 'id-'||i,'image','Fixture','media/originals/'||i,'{}','2026-09-01' FROM n`);
+  asset('other', 'image', { mode: 'nsfw' });
+
+  const { token, count } = (await select('all')).json<{ token: string; count: number }>();
+  expect(count).toBe(100000);
+  asset('later');
+  expect((await select('delete', token, 'nsfw')).statusCode).toBe(404);
+  const result = await select('delete', token);
+  expect(result.json()).toMatchObject({ count, ids: [] });
+  expect((await select('delete', token)).statusCode).toBe(404);
+  expect(db.prepare('SELECT id FROM assets ORDER BY id').pluck().all()).toEqual(['later', 'other']);
+  expect(db.prepare('SELECT count(*) FROM pending_unlinks').pluck().get()).toBeGreaterThan(0);
+}, 30000);
+
 describe('asset favorites and collections', () => {
   it('persists explicit favorite and membership setters without changing saved files or metadata', async () => {
     const file = asset('one'),

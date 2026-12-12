@@ -22,6 +22,9 @@ import type {
   SavedFrame,
 } from '../shared/contracts/library.js';
 import { api, jobsChanged, read, readAsset } from './api.js';
+import { toast } from 'react-hot-toast/headless';
+import { plural } from './format.js';
+import type { SelectionRequest, SelectionResult } from '../shared/contracts/library.js';
 import { useMode } from './store.js';
 
 const keys = { library: ['library'], collections: ['collections'] } as const;
@@ -165,16 +168,29 @@ export function useLibrary(filter: LibraryFilter, indexAll = false) {
       clearInterval(timer);
     };
   }, [client, mode, kind, favorites, collection]);
-  return query;
+  const hiding = useMutationState({
+    filters: { mutationKey: ['delete-selection'], status: 'pending' },
+    select: (m) => m.state.variables,
+  });
+  const data = useMemo(() => {
+    const sets = hiding.flatMap((v) =>
+      v && typeof v === 'object' && 'ids' in v && v.ids instanceof Set ? [v.ids] : [],
+    );
+    return sets.length
+      ? query.data?.filter((item) => !sets.some((ids) => ids.has(item.id)))
+      : query.data;
+  }, [query.data, hiding]);
+  return { ...query, data };
 }
-/** Rewrites one file in every cached list. `keep` says whether the list, by its key
+/** Rewrites matching files in every cached list. `keep` says whether the list, by its key
  *  `[library, mode, kind, favorites, collection]`, still includes it. */
 async function editLibrary(
   client: QueryClient,
-  id: string,
+  target: string | Set<string>,
   keep: (key: readonly unknown[]) => boolean,
   patch: Partial<LibraryAsset> = {},
 ) {
+  const ids = typeof target === 'string' ? new Set([target]) : target;
   await client.cancelQueries({ queryKey: keys.library });
   for (const [key, data] of client.getQueriesData<Pages>({ queryKey: keys.library }))
     if (data)
@@ -183,7 +199,7 @@ async function editLibrary(
         pages: data.pages.map((page) => ({
           ...page,
           items: page.items.flatMap((item) =>
-            item.id !== id ? [item] : keep(key) ? [{ ...item, ...patch }] : [],
+            !ids.has(item.id) ? [item] : keep(key) ? [{ ...item, ...patch }] : [],
           ),
         })),
       });
@@ -204,6 +220,38 @@ export const assetQuery = (id: string | undefined) => ({
 });
 export const useAsset = (id: string | undefined) => useQuery(assetQuery(id));
 
+export function useDeleteSelection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: ['delete-selection'],
+    mutationFn: ({
+      token,
+      mode,
+    }: {
+      token: string;
+      mode: SelectionRequest['mode'];
+      ids: Set<string>;
+    }) =>
+      api<SelectionResult>('/assets/selection', ['count', 'ids'], {
+        body: { mode, token, action: 'delete', visible: [] },
+      }),
+    onSuccess: async ({ count, ids }, { ids: selected }) => {
+      const deleted = new Set(selected);
+      for (const id of ids) deleted.delete(id);
+      await editLibrary(client, deleted, () => false);
+      void client.invalidateQueries({ queryKey: keys.collections });
+      void client.invalidateQueries({ queryKey: ['asset'] });
+      jobsChanged(client);
+      const message = 'Deleted ' + plural(count, 'item');
+      if (ids.length) toast.error(message + '. ' + ids.length + ' could not be deleted.');
+      else toast.success(message);
+    },
+    onError: () => {
+      toast.error('Could not delete selected items');
+      void client.invalidateQueries({ queryKey: keys.library });
+    },
+  });
+}
 export function useDeleteAsset() {
   const client = useQueryClient();
   return useMutation({
