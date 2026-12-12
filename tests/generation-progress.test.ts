@@ -1,3 +1,4 @@
+import { jobsFixture, workerStatus } from './local-fixture.js';
 import { it, expect } from 'vitest';
 import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
@@ -30,6 +31,9 @@ it('keeps only known engine phases and a bounded percent', () => {
 it('shows four plain steps, with a percent while generating and elapsed time otherwise', () => {
   const start = new Date('2026-11-02T10:00:00Z'),
     at = (s: number) => start.getTime() + s * 1000;
+  expect(
+    progressLabel(nextProgress(undefined, 'starting', undefined, start), 'text-to-video', at(0)),
+  ).toBe('Starting engine…');
   const loading = nextProgress(undefined, 'loading', undefined, start);
   expect(progressLabel(loading, 'text-to-video', at(0))).toBe('Loading models…');
   expect(
@@ -74,7 +78,7 @@ for (const [workflow, role] of [
       // Synthetic request; the engine holds it running so its phase can be observed.
       const workflows = role === 'image' ? ['text-to-image', 'image-to-image'] : ['text-to-video'];
       const prepare = f.worker.prepare.getMockImplementation()!;
-      let phase: EnginePhase = { phase: 'loading' };
+      let phase: EnginePhase | undefined;
       f.worker.prepare.mockImplementation(async (w) => {
         const health = await prepare(w);
         return w.current_job_id
@@ -155,6 +159,10 @@ for (const [workflow, role] of [
         }
       };
       await settle();
+      expect(jobs.get(job.id)?.state).toBe('running');
+      expect(jobs.get(job.id)?.progress).toBeUndefined();
+      phase = { phase: 'loading' };
+      await settle();
       expect(jobs.get(job.id)).toMatchObject({ state: 'running', progress: { phase: 'loading' } });
       const loadingSince = jobs.get(job.id)!.progress!.since;
       await settle();
@@ -174,3 +182,24 @@ for (const [workflow, role] of [
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+it('follows a cold local start and the phases reported by its attempt', () =>
+  jobsFixture(async (f) => {
+    f.accept();
+    const { id } = await f.one('cold-local-phases', { target: 'local' });
+    await f.jobs.reconcile();
+    expect(f.read(id).progress?.phase).toBe('starting');
+    await f.settle();
+    expect(f.read(id).progress).toBeUndefined();
+    for (const phase of ['loading', 'generating', 'finishing'] as const) {
+      f.status.mockResolvedValue(
+        workerStatus({
+          state: 'busy',
+          active_prompt_id: f.attempt(id),
+          execution_activity: { phase },
+        }),
+      );
+      await f.settle();
+      expect(f.read(id).progress?.phase).toBe(phase);
+    }
+  }));

@@ -1,3 +1,5 @@
+import { Jobs } from '../server/jobs/jobs.js';
+import { bindExecutor } from '../server/pool/executors.js';
 import { vi } from 'vitest';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,7 +12,7 @@ import type { AdapterInventory } from '../server/local/adapters.js';
 import { WorkerConnection, type WorkerStatus } from '../server/worker/connection.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { LocalInstallation } from '../server/local/installation.js';
-import { tempStudio } from './fake-pool.js';
+import { fakePool, tempStudio } from './fake-pool.js';
 import { Loras } from '../server/loras/loras.js';
 
 /** A synthetic Civitai catalog entry whose revision and file hash repeat `letter`. */
@@ -157,7 +159,7 @@ function setup() {
   const context = { root, db, paths, local, runtime, engine, status, json, request, job, crash };
   return { ...context, advance, rewrite };
 }
-export type Context = ReturnType<typeof setup>;
+type Context = ReturnType<typeof setup>;
 /** Runs `run` against a fresh local worker with a fake engine, then removes its studio. */
 export async function fixture(run: (context: Context) => Promise<void>) {
   const context = setup();
@@ -168,4 +170,47 @@ export async function fixture(run: (context: Context) => Promise<void>) {
     context.db.close();
     rmSync(context.root, { recursive: true, force: true });
   }
+}
+
+function jobsSetup(context: Context) {
+  const { db, paths, local } = context,
+    cloud = fakePool(db, paths);
+  cloud.pool.local = local;
+  vi.spyOn(cloud.pool, 'executionDriver').mockImplementation((worker) =>
+    bindExecutor(cloud.worker, worker),
+  );
+  const jobs = new Jobs(db, paths, cloud.pool);
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) {
+      await local.tick();
+      await jobs.reconcile();
+    }
+  };
+  const accept = () =>
+    cloud.worker.submit.mockImplementation((_worker, body) => {
+      cloud.receipts.set(String(body.prompt_id), { submission: { engine_session_id: 'engine' } });
+      return Promise.resolve();
+    });
+  const fail = (message: string) => {
+    throw Error(message);
+  };
+  const one = async (key: string, extra: object = {}) =>
+    (await jobs.submit({ ...context.request, ...extra }, key)).jobs[0] ?? fail('No job.');
+  const read = (id: string) => jobs.get(id) ?? fail('Missing job.');
+  const attempt = (id: string) => read(id).worker?.execution_id ?? fail('Missing attempt.');
+  return { ...context, ...cloud, jobs, settle, accept, one, read, attempt };
+}
+export type JobsContext = ReturnType<typeof jobsSetup>;
+export function jobsFixture(run: (context: JobsContext) => Promise<void>) {
+  return fixture(async (context) => {
+    const f = jobsSetup(context);
+    try {
+      await context.local.enable(true);
+      await run(f);
+    } finally {
+      await f.jobs.close();
+      await f.jobs.media.close();
+      await f.pool.close();
+    }
+  });
 }

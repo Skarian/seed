@@ -20,16 +20,13 @@ WORKSPACE_ID = json.loads(
     (Path(os.environ["SEED_WORKSPACE"]) / ".seed/workspace.json").read_text()
 )["workspace_id"]
 
-# Activity is transient and belongs to this engine session. Forward all native
-# events unchanged; only retain the current job's phase and the sampler's latest
-# completed step. Phases come from each node's class, never from fixed node IDs:
-# loading (models, text, references, and the move onto the GPU until the first
-# sampler step), generating (sampler steps), finishing (decode and save).
+# Loader nodes read weights from storage. Later, Comfy may move weights to the
+# device inside a sampler, encoder or decoder, including after an idle unload.
+LOADERS = {"UNETLoader", "CLIPLoader", "VAELoader", "LoraLoader", "LoraLoaderModelOnly"}
 SAMPLERS = frozenset({"KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"})
 SAMPLING_PROGRESS = None
 EXECUTION_ACTIVITY = None
-_RUNNING = {"prompt_id": None, "classes": {}, "sampled": False}
-_send_sync = PromptServer.instance.send_sync
+_RUNNING = {"prompt_id": None, "classes": {}}
 
 
 def node_classes(prompt_id):
@@ -65,36 +62,29 @@ def node_class(data):
     return ""
 
 
-def send_with_progress(event, data, sid=None):
+def observe_progress(event, data):
     global SAMPLING_PROGRESS, EXECUTION_ACTIVITY
     try:
         if event == "execution_start" and isinstance(data, dict):
             prompt_id = data.get("prompt_id")
-            _RUNNING.update(prompt_id=prompt_id, classes=node_classes(prompt_id), sampled=False)
+            _RUNNING.update(prompt_id=prompt_id, classes=node_classes(prompt_id))
             SAMPLING_PROGRESS = None
-            EXECUTION_ACTIVITY = {"prompt_id": prompt_id, "phase": "loading"}
+            EXECUTION_ACTIVITY = None
         elif event == "executing" and isinstance(data, dict):
             prompt_id = data.get("prompt_id")
             if data.get("node") is None:
                 EXECUTION_ACTIVITY = None
             else:
                 if prompt_id != _RUNNING["prompt_id"]:
-                    _RUNNING.update(
-                        prompt_id=prompt_id, classes=node_classes(prompt_id), sampled=False
-                    )
+                    _RUNNING.update(prompt_id=prompt_id, classes=node_classes(prompt_id))
                 name = node_class(data)
                 if name in SAMPLERS:
-                    # Weights reach the GPU after the sampler starts: still loading until step one.
-                    phase = (
-                        (EXECUTION_ACTIVITY or {}).get("phase")
-                        if (EXECUTION_ACTIVITY or {}).get("prompt_id") == prompt_id
-                        else None
-                    )
-                    phase = phase if phase == "generating" else "loading"
-                elif finishing_class(name) or _RUNNING["sampled"]:
+                    SAMPLING_PROGRESS = None
+                    phase = "generating"
+                elif finishing_class(name):
                     phase = "finishing"
                 else:
-                    phase = "loading"
+                    phase = "loading" if name in LOADERS else None
                 EXECUTION_ACTIVITY = {"prompt_id": prompt_id, "phase": phase}
         elif event == "progress" and isinstance(data, dict):
             value, total = data.get("value"), data.get("max")
@@ -107,8 +97,6 @@ def send_with_progress(event, data, sid=None):
                 and total > 0
                 and 0 <= value <= total
             ):
-                _RUNNING["sampled"] = True
-                EXECUTION_ACTIVITY = {"prompt_id": data.get("prompt_id"), "phase": "generating"}
                 SAMPLING_PROGRESS = {
                     "prompt_id": data.get("prompt_id"),
                     "node": str(data.get("node")),
@@ -116,10 +104,6 @@ def send_with_progress(event, data, sid=None):
                 }
     except Exception:
         pass  # Progress is advisory; never interfere with ComfyUI's own events.
-    return _send_sync(event, data, sid)
-
-
-PromptServer.instance.send_sync = send_with_progress
 
 
 @PromptServer.instance.routes.get("/studio/session")
@@ -140,5 +124,11 @@ async def studio_session(request):
 NODE_CLASS_MAPPINGS.update(IMAGE_NODES)
 NODE_DISPLAY_NAME_MAPPINGS = {}
 
-install(PromptServer.instance, os.environ["SEED_WORKSPACE"], WORKSPACE_ID, ENGINE_SESSION_ID)
+install(
+    PromptServer.instance,
+    os.environ["SEED_WORKSPACE"],
+    WORKSPACE_ID,
+    ENGINE_SESSION_ID,
+    observe_progress,
+)
 install_stop(PromptServer.instance, os.environ["SEED_WORKSPACE"], WORKSPACE_ID, ENGINE_SESSION_ID)

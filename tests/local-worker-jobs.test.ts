@@ -2,11 +2,9 @@ import { it, expect, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fakePool } from './fake-pool.js';
-import { Jobs } from '../server/jobs/jobs.js';
-import { bindExecutor } from '../server/pool/executors.js';
 import type { WorkerReceipt } from '../server/worker/contracts.js';
 import type { AdapterInventory } from '../server/local/adapters.js';
-import { catalog, deferred, fixture, type Context } from './local-fixture.js';
+import { catalog, deferred, fixture, jobsFixture, type JobsContext } from './local-fixture.js';
 it('routes Auto to existing rentals first, uses local capacity when busy, and respects overrides', () =>
   fixture(async ({ local, db, paths, request, job }) => {
     const cloud = fakePool(db, paths);
@@ -43,48 +41,6 @@ it('keeps local device rows out of rental recovery and billing', () =>
       await cloud.pool.close();
     }
   }));
-function jobsSetup(context: Context) {
-  const { db, paths, local } = context,
-    cloud = fakePool(db, paths);
-  cloud.pool.local = local;
-  vi.spyOn(cloud.pool, 'executionDriver').mockImplementation((worker) =>
-    bindExecutor(cloud.worker, worker),
-  );
-  const jobs = new Jobs(db, paths, cloud.pool);
-  const settle = async () => {
-    for (let i = 0; i < 8; i++) {
-      await local.tick();
-      await jobs.reconcile();
-    }
-  };
-  const accept = () =>
-    cloud.worker.submit.mockImplementation((_worker, body) => {
-      cloud.receipts.set(String(body.prompt_id), { submission: { engine_session_id: 'engine' } });
-      return Promise.resolve();
-    });
-  const fail = (message: string) => {
-    throw Error(message);
-  };
-  const one = async (key: string, extra: object = {}) =>
-    (await jobs.submit({ ...context.request, ...extra }, key)).jobs[0] ?? fail('No job.');
-  const read = (id: string) => jobs.get(id) ?? fail('Missing job.');
-  const attempt = (id: string) => read(id).worker?.execution_id ?? fail('Missing attempt.');
-  return { ...context, ...cloud, jobs, settle, accept, one, read, attempt };
-}
-type JobsContext = ReturnType<typeof jobsSetup>;
-function jobsFixture(run: (context: JobsContext) => Promise<void>) {
-  return fixture(async (context) => {
-    const f = jobsSetup(context);
-    try {
-      await context.local.enable(true);
-      await run(f);
-    } finally {
-      await f.jobs.close();
-      await f.jobs.media.close();
-      await f.pool.close();
-    }
-  });
-}
 /** Interrupts a submitted local attempt and returns its job and attempt id. */
 async function interrupted(f: JobsContext, key: string) {
   f.accept();

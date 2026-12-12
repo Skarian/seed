@@ -102,7 +102,7 @@ def load_hook(tmp_path, monkeypatch, running):
 def phases(module, events):
     seen = []
     for event, data in events:
-        module.send_with_progress(event, data)
+        module.observe_progress(event, data)
         activity = module.EXECUTION_ACTIVITY
         progress = module.SAMPLING_PROGRESS
         seen.append(
@@ -110,7 +110,7 @@ def phases(module, events):
             if activity is None
             else (
                 activity["phase"],
-                progress["percent"] if activity["phase"] == "generating" else None,
+                progress["percent"] if progress and activity["phase"] == "generating" else None,
             )
         )
     return seen
@@ -120,6 +120,7 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
     graph = {
         "1": {"class_type": "UNETLoader"},
         "2": {"class_type": "CLIPLoader"},
+        "30": {"class_type": "LoraLoaderModelOnly"},
         "4": {"class_type": "CLIPTextEncode"},
         "7": {"class_type": "KSampler"},
         "8": {"class_type": "VAEDecode"},
@@ -139,27 +140,31 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
             ("execution_start", {"prompt_id": "job"}),
             run("1"),
             run("2"),
+            run("30"),
             run("4"),
             run("7"),
             step(2),
             step(4),
             run("8"),
+            step(6),
             run("9"),
             ("executing", {"node": None, "prompt_id": "job"}),
         ],
     ) == [
+        None,
         ("loading", None),
         ("loading", None),
         ("loading", None),
-        ("loading", None),
-        ("loading", None),
+        (None, None),
+        ("generating", None),
         ("generating", 25),
         ("generating", 50),
         ("finishing", None),
         ("finishing", None),
+        ("finishing", None),
         None,
     ]
-    assert len(sent) == 10  # Every native event is still forwarded.
+    assert sent == []  # Observing never emits or forwards engine events.
 
 
 def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, monkeypatch):
@@ -189,9 +194,9 @@ def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, m
             run("14"),
         ],
     ) == [
-        ("loading", None),
-        ("loading", None),
-        ("loading", None),
+        None,
+        (None, None),
+        ("generating", None),
         ("generating", 75),
         ("generating", 75),
         ("finishing", None),
@@ -202,13 +207,13 @@ def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, m
 
 def test_unknown_events_never_break_forwarding(tmp_path, monkeypatch):
     module, sent = load_hook(tmp_path, monkeypatch, [])
-    module.send_with_progress("executing", {"node": "5", "prompt_id": "missing"})
-    module.send_with_progress(
+    module.observe_progress("executing", {"node": "5", "prompt_id": "missing"})
+    module.observe_progress(
         "progress", {"node": "5", "prompt_id": "missing", "value": float("nan"), "max": 1}
     )
-    module.send_with_progress("status", "not-a-dict")
+    module.observe_progress("status", "not-a-dict")
     assert (
-        module.EXECUTION_ACTIVITY == {"prompt_id": "missing", "phase": "loading"}
+        module.EXECUTION_ACTIVITY == {"prompt_id": "missing", "phase": None}
         and module.SAMPLING_PROGRESS is None
     )
-    assert len(sent) == 3
+    assert sent == []

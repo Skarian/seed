@@ -94,7 +94,7 @@ async def engine(tmp_path, monkeypatch, valid=True, observe_request=None):
     )
     queue_server = server
     server.prompt_queue.server = queue_server
-    module.install(server, tmp_path / "volume", "workspace", "current-engine")
+    module.install(server, tmp_path / "volume", "workspace", "current-engine", lambda *args: None)
 
     @web.middleware
     async def observed(request, handler):

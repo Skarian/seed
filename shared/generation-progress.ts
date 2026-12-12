@@ -3,7 +3,7 @@ import type { EnginePhase } from './contracts/pool.js';
 
 /**
  * What the user sees while one output runs. Engines report many technical steps;
- * Seed shows four: Starting, Loading models, Generating with a percent, and
+ * Seed shows Starting engine, Loading models, Generating (with percent when available), and
  * Finishing (decoding and saving). Only the phase and a number cross from the
  * engine. Prompt text and media never do.
  */
@@ -63,7 +63,9 @@ export function progressParts(progress: GenerationProgress, workflow: string, no
     };
   const name = progress.preparing_loras
     ? 'Preparing LoRAs'
-    : { starting: 'Starting', loading: 'Loading models', finishing: 'Finishing' }[progress.phase];
+    : { starting: 'Starting engine', loading: 'Loading models', finishing: 'Finishing' }[
+        progress.phase
+      ];
   const seconds = elapsedSeconds(progress, now);
   return { name, detail: seconds > 0 ? formatElapsed(seconds) : '' };
 }

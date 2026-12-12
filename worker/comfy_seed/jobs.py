@@ -85,7 +85,7 @@ def output_spec(graph, job_id):
     return result
 
 
-def install(server, workspace, workspace_id, engine_id):
+def install(server, workspace, workspace_id, engine_id, observe_progress):
     lock = asyncio.Lock()
     server.seed_terminal_error = None
     original_done = server.prompt_queue.task_done
@@ -94,6 +94,7 @@ def install(server, workspace, workspace_id, engine_id):
     if original_send:
 
         def send(event, data, sid=None):
+            observe_progress(event, data)
             if event == "execution_start" and isinstance(data, dict):
                 job_id = data.get("prompt_id")
                 try:
