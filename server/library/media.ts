@@ -1,6 +1,7 @@
+import { metadataSql } from '../core/db.js';
 import { optional, type IdParams } from '../../shared/contracts/common.js';
 import { StoredMetadata } from '../../shared/contracts/library.js';
-import { assetOrganization, metadataSql } from './organization.js';
+import { assetOrganization } from './organization.js';
 
 import type Database from 'better-sqlite3';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';

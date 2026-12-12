@@ -20,7 +20,10 @@ import { Admin } from './admin.js';
 
 import { ChatDialogs, ChatList } from './chat-list.js';
 import { Generate } from './generate.js';
-import { Library } from './library.js';
+import { workflowIds, type WorkflowId } from '../shared/studio.js';
+import { workflowNames } from './format.js';
+
+import { Library, LibraryNav } from './library.js';
 import { WorkerToasts, WorkersDialog, WorkersStatus } from './workers.js';
 import { navigate, useRoute, type Route } from './router.js';
 
@@ -161,9 +164,11 @@ type SidebarProps = {
   route: Route;
   go: (path: string) => void;
   onOpen: () => void;
+  workflow: WorkflowId;
+  setWorkflow: (id: WorkflowId) => void;
   drawer: boolean;
 };
-function Sidebar({ route, go, onOpen, drawer }: SidebarProps) {
+function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarProps) {
   return (
     <div className="flex h-full flex-col bg-panel">
       <div className="flex items-center gap-1 px-2 pb-2 pt-3">
@@ -185,7 +190,29 @@ function Sidebar({ route, go, onOpen, drawer }: SidebarProps) {
           />
         ))}
       </nav>
-      <ChatList go={go} onOpen={onOpen} />
+      {route.page === 'chat' ? (
+        <ChatList go={go} onOpen={onOpen} />
+      ) : (
+        <div className="mt-3 min-h-0 flex-1 overflow-y-auto border-t border-line p-2">
+          {route.page === 'library' ? (
+            <LibraryNav close={onOpen} />
+          ) : (
+            route.page === 'generate' &&
+            workflowIds.map((id) => (
+              <NavButton
+                key={id}
+                label={workflowNames[id]}
+                icon={icons.generate}
+                current={workflow === id}
+                onClick={() => {
+                  setWorkflow(id);
+                  onOpen();
+                }}
+              />
+            ))
+          )}
+        </div>
+      )}
       <div className="px-2 pb-1">
         <NavButton
           label="Admin"
@@ -233,6 +260,7 @@ function Toasts() {
 const titles = { generate: 'Generate', chat: 'Chat', library: 'Library', admin: 'Admin' };
 export function Shell() {
   const route = useRoute();
+  const [workflow, setWorkflow] = useState<WorkflowId>('text-to-image');
   const { data: chatPage } = useQuery({
     queryKey: ['chat-page'],
     queryFn: () => import('./chat.js'),
@@ -256,7 +284,27 @@ export function Shell() {
     navigate(path);
     close();
   };
-  const sidebar = <Sidebar route={route} go={go} onOpen={close} drawer={!wide} />;
+  const drawerButton = !wide && (
+    <IconButton
+      ref={toggle}
+      label="Toggle sidebar"
+      aria-expanded={drawer}
+      aria-controls="app-sidebar"
+      onClick={() => setDrawer(true)}
+    >
+      {icons.menu}
+    </IconButton>
+  );
+  const sidebar = (
+    <Sidebar
+      workflow={workflow}
+      setWorkflow={setWorkflow}
+      route={route}
+      go={go}
+      onOpen={close}
+      drawer={!wide}
+    />
+  );
   return (
     <div className="flex min-h-dvh">
       {wide ? (
@@ -288,26 +336,22 @@ export function Shell() {
         </Drawer.Root>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        {!wide && (
+        {!wide && route.page !== 'library' && (
           <header className="sticky top-0 z-30 flex h-13 items-center gap-1.5 border-b border-line bg-canvas/85 px-2 backdrop-blur-md">
-            <IconButton
-              ref={toggle}
-              label="Toggle sidebar"
-              aria-expanded={drawer}
-              aria-controls="app-sidebar"
-              onClick={() => setDrawer(true)}
-            >
-              {icons.menu}
-            </IconButton>
+            {drawerButton}
             <span className="font-semibold tracking-[-0.01em]">{titles[route.page]}</span>
           </header>
         )}
         <main className="min-w-0 flex-1">
           {/* Generate stays mounted, hidden, while another page shows. */}
-          <Generate active={route.page === 'generate'} />
+          <Generate
+            workflow={workflow}
+            setWorkflow={setWorkflow}
+            active={route.page === 'generate'}
+          />
           {route.page === 'chat' &&
             (chatPage ? <chatPage.Chat chatId={route.chatId} /> : <Spinner label="Loading chat" />)}
-          {route.page === 'library' && <Library />}
+          {route.page === 'library' && <Library drawerButton={drawerButton} />}
           {route.page === 'admin' && <Admin section={route.section} />}
         </main>
       </div>

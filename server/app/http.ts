@@ -140,7 +140,11 @@ export async function createApp(options: {
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
     const activity = new Activity(paths);
     const chats = new Chats(db, paths, jobs, options.chatFetch);
-    const previews = new Previews(paths.data, paths.cache);
+    const previews = new Previews(paths.data, paths.cache, (id, color) => {
+      db.prepare(
+        "UPDATE assets SET metadata_json=json_set(metadata_json,'$.dominant_color',?) WHERE id=?",
+      ).run(color, id);
+    });
     const sweepCaches = () =>
       sweepMediaCaches(db, paths, jobs, (failure) =>
         record('media.cache_cleanup', failure, 'warn'),

@@ -7,6 +7,10 @@ export const LibraryAsset = Type.Object({
   kind: MediaKind,
   name: Type.String(),
   created_at: Type.String(),
+  width: optional.number,
+  height: optional.number,
+  duration: optional.number,
+  dominant_color: optional.string,
   mode: Type.Optional(Mode),
   favorite: optional.boolean,
   executor: Type.Optional(Executor),
@@ -15,6 +19,7 @@ export const LibraryAsset = Type.Object({
 export type LibraryAsset = Static<typeof LibraryAsset>;
 export const LibraryQuery = Type.Object({
   cursor: optional.string,
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
   kind: Type.Optional(MediaKind),
   mode: Type.Optional(Mode),
   favorites: optional.boolean,
@@ -23,6 +28,51 @@ export const LibraryQuery = Type.Object({
 export type LibraryQuery = Static<typeof LibraryQuery>;
 export const LibraryPage = Page(LibraryAsset);
 export type LibraryPage = Static<typeof LibraryPage>;
+export const SelectionRequest = Closed({
+  mode: Mode,
+  kind: Type.Optional(MediaKind),
+  favorites: optional.boolean,
+  collection_id: optional.string,
+  token: optional.string,
+  action: Type.Enum([
+    'read',
+    'inspect',
+    'preview',
+    'forget',
+    'toggle',
+    'range',
+    'day',
+    'all',
+    'favorite',
+    'add',
+    'remove',
+    'undo',
+    'page',
+    'clear',
+  ]),
+  id: optional.string,
+  anchor: optional.string,
+  start: optional.string,
+  end: optional.string,
+  collection: optional.string,
+  visible: Type.Array(Type.String(), { maxItems: 512 }),
+  after: optional.string,
+});
+export type SelectionRequest = Static<typeof SelectionRequest>;
+export const SelectionResult = Type.Object({
+  sample: Type.Optional(Type.Array(Type.Object({ id: Type.String(), kind: MediaKind }))),
+  token: Type.String(),
+  count: Type.Integer(),
+  selected: Type.Array(Type.String()),
+  collections: Type.Array(Type.String()),
+  ids: Type.Array(Type.String()),
+  undo: optional.string,
+});
+export type SelectionResult = Static<typeof SelectionResult>;
+export const PreviewBatch = Closed({
+  ids: Type.Array(Type.String(), { minItems: 1, maxItems: 96 }),
+});
+export type PreviewBatch = Static<typeof PreviewBatch>;
 export const PreviewQuery = Type.Object({ size: optional.string });
 export type PreviewQuery = Static<typeof PreviewQuery>;
 

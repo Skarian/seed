@@ -6,7 +6,7 @@ import {
   useSaveNote,
   useSetFavorite,
 } from './library-api.js';
-import { Button, Field, Notice, TextArea, cx, icons, toast } from './ui.js';
+import { Button, Field, Notice, TextArea, toast } from './ui.js';
 
 // A saved file's star and note, and history entries for overlays.
 
@@ -78,33 +78,6 @@ export function useFavoriteAction(id: string, saved?: boolean) {
     disabled: useOrganizing(id) || favorite === undefined,
     onSelect: () => set.mutate(!favorite, { onError: (error) => toast.error(error.message) }),
   };
-}
-
-/** The star. `saved` is the last read value; a pending change shows at once everywhere.
- *  `name` goes into the accessible name where many stars share a page. */
-export function FavoriteButton(props: {
-  id: string;
-  saved?: boolean;
-  className: string;
-  name?: string;
-}) {
-  const { favorite, label, disabled, onSelect } = useFavoriteAction(props.id, props.saved);
-  const named =
-    props.name &&
-    (favorite ? `Remove ${props.name} from favorites` : `Add ${props.name} to favorites`);
-  return (
-    <button
-      type="button"
-      aria-label={named || label}
-      title={label}
-      aria-pressed={!!favorite}
-      disabled={disabled}
-      className={cx(props.className, favorite && 'text-[#e9b949]!')}
-      onClick={onSelect}
-    >
-      {favorite ? icons.starred : icons.star}
-    </button>
-  );
 }
 
 /** The note Seed reads when this file is used as an input. Saves against its revision. */

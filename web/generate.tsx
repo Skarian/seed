@@ -234,9 +234,16 @@ function CreateArea(props: {
 
 /** Generate: build one request directly. It stays mounted while other pages show, so drafts,
  *  uploads, branch loading and completion toasts carry on in the background. */
-export function Generate({ active }: { active: boolean }) {
+export function Generate({
+  active,
+  workflow,
+  setWorkflow,
+}: {
+  active: boolean;
+  workflow: WorkflowId;
+  setWorkflow: (id: WorkflowId) => void;
+}) {
   const mode = useMode();
-  const [workflow, setWorkflow] = useState<WorkflowId>('text-to-image');
   const [view, setView] = useState(0);
   const scope = `${mode}:${workflow}`;
   const draft = useStore((state) => state.drafts[workflow]);
@@ -295,7 +302,9 @@ export function Generate({ active }: { active: boolean }) {
     >
       <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 wide:mb-8">
         <h1 className="text-2xl font-semibold tracking-[-0.025em] max-wide:sr-only">Generate</h1>
-        <WorkflowPicker value={workflow} onChange={setWorkflow} />
+        <div className="wide:hidden">
+          <WorkflowPicker value={workflow} onChange={setWorkflow} />
+        </div>
       </header>
       <div
         key={`${scope}:${active}:${view}`}

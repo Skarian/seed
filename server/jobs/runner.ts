@@ -318,8 +318,10 @@ async function verifyImage(file: string) {
   const m = await sharp(file).metadata();
   if (!m.width || !m.height || m.format !== 'png')
     throw new TransferIntegrityError('Invalid image output.');
-  await sharp(file).stats();
-  return { width: m.width, height: m.height };
+  const {
+    dominant: { r, g, b },
+  } = await sharp(file).stats();
+  return { width: m.width, height: m.height, dominant_color: `rgb(${r},${g},${b})` };
 }
 async function verifyVideo(file: string) {
   const m = await probe(file);

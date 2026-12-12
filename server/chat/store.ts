@@ -1,3 +1,4 @@
+import { metadataSql } from '../core/db.js';
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
 import { Compile } from 'typebox/compile';
@@ -17,7 +18,6 @@ import type { StudioPaths } from '../core/storage.js';
 import { imageRequest, parseSavedRequests } from '../requests/workflows.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { Jobs } from '../jobs/jobs.js';
-import { metadataSql } from '../library/organization.js';
 import { finishTurn } from './provider.js';
 
 const Summary = Type.Object({ through: Type.Number(), text: Type.String() });

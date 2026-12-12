@@ -2,6 +2,15 @@ import Database from 'better-sqlite3';
 import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
+const damaged = '{"state":"damaged"}';
+/**
+ * `metadata_json` for SQL reads. Text that is not a JSON object reads as state `damaged`,
+ * so one damaged asset drops out of Library queries instead of failing them. CASE checks
+ * its branches in order, so json_type never sees text that is not JSON.
+ */
+export const metadataSql = (column = 'metadata_json') =>
+  `(CASE WHEN NOT json_valid(${column}) THEN '${damaged}' WHEN json_type(${column})<>'object' THEN '${damaged}' ELSE ${column} END)`;
+
 const schema = `
   CREATE TABLE assets (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('image','video','audio')), name TEXT NOT NULL, relative_path TEXT NOT NULL UNIQUE, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
   CREATE TABLE jobs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL, state TEXT NOT NULL, snapshot_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submission_id TEXT NOT NULL, submission_index INTEGER NOT NULL);
@@ -182,6 +191,9 @@ export function openDatabase(dataDirectory: string) {
         return retireLegacyRecords(db, dataDirectory);
       })()();
     }
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS assets_library_scope ON assets(COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw'), created_at DESC,id DESC,kind) WHERE COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
+    );
     db.exec('CREATE INDEX IF NOT EXISTS assets_newest ON assets(created_at DESC,id DESC)');
     return db;
   } catch (error) {

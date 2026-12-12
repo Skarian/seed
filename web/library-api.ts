@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   mutationOptions,
+  replaceEqualDeep,
   useInfiniteQuery,
   useIsMutating,
   useMutation,
@@ -32,12 +33,36 @@ export type LibraryKind = 'all' | LibraryAsset['kind'];
 export type LibraryFilter = { kind: LibraryKind; favorites: boolean; collection: string };
 const asset = (id: string, rest = '') => `/assets/${encodeURIComponent(id)}${rest}`;
 
-const unique = (data: Pages) => {
-  const seen = new Set<string>();
-  return data.pages
-    .flatMap((page) => page.items)
-    .filter((item) => !seen.has(item.id) && !!seen.add(item.id));
-};
+// A layout can reuse completed rows only when the query appended to this exact list.
+export const appendedTo = new WeakMap<LibraryAsset[], WeakRef<LibraryAsset[]>>();
+function useUniquePages() {
+  return useMemo(() => {
+    let pages: LibraryPage[] = [],
+      items: LibraryAsset[] = [],
+      seen = new Set<string>();
+    return (data: Pages) => {
+      if (pages === data.pages) return items;
+      const append =
+        pages.length > 0 &&
+        data.pages.length > pages.length &&
+        pages.every((p, i) => p === data.pages[i]);
+      const previous = items;
+      if (!append) {
+        seen = new Set();
+        items = [];
+      } else items = items.slice();
+      for (const page of data.pages.slice(append ? pages.length : 0))
+        for (const item of page.items)
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            items.push(item);
+          }
+      if (append) appendedTo.set(items, new WeakRef(previous));
+      pages = data.pages;
+      return items;
+    };
+  }, []);
+}
 const pageQuery = (mode: string, { kind, favorites, collection }: LibraryFilter, cursor = '') => {
   const query = new URLSearchParams({ mode });
   if (kind !== 'all') query.set('kind', kind);
@@ -46,12 +71,25 @@ const pageQuery = (mode: string, { kind, favorites, collection }: LibraryFilter,
   if (cursor) query.set('cursor', cursor);
   return `/assets?${query}`;
 };
+export function useLibraryCount(filter: LibraryFilter) {
+  const mode = useMode();
+  return useQuery({
+    queryKey: ['library-count', mode, filter],
+    queryFn: read<{ count: number }>(
+      pageQuery(mode, filter).replace('/assets?', '/assets/count?'),
+      ['count'],
+    ),
+    select: (data) => data.count,
+    refetchInterval: 3000,
+  });
+}
 const readPage = (path: string, signal: AbortSignal) =>
   api<LibraryPage>(path, ['items', 'next_cursor'], { signal });
 /** A fresh first page replaces the old one. With more pages loaded, the old first page's other
  *  files stay, since the next page was read from its cursor. */
 function mergeFirst(data: Pages, fresh: LibraryPage): Pages {
   const [first, ...rest] = data.pages;
+  if (first && replaceEqualDeep(first, fresh) === first) return data;
   if (!first || !rest.length) return { ...data, pages: [fresh] };
   const ids = new Set(fresh.items.map((item) => item.id));
   const kept = first.items.filter((item) => !ids.has(item.id));
@@ -81,18 +119,30 @@ export async function refreshFirstPage(
 }
 /** Newest first, 50 a page. Every 3 s only the first page is read again and merged, so a long
  *  scrolled list costs one request a poll. */
-export function useLibrary(filter: LibraryFilter) {
+export function useLibrary(filter: LibraryFilter, indexAll = false) {
   const mode = useMode();
   const client = useQueryClient();
   const { kind, favorites, collection } = filter;
+  const unique = useUniquePages();
   const query = useInfiniteQuery({
     queryKey: [...keys.library, mode, kind, favorites, collection],
-    queryFn: ({ signal, pageParam }) => readPage(pageQuery(mode, filter, pageParam), signal),
+    queryFn: ({ signal, pageParam }) =>
+      readPage(
+        pageQuery(mode, filter, pageParam) + (indexAll && pageParam ? '&limit=1000' : ''),
+        signal,
+      ),
     initialPageParam: '',
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     select: unique,
+    structuralSharing: false,
     refetchOnWindowFocus: false,
   });
+  const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+  useEffect(() => {
+    if (!indexAll || !hasNextPage || isFetching || isFetchNextPageError) return undefined;
+    const idle = window.setTimeout(() => void fetchNextPage(), 100);
+    return () => window.clearTimeout(idle);
+  }, [indexAll, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
   useEffect(() => {
     const queryKey = [...keys.library, mode, kind, favorites, collection];
     const path = pageQuery(mode, { kind, favorites, collection });
@@ -268,4 +318,37 @@ export function useSaveFrame(id: string) {
       }),
     onSuccess: () => void client.invalidateQueries({ queryKey: keys.library }),
   });
+}
+
+/** Browses the visible list by identity: polling never changes the file on screen, a file
+ *  that leaves the list hands over to its neighbour, and stepping past the end loads more. */
+export function useBrowse(
+  items: LibraryAsset[],
+  query: ReturnType<typeof useLibrary>,
+  scope: string,
+) {
+  const [selected, setSelected] = useState<{ id: string; index: number; scope: string } | null>(
+    null,
+  );
+  const live = selected?.scope === scope ? selected : null;
+  const found = live ? items.findIndex((item) => item.id === live.id) : -1;
+  const index = found >= 0 ? found : Math.min(live?.index ?? 0, items.length - 1);
+  const current = live ? items[index] : undefined;
+  // Adopt the neighbour, or close, while rendering: the next poll then follows the new file.
+  if (selected && !current) setSelected(null);
+  else if (current && selected && (current.id !== selected.id || index !== selected.index))
+    setSelected({ id: current.id, index, scope });
+  const go = async (next: number) => {
+    const item =
+      items[next] ??
+      (next === items.length ? (await query.fetchNextPage()).data?.[next] : undefined);
+    if (item) setSelected({ id: item.id, index: next, scope });
+  };
+  return {
+    asset: current,
+    index,
+    open: (item: LibraryAsset) => setSelected({ id: item.id, index: items.indexOf(item), scope }),
+    go,
+    close: () => setSelected(null),
+  };
 }

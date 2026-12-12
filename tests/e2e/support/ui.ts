@@ -276,3 +276,32 @@ export async function resizePrompt(field: Locator) {
   await grip.press('ArrowUp');
   await expect.poll(height).toBeCloseTo(before + 56, 0);
 }
+
+export async function expectLibrarySelectionLayout(
+  page: Page,
+  tiles: Locator,
+  viewportWidth: number,
+) {
+  const bounds = await page.getByRole('region', { name: 'Library media' }).boundingBox();
+  const header = await page.locator('header:has(+ [aria-label="Library media"])').boundingBox();
+  if (!bounds || !header) throw Error('Missing Library layout');
+  expect(bounds.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
+  if (viewportWidth < 640) {
+    const footer = await page
+      .getByRole('button', { name: 'Favorite', exact: true })
+      .locator('..')
+      .boundingBox();
+    if (!footer) throw Error('Missing action bar');
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(footer.y + 1);
+  }
+  if (viewportWidth < 1440)
+    for (const rect of await tiles.evaluateAll((nodes) =>
+      nodes.map((n) => {
+        const r = n.getBoundingClientRect();
+        return { w: r.width, h: r.height };
+      }),
+    )) {
+      expect(rect.w).toBeGreaterThanOrEqual(43.5);
+      expect(rect.h).toBeGreaterThanOrEqual(43.5);
+    }
+}

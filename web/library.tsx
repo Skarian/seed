@@ -1,350 +1,144 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { LibraryAsset } from '../shared/contracts/library.js';
-import { useLibrary, type LibraryFilter, type LibraryKind } from './library-api.js';
-import { content, thumbnail } from './media-files.js';
-import { DeleteAsset, AssetCollections, CollectionManager, Filters } from './collections.js';
-import { FavoriteButton } from './organize.js';
-
+import { Confirm, Menu, Popover } from './overlays.js';
+import { LibraryGrid, Tile } from './library-grid.js';
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  useCollections,
+  useChangeCollection,
+  useLibraryCount,
+  useBrowse,
+  useLibrary,
+  type LibraryFilter,
+  type LibraryKind,
+} from './library-api.js';
+import { content } from './media-files.js';
+import { useLibrarySelection, type SelectionProps } from './library-selection.js';
+import { SelectionDialogs, CollectionChoices } from './collections.js';
 import { MediaPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
-import { Button, Empty, ErrorText, Loading, Notice, Spinner, cx, icons } from './ui.js';
+import {
+  TextInput,
+  CheckIcon,
+  Button,
+  Empty,
+  ErrorText,
+  Loading,
+  Notice,
+  cx,
+  icons,
+  useMediaQuery,
+  toast,
+} from './ui.js';
 
 type Library = ReturnType<typeof useLibrary>;
 const kinds: Array<[LibraryKind, string]> = [
-  ['all', 'All media'],
+  ['all', 'All'],
   ['image', 'Images'],
   ['video', 'Videos'],
   ['audio', 'Audio'],
 ];
-export function LibraryGrid({
-  items,
-  children,
-  compact,
-}: {
-  items: LibraryAsset[];
-  children: (asset: LibraryAsset) => React.ReactNode;
-  compact?: boolean;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  const [windowRows, setWindowRows] = useState({ row: 0, rows: 50, columns: 1, pitch: 0 });
-  const large = items.length > 100;
-  useEffect(() => {
-    const element = root.current;
-    if (!element) return undefined;
-    const scroller = element.closest<HTMLElement>('.overflow-y-auto');
-    const viewport = scroller ?? window;
-    const measure = () => {
-      const tile = element.firstElementChild?.getBoundingClientRect();
-      if (!tile?.width) return;
-      const gap = parseFloat(getComputedStyle(element).columnGap);
-      const pitch = tile.width + gap;
-      const columns = Math.round((element.clientWidth + gap) / pitch);
-      const row = Math.max(
-        0,
-        Math.floor(
-          ((scroller?.getBoundingClientRect().top ?? 0) - element.getBoundingClientRect().top) /
-            pitch,
-        ) - 2,
-      );
-      const rows = Math.ceil((scroller?.clientHeight ?? innerHeight) / pitch) + 5;
-      setWindowRows((old) =>
-        old.row === row && old.rows === rows && old.columns === columns && old.pitch === pitch
-          ? old
-          : { row, rows, columns, pitch },
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (scroller) observer.observe(scroller);
-    window.addEventListener('resize', measure);
-    if (large) viewport.addEventListener('scroll', measure, { passive: true });
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-      viewport.removeEventListener('scroll', measure);
-    };
-  }, [large]);
-  const { row, rows, columns, pitch } = windowRows;
-  const totalRows = Math.ceil(items.length / columns);
-  const firstRow = large ? Math.min(row, Math.max(0, totalRows - rows)) : 0;
-  const lastRow = large ? Math.min(totalRows, firstRow + rows) : totalRows;
-  return (
-    <div
-      ref={root}
-      className={cx(
-        'grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-1.5',
-        compact
-          ? 'sm:grid-cols-[repeat(auto-fill,minmax(140px,1fr))]'
-          : 'sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]',
-      )}
-      style={{ paddingTop: firstRow * pitch, paddingBottom: (totalRows - lastRow) * pitch }}
-    >
-      {items.slice(firstRow * columns, lastRow * columns).map(children)}
-    </div>
-  );
-}
 const overlay =
-  'grid size-8 place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70 disabled:opacity-40';
+  'grid size-6 place-items-center rounded-full border-2 border-white bg-black/30 text-white backdrop-blur-sm transition hover:bg-black/70 disabled:opacity-40';
 
-/** One square tile: the media itself, with its loading and failure states. */
-export function Tile(props: {
-  asset: LibraryAsset;
-  label: string;
-  onClick: () => void;
-  pressed?: boolean;
-  disabled?: boolean;
-  children?: React.ReactNode;
-}) {
-  const { asset } = props;
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [attempt, setAttempt] = useState(0);
-  const media = { key: attempt, src: content(asset.id), onError: () => setState('error') };
-  const ready = () => setState('ready');
-  return (
-    <div
-      className={cx(
-        'group relative aspect-square overflow-hidden rounded-md bg-sunken',
-        props.pressed && 'ring-[3px] ring-accent ring-offset-2 ring-offset-canvas',
-      )}
-    >
-      <button
-        type="button"
-        aria-label={state === 'error' ? `Retry loading ${props.label}` : props.label}
-        aria-pressed={props.pressed}
-        disabled={props.disabled}
-        className="block size-full disabled:opacity-35"
-        onClick={() => {
-          if (state !== 'error') props.onClick();
-          else {
-            setState('loading');
-            setAttempt((value) => value + 1);
-          }
-        }}
-      >
-        {asset.kind === 'image' ? (
-          <img
-            {...media}
-            src={thumbnail(asset.id)}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onLoad={ready}
-            className="size-full object-cover"
-          />
-        ) : asset.kind === 'video' ? (
-          <video
-            {...media}
-            src={`${media.src}#t=0.1`}
-            muted
-            playsInline
-            preload="metadata"
-            onLoadedData={ready}
-            className="size-full object-cover"
-          />
-        ) : (
-          <span className="grid size-full place-items-center bg-panel text-subtle">
-            <audio {...media} preload="metadata" onLoadedMetadata={ready} />
-            <span className="scale-150">{icons.audio}</span>
-          </span>
-        )}
-        {state === 'loading' && (
-          <span className="absolute inset-0 grid place-items-center text-subtle">
-            <Spinner label={`Loading ${asset.kind}…`} />
-          </span>
-        )}
-        {state === 'error' && (
-          <span className="absolute inset-0 grid place-items-center bg-sunken p-3 text-center text-sm text-muted">
-            Media unavailable. Click to retry.
-          </span>
-        )}
-        {asset.kind === 'video' && state === 'ready' && (
-          <span className="absolute bottom-1.5 left-1.5 grid size-6 place-items-center rounded-full bg-black/50 text-white [&_svg]:size-3">
-            {icons.play}
-          </span>
-        )}
-        {props.pressed && (
-          <span className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-full bg-accent text-on-accent">
-            ✓
-          </span>
-        )}
-      </button>
-      {props.children}
-    </div>
-  );
-}
-
-/** Loads the next page when it scrolls into view; a button for keyboards and failures. */
-export function LoadMore({ query, disabled }: { query: Library; disabled?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
-  const idle = hasNextPage && !isFetchingNextPage && !isFetchNextPageError && !disabled;
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || !idle) return undefined;
-    const observer = new IntersectionObserver(
-      (seen) => seen.some((entry) => entry.isIntersecting) && void fetchNextPage(),
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [idle, fetchNextPage]);
-  if (!hasNextPage) return null;
-  return (
-    <div ref={ref} className="mt-6 grid justify-items-center gap-2">
-      <ErrorText>{isFetchNextPageError && 'Could not load older media. Try again.'}</ErrorText>
-      <Button disabled={isFetchingNextPage || disabled} onClick={() => void fetchNextPage()}>
-        {isFetchingNextPage ? 'Loading…' : 'Load more'}
-      </Button>
-    </div>
-  );
-}
-
-function emptyText(filter: LibraryFilter) {
-  if (filter.favorites)
-    return filter.collection
-      ? 'No favorites in this collection.'
-      : 'No favorites yet. Use the star on a file to save it here.';
-  return filter.collection
-    ? 'This collection has no matching files. Add files using the collection button on a file or in its preview.'
-    : 'No saved files yet.';
-}
-
-/** Browses the visible list by identity: polling never changes the file on screen, a file
- *  that leaves the list hands over to its neighbour, and stepping past the end loads more. */
-function useBrowse(items: LibraryAsset[], query: Library, scope: string) {
-  const [selected, setSelected] = useState<{ id: string; index: number; scope: string } | null>(
-    null,
-  );
-  const live = selected?.scope === scope ? selected : null;
-  const found = live ? items.findIndex((item) => item.id === live.id) : -1;
-  const index = found >= 0 ? found : Math.min(live?.index ?? 0, items.length - 1);
-  const asset = live ? items[index] : undefined;
-  // Adopt the neighbour, or close, while rendering: the next poll then follows the new file.
-  if (selected && !asset) setSelected(null);
-  else if (asset && selected && (asset.id !== selected.id || index !== selected.index))
-    setSelected({ id: asset.id, index, scope });
-  const go = async (next: number) => {
-    const item =
-      items[next] ??
-      (next === items.length ? (await query.fetchNextPage()).data?.[next] : undefined);
-    if (item) setSelected({ id: item.id, index: next, scope });
-  };
-  return {
-    asset,
-    index,
-    open: (item: LibraryAsset) => setSelected({ id: item.id, index: items.indexOf(item), scope }),
-    go,
-    close: () => setSelected(null),
-  };
-}
-
-export function Library() {
-  const mode = useMode();
-  const view = useStore((state) => state.library);
-  const setLibrary = useStore((state) => state.setLibrary);
-  const filter: LibraryFilter = {
+export function Library({ drawerButton }: { drawerButton: React.ReactNode }) {
+  const mode = useMode(),
+    view = useStore((s) => s.library);
+  const filter = {
     kind: view.kind,
-    favorites: view.favorites,
+    favorites: !view.collection[mode] && view.favorites,
     collection: view.collection[mode] ?? '',
   };
-  const query = useLibrary(filter);
-  const items = query.data ?? [];
-  const browse = useBrowse(items, query, JSON.stringify([mode, filter]));
-
-  const [deleting, setDeleting] = useState<LibraryAsset>();
-  const [organizing, setOrganizing] = useState<string>();
-  const [managing, setManaging] = useState(false);
-  const change = (patch: Partial<LibraryFilter>) => {
-    const { collection, ...rest } = patch;
-    const current = useStore.getState().library;
-    setLibrary(
-      collection === undefined
-        ? rest
-        : { ...rest, collection: { ...current.collection, [mode]: collection } },
-    );
-  };
-  const { asset } = browse;
   return (
-    <div className="mx-auto w-full max-w-[1600px] px-4 pb-16 pt-4 sm:px-8 wide:pt-10">
-      <header className="mb-5 wide:mb-7">
-        <div className="max-wide:sr-only">
-          <h1 className="text-2xl font-semibold tracking-[-0.025em]">Library</h1>
-          <p className="mt-1 text-muted">Everything you have made, newest first.</p>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 wide:mt-6">
-          <div
-            role="group"
-            aria-label="Media type"
-            className="inline-flex rounded-md border border-line bg-surface p-0.5"
+    <LibraryView drawerButton={drawerButton} key={JSON.stringify([mode, filter])} filter={filter} />
+  );
+}
+function LibraryView({
+  filter,
+  drawerButton,
+}: {
+  filter: LibraryFilter;
+  drawerButton: React.ReactNode;
+}) {
+  const state = useLibrarySelection(filter);
+  const query = useLibrary(filter, (state.total ?? 0) >= 500),
+    items = query.data ?? [],
+    browse = useBrowse(items, query, JSON.stringify(filter)),
+    { asset } = browse;
+
+  const { day, setVisible, setLibrary, collection, title, selected, selecting, toggle } = state;
+  return (
+    <div className="mx-auto flex h-[var(--viewport-height,100dvh)] w-full max-w-[1600px] flex-col">
+      <LibraryHeader drawerButton={drawerButton} state={state} items={items} filter={filter} />
+
+      <div
+        aria-label="Library media"
+        role="region"
+        className={cx(
+          'min-h-0 flex-1 overflow-y-auto pb-4',
+          selecting && 'max-sm:mb-[calc(64px+env(safe-area-inset-bottom))]',
+        )}
+      >
+        {query.isError && <Notice>Could not load Library.</Notice>}
+        {!query.data ? (
+          <Loading>Loading Library...</Loading>
+        ) : !items.length ? (
+          <Empty
+            title={
+              filter.kind === 'all'
+                ? 'No items in ' + title
+                : 'No ' +
+                  kinds.find((k) => k[0] === filter.kind)?.[1].toLowerCase() +
+                  ' in ' +
+                  title
+            }
+            action={
+              filter.kind !== 'all' && (
+                <Button onClick={() => setLibrary({ kind: 'all' })}>Clear filter</Button>
+              )
+            }
           >
-            {kinds.map(([kind, label]) => (
-              <button
-                key={kind}
-                type="button"
-                aria-pressed={view.kind === kind}
-                onClick={() => setLibrary({ kind })}
-                className="h-7 rounded-[6px] px-3 text-sm font-medium text-muted transition-colors hover:text-fg aria-pressed:bg-selected aria-pressed:text-fg"
-              >
-                {label}
-              </button>
-            ))}
+            {collection && 'Select items in All media and choose Add to collection.'}
+          </Empty>
+        ) : (
+          <div className="sm:px-6">
+            <LibraryGrid items={items} onDay={day} onVisible={selecting ? setVisible : undefined}>
+              {(item) => (
+                <Tile
+                  asset={item}
+                  label={item.name}
+                  pressed={selecting ? selected.has(item.id) : undefined}
+                  onHold={() => toggle(item.id)}
+                  onClick={(e) =>
+                    selecting || e.metaKey || e.ctrlKey || e.shiftKey
+                      ? toggle(item.id, e.shiftKey)
+                      : browse.open(item)
+                  }
+                >
+                  {item.favorite && (
+                    <span className="pointer-events-none absolute bottom-1 left-1 p-1 text-[#e9b949] drop-shadow-md">
+                      {icons.starred}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={'Select ' + item.name}
+                    className={cx(
+                      overlay,
+                      'absolute left-1 top-1 opacity-0 group-hover:opacity-100 focus:opacity-100 pointer-coarse:hidden',
+                      selecting && 'opacity-100',
+                      selected.has(item.id) && 'bg-accent',
+                    )}
+                    onClick={(e) => toggle(item.id, e.shiftKey)}
+                  >
+                    {selected.has(item.id) && <CheckIcon />}
+                  </button>
+                </Tile>
+              )}
+            </LibraryGrid>
           </div>
-          <Filters favorites={filter.favorites} collection={filter.collection} onChange={change}>
-            <Button
-              variant="ghost"
-              aria-label="Manage collections"
-              onClick={() => setManaging(true)}
-            >
-              {icons.collect} <span className="max-sm:hidden">Manage</span>
-            </Button>
-          </Filters>
-        </div>
-      </header>
-      {query.isError && !query.isFetchNextPageError && (
-        <Notice className="mb-4">Could not load Library. Retrying…</Notice>
-      )}
-      {!query.data ? (
-        <Loading className="justify-center py-20">Loading Library…</Loading>
-      ) : !items.length ? (
-        <Empty icon={icons.library} title={emptyText(filter)} />
-      ) : (
-        <LibraryGrid items={items}>
-          {(item) => (
-            <Tile key={item.id} asset={item} label={item.name} onClick={() => browse.open(item)}>
-              <FavoriteButton
-                id={item.id}
-                name={item.name}
-                saved={item.favorite}
-                className={cx(
-                  overlay,
-                  'absolute left-1.5 top-1.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 aria-pressed:opacity-100 pointer-coarse:opacity-100',
-                )}
-              />
-              <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
-                <button
-                  type="button"
-                  aria-label={`Add ${item.name} to collection`}
-                  title="Add to collection"
-                  className={overlay}
-                  onClick={() => setOrganizing(item.id)}
-                >
-                  {icons.collect}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete ${item.name}`}
-                  title="Delete"
-                  className={overlay}
-                  onClick={() => setDeleting(item)}
-                >
-                  {icons.trash}
-                </button>
-              </div>
-            </Tile>
-          )}
-        </LibraryGrid>
-      )}
-      <LoadMore query={query} />
+        )}
+        <LoadMore query={query} />
+      </div>
+      <SelectionDialogs state={state} items={items} filter={filter} />
       {asset && (
         <MediaPreview
           label={asset.kind === 'image' ? 'Saved image' : 'Saved media'}
@@ -369,9 +163,233 @@ export function Library() {
           onClose={browse.close}
         />
       )}
-      {deleting && <DeleteAsset asset={deleting} onClose={() => setDeleting(undefined)} />}
-      {organizing && <AssetCollections id={organizing} onClose={() => setOrganizing(undefined)} />}
-      {managing && <CollectionManager onClose={() => setManaging(false)} />}
+    </div>
+  );
+}
+
+const baseFilter: LibraryFilter = { kind: 'all', favorites: false, collection: '' };
+export function LibraryNav({ close }: { close: () => void }) {
+  const mode = useMode(),
+    view = useStore((s) => s.library),
+    set = useStore((s) => s.setLibrary);
+  const collections = useCollections(),
+    create = useChangeCollection();
+  const all = useLibraryCount(baseFilter),
+    fav = useLibraryCount({ ...baseFilter, favorites: true });
+  const [name, setName] = useState<string>();
+  const dest = (collection: string, favorites: boolean) => {
+    set({ collection: { ...view.collection, [mode]: collection }, favorites });
+    close();
+  };
+  const button = (label: string, id: string, favorites: boolean, count: number | undefined) => (
+    <button
+      type="button"
+      key={label + id}
+      aria-current={
+        (view.collection[mode] ?? '') === id && view.favorites === favorites ? 'page' : undefined
+      }
+      className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left hover:bg-hover aria-[current=page]:bg-selected"
+      onClick={() => dest(id, favorites)}
+    >
+      {id ? icons.collect : favorites ? icons.star : icons.library}
+      {label}
+      <span className="ml-auto text-subtle">{count}</span>
+    </button>
+  );
+  return (
+    <nav aria-label="Library scopes">
+      {button('All media', '', false, all.data)}
+      {button('Favorites', '', true, fav.data)}
+      <div className="mt-4 flex items-center justify-between px-3 text-sm text-muted">
+        Collections
+        <Button variant="ghost" aria-label="New collection" onClick={() => setName('')}>
+          {icons.plus}
+        </Button>
+      </div>
+      {collections.data?.map((c) => button(c.name, c.id, false, c.count))}
+      {name !== undefined && (
+        <Confirm
+          title="New collection"
+          action="Create collection"
+          tone="primary"
+          disabled={!name.trim()}
+          onClose={() => setName(undefined)}
+          onConfirm={async () => {
+            const c = await create.mutateAsync({ action: 'create', name });
+            if ('id' in c && typeof c.id === 'string') dest(c.id, false);
+          }}
+        >
+          <TextInput
+            aria-label="Collection name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Confirm>
+      )}
+    </nav>
+  );
+}
+
+function LibraryHeader({
+  state,
+  filter,
+  drawerButton,
+}: SelectionProps & { drawerButton: React.ReactNode }) {
+  const {
+    update,
+    total,
+    setLibrary,
+    collection,
+    title,
+
+    selecting,
+    setSelecting,
+    setDialog,
+    setName,
+    setSearch,
+    busy,
+    count,
+    clear,
+    changeItems,
+    visit,
+  } = state;
+  const phone = useMediaQuery('(max-width:639px)');
+  const selectButton = (
+    <Button
+      className="ml-auto min-h-11"
+      variant="ghost"
+      disabled={busy || total === undefined}
+      onClick={() => {
+        setSelecting(true);
+        if (selecting) update('all');
+      }}
+    >
+      {selecting ? (phone ? 'Select all' : 'Select all ' + (total ?? '')) : 'Select'}
+    </Button>
+  );
+  const act = (label: string, icon: React.ReactNode, fn: () => void) => (
+    <Button
+      disabled={!count || busy}
+      variant="ghost"
+      className={cx('min-h-11 max-sm:flex-col max-sm:gap-0', label === 'Delete' && 'text-danger!')}
+      onClick={fn}
+    >
+      {icon}
+      {label}
+    </Button>
+  );
+  return (
+    <header className="relative z-20 shrink-0 border-b border-line bg-canvas px-3 py-2 sm:px-6 wide:top-0">
+      {selecting ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={busy} variant="ghost" aria-label="Clear selection" onClick={clear}>
+            {icons.close}
+          </Button>
+          <strong>{count} selected</strong>
+          {phone && selectButton}
+          <div className="ml-auto flex items-center justify-around bg-canvas max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:min-h-[calc(64px+env(safe-area-inset-bottom))] max-sm:border-t max-sm:border-line max-sm:pb-[env(safe-area-inset-bottom)]">
+            {act('Favorite', icons.star, () => void changeItems('favorite'))}
+            {phone ? (
+              act('Add to', icons.collect, () => {
+                setSearch('');
+                setDialog('add');
+              })
+            ) : (
+              <Popover
+                label="Add to collection"
+                trigger={act('Add to collection', icons.collect, () => setSearch(''))}
+              >
+                <CollectionChoices state={state} />
+              </Popover>
+            )}
+            {collection &&
+              !phone &&
+              act(
+                'Remove from ' + title,
+                icons.collect,
+                () => void changeItems('remove', collection.id),
+              )}
+            {act(
+              'Download',
+              icons.download,
+              () => void visit(false).catch(() => toast.error('Could not download items')),
+            )}
+            {act('Delete', icons.trash, () => setDialog('delete'))}
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3">
+          {drawerButton}
+          <h1 className="text-2xl font-semibold">{title}</h1>
+          <span className="text-muted">{total} items</span>
+          {phone && selectButton}
+          {collection && (
+            <Menu
+              trigger={
+                <Button className="ml-auto" aria-label="Collection options">
+                  ...
+                </Button>
+              }
+              items={[
+                {
+                  label: 'Rename',
+                  onSelect: () => {
+                    setName(title);
+                    setDialog('rename');
+                  },
+                },
+                { label: 'Delete collection', danger: true, onSelect: () => setDialog('drop') },
+              ]}
+            />
+          )}
+        </div>
+      )}
+      <div className="mt-2 flex items-center justify-between">
+        <div
+          role="group"
+          aria-label="Media type"
+          className="flex rounded-md border border-line bg-surface p-0.5 max-sm:w-full"
+        >
+          {kinds.map(([kind, label]) => (
+            <button
+              type="button"
+              key={kind}
+              aria-pressed={filter.kind === kind}
+              className="rounded-md px-3 py-1 max-sm:flex-1 aria-pressed:bg-selected pointer-coarse:min-h-11"
+              onClick={() => setLibrary({ kind })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {!phone && selectButton}
+      </div>
+    </header>
+  );
+}
+
+/** Loads the next page when it scrolls into view; a button for keyboards and failures. */
+export function LoadMore({ query, disabled }: { query: Library; disabled?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  const idle = hasNextPage && !isFetchingNextPage && !isFetchNextPageError && !disabled;
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !idle) return undefined;
+    const observer = new IntersectionObserver(
+      (seen) => seen.some((entry) => entry.isIntersecting) && void fetchNextPage(),
+      { root: element.closest('.overflow-y-auto'), rootMargin: '1400px 0px' },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [idle, fetchNextPage]);
+  if (!hasNextPage) return null;
+  return (
+    <div ref={ref} className="mt-6 grid justify-items-center gap-2">
+      <ErrorText>{isFetchNextPageError && 'Could not load older media. Try again.'}</ErrorText>
+      <Button disabled={isFetchingNextPage || disabled} onClick={() => void fetchNextPage()}>
+        {isFetchingNextPage ? 'Loading…' : 'Load more'}
+      </Button>
     </div>
   );
 }
