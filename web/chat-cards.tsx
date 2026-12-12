@@ -268,6 +268,7 @@ function cardState(states: Set<string>, proposal: State): State {
   for (const key of ['failed', 'unknown', 'cancelled'] as const) if (states.has(key)) return key;
   return proposal;
 }
+const outputColumns: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 9: 3 };
 type Shown = ReturnType<typeof useShownRevision>;
 export function RequestCard(props: CardProps) {
   const { chat, card, onOpen, onReview, onMention } = props;
@@ -284,6 +285,7 @@ export function RequestCard(props: CardProps) {
     jobs,
     setDetails,
   );
+  const gridTemplateColumns = `repeat(${outputColumns[jobs.length] ?? 4}, minmax(0, 1fr))`;
   const states = new Set(jobs.map(requestJobState));
   const state = cardState(states, status ?? (pending ? 'review' : 'preparing'));
   const chip: Presentation = presentation[state];
@@ -308,12 +310,7 @@ export function RequestCard(props: CardProps) {
           <Badge tone={chip.tone}>{chip.label}</Badge>
         </RequestHeader>
         {(states.size > 1 || states.has('completed') || jobs.some(jobActive)) && (
-          <div
-            className={cx(
-              'grid grid-cols-6 gap-2 px-3 pb-3 [&>button]:col-span-3 [&>button:only-child]:col-span-6',
-              jobs.length % 2 !== 0 && '[&>button:nth-child(-n+3):not(:only-child)]:col-span-2',
-            )}
-          >
+          <div className="grid gap-2 px-3 pb-3" style={{ gridTemplateColumns }}>
             {jobs.map((job) => (
               <OutputTile
                 key={job.id}
