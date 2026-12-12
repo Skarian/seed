@@ -54,7 +54,6 @@ export function Chat({ chatId }: { chatId?: string }) {
       navigate(`/chat?chat=${encodeURIComponent(saved)}`, { replace: true });
   }, [chatId, mode, drafting, owner, wrongMode]);
   if (wrongMode) return null;
-  if (chatId && query.isPending) return <Spinner label="Loading chat" />;
   return <ChatView key={`${mode}:${chatId ?? ''}`} chatId={chatId} query={query} />;
 }
 
