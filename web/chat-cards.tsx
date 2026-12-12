@@ -327,11 +327,11 @@ export function RequestCard(props: CardProps) {
             {editable && (
               <IconButton
                 label={state === 'refused' ? 'Edit request' : 'Edit'}
-                size="sm"
+                className="min-h-11 min-w-11"
                 disabled={busy}
                 onClick={() => onReview(card.id)}
               >
-                {icons.edit}
+                {icons.note}
               </IconButton>
             )}
             {branch && (
