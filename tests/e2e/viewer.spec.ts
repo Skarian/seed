@@ -302,7 +302,7 @@ for (const [width, height] of [
           await panels(dialog, baseline, shapes[i]);
         } else {
           await expect(stage.getByRole('alert')).toContainText(
-            item.state === 'failed' ? 'Failed' : 'Generating',
+            item.state === 'failed' ? 'Failed' : 'Running',
           );
           await panels(dialog, baseline);
         }

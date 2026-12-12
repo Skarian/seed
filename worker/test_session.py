@@ -9,6 +9,29 @@ import pytest
 from aiohttp import web
 
 
+@pytest.fixture(autouse=True)
+def fake_model_management(monkeypatch):
+    class Sampler:
+        def sample(self, run):
+            return run()
+
+    monkeypatch.setitem(sys.modules, "comfy.samplers", SimpleNamespace(KSAMPLER=Sampler))
+
+    class Patcher:
+        def load(self, run):
+            return run()
+
+    class Dynamic(Patcher):
+        def load(self, run):
+            return run()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "comfy.model_patcher",
+        SimpleNamespace(CoreModelPatcher=Patcher, ModelPatcherDynamic=Dynamic),
+    )
+
+
 @pytest.mark.asyncio
 async def test_session_hook_changes_on_engine_reload_preserving_workspace(tmp_path, monkeypatch):
     identity = tmp_path / ".seed/workspace.json"
@@ -110,7 +133,7 @@ def phases(module, events):
             if activity is None
             else (
                 activity["phase"],
-                progress["percent"] if activity["phase"] == "generating" else None,
+                progress["percent"] if progress and activity["phase"] == "generating" else None,
             )
         )
     return seen
@@ -148,11 +171,11 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
             ("executing", {"node": None, "prompt_id": "job"}),
         ],
     ) == [
+        None,
         ("loading", None),
         ("loading", None),
-        ("loading", None),
-        ("loading", None),
-        ("loading", None),
+        (None, None),
+        (None, None),
         ("generating", 25),
         ("generating", 50),
         ("finishing", None),
@@ -189,9 +212,9 @@ def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, m
             run("14"),
         ],
     ) == [
-        ("loading", None),
-        ("loading", None),
-        ("loading", None),
+        None,
+        (None, None),
+        (None, None),
         ("generating", 75),
         ("generating", 75),
         ("finishing", None),
@@ -208,7 +231,29 @@ def test_unknown_events_never_break_forwarding(tmp_path, monkeypatch):
     )
     module.send_with_progress("status", "not-a-dict")
     assert (
-        module.EXECUTION_ACTIVITY == {"prompt_id": "missing", "phase": "loading"}
+        module.EXECUTION_ACTIVITY == {"prompt_id": "missing", "phase": None}
         and module.SAMPLING_PROGRESS is None
     )
     assert len(sent) == 3
+
+
+def test_device_load_temporarily_overrides_execution_phase(tmp_path, monkeypatch):
+    module, _ = load_hook(
+        tmp_path, monkeypatch, [(0, "job", {"7": {"class_type": "KSampler"}}, {}, [])]
+    )
+    module.send_with_progress("executing", {"node": "7", "prompt_id": "job"})
+
+    def phase():
+        return module.EXECUTION_ACTIVITY["phase"]
+
+    for patcher in (module.CoreModelPatcher(), module.ModelPatcherDynamic()):
+        assert patcher.load(phase) == "loading"
+        assert phase() is None
+
+    def first_step():
+        assert phase() == "generating"
+        assert module.SAMPLING_PROGRESS is None
+        return "sampled"
+
+    assert module.KSAMPLER().sample(first_step) == "sampled"
+    assert phase() is None

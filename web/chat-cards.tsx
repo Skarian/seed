@@ -52,7 +52,7 @@ const presentation = {
   stopped: { label: 'Stopped', tone: 'neutral' },
   queued: { label: 'Queued', tone: 'neutral' },
   starting: { label: 'Starting', tone: 'accent' },
-  running: { label: 'Generating', tone: 'accent' },
+  running: { label: 'Running', tone: 'accent' },
   saving: { label: 'Saving', tone: 'accent' },
   cancelling: { label: 'Cancelling', tone: 'warn' },
   cancelled: { label: 'Cancelled', tone: 'neutral' },

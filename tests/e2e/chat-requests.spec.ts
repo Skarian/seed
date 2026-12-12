@@ -152,3 +152,20 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await expect(composerStop).toBeHidden();
   await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeHidden();
 });
+
+test('shows each worker phase on an approved output', async ({ page, seed }) => {
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
+  const { scenario } = seed.gpu;
+  scenario.generation = 'hold';
+  scenario.phase = { phase: 'loading' };
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  const card = cards(page);
+  await card.getByRole('button', { name: 'Approve' }).click();
+  await expect(card.getByRole('status')).toHaveText('Loading models');
+  scenario.phase = { phase: 'generating', percent: 42 };
+  await expect(card.getByText('42%', { exact: true })).toBeVisible();
+  scenario.phase = { phase: 'finishing' };
+  await expect(card.getByRole('status')).toHaveText('Finishing');
+});

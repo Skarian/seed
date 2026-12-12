@@ -284,7 +284,8 @@ export class Jobs {
       }
       return;
     }
-    if (!unavailable(worker)) void this.store.track(job.id, () => this.runner.execute(job, worker));
+    if (unavailable(worker)) this.store.refreshProgress(job);
+    else void this.store.track(job.id, () => this.runner.execute(job, worker));
   }
   /** Claims a worker for a queued job, or records why it is still waiting. */
   private assign(job: Job) {

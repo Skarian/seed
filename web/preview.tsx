@@ -1,6 +1,7 @@
 import React, { useCallback, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
+import { progressParts } from '../shared/generation-progress.js';
 import { jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
@@ -336,7 +337,9 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         id,
         job,
         kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
-        status: jobStateLabels[jobState(job)],
+        status: job.progress
+          ? progressParts(job.progress, job.request.workflow).name
+          : jobStateLabels[jobState(job)],
         percent: id ? undefined : job.progress?.percent,
       })),
     );

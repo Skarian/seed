@@ -115,15 +115,13 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
   if (card && jobActive(job)) {
     const percent = job.progress?.percent;
     return (
-      <span className="request-shimmer text-[clamp(0.875rem,15cqi,1.5rem)] font-semibold tabular-nums">
+      <span className="request-shimmer">
+        <TilePlaceholder job={job} state={state} />
         {percent !== undefined && (
-          <>
-            {percent}%
-            <span
-              className="absolute bottom-0 left-0 h-0.5 bg-accent"
-              style={{ width: percent + '%' }}
-            />
-          </>
+          <span
+            className="absolute bottom-0 left-0 h-0.5 bg-accent"
+            style={{ width: percent + '%' }}
+          />
         )}
       </span>
     );

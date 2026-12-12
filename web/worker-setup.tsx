@@ -182,9 +182,9 @@ function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation })
 const localLabels: Record<string, string> = {
   sleeping: 'Ready on demand',
   disabled: 'Off',
-  starting: 'Starting',
-  preparing: 'Loading models',
-  generating: 'Generating',
+  starting: 'Starting engine',
+  preparing: 'Preparing',
+  generating: 'Running',
   saving: 'Saving output',
   recovering: 'Recovering output',
   ready: 'Ready',

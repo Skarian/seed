@@ -32,6 +32,7 @@ type Scenario = {
   launch: 'ok' | 'vast_capacity';
   preparation: 'ready' | 'downloading' | 'lora_failure' | 'base_failure';
   generation: 'ok' | 'hold' | 'failure';
+  phase?: WorkerHealth['phase'];
   /** `lost`: a submission never reaches the worker, and Seed cannot tell. */
   submission: 'ok' | 'lost';
   /** `hold`: checking the worker waits until this is `ready` again. */
@@ -223,7 +224,7 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
     return {
       ready,
       active_job_id: worker.current_job_id,
-      ...(worker.current_job_id ? { activity: 'Generating · 32%' } : {}),
+      phase: worker.current_job_id ? scenario.phase : undefined,
       workflows:
         worker.worker_class === 'image'
           ? ['text-to-image', 'image-to-image']

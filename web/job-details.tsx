@@ -52,7 +52,7 @@ export function explanation(job: JobRecord, state: string) {
     starting: 'Sending to the worker.',
     cancelling: 'Cancellation requested. The worker remains rented until you quit it.',
   };
-  return texts[state] ?? 'Generating this output.';
+  return texts[state] ?? 'Waiting for the worker to report progress.';
 }
 const lostConnection = /\bdisconnected\b|\bunreachable\b|\bconnection (lost|closed|failed)\b/i;
 

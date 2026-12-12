@@ -233,18 +233,26 @@ export class JobStore {
     else if (['uploading', 'submitting', 'running', 'needs_attention'].includes(job.state))
       move(job, 'cancel_requested');
   }
+  refreshProgress(job: Job) {
+    const previous = job.progress;
+    this.updateProgress(job);
+    if (JSON.stringify(job.progress) !== JSON.stringify(previous)) this.save(job);
+  }
   private updateProgress(job: Job) {
     const shown = jobState(job);
-    if (shown === 'starting') {
-      const assigned = job.worker?.id ? this.pool.executor(job.worker.id) : null;
-      const local = assigned && localExecutor(assigned) ? assigned : undefined;
-      const loras = local?.state === 'preparing' && Boolean(local.adapter_download);
-      const previous = job.progress?.preparing_loras === loras ? job.progress : undefined;
+    const worker = job.worker?.id && this.pool.executor(job.worker.id);
+    const held = worker && worker.current_job_id === job.id ? worker : undefined;
+    if (shown === 'starting' && held && localExecutor(held) && !held.ready) {
+      const loras = held.adapters_ready === false;
+      const previous = Boolean(job.progress?.preparing_loras) === loras ? job.progress : undefined;
       const next = nextProgress(previous, 'starting', undefined, new Date());
       job.progress = loras ? { ...next, preparing_loras: true } : next;
+    } else if (shown === 'running' && held?.current_phase) {
+      const { phase, percent } = held.current_phase;
+      job.progress = nextProgress(job.progress, phase, percent, new Date());
     } else if (shown === 'saving')
       job.progress = nextProgress(job.progress, 'finishing', undefined, new Date());
-    else if (shown !== 'running') delete job.progress;
+    else delete job.progress;
   }
   /** Moves a job and saves it; `error` replaces its error unless omitted, `release` frees its worker. */
   settle(job: Job, state: JobState, error?: string | null, release = false) {
