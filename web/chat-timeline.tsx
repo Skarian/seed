@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { RequestHeader, requestAttachments, requestWidth } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
-import { Reply, Transcript } from './chat-transcript.js';
+import { Markdown } from './markdown.js';
+import { Transcript } from './chat-transcript.js';
 import { ApiError } from './api.js';
 import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
@@ -30,6 +31,7 @@ type Entry = { key: string; message?: ChatMessage; card?: Card };
 /** Each shown revision goes after the message it answers. One replaced in place shows only
  *  as its successor; one replaced later in the chat stays where it was. */
 function timeline(chat: ChatDetails): Entry[] {
+  const ids = new Set(chat.messages.map((message) => message.id));
   const after = new Map<string | null, Entry[]>();
   const place = (at: string | null, entry: Entry) =>
     after.set(at, [...(after.get(at) ?? []), entry]);
@@ -42,7 +44,7 @@ function timeline(chat: ChatDetails): Entry[] {
       shown.forEach((revision, index) => {
         const at = anchor(revision);
         if (index < shown.length - 1 && anchor(shown[index + 1]) === at) return;
-        const known = at === null || chat.messages.some((item) => item.id === at);
+        const known = at === null || (at !== undefined && ids.has(at));
         place(known ? (at ?? null) : 'end', {
           key: `${card.id}:${revision.number}`,
           card: { group, card, revision },
@@ -152,7 +154,7 @@ function Message(props: {
           )}
         </div>
       ) : (
-        message.text && <Reply text={message.text} />
+        message.text && <Markdown text={message.text} />
       )}
     </div>
   );
@@ -183,37 +185,78 @@ export function AssetPreview(props: { ids: string[]; initial: string; onClose: (
   );
 }
 
-export function Timeline(props: {
+type TimelineProps = {
   chat: ChatDetails;
   onReview: (card: string, revision?: number) => void;
   onMention: (card: string) => void;
   onOpen: Open;
   onStop?: () => void;
-}) {
+};
+
+/** Mount history in small groups as the reader approaches. Keep visited groups mounted so
+ * disclosure state, keyboard focus and open media dialogs survive scrolling. */
+function HistoryGroup({
+  entries,
+  latest,
+  ...props
+}: TimelineProps & { entries: Entry[]; latest: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [visited, setVisited] = useState(latest);
+  if (latest && !visited) setVisited(true);
+  useEffect(() => {
+    if (visited || !root.current) return undefined;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setVisited(true);
+      },
+      { rootMargin: '100% 0px' },
+    );
+    observer.observe(root.current);
+    return () => observer.disconnect();
+  }, [visited]);
+  return (
+    <div
+      ref={root}
+      className="grid gap-6"
+      style={{
+        contentVisibility: 'auto',
+        containIntrinsicBlockSize: 'auto ' + entries.length * 300 + 'px',
+        minHeight: latest || visited ? undefined : entries.length * 300,
+      }}
+    >
+      {(latest || visited) &&
+        entries.map(({ key, message, card }) =>
+          message ? (
+            <Message key={key} {...props} message={message} />
+          ) : (
+            card && <RequestCard key={key} {...props} {...card} />
+          ),
+        )}
+    </div>
+  );
+}
+
+export function Timeline(props: TimelineProps) {
   const { chat } = props;
+  const entries = timeline(chat);
   const last = chat.messages.at(-1)?.transcript;
   const streaming = chat.partial || chat.partial_reasoning || last?.state === 'running';
   return (
     <div className="grid gap-6 wrap-anywhere">
-      {timeline(chat).map(({ key, message, card }) =>
-        message ? (
-          <Message
-            key={key}
-            chat={chat}
-            message={message}
-            onOpen={props.onOpen}
-            onReview={props.onReview}
-          />
-        ) : (
-          card && <RequestCard key={key} {...props} {...card} />
-        ),
-      )}
+      {Array.from({ length: Math.ceil(entries.length / 12) }, (_, index) => (
+        <HistoryGroup
+          key={entries[index * 12]?.key}
+          {...props}
+          entries={entries.slice(index * 12, (index + 1) * 12)}
+          latest={(index + 1) * 12 >= entries.length}
+        />
+      ))}
       {chat.partial_reasoning && (
         <Disclosure summary="Thinking…" open>
           <p className="whitespace-pre-wrap text-sm text-muted">{chat.partial_reasoning}</p>
         </Disclosure>
       )}
-      {chat.partial && <Reply text={chat.partial} streaming />}
+      {chat.partial && <Markdown text={chat.partial} streaming />}
       {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}
     </div>

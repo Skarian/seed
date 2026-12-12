@@ -62,7 +62,7 @@ export class Jobs {
     });
   }
   get = (id: string) => this.store.get(id);
-  all = () => this.store.all();
+  all = (ids?: string[]) => this.store.all(ids);
   open = (id: string) => this.store.open(id);
   page = (limit: number, cursor?: string) => this.store.page(limit, cursor);
   save = (job: Job) => this.store.save(job);

@@ -1,19 +1,11 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { useState } from 'react';
 import type { TurnStep, TurnTranscript } from '../shared/contracts/chat.js';
+import { Markdown } from './markdown.js';
 import { field } from './chat-api.js';
 import { ChevronIcon, Notice, cx, useNow } from './ui.js';
 
 // What the assistant did in a turn: its reasoning and the tools it called, with their input
 // and result to read or copy.
-
-const Markdown = lazy(() =>
-  import('./markdown.js').then((module) => ({ default: module.Markdown })),
-);
-export const Reply = ({ text, streaming = false }: { text: string; streaming?: boolean }) => (
-  <Suspense fallback={<p className="whitespace-pre-wrap">{text}</p>}>
-    <Markdown text={text} streaming={streaming} />
-  </Suspense>
-);
 
 const tools: Record<string, string> = {
   read_input: 'Inspect input',
@@ -178,7 +170,7 @@ export function Transcript({ transcript }: { transcript: TurnTranscript }) {
             <ToolGroup key={group[0]?.id} steps={group} />
           ) : (
             <div key={group.id} className="text-muted">
-              <Reply text={group.text ?? ''} streaming={running} />
+              <Markdown text={group.text ?? ''} streaming={running} />
             </div>
           ),
         )}

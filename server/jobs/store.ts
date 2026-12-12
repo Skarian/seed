@@ -141,7 +141,14 @@ export class JobStore {
     const next = rows.length > limit ? (rows[limit - 1]?.id ?? null) : null;
     return { items: this.readable(rows.slice(0, limit)), next_cursor: next };
   }
-  all(): Job[] {
+  all(ids?: string[]): Job[] {
+    if (ids)
+      return this.readable(
+        this.rows(
+          'SELECT jobs.id,snapshot_json FROM json_each(?) ids JOIN jobs ON jobs.id=ids.value ORDER BY ids.key',
+          JSON.stringify(ids),
+        ),
+      );
     return this.readable(
       this.rows('SELECT id,snapshot_json FROM jobs ORDER BY created_at, submission_index'),
     );

@@ -258,19 +258,10 @@ export class ChatStore {
     return [...new Set(allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids)))];
   }
   chatJobs(chat: ChatView) {
-    return this.jobIds(chat).flatMap((id) => {
-      // A damaged job is reported by the job store and must not hide its chat.
-      try {
-        return this.jobs.get(id) ?? [];
-      } catch {
-        return [];
-      }
-    });
+    return this.jobs.all(this.jobIds(chat));
   }
-  collectOutputs(chat: StoredChat) {
-    for (const job of this.chatJobs(chat))
-      for (const asset of job.outputs ?? [])
-        if (!chat.assets.includes(asset)) chat.assets.push(asset);
+  collectOutputs(chat: StoredChat, jobs = this.chatJobs(chat)) {
+    chat.assets = [...new Set([...chat.assets, ...jobs.flatMap((job) => job.outputs)])];
   }
   assertAssets(chat: StoredChat, ids: string[]) {
     if (ids.length > 24 || new Set(ids).size !== ids.length)

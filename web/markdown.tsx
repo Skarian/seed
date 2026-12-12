@@ -20,7 +20,7 @@ const components: Components = {
     </div>
   ),
 };
-export function Markdown({ text, streaming }: { text: string; streaming: boolean }) {
+export function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   return (
     <Streamdown
       className="markdown"
