@@ -1,11 +1,20 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
 import { useStore } from './store.js';
 import { Menu, useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
-import { Spinner, Badge, CheckIcon, ChevronIcon, IconButton, cx, icons } from './ui.js';
+import {
+  useMediaQuery,
+  Spinner,
+  Badge,
+  CheckIcon,
+  ChevronIcon,
+  IconButton,
+  cx,
+  icons,
+} from './ui.js';
 import { ActivityDialog } from './activity.js';
 import { Admin } from './admin.js';
 
@@ -15,12 +24,6 @@ import { Library } from './library.js';
 import { WorkerToasts, WorkersDialog, WorkersStatus } from './workers.js';
 import { navigate, useRoute, type Route } from './router.js';
 
-const wideQuery = '(min-width: 1100px)';
-const onWide = (change: () => void) => {
-  const media = matchMedia(wideQuery);
-  media.addEventListener('change', change);
-  return () => media.removeEventListener('change', change);
-};
 /** Keeps sheets and toasts above the on-screen keyboard. */
 function useViewportHeight() {
   useEffect(() => {
@@ -237,7 +240,7 @@ export function Shell() {
     staleTime: Infinity,
     throwOnError: true,
   });
-  const wide = useSyncExternalStore(onWide, () => matchMedia(wideQuery).matches);
+  const wide = useMediaQuery('(min-width: 1100px)');
   // Remembers the layout it was opened in, so crossing the breakpoint closes it.
   const [drawerState, setDrawerState] = useState({ open: false, wide });
   const drawer = drawerState.open && drawerState.wide === wide;

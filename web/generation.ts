@@ -13,7 +13,7 @@ import { patchGeneration } from '../shared/generation.js';
 import { isResolutionSize, resolutionFamily, type ResolutionFamily } from '../shared/resolution.js';
 import type { WorkflowId } from '../shared/studio.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { ApiError, api, errorText, keys, readAsset } from './api.js';
+import { readJob, ApiError, api, errorText, keys, readAsset } from './api.js';
 import type { InputItem, Inputs } from './inputs.js';
 import { newId } from './format.js';
 import { content } from './media-files.js';
@@ -294,7 +294,7 @@ async function loadBranch(search: string, mode: Mode) {
   const query = new URLSearchParams(search);
   const id = query.get('fromJob') ?? '';
   const read = (job: string, message: string) =>
-    api<JobRecord>(`/jobs/${encode(job)}`, ['request', 'submission_id']).catch(() => {
+    readJob(job).catch(() => {
       throw new Error(message);
     });
   const job = await read(id, 'Original request is no longer available.');

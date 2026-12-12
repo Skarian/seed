@@ -1,45 +1,42 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
-import { api } from './api.js';
+import { readJob } from './api.js';
 import { remembered, useChats } from './chat-api.js';
 import { branchJobs } from './jobs.js';
 import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
-import { Menu } from './overlays.js';
-import { useSetFavorite, useAsset } from './library-api.js';
+import { Stage, useSwipe } from './media-stage.js';
+import { Menu, type MenuEntry } from './overlays.js';
+import { useAsset } from './library-api.js';
 import { content } from './media-files.js';
 import { DeleteAsset, AssetCollections } from './collections.js';
-import { ViewerDetails, useViewerHistory } from './organize.js';
+import { useHistoryEntry, useFavoriteAction } from './organize.js';
 import { useMode, useStore } from './store.js';
-import { Button, CloseIcon, icons, toast } from './ui.js';
+import { Button, useMediaQuery, CloseIcon, icons } from './ui.js';
 import {
   Arrows,
   Filmstrip,
   Heading,
   FramePicker,
-  Stage,
+  ViewerDetails,
   Tool,
   step,
-  tool,
+  Download,
   useArrowKeys,
-  useSwipe,
   type PreviewMedia,
   type PreviewNav,
-  type Size,
 } from './viewer.js';
-
-export type { PreviewMedia };
 
 type PreviewProps = {
   /** The dialog's accessible name, such as "Saved image". */
-  label: string;
+  label?: string;
+  assetId?: string;
   /** Leave it out while the file loads; `error` then says why it did not. */
   media?: PreviewMedia;
   error?: string;
-  onRetry?: () => void;
   nav?: PreviewNav;
   onClose: () => void;
   onDelete?: () => void;
@@ -64,54 +61,34 @@ type ToolbarProps = {
   panels: Panels;
   change: (patch: Panels) => void;
   close: (then?: () => void) => void;
-  size?: Size;
+  video: HTMLVideoElement | null;
   job?: JobRecord;
   onDelete?: () => void;
 };
-function Toolbar({ media, panels, change, size, onDelete }: ToolbarProps) {
+function Toolbar({ media, panels, change, video, onDelete }: ToolbarProps) {
   const { id = '' } = media;
-  const favorite = useSetFavorite(id);
-  const items = [
-    ...(id
-      ? [
-          {
-            label: media.favorite ? 'Remove from favorites' : 'Add to favorites',
-            onSelect: () =>
-              favorite.mutate(!media.favorite, { onError: (e) => toast.error(e.message) }),
-            disabled: media.favorite === undefined || favorite.isPending,
-          },
-          { label: 'Add to collection', onSelect: () => change({ organizing: true }) },
-        ]
-      : []),
-    ...(id && media.kind === 'video'
-      ? [
-          {
-            label: 'Pick frame',
-            disabled: !size?.duration,
-            onSelect: () => change({ picking: !panels.picking }),
-          },
-        ]
-      : []),
-    ...(id || onDelete
-      ? [
-          {
-            label: 'Delete file',
-            danger: true,
-            onSelect: onDelete ?? (() => change({ deleting: true })),
-          },
-        ]
-      : []),
-  ];
+  const favorite = useFavoriteAction(id, media.favorite);
+  const items: MenuEntry[] = [];
+  if (id)
+    items.push(favorite, {
+      label: 'Add to collection',
+      onSelect: () => change({ organizing: true }),
+    });
+  if (id && media.kind === 'video')
+    items.push({
+      label: 'Pick frame',
+      disabled: !video?.duration,
+      onSelect: () => change({ picking: !panels.picking }),
+    });
+  if (id || onDelete)
+    items.push({
+      label: 'Delete file',
+      danger: true,
+      onSelect: onDelete ?? (() => change({ deleting: true })),
+    });
   return (
     <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
-      <a
-        href={media.url}
-        download={media.name}
-        aria-label="Download file"
-        className={tool + ' max-sm:hidden'}
-      >
-        {icons.download}
-      </a>
+      <Download media={media} className="max-sm:hidden" />
       {!!items.length && (
         <Menu dark align="end" trigger={<Tool label="More actions">&#8943;</Tool>} items={items} />
       )}
@@ -146,14 +123,7 @@ function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' |
       aria-label="File actions"
       className="col-span-full row-start-5 flex items-center justify-end gap-2 border-t border-line bg-panel px-3 py-2 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:border-t-0 sm:border-b"
     >
-      <a
-        href={media.url}
-        download={media.name}
-        aria-label="Download file"
-        className={tool + ' mr-auto sm:hidden'}
-      >
-        {icons.download}
-      </a>
+      <Download media={media} className="mr-auto sm:hidden" />
       {(id || media.file) && <Button onClick={attach}>Attach</Button>}
       {job ? (
         <Menu
@@ -182,25 +152,23 @@ function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' |
   );
 }
 
-type Parts = {
-  media?: PreviewMedia;
-  panels: Panels;
-  change: (patch: Panels) => void;
-  video: HTMLVideoElement | null;
-  size?: Size;
-};
 /** The frame picker and the dialogs opened from the toolbar. */
-function Extras({ media, panels, change, video, size, close }: Parts & { close: () => void }) {
+function Extras({
+  media,
+  panels,
+  change,
+  video,
+  close,
+}: ReturnType<typeof useViewer> & { close: () => void }) {
   const [frame, setFrame] = useState<PreviewMedia>();
   const id = media?.id;
   return (
     <>
-      {panels.picking && video && id && size && (
+      {panels.picking && video && id && (
         <FramePicker
           key={media.url}
           video={video}
           id={id}
-          duration={size.duration}
           fps={media.fps ?? 24}
           onView={setFrame}
         />
@@ -224,35 +192,53 @@ function Extras({ media, panels, change, video, size, close }: Parts & { close: 
 
 /** What the viewer shows for the current file. Panels and zoom belong to one file, so moving
  *  to another closes them. Saved files are completed with their full details. */
-function useViewer(given: PreviewMedia | undefined, source?: JobRecord, initialDetails = false) {
-  const details = useAsset(given?.id).data;
-  const media = given && { ...details, ...given, favorite: given.favorite ?? details?.favorite };
+function useViewer({ media: given, assetId, job: source, controls }: PreviewProps) {
+  const asset = useAsset(assetId ?? given?.id);
+  const details = asset.data;
+  const media = given
+    ? { ...details, ...given, favorite: given.favorite ?? details?.favorite }
+    : assetId && details
+      ? { ...details, url: content(assetId) }
+      : undefined;
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
-  const [measured, setMeasured] = useState<Size>();
+  const bindVideo = useCallback((element: HTMLVideoElement | null) => {
+    if (!element) return undefined;
+    const ready = () => setVideo(element);
+    if (element.readyState >= element.HAVE_METADATA) ready();
+    element.addEventListener('loadedmetadata', ready);
+    return () => {
+      element.removeEventListener('loadedmetadata', ready);
+      setVideo(null);
+    };
+  }, []);
   const [saved, setPanels] = useState<Panels>({});
   const url = media?.url;
-  const panels = { note: initialDetails, ...(saved.url === url ? saved : {}) };
+  const panels = { note: !!controls, ...(saved.url === url ? saved : {}) };
   const change = (patch: Panels) => setPanels({ ...panels, ...patch, url });
-  const size = measured?.url === url ? measured : undefined;
   const origin = useQuery({
     queryKey: ['viewer-job', media?.job_id],
     enabled: !!media?.job_id && !source,
-    queryFn: () =>
-      api<JobRecord>(`/jobs/${encodeURIComponent(media?.job_id ?? '')}`, [
-        'request',
-        'submission_id',
-      ]),
+    queryFn: ({ signal }) => readJob(media?.job_id ?? '', signal),
   });
   const job = source ?? origin.data;
   const chats = useChats(useMode());
   const chatName = chats.data?.find((chat) => chat.id === job?.source?.chat_id)?.title;
-  return { chatName, job, media, panels, change, video, setVideo, size, setMeasured };
+  return { asset, chatName, job, media, panels, change, video, bindVideo };
+}
+
+function useViewerHistory(onClose: () => void, details: boolean, onDismiss: () => void) {
+  const narrow = useMediaQuery('(width < 640px)');
+  const sheet = narrow && details;
+  const leave = useHistoryEntry(onClose);
+  const dismiss = useHistoryEntry(onDismiss, sheet);
+  const close = (after?: () => void) => (sheet ? dismiss(() => leave(after)) : leave(after));
+  return { sheet, dismiss, close };
 }
 
 /** The full-screen viewer used everywhere. It owns a history entry, so Back closes it. */
 export function MediaPreview(props: PreviewProps) {
-  const viewer = useViewer(props.media, props.job, !!props.controls);
-  const { job, media, panels, change, size } = viewer;
+  const viewer = useViewer(props);
+  const { job, media, panels, change, video } = viewer;
   const { close, dismiss, sheet } = useViewerHistory(props.onClose, panels.note, () =>
     change({ note: false }),
   );
@@ -262,7 +248,6 @@ export function MediaPreview(props: PreviewProps) {
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
   const nav = panels.picking || panels.organizing ? undefined : props.nav;
-  const noteId = media?.id;
   useArrowKeys(dialog, nav);
   const swipe = useSwipe(nav && !panels.zoomed ? (by) => step(nav, by) : undefined);
   return (
@@ -280,7 +265,9 @@ export function MediaPreview(props: PreviewProps) {
           }}
           className="media-preview fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto_auto_auto] sm:grid-cols-[minmax(0,1fr)_auto] animate-fade bg-canvas text-fg outline-none"
         >
-          <Primitive.Title className="sr-only">{props.label}</Primitive.Title>
+          <Primitive.Title className="sr-only">
+            {props.label ?? (media?.kind === 'image' ? 'Saved image' : 'Saved media')}
+          </Primitive.Title>
           <header className="flex items-center gap-1 border-b border-line bg-panel px-2 py-2 sm:px-3">
             <Tool label="Close preview" onClick={() => close()}>
               <CloseIcon />
@@ -294,7 +281,10 @@ export function MediaPreview(props: PreviewProps) {
               />
             </div>
             {media && (
-              <Toolbar {...{ media, panels, change, close, size, job }} onDelete={props.onDelete} />
+              <Toolbar
+                {...{ media, panels, change, close, video, job }}
+                onDelete={props.onDelete}
+              />
             )}
           </header>
           <div className="col-span-full row-start-2 flex min-h-0 max-sm:flex-col">
@@ -306,11 +296,11 @@ export function MediaPreview(props: PreviewProps) {
               <Stage
                 media={media}
                 error={props.error}
-                onRetry={props.onRetry}
+                asset={props.assetId ? viewer.asset : undefined}
+                noun={props.nav?.noun}
                 onZoom={(zoomed) => change({ zoomed })}
-                video={viewer.setVideo}
+                video={viewer.bindVideo}
                 onPlay={() => change({ picking: false })}
-                onSize={viewer.setMeasured}
               />
               {sheet && (
                 <button
@@ -327,7 +317,7 @@ export function MediaPreview(props: PreviewProps) {
                 key={media?.url}
                 localNote={props.localNote}
                 controls={props.controls}
-                {...{ media, job, size, noteId }}
+                {...{ media, job, video }}
                 onDismiss={() => dismiss()}
               />
             )}
@@ -372,23 +362,16 @@ export function OutputPreview(props: {
   const index = Math.min(selected, Math.max(0, slots.length - 1));
   const slot = slots[index];
   const id = slot?.id;
-  const asset = useAsset(id);
-  const gone = !id || (asset.error && 'status' in asset.error && asset.error.status === 404);
   return (
     <MediaPreview
-      label={asset.data?.kind === 'image' ? 'Saved image' : 'Saved media'}
-      media={id && asset.data ? { ...asset.data, id, url: content(id) } : undefined}
+      assetId={id}
       error={
-        slot && !id
-          ? `Output ${index + 1} · ${slot.status}${slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}`
-          : gone
-            ? 'This output is no longer available.'
-            : asset.error
-              ? 'Could not load this output. Please try again.'
-              : undefined
+        !slot
+          ? 'This output is no longer available.'
+          : !id
+            ? `Output ${index + 1} · ${slot.status}${slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}`
+            : undefined
       }
-      // A deleted output cannot come back, so only a failed read offers Retry.
-      onRetry={gone ? undefined : () => void asset.refetch()}
       nav={{
         noun: 'output',
         index,

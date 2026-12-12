@@ -1,4 +1,14 @@
-import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useMemo,
+  useSyncExternalStore,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import * as RadixTabs from '@radix-ui/react-tabs';
 import * as RadixCheckbox from '@radix-ui/react-checkbox';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -10,6 +20,18 @@ export const cx = (...names: Array<string | false | null | undefined>) =>
   names.filter(Boolean).join(' ');
 
 export { CheckIcon, ChevronIcon, CloseIcon, icons } from './icons.js';
+export function useMediaQuery(query: string) {
+  const media = useMemo(() => matchMedia(query), [query]);
+  const subscribe = useCallback(
+    (change: () => void) => {
+      media.addEventListener('change', change);
+      return () => media.removeEventListener('change', change);
+    },
+    [media],
+  );
+  return useSyncExternalStore(subscribe, () => media.matches);
+}
+
 const variants = {
   primary:
     'bg-accent text-on-accent hover:bg-accent-hover disabled:bg-selected disabled:text-subtle disabled:opacity-100',

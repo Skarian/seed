@@ -2,10 +2,13 @@ import { MediaThumb, thumbnail, content } from './media-files.js';
 import React, { useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
-import { bytes } from './format.js';
+import { bytes, workflowNames } from './format.js';
 
-import { Spinner, cx, icons } from './ui.js';
-import { ZoomImage } from './zoom.js';
+import { Button, toast, cx, icons } from './ui.js';
+import { AssetNote } from './organize.js';
+import type { JobRecord } from '../shared/contracts/jobs.js';
+import { dimensionLabel } from '../shared/resolution.js';
+import { RequestSettings } from './jobs.js';
 
 // The parts of the media viewer: its buttons, gestures, zoom, file information and frame picker.
 
@@ -34,7 +37,7 @@ export const step = (nav: PreviewNav, by: -1 | 1) => {
 };
 const last = (nav: PreviewNav) => nav.index >= nav.total - 1 && (!nav.more || !!nav.loading);
 
-export const tool =
+const tool =
   'grid size-9 shrink-0 place-items-center rounded-md pointer-coarse:size-11 text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40 aria-expanded:bg-white/15 aria-expanded:text-white';
 type ToolProps = React.ComponentProps<'button'> & { label: string };
 export const Tool = ({ label, className, ...props }: ToolProps) => (
@@ -46,65 +49,18 @@ export const Tool = ({ label, className, ...props }: ToolProps) => (
     className={cx(tool, className)}
   />
 );
-export const Pill = ({ className, ...props }: React.ComponentProps<'button'>) => (
+export const Pill = (props: React.ComponentProps<'button'>) => (
   <button
     type="button"
     {...props}
-    className={cx(
-      'h-9 pointer-coarse:min-h-11 shrink-0 rounded-md bg-white/10 px-3 text-sm font-medium text-white transition-colors hover:bg-white/15 disabled:opacity-40 aria-pressed:bg-white aria-pressed:text-black',
-      className,
-    )}
+    className="h-9 shrink-0 rounded-md bg-white/10 px-3 text-sm font-medium text-white transition-colors hover:bg-white/15 disabled:opacity-40 pointer-coarse:min-h-11"
   />
 );
 
-/** A deliberate one-finger horizontal swipe. Screen edges stay free for the system Back
- *  gesture and the bottom of a video for its scrubber; the click ending a swipe is dropped. */
-export function useSwipe(onSwipe?: (by: -1 | 1) => void) {
-  const start = useRef<{ id: number; x: number; y: number }>(undefined);
-  const swiped = useRef(false);
-  const begin = (event: React.PointerEvent) => {
-    const target = event.target instanceof Element ? event.target : null;
-    const { clientX: x, clientY: y, pointerType, isPrimary } = event;
-    if (!onSwipe || !target || pointerType !== 'touch' || !isPrimary) return;
-    if (x < 24 || x > innerWidth - 24 || target.closest('button,a,input,select,audio')) return;
-    const video = target.closest('video');
-    if (!video || y < video.getBoundingClientRect().bottom - 64)
-      start.current = { id: event.pointerId, x, y };
-  };
-  return {
-    onPointerDown: (event: React.PointerEvent) => {
-      swiped.current = false;
-      start.current = undefined;
-      begin(event);
-    },
-    onPointerMove: (event: React.PointerEvent) => {
-      const from = start.current;
-      const dy = Math.abs(event.clientY - (from?.y ?? 0));
-      if (from && dy > 48 && dy > Math.abs(event.clientX - from.x)) start.current = undefined;
-    },
-    onPointerUp: (event: React.PointerEvent) => {
-      const from = start.current;
-      start.current = undefined;
-      const dx = event.clientX - (from?.x ?? event.clientX);
-      if (from?.id !== event.pointerId || Math.abs(dx) < 64) return;
-      if (Math.abs(dx) <= 1.5 * Math.abs(event.clientY - from.y)) return;
-      swiped.current = true;
-      onSwipe?.(dx < 0 ? 1 : -1);
-    },
-    onPointerCancel: () => void (start.current = undefined),
-    onClickCapture: (event: React.MouseEvent) => {
-      if (!swiped.current) return;
-      swiped.current = false;
-      event.stopPropagation();
-    },
-  };
-}
-
-export type Size = { url: string; width: number; height: number; duration: number };
-export function Info({ media, size }: { media: PreviewMedia; size?: Size }) {
-  const width = media.width ?? size?.width;
-  const height = media.height ?? size?.height;
-  const duration = media.duration ?? size?.duration;
+function Info({ media, video }: { media: PreviewMedia; video: HTMLVideoElement | null }) {
+  const width = media.width ?? video?.videoWidth;
+  const height = media.height ?? video?.videoHeight;
+  const duration = media.duration ?? video?.duration;
   const rows = [
     media.mime_type ?? media.kind,
     width && height && `${width} × ${height}`,
@@ -136,7 +92,6 @@ const moveTo = (video: HTMLVideoElement, seconds: number) => {
 export function FramePicker(props: {
   video: HTMLVideoElement;
   id: string;
-  duration: number;
   fps: number;
   onView: (frame: PreviewMedia) => void;
 }) {
@@ -145,7 +100,7 @@ export function FramePicker(props: {
   const [seeking, setSeeking] = useState(false);
   const save = useSaveFrame(props.id);
   const shown = useRef(video.currentTime);
-  const end = Math.max(0, props.duration - 1 / fps);
+  const end = Math.max(0, video.duration - 1 / fps);
   useEffect(() => {
     let frame = 0;
     const track = (_: number, metadata: VideoFrameCallbackMetadata) => {
@@ -223,6 +178,7 @@ export function FramePicker(props: {
 
 /** Left and right of the media on wide screens; swipes and arrow keys everywhere. */
 export function Arrows({ nav }: { nav: PreviewNav }) {
+  const percent = nav.slots?.[nav.index + 1]?.percent;
   const round =
     'absolute top-1/2 size-11! -translate-y-1/2 rounded-full! border border-line bg-surface/85';
   if (nav.total < 2 && !nav.more) return null;
@@ -235,7 +191,7 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
       className={cx(round, by < 0 ? 'left-2' : 'right-2 sm:right-5')}
     >
       {by < 0 ? icons.previous : icons.next}
-      {by === 1 && nav.slots?.[nav.index + 1]?.percent !== undefined && (
+      {by === 1 && percent !== undefined && (
         <>
           <svg
             aria-hidden="true"
@@ -250,12 +206,10 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
               fill="none"
               className="stroke-accent-ink"
               strokeWidth="2"
-              strokeDasharray={`${nav.slots[nav.index + 1]?.percent} 100`}
+              strokeDasharray={`${percent} 100`}
             />
           </svg>
-          <small className="absolute top-full whitespace-nowrap">
-            Next {nav.slots[nav.index + 1]?.percent}%
-          </small>
+          <small className="absolute top-full whitespace-nowrap">Next {percent}%</small>
         </>
       )}
     </Tool>
@@ -279,50 +233,6 @@ export function useArrowKeys(dialog: React.RefObject<HTMLElement | null>, nav?: 
     addEventListener('keydown', keydown);
     return () => removeEventListener('keydown', keydown);
   }, [dialog, nav]);
-}
-
-type StageProps = {
-  media?: PreviewMedia;
-  error?: string;
-  onRetry?: () => void;
-  onZoom: (zoomed: boolean) => void;
-  video: (element: HTMLVideoElement | null) => void;
-  onPlay: () => void;
-  onSize: (size: Size) => void;
-};
-/** The file itself, or why it is not here yet. */
-export function Stage({ media, error, onRetry, ...props }: StageProps) {
-  if (!media)
-    return (
-      <div className="grid justify-items-center gap-3 text-white/70">
-        {error ? <p role="alert">{error}</p> : <Spinner label="Loading preview…" />}
-        {error && onRetry && <Pill onClick={onRetry}>Retry</Pill>}
-      </div>
-    );
-  if (media.kind === 'image')
-    return <ZoomImage key={media.url} url={media.url} name={media.name} onZoom={props.onZoom} />;
-  if (media.kind === 'audio')
-    return (
-      <div className="grid w-full max-w-md justify-items-center gap-6 text-white/60">
-        <span className="scale-[2.5]">{icons.audio}</span>
-        <audio key={media.url} src={media.url} controls preload="metadata" className="w-full" />
-      </div>
-    );
-  return (
-    <video
-      key={media.url}
-      ref={props.video}
-      src={media.url}
-      controls
-      playsInline
-      preload="metadata"
-      className="max-h-full max-w-full"
-      onPlay={props.onPlay}
-      onLoadedMetadata={({ currentTarget: { videoWidth: width, videoHeight: height, duration } }) =>
-        props.onSize({ url: media.url, width, height, duration })
-      }
-    />
-  );
 }
 
 /** The file's name and its position in the set. */
@@ -385,5 +295,111 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
         </button>
       ))}
     </nav>
+  );
+}
+
+/** Input editors and the note, beside the media on wide screens and below it on phones. */
+export function ViewerDetails(props: {
+  localNote?: React.ReactNode;
+  controls?: React.ReactNode;
+  media?: PreviewMedia;
+  job?: JobRecord;
+  video: HTMLVideoElement | null;
+  onDismiss: () => void;
+}) {
+  const startY = useRef<number>(undefined);
+  const [expanded, setExpanded] = useState(false);
+  const prompt = props.media?.prompt ?? props.job?.request.prompt;
+  const job = props.job;
+  return (
+    <aside
+      aria-label="File details"
+      className="grid shrink-0 content-start gap-5 overflow-y-auto border-line bg-surface p-4 text-fg max-sm:max-h-[60%] max-sm:border-t max-sm:rounded-t-xl sm:w-[min(360px,40vw)] sm:border-l [&_h3]:mb-2 [&_h3]:text-xs [&_h3]:uppercase [&_h3]:tracking-wide [&_h3]:text-muted"
+    >
+      <header
+        className="sticky -top-4 z-10 -mx-4 -mt-4 grid touch-none grid-cols-[1fr_auto] items-center bg-surface px-4 pt-2 sm:hidden"
+        onPointerDown={(event) => {
+          startY.current = event.clientY;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerCancel={() => {
+          startY.current = undefined;
+        }}
+        onPointerUp={(event) => {
+          if (startY.current !== undefined && event.clientY - startY.current > 50)
+            props.onDismiss();
+          startY.current = undefined;
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className="col-span-full mx-auto h-1 w-10 rounded-full bg-line-strong"
+        />
+        <h2 className="font-semibold">Details</h2>
+        <Button
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={props.onDismiss}
+          variant="ghost"
+        >
+          Close details
+        </Button>
+      </header>
+      {prompt && (
+        <section>
+          <div className="flex items-center justify-between">
+            <h3>Prompt</h3>
+            <Pill
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(prompt)
+                  .catch(() => toast.error('Could not copy prompt'))
+              }
+            >
+              Copy
+            </Pill>
+          </div>
+          <div className="rounded-lg border border-line bg-sunken px-3 py-2">
+            <p className={expanded ? 'whitespace-pre-wrap' : 'line-clamp-10 whitespace-pre-wrap'}>
+              {prompt}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="min-h-11 text-sm font-medium text-accent-ink"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? 'Show less' : `Show all · ${prompt.trim().split(/\s+/).length} words`}
+          </button>
+        </section>
+      )}
+      {props.localNote}
+      {props.media?.id && <AssetNote id={props.media.id} onSaved={props.onDismiss} />}
+      {job && (
+        <section>
+          <h3>Settings</h3>
+          <p>{workflowNames[job.request.workflow]}</p>
+          <RequestSettings
+            request={job.request}
+            seed={job.seed}
+            size={job.output_dimensions ? dimensionLabel(job.output_dimensions) : 'Not recorded'}
+          />
+        </section>
+      )}
+      {props.media && <Info media={props.media} video={props.video} />}
+      {props.controls}
+    </aside>
+  );
+}
+
+export function Download({ media, className }: { media: PreviewMedia; className: string }) {
+  return (
+    <a
+      href={media.url}
+      download={media.name}
+      aria-label="Download file"
+      className={cx(tool, className)}
+    >
+      {icons.download}
+    </a>
   );
 }
