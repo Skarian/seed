@@ -144,7 +144,7 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
     );
   return <TilePlaceholder job={job} state={state} />;
 }
-export function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
+function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
   const label = state === 'completed' ? 'No longer available' : jobStateLabels[state];
   const now = useProgressClock(job);
   const stage =
