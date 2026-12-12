@@ -1,6 +1,6 @@
 {
   "image": {
-    "image": "ghcr.io/skarian/seed-worker-image@sha256:333c959cdb254c5baa9e51c9f36122f4c2d9d1297d25139bedf1f35e36967d6c",
+    "image": "ghcr.io/skarian/seed-worker-image@sha256:ddfbc5dc047675bf143b0b242059a8f44d3dc95a970b52dc66f52b8d9bdc3c2f",
     "disk_gb": 160,
     "protocol_version": 2,
     "runtime_revision": "seed-pool-v1",
@@ -9,7 +9,7 @@
     "status": "published"
   },
   "video": {
-    "image": "ghcr.io/skarian/seed-worker-video@sha256:3b92082dc01a3314530a04667e8e98ba2628eb43fc32d48c65d5777a3c22b879",
+    "image": "ghcr.io/skarian/seed-worker-video@sha256:9870e126cc0fe654f369529115521816dd5e09e71d0ea10824d2f3905ba86d4c",
     "disk_gb": 180,
     "protocol_version": 2,
     "runtime_revision": "seed-pool-v1",
