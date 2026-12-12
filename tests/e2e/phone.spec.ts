@@ -87,6 +87,25 @@ test('a chat request and its review fit a phone @phone', async ({ page }) => {
   await expectPhoneLayout(page, 'request review');
 });
 
+test('expanded reasoning with long words and code fits a phone @phone', async ({ page, seed }) => {
+  const path = `/srv/${'render-pass-'.repeat(12)}final.exr`;
+  seed.chat.say({
+    reasoning: [
+      `The source lives at ${path} and the job id is ${'f3a9c2'.repeat(10)}.`,
+      '```json',
+      JSON.stringify({ prompt: 'A quiet mountain lake at dawn', output: path }),
+      '```',
+      `    ${'indented preformatted line '.repeat(6)}`,
+    ].join('\n'),
+    text: 'Here is my plan.',
+  });
+  await page.goto('/chat');
+  await send(page, 'Plan the render');
+  await page.getByRole('button', { name: /^Worked for/ }).click();
+  await expect(page.getByText(/^The source lives at/)).toBeVisible();
+  await expectPhoneLayout(page, 'expanded reasoning');
+});
+
 test('swipe between files, pinch to zoom, pan and reset in the preview @phone', async ({
   page,
   seed,

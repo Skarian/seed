@@ -203,7 +203,7 @@ export function Timeline(props: {
   const last = chat.messages.at(-1)?.transcript;
   const streaming = chat.partial || chat.partial_reasoning || last?.state === 'running';
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-6 wrap-anywhere">
       {timeline(chat).map(({ key, message, card }) =>
         message ? (
           <Message

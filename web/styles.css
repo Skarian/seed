@@ -147,7 +147,7 @@
       @apply rounded bg-sunken px-1 font-mono text-sm;
     }
     & pre {
-      @apply overflow-x-auto rounded-md bg-sunken p-3 text-sm;
+      @apply rounded-md bg-sunken p-3 text-sm whitespace-pre-wrap;
     }
     & :is(th, td) {
       @apply border border-line px-2 py-1 text-left;
