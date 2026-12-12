@@ -94,7 +94,7 @@ async def engine(tmp_path, monkeypatch, valid=True, observe_request=None):
     )
     queue_server = server
     server.prompt_queue.server = queue_server
-    module.install(server, tmp_path / "volume", "workspace", "current-engine")
+    module.install(server, tmp_path / "volume", "workspace", "current-engine", lambda *args: None)
 
     @web.middleware
     async def observed(request, handler):
@@ -221,9 +221,7 @@ async def test_engine_duplicate_submission_and_queued_cancel(tmp_path, monkeypat
     try:
         job_id = str(uuid.uuid4())
         body = request_for(job_id)
-        body["prompt"]["1"] = {"class_type": "UNETLoader", "inputs": {}}
         assert (await client.post("/studio/prompt", json=body, headers=HEADERS)).status == 200
-        assert queue.pending[0][2]["1"]["class_type"] == "SeedUNETLoader"
         repeat = await client.post("/studio/prompt", json=body, headers=HEADERS)
         assert repeat.status == 200 and (await repeat.json())["already_recorded"] is True
         assert queue.put_count == 1 and calls == [job_id]

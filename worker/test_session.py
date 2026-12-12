@@ -1,4 +1,3 @@
-import asyncio
 import importlib.util
 import json
 import os
@@ -8,34 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
-
-
-@pytest.fixture(autouse=True)
-def fake_model_management(monkeypatch):
-    class Loader:
-        def load_unet(self, model):
-            return (model,)
-
-    monkeypatch.setitem(sys.modules, "nodes", SimpleNamespace(UNETLoader=Loader))
-    monkeypatch.setitem(
-        sys.modules,
-        "comfy.patcher_extension",
-        SimpleNamespace(WrappersMP=SimpleNamespace(SAMPLER_SAMPLE="sampler_sample")),
-    )
-
-    class Patcher:
-        def load(self, run):
-            return run()
-
-    class Dynamic(Patcher):
-        def load(self, run):
-            return run()
-
-    monkeypatch.setitem(
-        sys.modules,
-        "comfy.model_patcher",
-        SimpleNamespace(CoreModelPatcher=Patcher, ModelPatcherDynamic=Dynamic),
-    )
 
 
 @pytest.mark.asyncio
@@ -131,7 +102,7 @@ def load_hook(tmp_path, monkeypatch, running):
 def phases(module, events):
     seen = []
     for event, data in events:
-        module.send_with_progress(event, data)
+        module.observe_progress(event, data)
         activity = module.EXECUTION_ACTIVITY
         progress = module.SAMPLING_PROGRESS
         seen.append(
@@ -149,6 +120,7 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
     graph = {
         "1": {"class_type": "UNETLoader"},
         "2": {"class_type": "CLIPLoader"},
+        "30": {"class_type": "LoraLoaderModelOnly"},
         "4": {"class_type": "CLIPTextEncode"},
         "7": {"class_type": "KSampler"},
         "8": {"class_type": "VAEDecode"},
@@ -168,11 +140,13 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
             ("execution_start", {"prompt_id": "job"}),
             run("1"),
             run("2"),
+            run("30"),
             run("4"),
             run("7"),
             step(2),
             step(4),
             run("8"),
+            step(6),
             run("9"),
             ("executing", {"node": None, "prompt_id": "job"}),
         ],
@@ -180,15 +154,17 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
         None,
         ("loading", None),
         ("loading", None),
+        ("loading", None),
         (None, None),
-        (None, None),
+        ("generating", None),
         ("generating", 25),
         ("generating", 50),
         ("finishing", None),
         ("finishing", None),
+        ("finishing", None),
         None,
     ]
-    assert len(sent) == 10  # Every native event is still forwarded.
+    assert sent == []  # Observing never emits or forwards engine events.
 
 
 def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, monkeypatch):
@@ -220,7 +196,7 @@ def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, m
     ) == [
         None,
         (None, None),
-        (None, None),
+        ("generating", None),
         ("generating", 75),
         ("generating", 75),
         ("finishing", None),
@@ -231,45 +207,13 @@ def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, m
 
 def test_unknown_events_never_break_forwarding(tmp_path, monkeypatch):
     module, sent = load_hook(tmp_path, monkeypatch, [])
-    module.send_with_progress("executing", {"node": "5", "prompt_id": "missing"})
-    module.send_with_progress(
+    module.observe_progress("executing", {"node": "5", "prompt_id": "missing"})
+    module.observe_progress(
         "progress", {"node": "5", "prompt_id": "missing", "value": float("nan"), "max": 1}
     )
-    module.send_with_progress("status", "not-a-dict")
+    module.observe_progress("status", "not-a-dict")
     assert (
         module.EXECUTION_ACTIVITY == {"prompt_id": "missing", "phase": None}
         and module.SAMPLING_PROGRESS is None
     )
-    assert len(sent) == 3
-
-
-def test_device_load_temporarily_overrides_execution_phase(tmp_path, monkeypatch):
-    module, _ = load_hook(
-        tmp_path, monkeypatch, [(0, "job", {"7": {"class_type": "KSampler"}}, {}, [])]
-    )
-    module.send_with_progress("executing", {"node": "7", "prompt_id": "job"})
-
-    def phase():
-        response = asyncio.run(module.studio_session(None))
-        return json.loads(response.text)["execution_activity"]["phase"]
-
-    for patcher in (module.CoreModelPatcher(), module.ModelPatcherDynamic()):
-        assert patcher.load(phase) == "loading"
-        assert phase() is None
-
-    wrappers = {}
-    model = SimpleNamespace(add_wrapper_with_key=lambda kind, key, fn: wrappers.update({kind: fn}))
-    assert module.SeedUNETLoader().load_unet(model) == (model,)
-
-    def first_step():
-        assert phase() == "generating"
-        assert module.SAMPLING_PROGRESS is None
-        return "sampled"
-
-    assert wrappers["sampler_sample"](first_step) == "sampled"
-    assert phase() is None
-    with pytest.raises(ValueError, match="original"):
-        wrappers["sampler_sample"](lambda: int("original"))
-    assert phase() is None
-    uninstrumented = object()
-    assert module.SeedUNETLoader().load_unet(uninstrumented) == (uninstrumented,)
+    assert sent == []

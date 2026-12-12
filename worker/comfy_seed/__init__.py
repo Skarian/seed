@@ -4,14 +4,9 @@ import json
 import math
 import os
 import uuid
-from contextlib import suppress
-from functools import wraps
 from pathlib import Path
 
 from aiohttp import web
-from comfy.model_patcher import CoreModelPatcher, ModelPatcherDynamic
-from comfy.patcher_extension import WrappersMP
-from nodes import UNETLoader
 
 from server import PromptServer
 
@@ -27,52 +22,11 @@ WORKSPACE_ID = json.loads(
 
 # Loader nodes read weights from storage. Later, Comfy may move weights to the
 # device inside a sampler, encoder or decoder, including after an idle unload.
-LOADERS = {"SeedUNETLoader", "UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly"}
+LOADERS = {"UNETLoader", "CLIPLoader", "VAELoader", "LoraLoader", "LoraLoaderModelOnly"}
 SAMPLERS = frozenset({"KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"})
 SAMPLING_PROGRESS = None
 EXECUTION_ACTIVITY = None
 _RUNNING = {"prompt_id": None, "classes": {}}
-_send_sync = PromptServer.instance.send_sync
-
-
-OPERATION = None
-
-
-def during(operation, phase):
-    """Only the operation can raise. Both telemetry writes are plain assignments."""
-
-    @wraps(operation)
-    def run(*args, **kwargs):
-        global OPERATION
-        previous = OPERATION
-        OPERATION = phase
-        try:
-            return operation(*args, **kwargs)
-        finally:
-            OPERATION = previous
-
-    return run
-
-
-# Comfy's ON_LOAD fires after load returns its weights. Neither patcher exposes
-# a before-load callback. Resident weights bypass load entirely.
-CoreModelPatcher.load = during(CoreModelPatcher.load, "loading")
-ModelPatcherDynamic.load = during(ModelPatcherDynamic.load, "loading")
-
-
-def sample(executor, *args, **kwargs):
-    return executor(*args, **kwargs)
-
-
-class SeedUNETLoader(UNETLoader):
-    def load_unet(self, *args, **kwargs):
-        result = super().load_unet(*args, **kwargs)
-        # Native step events still report progress if registration fails.
-        with suppress(Exception):
-            result[0].add_wrapper_with_key(
-                WrappersMP.SAMPLER_SAMPLE, "seed_progress", during(sample, "generating")
-            )
-        return result
 
 
 def node_classes(prompt_id):
@@ -108,7 +62,7 @@ def node_class(data):
     return ""
 
 
-def send_with_progress(event, data, sid=None):
+def observe_progress(event, data):
     global SAMPLING_PROGRESS, EXECUTION_ACTIVITY
     try:
         if event == "execution_start" and isinstance(data, dict):
@@ -126,7 +80,8 @@ def send_with_progress(event, data, sid=None):
                 name = node_class(data)
                 if name in SAMPLERS:
                     SAMPLING_PROGRESS = None
-                if finishing_class(name):
+                    phase = "generating"
+                elif finishing_class(name):
                     phase = "finishing"
                 else:
                     phase = "loading" if name in LOADERS else None
@@ -142,7 +97,6 @@ def send_with_progress(event, data, sid=None):
                 and total > 0
                 and 0 <= value <= total
             ):
-                EXECUTION_ACTIVITY = {"prompt_id": data.get("prompt_id"), "phase": "generating"}
                 SAMPLING_PROGRESS = {
                     "prompt_id": data.get("prompt_id"),
                     "node": str(data.get("node")),
@@ -150,32 +104,31 @@ def send_with_progress(event, data, sid=None):
                 }
     except Exception:
         pass  # Progress is advisory; never interfere with ComfyUI's own events.
-    return _send_sync(event, data, sid)
-
-
-PromptServer.instance.send_sync = send_with_progress
 
 
 @PromptServer.instance.routes.get("/studio/session")
 async def studio_session(request):
-    activity, operation = EXECUTION_ACTIVITY, OPERATION
-    if activity and operation:
-        activity = {**activity, "phase": operation}
     return web.json_response(
         {
             "protocol_version": 2,
             "workspace_id": WORKSPACE_ID,
             "engine_session_id": ENGINE_SESSION_ID,
             "sampling_progress": SAMPLING_PROGRESS,
-            "execution_activity": activity,
+            "execution_activity": EXECUTION_ACTIVITY,
             "pid": os.getpid(),
             "terminal_error": getattr(PromptServer.instance, "seed_terminal_error", None),
         }
     )
 
 
-NODE_CLASS_MAPPINGS.update(IMAGE_NODES, SeedUNETLoader=SeedUNETLoader)
+NODE_CLASS_MAPPINGS.update(IMAGE_NODES)
 NODE_DISPLAY_NAME_MAPPINGS = {}
 
-install(PromptServer.instance, os.environ["SEED_WORKSPACE"], WORKSPACE_ID, ENGINE_SESSION_ID)
+install(
+    PromptServer.instance,
+    os.environ["SEED_WORKSPACE"],
+    WORKSPACE_ID,
+    ENGINE_SESSION_ID,
+    observe_progress,
+)
 install_stop(PromptServer.instance, os.environ["SEED_WORKSPACE"], WORKSPACE_ID, ENGINE_SESSION_ID)

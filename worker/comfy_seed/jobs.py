@@ -85,7 +85,7 @@ def output_spec(graph, job_id):
     return result
 
 
-def install(server, workspace, workspace_id, engine_id):
+def install(server, workspace, workspace_id, engine_id, observe_progress):
     lock = asyncio.Lock()
     server.seed_terminal_error = None
     original_done = server.prompt_queue.task_done
@@ -94,6 +94,7 @@ def install(server, workspace, workspace_id, engine_id):
     if original_send:
 
         def send(event, data, sid=None):
+            observe_progress(event, data)
             if event == "execution_start" and isinstance(data, dict):
                 job_id = data.get("prompt_id")
                 try:
@@ -319,13 +320,7 @@ def install(server, workspace, workspace_id, engine_id):
                     status=422,
                 )
             # Use native validation/queue, with the second readiness check after validation awaits.
-            execution_graph = {
-                key: {**node, "class_type": "SeedUNETLoader"}
-                if isinstance(node, dict) and node.get("class_type") == "UNETLoader"
-                else node
-                for key, node in graph.items()
-            }
-            valid = await execution.validate_prompt(job_id, execution_graph, None)
+            valid = await execution.validate_prompt(job_id, graph, None)
             if getattr(server, "seed_stopping", False):
                 return web.json_response(
                     {"error": "The engine is stopping", "accepted": False}, status=409
@@ -363,14 +358,7 @@ def install(server, workspace, workspace_id, engine_id):
             number = server.number
             server.number += 1
             server.prompt_queue.put(
-                (
-                    number,
-                    job_id,
-                    execution_graph,
-                    {"seed_job_id": job_id, "client_id": job_id},
-                    valid[2],
-                    {},
-                )
+                (number, job_id, graph, {"seed_job_id": job_id, "client_id": job_id}, valid[2], {})
             )
             return web.json_response({"prompt_id": job_id})
 
