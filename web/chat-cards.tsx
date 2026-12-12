@@ -38,7 +38,7 @@ export const requestToken = (chat: ChatDetails, cardId: string) =>
   `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
 
 type Presentation = {
-  label: string;
+  label: string | ((outcomes: string[]) => string);
   tone: React.ComponentProps<typeof Badge>['tone'];
   dimmed?: boolean;
 };
@@ -60,7 +60,16 @@ const presentation = {
   blocked: { label: 'Needs action', tone: 'warn' },
   unknown: { label: 'Status unknown', tone: 'warn' },
   completed: { label: 'Done', tone: 'success' },
-  mixed: { label: 'Mixed results', tone: 'warn' },
+  mixed: {
+    tone: 'warn',
+    label: (outcomes: string[]) =>
+      ['failed', 'missing']
+        .flatMap((key) => {
+          const count = outcomes.filter((value) => value === key).length;
+          return count ? [count + ' ' + key] : [];
+        })
+        .join(', ') || 'Mixed results',
+  },
 } satisfies Record<string, Presentation>;
 type State = keyof typeof presentation;
 /** Whether the assistant is changing this revision in the turn it is running. */
@@ -262,10 +271,11 @@ function Revisions({ revision, revisions }: { revision: ChatRevision; revisions:
 
 function cardState(states: Set<string>, proposal: State): State {
   if (states.has('blocked') || (states.has('unknown') && states.size > 1)) return 'blocked';
-  for (const key of ['cancelling', 'running', 'saving', 'starting', 'queued', 'completed'] as const)
+  for (const key of ['cancelling', 'running', 'saving', 'starting', 'queued'] as const)
     if (states.has(key)) return key;
-  if (states.size > 1) return 'mixed';
-  for (const key of ['failed', 'unknown', 'cancelled'] as const) if (states.has(key)) return key;
+  if (states.size > 1 || states.has('missing')) return 'mixed';
+  for (const key of ['completed', 'failed', 'unknown', 'cancelled'] as const)
+    if (states.has(key)) return key;
   return proposal;
 }
 const outputColumns: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 9: 3 };
@@ -286,7 +296,14 @@ export function RequestCard(props: CardProps) {
     setDetails,
   );
   const gridTemplateColumns = `repeat(${outputColumns[jobs.length] ?? 4}, minmax(0, 1fr))`;
-  const states = new Set(jobs.map(requestJobState));
+  const [unavailable, setUnavailable] = useState(new Set<string>());
+  const outcomes = jobs.map((job) => {
+    const key = requestJobState(job);
+    return key === 'completed' && (!job.outputs[0] || unavailable.has(job.outputs[0]))
+      ? 'missing'
+      : key;
+  });
+  const states = new Set(outcomes);
   const state = cardState(states, status ?? (pending ? 'review' : 'preparing'));
   const chip: Presentation = presentation[state];
   return (
@@ -307,15 +324,18 @@ export function RequestCard(props: CardProps) {
           onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
         >
           <Revisions revision={revision} revisions={revisions} />
-          <Badge tone={chip.tone}>{chip.label}</Badge>
+          <Badge tone={chip.tone}>
+            {typeof chip.label === 'function' ? chip.label(outcomes) : chip.label}
+          </Badge>
         </RequestHeader>
-        {(states.size > 1 || states.has('completed') || jobs.some(jobActive)) && (
+        {(states.size > 1 || jobs.some((job) => job.state === 'completed' || jobActive(job))) && (
           <div className="grid gap-2 px-3 pb-3" style={{ gridTemplateColumns }}>
             {jobs.map((job) => (
               <OutputTile
                 key={job.id}
                 job={job}
                 requestCard={state}
+                onMissing={(asset) => setUnavailable((seen) => new Set(seen).add(asset))}
                 onSelect={() =>
                   job.state === 'completed' && job.outputs[0]
                     ? setPreview(job.outputs[0])

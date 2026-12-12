@@ -65,10 +65,25 @@ const dots: Record<string, string> = {
   blocked: 'bg-warn',
   cancelled: 'bg-line-strong',
 };
-function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: string }) {
+function TileBody({
+  job,
+  state,
+  card,
+  onMissing,
+}: {
+  job: JobRecord;
+  state: string;
+  card?: string;
+  onMissing?: (asset: string) => void;
+}) {
   const asset = job.outputs[0];
   const [missing, setMissing] = useState('');
-  const failed = () => setMissing(asset ?? '');
+  const failed = () => {
+    if (asset) {
+      setMissing(asset);
+      onMissing?.(asset);
+    }
+  };
   if (state === 'completed' && asset && missing !== asset)
     return isVideoWorkflow(job.request.workflow) ? (
       <>
@@ -97,7 +112,7 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
   if (card && jobActive(job)) {
     const percent = job.progress?.percent;
     return (
-      <span className="request-shimmer text-2xl font-semibold tabular-nums">
+      <span className="request-shimmer text-[clamp(0.875rem,15cqi,1.5rem)] font-semibold tabular-nums">
         {percent !== undefined && (
           <>
             {percent}%
@@ -150,6 +165,7 @@ export function OutputTile(props: {
   job: JobRecord;
   onSelect: () => void;
   requestCard?: string;
+  onMissing?: (asset: string) => void;
   selected?: boolean;
   label?: string;
   className?: string;
@@ -173,11 +189,16 @@ export function OutputTile(props: {
       onClick={props.onSelect}
       className={cx(
         'relative grid shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
-        props.requestCard ? 'w-full rounded-lg' : (props.className ?? 'size-20'),
+        props.requestCard ? '@container w-full rounded-lg' : (props.className ?? 'size-20'),
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
-      <TileBody job={props.job} state={state} card={props.requestCard} />
+      <TileBody
+        job={props.job}
+        state={state}
+        card={props.requestCard}
+        onMissing={props.onMissing}
+      />
       {!props.requestCard && (
         <span
           title={label}
