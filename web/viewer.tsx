@@ -255,6 +255,7 @@ export function Heading({ name, badge, nav }: { name?: string; badge?: string; n
 
 export function Filmstrip({ nav }: { nav: PreviewNav }) {
   const reveal = useCallback((slot: HTMLButtonElement | null) => {
+    if (slot?.parentElement?.contains(document.activeElement)) slot.focus({ preventScroll: true });
     slot?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, []);
   if (!nav.slots || nav.slots.length < 2) return null;
@@ -268,6 +269,7 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
           type="button"
           key={slot.key}
           ref={i === nav.index ? reveal : undefined}
+          tabIndex={i === nav.index ? 0 : -1}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
           className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
@@ -308,24 +310,26 @@ export function ViewerDetails(props: {
       aria-label="File details"
       className="grid shrink-0 content-start gap-5 overflow-y-auto border-line bg-surface p-4 text-fg max-sm:max-h-[60%] max-sm:border-t max-sm:rounded-t-xl sm:w-[min(360px,40vw)] sm:border-l [&_h3]:mb-2 [&_h3]:text-xs [&_h3]:uppercase [&_h3]:tracking-wide [&_h3]:text-muted"
     >
-      <header className="sticky -top-4 z-10 -mx-4 -mt-4 bg-surface px-4 pb-2 sm:hidden">
+      <header
+        className="sticky -top-4 z-10 -mx-4 -mt-4 touch-none bg-surface px-4 pb-2 sm:hidden"
+        onPointerDown={(event) => {
+          startY.current = event.clientY;
+          if (event.target instanceof Element) event.target.setPointerCapture(event.pointerId);
+        }}
+        onPointerCancel={() => {
+          startY.current = undefined;
+        }}
+        onPointerUp={(event) => {
+          if (startY.current !== undefined && event.clientY - startY.current > 50) {
+            startY.current = undefined;
+            props.onDismiss();
+          }
+        }}
+      >
         <button
           type="button"
           aria-label="Dismiss details"
-          className="grid h-8 w-full touch-none place-items-center"
-          onPointerDown={(event) => {
-            startY.current = event.clientY;
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerCancel={() => {
-            startY.current = undefined;
-          }}
-          onPointerUp={(event) => {
-            if (startY.current !== undefined && event.clientY - startY.current > 50) {
-              startY.current = undefined;
-              props.onDismiss();
-            }
-          }}
+          className="grid h-8 w-full place-items-center"
           onClick={(event) => {
             if (!event.detail || startY.current !== undefined) props.onDismiss();
           }}
