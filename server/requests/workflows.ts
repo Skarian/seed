@@ -95,7 +95,7 @@ export function imageRequest(value: unknown): GenerationRequest {
 function checkShared(request: GenerationRequest, loras: unknown, note: unknown, resolved: unknown) {
   if (request.workflow === 'image-to-image' && Array.isArray(loras) && loras.length)
     throw Error('Image editing does not support LoRAs.');
-  if (loras !== undefined && (!Array.isArray(loras) || loras.length > 3 || !loras.every(validLora)))
+  if (loras !== undefined && (!Array.isArray(loras) || !loras.every(validLora)))
     throw Error('Check the LoRA selection.');
   if (note !== undefined && (typeof note !== 'string' || note.length > 4000))
     throw Error('Keep the note under 4000 characters.');

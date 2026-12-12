@@ -14,8 +14,8 @@ def validate_adapters(workspace, graph, selections, route):
     role = worker_class()
     if role in ("image", "video") and (role == "image") != (route in ("image", "image-edit")):
         raise ValueError("Workflow does not belong to this worker class")
-    if not isinstance(selections, list) or len(selections) > 3:
-        raise ValueError("Select up to three installed adapters")
+    if not isinstance(selections, list):
+        raise ValueError("Expected a list of installed adapters")
     chain = {
         node["inputs"].get("lora_name"): node["inputs"].get("strength_model")
         for node in graph.values()

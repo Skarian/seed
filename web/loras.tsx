@@ -37,7 +37,6 @@ const AdminLink = ({ children }: { children: string }) => (
 function LoraOption(props: {
   lora: Lora;
   selected?: LoraSelection;
-  full: boolean;
   onChange: (pick?: LoraSelection) => void;
 }) {
   const { lora, selected, onChange } = props;
@@ -63,7 +62,7 @@ function LoraOption(props: {
     >
       <Checkbox
         checked={!!selected}
-        disabled={!selected && (props.full || needsSource)}
+        disabled={!selected && needsSource}
         onCheckedChange={(on) =>
           onChange(
             on ? { id: lora.id, revision: lora.revision, scale: lora.default_scale } : undefined,
@@ -129,7 +128,7 @@ function LoraOption(props: {
   );
 }
 
-/** Up to three LoRAs for the request's route. Choices that no longer fit the route, or whose
+/** LoRAs for the request's route. Choices that no longer fit the route, or whose
  *  revision changed, are dropped without asking. */
 export function LoraPicker(props: {
   mode: Mode;
@@ -177,7 +176,6 @@ export function LoraPicker(props: {
               key={lora.id}
               lora={lora}
               selected={value.find((pick) => pick.id === lora.id)}
-              full={value.length >= 3}
               onChange={(pick) =>
                 onChange([...value.filter((item) => item.id !== lora.id), ...(pick ? [pick] : [])])
               }
