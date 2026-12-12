@@ -153,11 +153,7 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeHidden();
 });
 
-test('shows worker phases once in four-column portrait output tiles', async ({
-  page,
-  seed,
-  isMobile,
-}) => {
+test('shows each phase once in portrait tiles', async ({ page, seed, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');

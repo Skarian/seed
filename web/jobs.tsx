@@ -146,7 +146,7 @@ function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
       ? progressParts(job.progress, job.request.workflow, now)
       : undefined;
   return (
-    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted @max-[70px]:px-0 @max-[70px]:text-[11px]/3">
+    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted [@container(height<74px)]:grid-flow-col [@container(height<74px)]:items-center @max-[82px]:text-[11px]/3 @max-[82px]:tracking-tight">
       {state === 'queued' ? icons.clock : jobActive(job) ? <Spinner /> : icons.info}
       <span role={stage ? 'status' : undefined}>{stage?.name ?? label}</span>
       {stage?.detail && <span className="tabular-nums">{stage.detail}</span>}
@@ -161,12 +161,15 @@ export function requestJobState(job: JobRecord) {
 export function OutputTile(props: {
   job: JobRecord;
   onSelect: () => void;
-  requestCard?: boolean;
+  rowHeight?: number;
   selected?: boolean;
   label?: string;
   className?: string;
 }) {
-  const state = props.requestCard ? requestJobState(props.job) : jobState(props.job);
+  // Grow widths in proportion to aspect ratio, including when the only tile is a portrait.
+  const { rowHeight } = props;
+  const ratio = outputRatio(props.job);
+  const state = rowHeight ? requestJobState(props.job) : jobState(props.job);
   const label = state === 'missing' ? 'Missing' : (jobStateLabels[state] ?? state);
   const name =
     props.selected !== undefined
@@ -177,19 +180,28 @@ export function OutputTile(props: {
   return (
     <button
       type="button"
-      style={props.requestCard ? { aspectRatio: outputRatio(props.job) } : undefined}
+      style={
+        rowHeight
+          ? {
+              aspectRatio: ratio,
+              flex: `${ratio * 10} 1 ${ratio * rowHeight}px`,
+              maxWidth: ratio * 288,
+            }
+          : undefined
+      }
       aria-pressed={props.selected}
       aria-label={props.label ?? name}
       onClick={props.onSelect}
       className={cx(
         'relative grid shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
-        props.requestCard ? '@container w-full rounded-lg' : (props.className ?? 'size-20'),
-        props.requestCard && state !== 'completed' && 'min-h-[4.625rem] wrap-anywhere',
+        rowHeight
+          ? 'min-w-0 rounded-lg wrap-anywhere [container-type:size]'
+          : (props.className ?? 'size-20'),
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
-      <TileBody job={props.job} state={state} card={props.requestCard} />
-      {!props.requestCard && (
+      <TileBody job={props.job} state={state} card={!!rowHeight} />
+      {!rowHeight && (
         <span
           title={label}
           className={cx(

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
+import { jobActive, jobNeedsAttention, jobState, outputRatio } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
@@ -143,14 +143,8 @@ function useCardActions(
     list.push({ label: 'Resolve issue', run: () => show(attention.id), tone: 'primary' });
   const branch = jobs.length > 0 && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
   const editable = pending || running.length > 0 || status === 'refused';
-  const failure =
-    status === 'refused'
-      ? 'Couldn’t start'
-      : allFailed
-        ? 'Failed'
-        : failed
-          ? `${failed} of ${jobs.length} failed`
-          : undefined;
+  let failure = status === 'refused' ? 'Couldn’t start' : undefined;
+  if (failed) failure = allFailed ? 'Failed' : `${failed} of ${jobs.length} failed`;
   return { list, status, pending, branch, editable, failure, failed };
 }
 
@@ -215,7 +209,6 @@ export function Stepper(props: {
   );
 }
 
-const outputColumns: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 9: 3 };
 export function RequestCard(props: CardProps) {
   const { chat, card, onOpen, onReview, onMention } = props;
   const { shown: revision, stepper } = useShownRevision(card, props.revision);
@@ -225,12 +218,13 @@ export function RequestCard(props: CardProps) {
   const jobs = chat.jobs
     .filter((job) => revision.job_ids.includes(job.id))
     .sort((a, b) => a.submission_index - b.submission_index);
+  // Wrap before a label has less than 72px across or 88px of height.
+  const rowHeight = Math.max(88, ...jobs.map((job) => 72 / outputRatio(job)));
   const { list, status, pending, branch, editable, failure, failed } = useCardActions(
     { ...props, revision },
     jobs,
     setDetails,
   );
-  const gridTemplateColumns = `repeat(${outputColumns[jobs.length] ?? 4}, minmax(0, 1fr))`;
 
   return (
     <ContextMenu items={[{ label: 'Provide feedback', onSelect: () => onMention(card.id) }]}>
@@ -238,6 +232,7 @@ export function RequestCard(props: CardProps) {
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
           'w-chat-lane overflow-hidden rounded-lg border bg-surface',
+          failed < jobs.length && 'max-sm:w-full',
           (status === 'denied' || status === 'replaced') && 'opacity-70',
           pending ? 'border-accent/40 shadow-float' : 'border-line',
         )}
@@ -258,12 +253,12 @@ export function RequestCard(props: CardProps) {
           </p>
         )}
         {failed < jobs.length && (
-          <div className="grid gap-2 px-3 pb-3" style={{ gridTemplateColumns }}>
+          <div className="flex flex-wrap items-start gap-2 px-3 pb-3">
             {jobs.map((job) => (
               <OutputTile
                 key={job.id}
                 job={job}
-                requestCard
+                rowHeight={rowHeight}
                 onSelect={() =>
                   job.state === 'completed' && job.outputs[0]
                     ? setPreview(job.outputs[0])

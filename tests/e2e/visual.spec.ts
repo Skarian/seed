@@ -71,12 +71,10 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   const captureChat = async (state: string) => {
     // The server measures the scripted turn on its own clock.
-    await page
-      .getByRole('button', { name: /^Worked for/ })
-      .locator('span.tabular-nums')
-      .evaluate((duration) => {
-        duration.textContent = '0s';
-      });
+    const timer = page.getByRole('button', { name: /^Worked for/ }).locator('span.tabular-nums');
+    await timer.evaluate((duration) => {
+      duration.textContent = '0s';
+    });
     await expect(page).toHaveScreenshot('chat-' + state + '.png');
   };
   await captureChat('review');
@@ -108,22 +106,18 @@ test('request cards and batch viewer', async ({ page, seed }) => {
     await page.reload();
     const name = state === 'completed' ? 'Open details' : state === 'queued' ? 'Queued' : 'Running';
     if (state === 'failed') await expect(card.locator('header')).toContainText('Failed');
-    else await expect(card.getByRole('button', { name, exact: true })).toHaveCount(2);
+    else {
+      const tiles = card.getByRole('button', { name, exact: true });
+      await expect(tiles).toHaveCount(2);
+      expect(await tiles.evaluateAll((ts) => new Set(ts.map((t) => t.clientHeight)).size)).toBe(1);
+    }
     await captureChat(state);
     if (state !== 'generating' && state !== 'completed') continue;
     if (state === 'generating') {
       const first = jobs[0];
       if (!first) throw Error('Missing batch fixture');
-      jobs = [
-        ...jobs,
-        {
-          ...first,
-          id: 'saved-frame',
-          submission_index: 2,
-          state: 'completed',
-          outputs: ids.slice(0, 1),
-        },
-      ];
+      const saved = { id: 'saved-frame', submission_index: 2, outputs: ids.slice(0, 1) };
+      jobs.push({ ...first, ...saved, state: 'completed' });
       await page.reload();
     }
     await clickInSidebar(page, /^Activity/);
@@ -147,10 +141,11 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   const revision = chat.groups[0]?.cards[0]?.revisions[0];
   if (!revision) throw Error('Missing revision');
   revision.job_ids.push('third');
+  revision.request.count = 3;
   jobs = [
     { ...first, state: 'running', progress: { phase: 'starting', since: '2026-06-10T11:59:48Z' } },
     { ...second, state: 'queued' },
-    { ...first, id: 'third', state: 'queued' },
+    { ...first, id: 'third', submission_index: 2, state: 'queued' },
   ];
   await page.reload();
   await expect(card.getByText('Starting engine')).toHaveCount(1);
@@ -158,10 +153,27 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   await expect(card.getByText('Queued')).toHaveCount(2);
   const active = card.getByRole('button', { name: 'Running' });
   expect(await active.evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
+  await captureChat('mixed');
   revision.job_ids.pop();
+  revision.request.count = 2;
   jobs = [first, { ...second, state: 'cancelled' }];
   await page.reload();
   await expect(card.locator('header')).toContainText('1 of 2 failed');
   await expect(card.getByRole('button', { name: 'Failed' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Cancelled' })).toBeVisible();
+  revision.request.count = 1;
+  revision.job_ids = [first.id];
+  for (const ratio of [9 / 16, 16 / 9, 1 / 4, 4]) {
+    const progress = { phase: 'generating' as const, since: now, percent: 42 };
+    const output_dimensions = { width: ratio * 144, height: 144 };
+    jobs = [{ ...first, state: 'running', progress, output_dimensions }];
+    await page.reload();
+    const tile = card.getByRole('button', { name: 'Running' });
+    const { width: w, height: h } = await tile.evaluate((b) => b.getBoundingClientRect());
+    const label = await tile.getByRole('status').evaluate((el) => el.getBoundingClientRect());
+    expect(w - label.width).toBeGreaterThanOrEqual(12);
+    expect(h).toBeLessThanOrEqual(288);
+    expect(Math.abs(w - h * ratio)).toBeLessThanOrEqual(2);
+    expect(await card.evaluate((c) => c.scrollWidth <= c.clientWidth)).toBe(true);
+  }
 });
