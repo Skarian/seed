@@ -15,7 +15,7 @@ test('create images: the request waits for a worker, then lands in the Library',
   const workers = page.getByRole('dialog');
   await expect(workers.getByText('Image worker', { exact: false }).first()).toBeVisible();
   await workers.getByRole('checkbox', { name: /RTX PRO 6000/ }).check();
-  await workers.getByRole('button', { name: /Start 1 worker/ }).click();
+  await workers.getByRole('button', { name: 'Start', exact: true }).click();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
 
   await expect(page.getByText('2 images saved to Library').first()).toBeVisible();

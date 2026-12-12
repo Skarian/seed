@@ -4,7 +4,7 @@ import type { LocalSetupStatus, LocalWorkerView, PoolWorker } from '../shared/co
 import { LOCAL_MODEL_IDLE_MINUTES } from '../shared/local-worker.js';
 import { useLocalAction, useLocalSetup, usePool, type LocalAction } from './api.js';
 import { bytes } from './format.js';
-import { Confirm } from './overlays.js';
+import { Confirm, Menu } from './overlays.js';
 import { Badge, Button, Disclosure, ErrorText, Progress, cx } from './ui.js';
 
 // A cloud worker's setup progress, and This PC: the user's own GPU.
@@ -43,11 +43,7 @@ function preparationHint(worker: PoolWorker) {
     return `${downloadTime(prep.eta_seconds)} of downloads left. Engine startup follows.`;
   if (prep.bytes_total && prep.bytes_done >= prep.bytes_total)
     return 'Downloads finished. Checking files before engine startup.';
-  if (prep.bytes_per_second == null)
-    return 'Files download directly to this worker. Transfer speed is not reported.';
-  return prep.bytes_per_second > 0
-    ? 'Files download directly to this worker.'
-    : 'Measuring download speed. Files download directly to this worker.';
+  return null;
 }
 function freshness(prep: Preparation, serverTime?: string) {
   const age = Math.floor(
@@ -75,12 +71,6 @@ function fileStatus(file: File) {
     ? `${bytes(file.bytes ?? 0)} / ${bytes(file.total ?? 0)}`
     : 'Waiting';
 }
-function rateLabel(prep: Preparation, failed: boolean) {
-  const rate = prep.bytes_per_second;
-  if (failed || prep.stalled || rate == null) return 'Rate unavailable';
-  return rate > 0 ? `${bytes(rate)}/s` : 'Measuring rate';
-}
-
 function Stages({ step }: { step: number }) {
   return (
     <ol aria-label="Setup stages" className="grid grid-cols-3 gap-1.5 text-xs">
@@ -103,40 +93,49 @@ function Stages({ step }: { step: number }) {
 }
 
 /** Acquire → Models → Engine, until the worker is first ready. */
-export function Preparation({ worker, serverTime }: { worker: PoolWorker; serverTime?: string }) {
-  const done = ['ready', 'generating', 'saving', 'released', 'releasing'];
-  if (worker.ready_at || done.includes(worker.state)) return null;
+export function Preparation({
+  worker,
+  serverTime,
+  children,
+}: {
+  worker: PoolWorker;
+  serverTime?: string;
+  children?: React.ReactNode;
+}) {
+  if (
+    worker.ready_at ||
+    ['ready', 'generating', 'saving', 'released', 'releasing'].includes(worker.state)
+  )
+    return children;
   const prep = worker.preparation;
-  const failed = ['needs_attention', 'reconnecting'].includes(worker.state);
+  const failed = !!worker.issue || ['needs_attention', 'reconnecting'].includes(worker.state);
   const step = !prep ? 0 : prep.stage === 'starting_engine' ? 2 : 1;
   const title = <strong className="font-semibold">{preparationTitle(worker, failed)}</strong>;
+  const hint = !failed && preparationHint(worker);
   return (
     <section
       aria-label="Setup progress"
       className={cx('grid gap-2.5 rounded-md p-3', failed ? 'bg-warn-soft' : 'bg-sunken')}
     >
       <Stages step={step} />
-      {step === 1 && prep ? (
-        <Transfer prep={prep} failed={failed} serverTime={serverTime} title={title} />
+      {!failed && step === 1 && prep && prep.bytes_done > 0 ? (
+        <Transfer prep={prep} serverTime={serverTime} title={title} />
       ) : (
         title
       )}
-      {!failed && <p className="text-sm text-muted">{preparationHint(worker)}</p>}
+      {hint && <p className="text-sm text-muted">{hint}</p>}
+      {children}
       {step === 1 && prep && <ModelFiles worker={worker} prep={prep} />}
     </section>
   );
 }
 
-function Transfer(props: {
-  prep: Preparation;
-  failed: boolean;
-  serverTime?: string;
-  title: React.ReactNode;
-}) {
-  const { prep, failed } = props;
+function Transfer(props: { prep: Preparation; serverTime?: string; title: React.ReactNode }) {
+  const { prep } = props;
   const checking = prep.stage === 'verifying';
   const total = prep.bytes_total;
   const done = Math.max(0, Math.min(total, prep.bytes_done));
+  const rate = !checking && !prep.stalled ? prep.bytes_per_second : null;
   const seen = checking ? '' : freshness(prep, props.serverTime);
   return (
     <>
@@ -149,7 +148,7 @@ function Transfer(props: {
       <Progress label="Model download progress" value={total ? done / total : undefined} />
       <div className="flex flex-wrap justify-between gap-x-4 text-sm tabular-nums text-muted">
         <span>{total ? `${bytes(done)} of ${bytes(total)}` : 'Connecting to model storage'}</span>
-        {!checking && <span>{rateLabel(prep, failed)}</span>}
+        {rate != null && <span>{rate > 0 ? bytes(rate) + '/s' : 'Measuring rate'}</span>}
       </div>
       {seen && <span className="text-xs text-subtle">Last transfer update {seen}</span>}
     </>
@@ -170,14 +169,7 @@ function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation })
                 ? `Adapter ${adapters.indexOf(file.path) + 1}`
                 : fileLabel(file, worker)}
             </span>
-            <span
-              className={cx(
-                'tabular-nums',
-                file.error && !file.omitted ? 'text-danger' : 'text-muted',
-              )}
-            >
-              {fileStatus(file)}
-            </span>
+            <span className="tabular-nums text-muted">{fileStatus(file)}</span>
           </li>
         ))}
       </ul>
@@ -203,79 +195,35 @@ const cleanupText = {
   all: 'its downloaded models and runtime',
 };
 
-type LocalButton = {
-  label: string;
-  input: LocalAction;
-  tone?: 'primary' | 'danger';
-  blocked?: boolean;
-};
 function localButtons(worker: LocalWorkerView | null, setup?: LocalSetupStatus) {
-  const running = setup?.state === 'running';
-  const buttons: LocalButton[] = [];
+  const buttons: { label: string; input: LocalAction; blocked?: boolean }[] = [];
   if (worker?.issue)
     buttons.push({
       label:
         worker.issue.code === 'local_adapter_failed' ? 'Retry LoRA download' : 'Retry recovery',
       input: { action: 'recover' },
     });
-  if (!setup?.installed)
-    buttons.push({
-      label: setup?.state === 'failed' ? 'Resume setup' : 'Set up local GPU',
-      input: { action: 'setup' },
-      tone: 'primary',
-      blocked: !setup || running,
-    });
-  else if (!worker?.enabled || worker.paused)
-    buttons.push({
-      label: worker?.paused ? 'Resume This PC' : 'Enable This PC',
-      input: { action: 'enable' },
-      tone: 'primary',
-      blocked: running,
-    });
-  else
+  if (worker && (worker.current_job_id || (worker.enabled && !worker.paused))) {
     buttons.push(
       { label: 'Pause after current', input: { action: 'pause' } },
       { label: 'Turn off after current', input: { action: 'disable' } },
     );
-  if (worker?.state === 'ready' && !worker.current_job_id)
-    buttons.push({ label: 'Unload now', input: { action: 'unload' } });
-  // Unlike quitting a cloud worker, this asks nothing: only one local job can be lost.
-  if (worker?.current_job_id)
-    buttons.push({ label: 'Cancel current and stop', input: { action: 'cancel' }, tone: 'danger' });
+    if (worker.current_job_id)
+      buttons.push({ label: 'Cancel current and stop', input: { action: 'cancel' } });
+    else if (worker.state === 'ready')
+      buttons.push({ label: 'Unload now', input: { action: 'unload' } });
+  } else if (setup?.installed || worker?.paused)
+    buttons.push({
+      label: worker?.paused ? 'Resume This PC' : 'Enable This PC',
+      input: { action: 'enable' },
+    });
+  else
+    buttons.push({
+      label: setup?.state === 'failed' ? 'Resume setup' : 'Set up',
+      input: { action: 'setup' },
+      blocked: !setup,
+    });
   return buttons;
-}
-function localNote(worker: LocalWorkerView | null, setup?: LocalSetupStatus) {
-  const idle = `Models load when needed and unload ${LOCAL_MODEL_IDLE_MINUTES} minutes after the last output is saved.`;
-  if (!setup) return `${idle} Checking local setup…`;
-  if (!setup.installed)
-    return `${idle} ${Math.ceil(setup.bytes_total / 1024 ** 3)} GiB of models. Allow 140 GiB of free space for initial setup.`;
-  if (!worker?.enabled) return idle;
-  const media = worker.workflows.some((workflow) => workflow.endsWith('video'))
-    ? 'Images and video run on this GPU.'
-    : 'Images run on this GPU. It has no video profile.';
-  return `${media} ${idle} Selected image LoRAs download on first use and stay cached. Add more in Admin at any time.`;
-}
-
-function Problem({ text, onRetry }: { text?: string; onRetry?: () => void }) {
-  if (!text) return null;
-  return (
-    <ErrorText>
-      {text}{' '}
-      {onRetry && (
-        <Button size="sm" variant="ghost" onClick={onRetry}>
-          Retry
-        </Button>
-      )}
-    </ErrorText>
-  );
-}
-function useSetupRead() {
-  const read = useLocalSetup();
-  return {
-    setup: read.data,
-    readError: read.error ? `Could not check local setup. ${read.error.message}` : '',
-    retry: () => void read.refetch(),
-  };
 }
 const localTone = (worker: LocalWorkerView | null) =>
   worker?.issue ? 'warn' : worker?.state === 'ready' ? 'success' : 'neutral';
@@ -283,53 +231,63 @@ const localTone = (worker: LocalWorkerView | null) =>
 /** This PC: the user's own GPU. Its worker comes with the pool; setup has its own read. */
 export function ThisPc() {
   const worker = usePool().data?.local ?? null;
-  const { setup, readError, retry } = useSetupRead();
+  const read = useLocalSetup();
+  const setup = read.data;
   const action = useLocalAction();
+  const [confirmSetup, setConfirmSetup] = useState(false);
   const [cleanup, setCleanup] = useState<keyof typeof cleanupText | null>(null);
-  const error = action.error?.message || setup?.error || readError || worker?.issue?.message;
+  const error = action.error?.message || setup?.error || worker?.issue?.message;
   return (
     <section
       aria-label="This PC worker"
-      className="grid gap-3 rounded-lg border border-line bg-sunken p-4"
+      className="grid gap-2 rounded-lg border border-line px-4 py-2"
     >
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="font-semibold">This PC</h3>
-          <p className="text-sm text-muted">
-            {worker?.gpu ?? 'Use your own GPU for supported requests.'}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-semibold" title={worker?.gpu}>
+          This PC
+        </h3>
         <Badge tone={localTone(worker)}>
-          {worker ? (workerPhaseLabel(worker.current_phase) ?? localLabels[worker.state]) : 'Off'}
+          {setup?.state === 'running'
+            ? 'Setting up'
+            : worker
+              ? (workerPhaseLabel(worker.current_phase) ?? localLabels[worker.state])
+              : 'Off'}
         </Badge>
+        <LocalControls
+          worker={worker}
+          setup={setup}
+          pending={action.isPending}
+          run={(input) =>
+            input.action === 'setup' && setup?.state !== 'failed'
+              ? setConfirmSetup(true)
+              : action.mutate(input)
+          }
+          remove={setCleanup}
+        />
       </div>
-      {setup?.supported === false ? (
-        <p className="text-sm text-muted">Native local workers currently require Windows.</p>
-      ) : (
-        <>
-          <p className="text-sm text-muted">{localNote(worker, setup)}</p>
-          <LocalProgress worker={worker} setup={setup} />
-          <div className="flex flex-wrap gap-2">
-            {localButtons(worker, setup).map((button) => (
-              <Button
-                key={button.label}
-                size="sm"
-                variant={button.tone ?? 'secondary'}
-                disabled={action.isPending || button.blocked}
-                onClick={() => action.mutate(button.input)}
-              >
-                {button.label}
-              </Button>
-            ))}
-          </div>
-          <LocalStorage
-            setup={setup}
-            disabled={action.isPending || !!worker?.current_job_id}
-            onRemove={setCleanup}
-          />
-        </>
+      {confirmSetup && setup && (
+        <Confirm
+          title="Set up local GPU?"
+          tone="primary"
+          description={`${Math.ceil(setup.bytes_total / 1024 ** 3)} GiB of models. Allow 140 GiB of free space for initial setup. Models unload after ${LOCAL_MODEL_IDLE_MINUTES} minutes of inactivity.`}
+          action="Start setup"
+          onClose={() => setConfirmSetup(false)}
+          onConfirm={async () => {
+            await action.mutateAsync({ action: 'setup' });
+          }}
+        />
       )}
-      <Problem text={error} onRetry={error === readError ? retry : undefined} />
+      <LocalProgress worker={worker} setup={setup} />
+
+      <ErrorText>{error}</ErrorText>
+      {read.error && (
+        <ErrorText>
+          Could not check local setup.{' '}
+          <Button size="sm" variant="ghost" onClick={() => void read.refetch()}>
+            Retry
+          </Button>
+        </ErrorText>
+      )}
       {cleanup && (
         <Confirm
           title="Remove local GPU files?"
@@ -385,32 +343,54 @@ function LocalProgress(props: { worker: LocalWorkerView | null; setup?: LocalSet
   );
 }
 
-function LocalStorage(props: {
+function LocalControls(props: {
+  worker: LocalWorkerView | null;
   setup?: LocalSetupStatus;
-  disabled: boolean;
-  onRemove: (kind: keyof typeof cleanupText) => void;
+  pending: boolean;
+  run: (input: LocalAction) => void;
+  remove: (kind: keyof typeof cleanupText) => void;
 }) {
-  const { setup } = props;
-  if (!setup || !(setup.installed || setup.bytes_done || setup.state === 'failed')) return null;
+  const { worker, setup, pending, run, remove } = props;
+  if (setup?.state === 'running') return null;
+  if (setup?.supported === false)
+    return <span className="ml-auto text-sm text-muted">Requires Windows</span>;
+  const buttons = localButtons(worker, setup);
+  const first = buttons[0];
+  const storage = setup && Boolean(setup.installed || setup.bytes_done || setup.state === 'failed');
+  const items = buttons.map((button) => ({
+    label: button.label,
+    disabled: button.blocked,
+    danger: button.input.action === 'cancel',
+    onSelect: () => run(button.input),
+  }));
+  if (storage)
+    for (const kind of ['models', 'runtime', 'all'] as const)
+      items.push({
+        label: 'Remove ' + (kind === 'all' ? 'models and runtime' : kind),
+        disabled: !!worker?.current_job_id,
+        danger: true,
+        onSelect: () => remove(kind),
+      });
+  if (items.length === 1 && first)
+    return (
+      <Button
+        className="ml-auto"
+        size="sm"
+        disabled={pending || first.blocked}
+        onClick={() => run(first.input)}
+      >
+        {first.label}
+      </Button>
+    );
   return (
-    <Disclosure summary="Local storage">
-      <p className="text-sm text-muted">
-        Remove downloaded files when this worker is stopped. Library outputs and recovery receipts
-        are preserved.
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {(['models', 'runtime', 'all'] as const).map((kind) => (
-          <Button
-            key={kind}
-            variant="danger-outline"
-            size="sm"
-            disabled={props.disabled || setup.state === 'running'}
-            onClick={() => props.onRemove(kind)}
-          >
-            Remove {kind === 'all' ? 'models and runtime' : kind}
-          </Button>
-        ))}
-      </div>
-    </Disclosure>
+    <Menu
+      align="end"
+      trigger={
+        <Button className="ml-auto" size="sm" disabled={pending}>
+          Manage
+        </Button>
+      }
+      items={items}
+    />
   );
 }

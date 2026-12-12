@@ -1,8 +1,8 @@
 import React, { useRef } from 'react';
 import type { LaunchRequest, WorkerOffer } from '../shared/contracts/pool.js';
 import { modelDownloadCost } from '../shared/worker-offers.js';
-import { ApiError, useLaunch, usePool } from './api.js';
-import { money, newId, plural, providerName, providers } from './format.js';
+import { ApiError, useLaunch } from './api.js';
+import { money, newId, plural, providerName } from './format.js';
 import { Popover } from './overlays.js';
 import { useStore } from './store.js';
 import { Button, Checkbox, ChevronIcon, Disclosure, ErrorText, Select, cx } from './ui.js';
@@ -252,7 +252,6 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
   const { selected, searching, now } = props;
   const selection = useStore((state) => state.selection);
   const setWorkers = useStore((state) => state.setWorkers);
-  const hourly = usePool().data?.summary.hourly ?? 0;
   const launch = useLaunch();
   const keys = useLaunchKeys();
   const openCredentials = useStore((state) => state.openCredentials);
@@ -260,13 +259,6 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
   const count = selected.reduce((sum, offer) => sum + quantity(offer), 0);
   const rate = selected.reduce((sum, offer) => sum + offer.hourly * quantity(offer), 0);
   const expired = selected.some((offer) => Date.parse(offer.expires_at) <= now);
-  const byProvider = providers
-    .map((provider) => [provider, selected.filter((offer) => offer.provider === provider)] as const)
-    .filter(([, offers]) => offers.length)
-    .map(
-      ([provider, offers]) =>
-        `${offers.reduce((sum, offer) => sum + quantity(offer), 0)} ${providerName(provider)}`,
-    );
   function start() {
     if (launch.isPending) return;
     // max_hourly is a ceiling: the server refuses the launch if prices rose since the quote.
@@ -288,28 +280,21 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
   return (
     <div className="sticky -bottom-5 -mx-5 -mb-5 grid gap-2 border-t border-line bg-surface/95 px-5 py-3 backdrop-blur">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="font-semibold">
-            {count ? `${plural(count, 'worker')} selected` : 'Choose your workers'}
-          </div>
-          <div className="text-sm tabular-nums text-muted">
-            {count
-              ? `${money(rate)}/hr added · ${money(rate + hourly)}/hr total`
-              : 'Rates include listed compute and storage.'}
-            {byProvider.length > 0 && ` · ${byProvider.join(' · ')}`}
-          </div>
-        </div>
+        <span className="mr-auto text-sm tabular-nums text-muted">
+          {count ? (
+            <strong className="font-medium text-fg">
+              {plural(count, 'worker')} · {money(rate)}/hr
+            </strong>
+          ) : (
+            'Select a GPU to start'
+          )}
+        </span>
         <Button
           variant="primary"
-          size="lg"
           disabled={!count || expired || launch.isPending || searching}
           onClick={start}
         >
-          {launch.isPending
-            ? 'Starting…'
-            : count
-              ? `Start ${plural(count, 'worker')}`
-              : 'Start workers'}
+          {launch.isPending ? 'Starting…' : 'Start'}
         </Button>
       </div>
       <ErrorText>

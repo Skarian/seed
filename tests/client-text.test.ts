@@ -110,19 +110,17 @@ describe('worker setup progress', () => {
     const stale = setup({
       preparation: prep({ stalled: true, last_transfer_update_at: '2026-01-01T00:07:30Z' }),
     });
-    expect(stale).toContain('Rate unavailable');
+    expect(stale).not.toContain('Rate unavailable');
     expect(stale).toContain('Last transfer update 2m ago');
     expect(stale).toContain('Waiting for transfer updates. The worker may still be downloading.');
     expect(stale).not.toContain('downloads left');
     const resumed = setup({ preparation: prep({ bytes_per_second: 0, eta_seconds: null }) });
     expect(resumed).toContain('Measuring rate');
-    expect(resumed).toContain('Measuring download speed. Files download directly to this worker.');
     const noEta = setup({ preparation: prep({ eta_seconds: null }) });
-    expect(noEta).not.toContain('Measuring download speed');
-    expect(noEta).toContain('Files download directly to this worker.');
+    expect(noEta).not.toContain('downloads left');
     const unreported = setup({ preparation: prep({ bytes_per_second: undefined }) });
-    expect(unreported).toContain('Rate unavailable');
-    expect(unreported).toContain('Transfer speed is not reported.');
+    expect(unreported).not.toContain('Rate unavailable');
+    expect(unreported).not.toContain('MB/s');
     const finished = setup({
       preparation: prep({ bytes_done: 2048 * MB, eta_seconds: null }),
     });
@@ -165,7 +163,7 @@ describe('worker setup progress', () => {
   it('pauses on a problem and finishes accepted requests when quitting', () => {
     const paused = setup({ state: 'needs_attention', preparation: prep() });
     expect(paused).toContain('Setup paused');
-    expect(paused).toContain('Rate unavailable');
+    expect(paused).not.toContain('Rate unavailable');
     expect(paused).not.toContain('downloads left');
     const quitting = setup({ quit_mode: 'finish', preparation: prep() });
     expect(quitting).toContain('Finishing accepted requests');
