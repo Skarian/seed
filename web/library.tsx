@@ -286,11 +286,11 @@ function LibraryHeader({
     download,
   } = state;
   const phone = useMediaQuery('(max-width:639px)');
-  const selectButton = ready && (
+  const selectButton = ready && !!total && (
     <Button
-      className="ml-auto min-h-11"
+      className="peer ml-auto min-h-11"
       variant="ghost"
-      disabled={busy || total === undefined}
+      disabled={busy}
       onClick={() => {
         setSelecting(true);
         if (selecting) update('all');
@@ -364,7 +364,7 @@ function LibraryHeader({
           {collection && (
             <Menu
               trigger={
-                <Button className="ml-auto" aria-label="Collection options">
+                <Button className="ml-auto [.peer~&]:ml-0" aria-label="Collection options">
                   {icons.more}
                 </Button>
               }
