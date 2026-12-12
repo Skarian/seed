@@ -131,7 +131,7 @@ function StatusButtons({ onOpen }: { onOpen: () => void }) {
       >
         <span className="text-muted">{icons.activity}</span>
         <span className="flex-1 font-medium">Activity</span>
-        <Badge tone={count ? 'accent' : 'neutral'}>{count ?? '–'}</Badge>
+        <Badge>{count ?? '–'}</Badge>
       </button>
     </div>
   );
@@ -256,11 +256,12 @@ function Toasts() {
             item.visible ? 'animate-pop' : 'opacity-0',
           )}
         >
-          {(item.icon != null || item.type === 'success') && (
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
-              {item.icon ?? <CheckIcon />}
-            </span>
-          )}
+          {item.icon ??
+            (item.type === 'success' && (
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
+                <CheckIcon />
+              </span>
+            ))}
           {item.type === 'error' && !item.icon && (
             <span className="size-2 shrink-0 rounded-full bg-danger-fill" aria-hidden="true" />
           )}

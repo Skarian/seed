@@ -7,7 +7,7 @@ import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobs } from './api.js';
 import { plural } from './format.js';
 import { JobDetails } from './job-details.js';
-import { OutputTile } from './jobs.js';
+import { OutputTile, requestJobState } from './jobs.js';
 import { OutputPreview } from './preview.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
@@ -28,20 +28,28 @@ useStore.subscribe((state, previous) => {
   shown.forEach((id) => toast.dismiss(id));
   shown.clear();
 });
+function issueLabel(records: JobRecord[]) {
+  if (records.some((job) => requestJobState(job) === 'failed')) return 'Failed';
+  return records.some(jobNeedsAttention) ? 'Needs attention' : undefined;
+}
 function notify(records: JobRecord[], workflow: WorkflowId, id: string) {
   const done = records.filter(saved).length;
-  const failed = records.filter(jobNeedsAttention).length;
-  const options = { id, duration: 5000 };
+  const issue = issueLabel(records);
+  const options = {
+    id,
+    duration: 5000,
+    icon:
+      issue === 'Needs attention' ? (
+        <span className="rounded-full bg-warn-soft p-1 text-warn">{icons.info}</span>
+      ) : undefined,
+  };
+  const report = issue === 'Failed' ? toast.error : toast;
   shown.add(id);
   if (done === records.length) toast.success(`${media(workflow, done)} saved to Library`, options);
-  else if (done)
-    toast(
-      `${done} of ${records.length} saved to Library${failed ? ` · ${failed} need attention` : ''}`,
-      options,
-    );
-  else if (failed)
-    toast.error('Generation needs attention. Check the request for details.', options);
-  else toast('Generation cancelled', options);
+  else {
+    const count = done ? `${done} of ${records.length} saved to Library` : '';
+    report([count, issue].filter(Boolean).join(' · ') || 'Generation cancelled', options);
+  }
 }
 
 /** Follows only submissions made in this page session, so loading history never replays a
@@ -71,7 +79,7 @@ export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boo
       setSubmissions((list) => [...list, { ids, workflow, mode: made }]);
       const id = `generation-${ids[0]}`;
       shown.add(id);
-      toast.success(`Request submitted · ${media(workflow, ids.length)}`, { id, duration: 3500 });
+      toast(`Request submitted · ${media(workflow, ids.length)}`, { id, duration: 3500 });
     },
     latest: latest?.ids.flatMap((id) => jobs?.find((job) => job.id === id) ?? []) ?? [],
   };
@@ -89,8 +97,11 @@ function status(jobs: JobRecord[], workflow: WorkflowId) {
     ]
       .filter(Boolean)
       .join(' · ');
+  const issue = issueLabel(jobs);
+  if (issue)
+    return <span className={issue === 'Failed' ? 'text-danger' : 'text-warn'}>{issue}</span>;
   if (done) return `${media(workflow, done)} saved to Library`;
-  return jobs.some(jobNeedsAttention) ? 'Generation needs attention' : 'Generation cancelled';
+  return 'Generation cancelled';
 }
 
 const shapes = { '16:9': 'aspect-video', '9:16': 'aspect-[9/16]', source: 'aspect-square' };

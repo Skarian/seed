@@ -95,7 +95,7 @@ describe('worker setup progress', () => {
       'Downloading models 25%',
       '512 MB of 2 GB 50 MB/s',
       'Last transfer update just now',
-      'About 2 min of downloads left. Engine startup follows.',
+      'About 2m of downloads left. Engine startup follows.',
     ])
       expect(shown).toContain(text);
     expect(setup({ preparation: prep({ eta_seconds: 30 }) })).toContain(
@@ -117,6 +117,9 @@ describe('worker setup progress', () => {
     const resumed = setup({ preparation: prep({ bytes_per_second: 0, eta_seconds: null }) });
     expect(resumed).toContain('Measuring rate');
     expect(resumed).toContain('Measuring download speed. Files download directly to this worker.');
+    const noEta = setup({ preparation: prep({ eta_seconds: null }) });
+    expect(noEta).not.toContain('Measuring download speed');
+    expect(noEta).toContain('Files download directly to this worker.');
     const unreported = setup({ preparation: prep({ bytes_per_second: undefined }) });
     expect(unreported).toContain('Rate unavailable');
     expect(unreported).toContain('Transfer speed is not reported.');
@@ -163,7 +166,6 @@ describe('worker setup progress', () => {
     const paused = setup({ state: 'needs_attention', preparation: prep() });
     expect(paused).toContain('Setup paused');
     expect(paused).toContain('Rate unavailable');
-    expect(paused).toContain('Use the recovery options below, or quit at any time.');
     expect(paused).not.toContain('downloads left');
     const quitting = setup({ quit_mode: 'finish', preparation: prep() });
     expect(quitting).toContain('Finishing accepted requests');
@@ -199,7 +201,7 @@ describe('job recovery', () => {
     expect(
       recovery({ recovery: { pending: false, action: 'retry', reason: 'submission_unknown' } }),
     ).toEqual({
-      text: 'Seed couldn’t confirm this request. Retry checks the original worker and resumes or safely resends the same request.',
+      text: 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.',
       buttons: ['Retry'],
     });
     const local = { pending: false, action: 'retry_local', reason: 'engine_interrupted' } as const;

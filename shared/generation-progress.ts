@@ -71,12 +71,8 @@ function elapsedSeconds(progress: GenerationProgress, now: number) {
   return Number.isFinite(started) ? Math.max(0, Math.floor((now - started) / 1000)) : 0;
 }
 
-function formatElapsed(seconds: number) {
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.floor(seconds / 60),
-    rest = seconds % 60;
-  return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
-}
+export const formatElapsed = (seconds: number) =>
+  seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 
 /** Phase name plus its detail: a percent while generating, otherwise elapsed time once it passes a second. */
 export function progressParts(progress: GenerationProgress, workflow: string, now = Date.now()) {
@@ -94,7 +90,7 @@ export function progressParts(progress: GenerationProgress, workflow: string, no
   return { name, detail: seconds > 0 ? formatElapsed(seconds) : '' };
 }
 
-/** Short text for rows, for example "Generating · 42%" or "Loading models · 18 s". */
+/** Short text for rows, for example "Generating · 42%" or "Loading models · 18s". */
 export function progressLabel(progress: GenerationProgress, workflow: string, now = Date.now()) {
   const { name, detail } = progressParts(progress, workflow, now);
   return detail ? `${name} · ${detail}` : name + '…';

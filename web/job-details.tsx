@@ -9,7 +9,15 @@ import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, ErrorText, Notice } from './ui.js';
-import { BranchMenu, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
+import {
+  requestJobState,
+  jobText,
+  BranchMenu,
+  OutputTile,
+  ProgressText,
+  RequestSummary,
+  branchJobs,
+} from './jobs.js';
 
 function unknownText(job: JobRecord) {
   const recovery = job.recovery;
@@ -18,7 +26,7 @@ function unknownText(job: JobRecord) {
   if (recovery.action === 'retry_local')
     return 'The local engine was interrupted. Retry on This PC checks saved output before starting a new attempt.';
   if (recovery.action === 'retry' || recovery.pending)
-    return 'Seed couldn’t confirm this request. Retry checks the original worker and resumes or safely resends the same request.';
+    return 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.';
   const reasons: Partial<Record<typeof recovery.reason, string>> = {
     worker_unavailable:
       'The original worker is unavailable. View its status to check the connection.',
@@ -54,7 +62,6 @@ export function explanation(job: JobRecord, state: string) {
   };
   return texts[state] ?? 'Waiting for the worker to report progress.';
 }
-const lostConnection = /\bdisconnected\b|\bunreachable\b|\bconnection (lost|closed|failed)\b/i;
 
 /** Every output of one submission, with the request and what can be done about each output. */
 export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose: () => void }) {
@@ -288,10 +295,8 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
   });
   return (
     <div aria-busy={checking} className="grid gap-3 rounded-lg border border-line p-4">
-      <h4 className="font-semibold">
-        {state === 'failed' && lostConnection.test(job.error ?? '')
-          ? 'Worker connection lost'
-          : (jobStateLabels[state] ?? state)}
+      <h4 className={`font-semibold ${jobText[requestJobState(job)] ?? ''}`}>
+        {jobStateLabels[requestJobState(job)] ?? state}
       </h4>
       <OutputState job={job} jobs={jobs} state={state} />
       {checking && (

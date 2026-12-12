@@ -182,7 +182,9 @@ function PromptArea(props: {
           />
         )}
       </div>
-      {unsaved && <Notice>Draft could not be saved. Keep a copy before closing.</Notice>}
+      {unsaved && (
+        <Notice tone="danger">Draft could not be saved. Keep a copy before closing.</Notice>
+      )}
       {props.inputs && (
         <InputsPanel
           inputs={props.inputs}

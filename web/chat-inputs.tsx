@@ -33,7 +33,7 @@ function requestInputs(chat: ChatDetails | undefined, request?: GenerationReques
     // One file used twice names each clip.
     const repeated = range && refs.filter((other) => other.asset_id === ref.asset_id).length > 1;
     const span =
-      range && ` · ${range.start_seconds}–${range.start_seconds + range.duration_seconds} s`;
+      range && ` · ${range.start_seconds}–${range.start_seconds + range.duration_seconds}s`;
     const name = `${file ?? 'Request input'}${(repeated && span) || ''}`;
     const base = { asset: ref.asset_id, kind: ref.kind, input_id: ref.id };
     const clip = { ...base, id: ref.id, label: label(ref.id), name };

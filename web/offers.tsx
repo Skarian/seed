@@ -5,7 +5,7 @@ import { ApiError, useLaunch, usePool } from './api.js';
 import { money, newId, plural, providerName, providers } from './format.js';
 import { Popover } from './overlays.js';
 import { useStore } from './store.js';
-import { Button, Checkbox, ChevronIcon, Disclosure, ErrorText, Select, cx, toast } from './ui.js';
+import { Button, Checkbox, ChevronIcon, Disclosure, ErrorText, Select, cx } from './ui.js';
 import { credentialIssue } from './worker-card.js';
 
 /** A type that sells out while chosen stays listed, so the filter never silently broadens. */
@@ -281,7 +281,6 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
           keys.forget(request);
           useStore.setState({ selection: {} });
           setWorkers({ tab: 'workers' });
-          toast.success('Worker request submitted · Preparing your compute');
         },
       },
     );

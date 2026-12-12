@@ -63,7 +63,7 @@ test('revise a request before deciding on it', async ({ page }) => {
   const card = page.getByRole('article', { name: 'Text to image request' });
   await card.getByRole('button', { name: 'Previous request revision' }).click();
   await expect(card.getByText('1/2')).toBeVisible();
-  await expect(card.locator('header').getByText('Replaced')).toBeVisible();
+  await expect(card.getByText('Replaced')).toBeVisible();
   await expect(card.locator('footer')).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Deny' })).toBeHidden();
   await card.getByRole('button', { name: 'Next request revision' }).click();
@@ -125,7 +125,7 @@ test.describe('while a request is generating', () => {
     await send(page, 'A mountain lake at dawn please');
     await page.getByRole('button', { name: 'Approve' }).click();
     await expect(
-      page.locator('article header').getByText('Running', { exact: true }),
+      page.getByRole('article').getByRole('button', { name: 'Running', exact: true }),
     ).toBeVisible();
   });
 
@@ -181,7 +181,9 @@ test.describe('while a request is generating', () => {
           .getByRole('article')
           .getByRole('button', { name: 'Cancel', exact: true })
           .click();
-        await expect(page.locator('article header')).toContainText('Cancelled');
+        await expect(
+          page.getByRole('article').getByRole('button', { name: 'Cancelled', exact: true }),
+        ).toBeVisible();
       },
     );
 
@@ -231,7 +233,9 @@ test.describe('while a request is generating', () => {
     const context = JSON.stringify(seed.chat.bodies.at(-1)?.messages);
     expect(context).toContain('Keep the water');
     expect(context).not.toContain('Remove this one');
-    await expect(page.locator('article header')).toContainText('Running');
+    await expect(
+      page.getByRole('article').getByRole('button', { name: 'Running', exact: true }),
+    ).toBeVisible();
     seed.gpu.scenario.generation = 'ok';
     await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
   });

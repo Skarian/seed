@@ -190,7 +190,7 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
         {status === 'preparing' && (
           <Button
             size="sm"
-            variant="secondary"
+            variant="danger-outline"
             className="ml-auto"
             onClick={() => {
               run(() => actions.decide(chat.id, card.id, revision.number, false).then(onClose));

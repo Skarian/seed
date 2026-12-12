@@ -12,14 +12,14 @@ import React, {
 import * as RadixTabs from '@radix-ui/react-tabs';
 import * as RadixCheckbox from '@radix-ui/react-checkbox';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { CheckIcon, ChevronIcon, icons } from './icons.js';
+import { CheckIcon, ChevronIcon, Spinner, icons } from './icons.js';
 
 export { toast } from 'react-hot-toast/headless';
 
 export const cx = (...names: Array<string | false | null | undefined>) =>
   names.filter(Boolean).join(' ');
 
-export { CheckIcon, ChevronIcon, CloseIcon, icons } from './icons.js';
+export { CheckIcon, ChevronIcon, CloseIcon, Spinner, icons } from './icons.js';
 export function useMediaQuery(query: string) {
   const media = useMemo(() => matchMedia(query), [query]);
   const subscribe = useCallback(
@@ -34,30 +34,42 @@ export function useMediaQuery(query: string) {
 
 const variants = {
   primary:
-    'bg-accent text-on-accent hover:bg-accent-hover disabled:bg-selected disabled:text-subtle disabled:opacity-100',
+    'bg-accent text-on-accent hover:bg-accent-hover disabled:bg-selected disabled:text-subtle disabled:opacity-100 group-disabled/compact:bg-selected group-disabled/compact:text-subtle',
   secondary: 'border border-line-strong bg-surface text-fg hover:bg-hover',
   ghost: 'text-muted hover:bg-hover hover:text-fg',
   danger: 'bg-danger-fill text-white hover:bg-danger-hover',
   /** A destructive action that opens a confirmation, which then uses `danger`. */
   'danger-outline': 'border border-line-strong bg-surface text-danger hover:bg-danger-soft',
 };
-const sizes = { sm: 'h-7 px-2.5 text-sm', md: 'h-8 px-3', lg: 'h-10 px-4' };
+const sizes = {
+  sm: 'h-7 px-2.5 text-sm pointer-coarse:h-9',
+  md: 'h-8 px-3 pointer-coarse:h-9',
+  lg: 'h-10 px-4',
+  icon: 'h-8 px-0',
+};
 type ButtonProps = React.ComponentProps<'button'> & {
   variant?: keyof typeof variants;
   size?: keyof typeof sizes;
 };
 export function Button({ variant = 'secondary', size = 'md', className, ...props }: ButtonProps) {
+  const compact = (size === 'sm' || size === 'md') && variant !== 'ghost';
+  const face = cx(
+    'inline-flex items-center justify-center gap-1.5 rounded-md transition-colors',
+    variants[variant],
+    sizes[size],
+  );
   return (
     <button
       type="button"
       {...props}
       className={cx(
-        'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors disabled:pointer-events-none disabled:opacity-45',
-        variants[variant],
-        sizes[size],
+        'select-none whitespace-nowrap font-medium disabled:pointer-events-none disabled:opacity-45',
+        compact ? 'group/compact inline-flex items-center rounded-md' : face,
         className,
       )}
-    />
+    >
+      {compact ? <span className={cx(face, 'w-full')}>{props.children}</span> : props.children}
+    </button>
   );
 }
 
@@ -84,6 +96,7 @@ export function IconButton({
         >
           <Button
             variant="ghost"
+            size="icon"
             {...props}
             aria-label={label}
             className={cx('w-8 px-0', props.size === 'sm' && 'w-7', className)}
@@ -275,7 +288,6 @@ export const Select = ({ className, ...props }: React.ComponentProps<'select'>) 
 
 const tones = {
   neutral: 'bg-selected text-muted',
-  accent: 'bg-accent-soft text-accent-ink',
   success: 'bg-success-soft text-success',
   warn: 'bg-warn-soft text-warn',
   danger: 'bg-danger-soft text-danger',
@@ -304,7 +316,7 @@ export function Progress({ value, label }: { value?: number; label: string }) {
     >
       <div
         className={cx(
-          'h-full rounded-full bg-accent transition-[width]',
+          'h-full rounded-full bg-muted transition-[width]',
           percent === undefined && 'w-1/3 animate-pulse',
         )}
         style={percent === undefined ? undefined : { width: `${percent}%` }}
@@ -312,19 +324,6 @@ export function Progress({ value, label }: { value?: number; label: string }) {
     </div>
   );
 }
-
-export const Spinner = ({ label }: { label?: string }) => (
-  <svg
-    viewBox="0 0 16 16"
-    className="size-4 animate-spin"
-    role={label ? 'status' : undefined}
-    aria-label={label}
-    aria-hidden={label ? undefined : true}
-  >
-    <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeOpacity="0.2" />
-    <path d="M14.5 8A6.5 6.5 0 0 0 8 1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-  </svg>
-);
 
 export function Empty(props: {
   icon?: React.ReactNode;

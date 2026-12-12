@@ -29,24 +29,24 @@ function preparationTitle(worker: PoolWorker, failed: boolean) {
 function downloadTime(seconds: number) {
   if (seconds < 60) return 'Less than a minute';
   const minutes = Math.ceil(seconds / 60);
-  return minutes < 60
-    ? `About ${minutes} min`
-    : `About ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return minutes < 60 ? `About ${minutes}m` : `About ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
-function preparationHint(worker: PoolWorker, failed: boolean, eta: number | null | undefined) {
+function preparationHint(worker: PoolWorker) {
   const prep = worker.preparation;
-  if (failed) return 'Use the recovery options below, or quit at any time.';
   if (worker.quit_mode) return 'This worker will quit after its accepted requests are saved.';
   if (!prep) return 'Waiting for the provider to start the container and connect.';
   if (prep.stage === 'starting_engine')
     return 'Models are downloaded. Loading the runtime and checking the GPU.';
   if (prep.stage === 'verifying') return 'Verifying downloaded files before starting the engine.';
   if (prep.stalled) return 'Waiting for transfer updates. The worker may still be downloading.';
-  if (eta != null) return `${downloadTime(eta)} of downloads left. Engine startup follows.`;
+  if (prep.eta_seconds != null && (prep.bytes_per_second ?? 0) > 0)
+    return `${downloadTime(prep.eta_seconds)} of downloads left. Engine startup follows.`;
   if (prep.bytes_total && prep.bytes_done >= prep.bytes_total)
     return 'Downloads finished. Checking files before engine startup.';
-  return prep.bytes_per_second == null
-    ? 'Files download directly to this worker. Transfer speed is not reported.'
+  if (prep.bytes_per_second == null)
+    return 'Files download directly to this worker. Transfer speed is not reported.';
+  return prep.bytes_per_second > 0
+    ? 'Files download directly to this worker.'
     : 'Measuring download speed. Files download directly to this worker.';
 }
 function freshness(prep: Preparation, serverTime?: string) {
@@ -68,7 +68,7 @@ function fileLabel(file: File, worker: PoolWorker) {
 }
 function fileStatus(file: File) {
   if (file.omitted) return 'Skipped';
-  if (file.error) return 'Needs attention';
+  if (file.error) return 'Failed';
   if (file.ready) return 'Verified';
   if (file.state === 'verifying' || file.state === 'checking') return 'Checking';
   return file.state === 'downloading'
@@ -89,7 +89,7 @@ function Stages({ step }: { step: number }) {
           <div
             className={cx(
               'mb-1 h-1 rounded-full',
-              index < step ? 'bg-accent' : index === step ? 'bg-accent/45' : 'bg-selected',
+              index < step ? 'bg-success' : index === step ? 'bg-subtle' : 'bg-selected',
             )}
           />
           <span className={index <= step ? 'font-medium text-fg' : 'text-subtle'}>
@@ -109,8 +109,6 @@ export function Preparation({ worker, serverTime }: { worker: PoolWorker; server
   const prep = worker.preparation;
   const failed = ['needs_attention', 'reconnecting'].includes(worker.state);
   const step = !prep ? 0 : prep.stage === 'starting_engine' ? 2 : 1;
-  const moving = !failed && !prep?.stalled && (prep?.bytes_per_second ?? 0) > 0;
-  const eta = moving && step === 1 && prep?.stage !== 'verifying' ? prep?.eta_seconds : null;
   const title = <strong className="font-semibold">{preparationTitle(worker, failed)}</strong>;
   return (
     <section
@@ -123,7 +121,7 @@ export function Preparation({ worker, serverTime }: { worker: PoolWorker; server
       ) : (
         title
       )}
-      <p className="text-sm text-muted">{preparationHint(worker, failed, eta)}</p>
+      {!failed && <p className="text-sm text-muted">{preparationHint(worker)}</p>}
       {step === 1 && prep && <ModelFiles worker={worker} prep={prep} />}
     </section>
   );
@@ -172,7 +170,14 @@ function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation })
                 ? `Adapter ${adapters.indexOf(file.path) + 1}`
                 : fileLabel(file, worker)}
             </span>
-            <span className="tabular-nums text-muted">{fileStatus(file)}</span>
+            <span
+              className={cx(
+                'tabular-nums',
+                file.error && !file.omitted ? 'text-danger' : 'text-muted',
+              )}
+            >
+              {fileStatus(file)}
+            </span>
           </li>
         ))}
       </ul>
@@ -273,7 +278,7 @@ function useSetupRead() {
   };
 }
 const localTone = (worker: LocalWorkerView | null) =>
-  worker?.issue ? 'warn' : worker?.enabled && !worker.paused ? 'success' : 'neutral';
+  worker?.issue ? 'warn' : worker?.state === 'ready' ? 'success' : 'neutral';
 
 /** This PC: the user's own GPU. Its worker comes with the pool; setup has its own read. */
 export function ThisPc() {
@@ -397,6 +402,7 @@ function LocalStorage(props: {
         {(['models', 'runtime', 'all'] as const).map((kind) => (
           <Button
             key={kind}
+            variant="danger-outline"
             size="sm"
             disabled={props.disabled || setup.state === 'running'}
             onClick={() => props.onRemove(kind)}

@@ -202,7 +202,7 @@ function VideoFields(props: Pick<FormProps, 'request' | 'onChange'>) {
       <Choice
         label="Length"
         value={request.output.duration_seconds ?? 5}
-        options={numbers(5, 15, ' seconds')}
+        options={numbers(5, 15, 's')}
         onChange={(duration_seconds) => onChange(outputPatch(request, { duration_seconds }))}
       />
       <Choice

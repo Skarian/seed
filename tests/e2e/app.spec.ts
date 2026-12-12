@@ -62,7 +62,8 @@ test('Activity lists LoRA imports and keeps them when clearing fails', async ({ 
   const activity = page.getByRole('dialog', { name: 'Activity' });
   const lora = activity.getByRole('article').filter({ hasText: 'Watercolor study' });
   await expect(lora).toContainText('LoRA import');
-  await expect(lora.getByRole('listitem')).toHaveText('watercolor.safetensors · ImagesReady');
+  await expect(lora.getByText('Ready', { exact: true })).toHaveCount(1);
+  await expect(lora.getByRole('listitem')).toHaveText('watercolor.safetensors · Images');
 
   await page.route(
     '**/api/v1/activity/clear',
@@ -83,10 +84,15 @@ test('a request in progress survives a restart of Seed', async ({ page, seed }) 
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   seed.gpu.scenario.generation = 'hold';
+  seed.gpu.scenario.phase = { phase: 'generating', percent: 42 };
   await prompt(page).fill('A paper boat on a pond');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
   await expect(page.getByText('1 image in progress', { exact: false })).toBeVisible();
 
+  await clickInSidebar(page, /^Activity/);
+  const row = page.getByRole('article').filter({ hasText: 'Text to image' });
+  await expect(row).toContainText('Generating · 42%');
+  await expect(row).not.toContainText('in progress');
   await seed.restart();
   seed.gpu.scenario.generation = 'ok';
   await page.goto('/library');

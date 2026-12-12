@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PoolWorker, StartupLogSnapshot } from '../shared/contracts/pool.js';
-import { workerClassLabels, workerStateLabels } from '../shared/pool.js';
+import { workerClassLabels, preparationFallback } from '../shared/pool.js';
 import { workerStatusLabel } from '../shared/worker-outcome.js';
 import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';
@@ -25,9 +25,7 @@ export function CredentialsButton(props: { code?: string; size?: 'sm' }) {
 
 const card = 'grid gap-3 rounded-lg border bg-surface p-4';
 const RoleBadge = ({ worker }: { worker: Pick<PoolWorker, 'worker_class'> }) => (
-  <Badge tone={worker.worker_class === 'image' ? 'accent' : 'neutral'}>
-    {workerClassLabels[worker.worker_class]}
-  </Badge>
+  <Badge>{workerClassLabels[worker.worker_class]}</Badge>
 );
 
 export function LaunchFailure({ worker }: { worker: PoolWorker }) {
@@ -36,11 +34,11 @@ export function LaunchFailure({ worker }: { worker: PoolWorker }) {
   return (
     <article
       aria-label={`${workerClassLabels[worker.worker_class]} worker launch failed`}
-      className={cx(card, 'border-warn/40')}
+      className={cx(card, 'border-danger/40')}
     >
       <div className="flex items-center gap-2">
         <RoleBadge worker={worker} />
-        <span className="text-sm font-medium text-warn">Launch failed</span>
+        <span className="text-sm font-medium text-danger">Launch failed</span>
       </div>
       <div>
         <h3 className="font-semibold">{worker.gpu}</h3>
@@ -75,14 +73,7 @@ function stateDot(worker: PoolWorker) {
   if (worker.quit_mode || ['releasing', 'finishing'].includes(worker.state))
     return 'bg-line-strong';
   if (worker.state === 'ready') return 'bg-success';
-  return ['generating', 'saving'].includes(worker.state) ? 'bg-accent' : 'bg-accent animate-pulse';
-}
-
-/** What the worker is doing, also while it prepares. */
-function statusLine(worker: PoolWorker) {
-  if (worker.current_activity) return worker.current_activity;
-  if (worker.state === 'ready') return 'Ready for your next request';
-  return workerStateLabels[worker.state];
+  return 'bg-subtle';
 }
 
 export function WorkerCard(props: {
@@ -92,6 +83,9 @@ export function WorkerCard(props: {
   onShutdown: (action: Shutdown['action']) => void;
 }) {
   const { worker } = props;
+  const activity =
+    worker.current_activity ||
+    (worker.state === 'ready' ? 'Ready for your next request' : undefined);
   const action = usePoolAction(worker.id);
   const busy = usePoolBusy(worker.id);
   const failed =
@@ -124,13 +118,13 @@ export function WorkerCard(props: {
         </div>
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-line pt-3 text-sm">
-        <span className="font-medium">{statusLine(worker)}</span>
+        <span className="font-medium">{activity}</span>
         <span className="tabular-nums text-muted">
           Estimated spend <strong className="text-fg">{spend(worker.estimated_spend)}</strong>
         </span>
       </div>
       <Preparation worker={worker} serverTime={props.serverTime} />
-      {worker.issue && (
+      {worker.issue && worker.issue.message !== preparationFallback && (
         <Notice action={<CredentialsButton size="sm" code={worker.issue.code} />}>
           {worker.issue.message}
         </Notice>
@@ -138,6 +132,7 @@ export function WorkerCard(props: {
       {worker.actions.includes('local_fallback') && (
         <Notice
           tone="neutral"
+          className="max-sm:flex-col max-sm:items-start"
           role="status"
           action={
             <Button size="sm" disabled={busy} onClick={() => run('local_fallback')}>
@@ -153,7 +148,7 @@ export function WorkerCard(props: {
         <div
           role="group"
           aria-label="LoRA failures"
-          className="rounded-md border border-warn/25 bg-warn-soft p-3"
+          className="rounded-md border border-danger/25 bg-danger-soft p-3"
         >
           <p className="font-medium">Some LoRAs could not be prepared</p>
           <ul className="mt-1.5 grid gap-1 text-sm">
@@ -296,7 +291,7 @@ export function StartupLogs({
   const summary = (
     <span className="flex min-w-0 items-center gap-2">
       {open ? 'Startup logs' : 'View startup logs'}
-      {record?.collection === 'sealed' && <Badge>Saved</Badge>}
+      {record?.collection === 'sealed' && <Badge tone="success">Saved</Badge>}
       {latest && <span className="truncate font-normal text-subtle">{latest}</span>}
     </span>
   );
@@ -342,7 +337,7 @@ function LogRecord(props: {
       {record && <p className="text-xs text-subtle">{logTime(record)}</p>}
       {record?.reason && <p className="text-muted">{record.reason}</p>}
       {logs.isError && record && (
-        <p role="alert" className="text-warn">
+        <p role="alert" className="text-danger">
           Could not refresh startup logs. Previous logs are still shown.
         </p>
       )}

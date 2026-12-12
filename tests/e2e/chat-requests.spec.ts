@@ -152,11 +152,7 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeHidden();
 });
 
-test('shows worker phases in the badge and four-column portrait output tiles', async ({
-  page,
-  seed,
-  isMobile,
-}) => {
+test('shows each phase once in portrait tiles', async ({ page, seed, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
@@ -169,54 +165,29 @@ test('shows worker phases in the badge and four-column portrait output tiles', a
   await send(page, 'A portrait of a quiet lake');
   const card = cards(page);
   await card.getByRole('button', { name: 'Approve' }).click();
-  const initialBadge = card.locator('header').getByText('Running', { exact: true });
-  await expect(initialBadge).toBeVisible();
-  const observed = await initialBadge.evaluateHandle((element) => {
-    const labels = [element.textContent];
-    const observer = new MutationObserver(() => {
-      if (labels.at(-1) !== element.textContent) labels.push(element.textContent);
-    });
-    observer.observe(element, { subtree: true, childList: true, characterData: true });
-    return labels;
-  });
+  const tile = card.getByRole('button', { name: 'Running', exact: true });
+  await expect(tile).toHaveText('Running');
+  const clock = card.getByRole('button', { name: 'Queued' }).first().locator('svg');
+  const size = (svg: SVGElement) => [svg.clientWidth, svg.clientHeight];
+  expect(await clock.evaluate(size)).toEqual(await tile.locator('svg').evaluate(size));
   scenario.phase = { phase: 'loading' };
   const status = card.getByRole('status');
   await expect(status).toHaveText('Loading models');
-  await expect(card.getByText('Loading models', { exact: true })).toHaveCount(2);
+  await expect(card.getByText('Loading models', { exact: true })).toHaveCount(1);
   const fits = () =>
-    status.evaluate((label) => {
-      const tile = label.closest('button')?.getBoundingClientRect();
-      if (!tile) return false;
-      const text = document.createRange();
-      text.selectNodeContents(label);
-      return (
-        tile.height > tile.width &&
-        [...text.getClientRects()].every(
-          (r) =>
-            r.left >= tile.left &&
-            r.right <= tile.right &&
-            r.top >= tile.top &&
-            r.bottom <= tile.bottom,
-        )
-      );
-    });
+    tile.evaluate(
+      (button) =>
+        button.clientHeight > button.clientWidth &&
+        button.scrollHeight <= button.clientHeight &&
+        (button.querySelector('[role="status"]')?.scrollWidth ?? Infinity) <= button.clientWidth,
+    );
   expect(await fits()).toBe(true);
   scenario.phase = { phase: 'generating' };
-  const badge = card.getByText(/Generating ·/);
-  await expect(badge).toHaveText('Generating · 0%');
-  const bounds = await badge.boundingBox();
+  await expect(tile).toHaveText('Generating0%');
   scenario.phase = { phase: 'generating', percent: 42 };
-  await expect(badge).toHaveText('Generating · 42%');
-  expect(await badge.boundingBox()).toEqual(bounds);
-  await expect(status).toHaveText('Generating');
+  await expect(tile).toHaveText('Generating42%');
+  await expect(card.locator('header')).not.toContainText(/Running|Generating|%/);
   expect(await fits()).toBe(true);
   scenario.phase = { phase: 'finishing' };
-  await expect(card.getByText('Finishing', { exact: true })).toHaveCount(2);
-  expect(await observed.jsonValue()).toEqual([
-    'Running',
-    'Loading models',
-    'Generating · 0%',
-    'Generating · 42%',
-    'Finishing',
-  ]);
+  await expect(card.getByText('Finishing', { exact: true })).toHaveCount(1);
 });

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { TurnStep, TurnTranscript } from '../shared/contracts/chat.js';
+import { formatElapsed } from '../shared/generation-progress.js';
 import { Markdown } from './markdown.js';
 import { field } from './chat-api.js';
 import { ChevronIcon, Notice, cx, useNow } from './ui.js';
@@ -39,7 +40,7 @@ function rejection(result: unknown) {
 }
 
 const dots = {
-  running: 'animate-pulse bg-accent',
+  running: 'animate-pulse bg-subtle',
   succeeded: 'bg-success',
   failed: 'bg-danger',
   stopped: 'bg-subtle',
@@ -132,8 +133,6 @@ function grouped(steps: TurnStep[]) {
   return groups;
 }
 const titles = { running: 'Working…', stopped: 'Stopped after', completed: 'Worked for' };
-const duration = (seconds: number) =>
-  seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 /** Open while reasoning streams, after a failure, or when the last tool was rejected; a
  *  choice the user makes holds until that changes. */
 export function Transcript({
@@ -164,7 +163,7 @@ export function Transcript({
         className="flex w-fit items-center gap-1.5 text-sm text-muted font-medium hover:text-fg"
       >
         {running && <Dot state="running" />}
-        {title} <span className="tabular-nums">{duration(seconds)}</span>
+        {title} <span className="tabular-nums">{formatElapsed(seconds)}</span>
         <ChevronIcon className={open ? '' : '-rotate-90'} />
       </button>
       {running && !open && lastTool?.state === 'running' && (
