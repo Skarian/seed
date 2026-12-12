@@ -282,7 +282,7 @@ test('scrolling a large Library reaches the oldest file and returns to the newes
   page,
   seed,
 }) => {
-  await seed.saveImages(151);
+  await seed.saveImages(151, { warmPreviews: true });
   await page.goto('/library');
   const oldest = page.getByRole('button', { name: 'Saved 1', exact: true });
   await expect(async () => {
@@ -301,7 +301,7 @@ test('scrolling a large Library reaches the oldest file and returns to the newes
 });
 
 test('range selection crosses unmounted rows @desktop', async ({ page, seed }) => {
-  await seed.saveImages(230);
+  await seed.saveImages(230, { warmPreviews: true });
   await page.goto('/library');
   await page.getByRole('button', { name: 'Select Saved 230', exact: true }).click();
   const oldest = page.getByRole('button', { name: 'Saved 1', exact: true });

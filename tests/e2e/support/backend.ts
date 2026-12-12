@@ -10,6 +10,7 @@ import { credential } from '../../../server/core/credential-store.js';
 import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
 import type { OffersResponse } from '../../../shared/contracts/pool.js';
 import { Jobs } from '../../../server/jobs/jobs.js';
+import { Previews } from '../../../server/library/previews.js';
 import { fixtureMedia } from './fixture-media.js';
 import { fakeGpu, fakeLocalSetup } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
@@ -167,31 +168,30 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       }
       throw Error('The LoRA import did not finish.');
     },
-    /** Saves `count` copies of the fixture image straight into the Library, named "Saved 1"
-     *  (oldest) to "Saved <count>", and returns their ids in that order. Generating that many
-     *  would take minutes of worker ticks. */
-    async saveImages(count: number) {
+    /** Inserts identical images named "Saved 1" through "Saved <count>" and returns ids oldest first. */
+    async saveImages(count: number, { warmPreviews = false } = {}) {
       const { image } = await fixtureMedia();
+      const metadata = JSON.stringify({ mime_type: 'image/png', size: statSync(image).size });
       const db = new Database(path.join(paths.data, 'studio.sqlite'));
       db.pragma('busy_timeout = 5000');
-      const insert = db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)');
+      const insert = db.prepare("INSERT INTO assets VALUES (?,'image',?,?,?,?)");
       const ids: string[] = [];
       for (let index = 1; index <= count; index++) {
         const id = randomUUID();
         ids.push(id);
         const file = `media/originals/${id}.png`;
         copyFileSync(image, path.join(paths.data, file));
-        const metadata = JSON.stringify({ mime_type: 'image/png', size: statSync(image).size });
-        insert.run(
-          id,
-          'image',
-          `Saved ${index}`,
-          file,
-          metadata,
-          new Date(index * 1000).toISOString(),
-        );
+        insert.run(id, `Saved ${index}`, file, metadata, new Date(index * 1000).toISOString());
       }
       db.close();
+      // Keep serial thumbnail encoding out of paging tests.
+      const first = ids[0];
+      if (warmPreviews && first) {
+        const cache = new Previews(paths.data, paths.cache);
+        const preview = await cache.get(first, `media/originals/${first}.png`, 384);
+        for (const id of ids.slice(1))
+          copyFileSync(preview, path.join(paths.cache, 'previews', id + '-384.webp'));
+      }
       return ids;
     },
     /** Generates outputs on a fresh worker through the API and waits until they are saved. */
