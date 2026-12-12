@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import {
-  requestMentionPattern,
-  type CardRepeatBody,
-  type ChatCard,
-  type ChatMessageBody,
-  type ChatSettings,
-  type ChatView,
+import type {
+  CardRepeatBody,
+  ChatCard,
+  ChatMessageBody,
+  ChatSettings,
+  ChatView,
+  QueueChange,
 } from '../../shared/contracts/chat.js';
 import type { Mode } from '../../shared/contracts/common.js';
 import type { StudioPaths } from '../core/storage.js';
@@ -21,7 +21,7 @@ import {
   ChatStore,
   endRunning,
   latest,
-  moveGroup,
+  review,
   settle,
   now,
   openGroup,
@@ -51,9 +51,6 @@ export class Chats {
   subscribe(id: string, listener: (update: ChatUpdate) => void) {
     return this.store.subscribe(id, listener);
   }
-  private activeJobs(chat: ChatView) {
-    return this.store.chatJobs(chat).filter((job) => !terminal.includes(job.state));
-  }
   private generating(jobs: ReturnType<ChatStore['chatJobs']>) {
     return jobs.some(
       (job) =>
@@ -64,9 +61,6 @@ export class Chats {
   }
   private working(id: string) {
     return this.turns.running(id) || this.preparing.has(id);
-  }
-  private busy(chat: ChatView) {
-    return this.working(chat.id) || this.generating(this.store.chatJobs(chat));
   }
   private checkVersion(chat: ChatView, version: number) {
     if (chat.version !== version)
@@ -88,7 +82,10 @@ export class Chats {
     return {
       ...view,
       activity: this.activity(chat.id, jobs),
-      asset_manifest: this.store.contextAssets(chat),
+      asset_manifest: this.store.contextAssets(
+        chat,
+        chat.queued?.flatMap((m) => m.assets),
+      ),
       jobs: jobs.map((job) => this.jobs.publicJob(job)),
       accounting: [...runs.flatMap((run) => run.accounting), ...(chat.title_accounting ?? [])],
     };
@@ -149,7 +146,6 @@ export class Chats {
   settings(id: string, version: number, values: Omit<ChatSettings, 'version'>) {
     const chat = this.store.get(id);
     this.checkVersion(chat, version);
-    if (this.busy(chat)) throw Error('Stop this chat before changing its settings.');
     // The route schema bounds the title length.
     if (values.title !== undefined) {
       if (!values.title.trim()) throw Error('Choose a title of 1–120 characters.');
@@ -160,53 +156,49 @@ export class Chats {
     return this.commit(chat);
   }
   delete(id: string) {
-    const chat = this.store.get(id);
-    if (this.busy(chat)) throw Error('Stop generation before deleting this chat, then try again.');
-    if (this.activeJobs(chat).length)
-      throw Error(
-        'Remote cancellation or output saving is still pending. Check the worker status and try deletion after it settles.',
-      );
+    this.store.get(id);
+    if (this.working(id)) throw Error('Wait for the assistant or request preparation to finish.');
     this.turns.abortTitle(id);
     this.db.prepare('DELETE FROM chats WHERE id=?').run(id);
   }
   stop(id: string) {
-    this.turns.abortTitle(id);
     const chat = this.store.get(id);
+    if (chat.activity !== 'thinking') return this.details(chat);
     chat.epoch++;
-    chat.version++;
     chat.activity = 'idle';
     endRunning(chat, 'stopped', 'stopped');
-    for (const group of chat.groups) if (group.state !== 'released') moveGroup(group, 'stopped');
-    this.db.transaction(() => {
-      this.jobs.stopJobs(this.store.jobIds(chat));
-      this.store.save(chat);
-    })();
+    const group = openGroup(chat);
+    if (group) review(group);
     this.turns.abort(id);
-    return this.view(id);
+    return this.commit(chat);
+  }
+  changeQueued(id: string, change: QueueChange) {
+    const chat = this.store.get(id);
+    const queue = chat.queued ?? [];
+    const index = queue.findIndex((m) => m.id === change.id);
+    const message = queue[index];
+    if (!message) throw Error('This message is no longer queued.');
+    if (change.text === null) queue.splice(index, 1);
+    else {
+      const { text, workflow } = change;
+      const mention_bindings = message.mention_bindings
+        ?.filter((b) => text.includes(b.token))
+        .map(({ token, asset_id, input_id, channel }) => ({ token, asset_id, input_id, channel }));
+      const input = { text, workflow, assets: message.assets, mention_bindings };
+      queue[index] = this.turns.message(chat, input, message);
+    }
+    return this.commit(chat);
   }
   send(id: string, input: ChatMessageBody) {
     const chat = this.store.get(id);
     this.checkVersion(chat, input.version);
-    // Running jobs do not hold a message back: the user can still change the other requests.
-    if (this.working(id)) throw Error('This chat is busy. Stop it before sending another message.');
-    if (!input.text.trim() || input.text.length > 16000)
-      throw Error('Write a message of 1–16000 characters.');
     const key = chatCredential(this.paths);
     if (!key) throw Error('Add your OpenRouter key in Admin → Credentials.');
     this.store.collectOutputs(chat);
     this.store.assertAssets(chat, input.assets);
-    for (const asset of input.assets) if (!chat.assets.includes(asset)) chat.assets.push(asset);
-    const cards = allCards(chat);
-    const mentioned = [...input.text.matchAll(new RegExp(requestMentionPattern, 'g'))].map(
-      ([, , cardId]) => cards.find((c) => c.id === cardId),
-    );
-    if (mentioned.some((card) => !card)) throw Error('A mentioned request is not in this chat.');
-    this.turns.start(
-      chat,
-      input,
-      key,
-      mentioned.filter((card) => card !== undefined),
-    );
+    (chat.queued ??= []).push(this.turns.message(chat, input));
+    if (this.turns.running(id)) return this.commit(chat);
+    this.turns.start(chat, key);
     return this.view(id);
   }
   revise(id: string, cardId: string, number: number, raw: object) {
@@ -227,7 +219,8 @@ export class Chats {
    *  request is denied or started. While the agent works, only the requests it edits wait. */
   async decide(id: string, cardId: string, number: number, decision: 'approved' | 'denied') {
     const chat = this.store.get(id);
-    if (this.preparing.has(id)) throw Error('Wait for the approved request to start.');
+    if (decision === 'approved' && this.preparing.has(id))
+      throw Error('Wait for the approved request to start.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
     if (
@@ -250,16 +243,19 @@ export class Chats {
     revision.decision = decision;
     const prepare = decision === 'approved';
     if (prepare && chat.activity === 'idle') chat.activity = 'preparing';
-    if (!prepare) settle(group);
+    if (!prepare) {
+      if (revision.approved_snapshot && chat.activity === 'preparing') chat.activity = 'idle';
+      settle(group);
+    }
     // Persist the decision before any async work.
     chat.version++;
     this.store.save(chat);
-    if (prepare) await this.release(id, group.id, card.id, chat.epoch);
+    if (prepare) await this.release(id, group.id, card.id);
     return this.view(id);
   }
   /** Starts one approved request's jobs. The chat is read again before they commit, since the
    *  agent may save other changes while media is prepared. */
-  private async release(id: string, groupId: string, cardId: string, epoch: number) {
+  private async release(id: string, groupId: string, cardId: string) {
     const find = (chat: StoredChat) => {
       const group = chat.groups.find((g) => g.id === groupId);
       return { group, card: group?.cards.find((c) => c.id === cardId) };
@@ -269,7 +265,7 @@ export class Chats {
       await this.jobs.serialize(async () => {
         const chat = this.store.get(id),
           { group, card } = find(chat);
-        if (chat.epoch !== epoch || !group || !card || openGroup(chat) !== group) return;
+        if (!group || !card || openGroup(chat) !== group) return;
         const revision = latest(card);
         if (revision.decision !== 'approved' || revision.job_ids.length) return;
         this.store.assertAssets(chat, assetIds(revision.request));
@@ -289,7 +285,6 @@ export class Chats {
             found = find(final),
             current = found.card && latest(found.card);
           if (
-            final.epoch !== epoch ||
             !found.group ||
             openGroup(final) !== found.group ||
             current?.number !== revision.number ||
@@ -310,7 +305,6 @@ export class Chats {
         revision = card && latest(card);
       // A revision the agent replaced meanwhile keeps no error: the new one is undecided.
       if (
-        chat.epoch === epoch &&
         openGroup(chat) === group &&
         revision?.decision === 'approved' &&
         !revision.job_ids.length
@@ -351,7 +345,7 @@ export class Chats {
         ? this.store.get(original.source.chat_id)
         : this.store.get(this.create(original.request.mode).id);
       if (this.working(chat.id) || openGroup(chat))
-        throw Error('Resolve or stop current proposals in the original chat first.');
+        throw Error('Resolve current proposals in the original chat first.');
       const request = {
         ...original.request,
         count: originals.length,
@@ -368,8 +362,7 @@ export class Chats {
   }
   private pastRevision(id: string, cardId: string, number: number) {
     const chat = this.store.get(id);
-    if (this.working(id) || openGroup(chat))
-      throw Error('Resolve or stop current proposals first.');
+    if (this.working(id) || openGroup(chat)) throw Error('Resolve current proposals first.');
     const card = allCards(chat).find((c) => c.id === cardId),
       revision = card?.revisions.find((r) => r.number === number);
     if (!card || !revision) throw Error('Revision not found.');

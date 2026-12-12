@@ -2,17 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { RequestHeader, requestAttachments } from './chat-request.js';
-import { RequestCard } from './chat-cards.js';
+import { useChatActions } from './chat-api.js';
+import { RequestCard, useRun } from './chat-cards.js';
 import { Markdown } from './markdown.js';
 import { Transcript } from './chat-transcript.js';
 import { workflowNames } from './format.js';
 import { MediaThumb, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
+import { Button, TextArea, Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
 
+export const workflowIn = (text: string) =>
+  workflowIds.find((id) => new RegExp(`(?<!\\S)/${id}(?=\\s|$)`).test(text));
 export const mentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/;
 const commandPattern = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
 /** Every chip token, as one capture group for `split`. */
@@ -173,7 +176,6 @@ type TimelineProps = {
   onReview: (card: string, revision?: number) => void;
   onMention: (card: string) => void;
   onOpen: Open;
-  onStop?: () => void;
 };
 
 /** Mount history in small groups as the reader approaches. Keep visited groups mounted so
@@ -219,6 +221,60 @@ function HistoryGroup({
   );
 }
 
+function QueuedMessage(props: TimelineProps & { message: ChatMessage }) {
+  const { message, chat } = props;
+  const actions = useChatActions();
+  const { run, error, busy } = useRun();
+  const [edit, setEdit] = useState<string>();
+  const change = (text?: string) =>
+    run(async () => {
+      await actions.changeQueued(chat.id, {
+        id: message.id,
+        text: text ?? null,
+        workflow: text ? workflowIn(text) : undefined,
+      });
+      setEdit(undefined);
+    });
+  return (
+    <div className="grid gap-1">
+      {edit === undefined ? (
+        <Message {...props} />
+      ) : (
+        <TextArea
+          className="ml-auto w-chat-lane"
+          aria-label="Queued message"
+          value={edit}
+          maxLength={16000}
+          onChange={(e) => setEdit(e.target.value)}
+        />
+      )}
+      <div className="flex items-center justify-end gap-1 text-sm text-muted">
+        <span>Queued</span>
+        {edit === undefined ? (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setEdit(message.text)}>
+              Edit
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => change()}>
+              Remove
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setEdit(undefined)}>
+              Cancel
+            </Button>
+            <Button size="sm" disabled={busy || !edit.trim()} onClick={() => change(edit.trim())}>
+              Save
+            </Button>
+          </>
+        )}
+      </div>
+      {error && <Notice tone="danger">{error}</Notice>}
+    </div>
+  );
+}
+
 export function Timeline(props: TimelineProps) {
   const { chat } = props;
   const entries = timeline(chat);
@@ -241,6 +297,9 @@ export function Timeline(props: TimelineProps) {
       )}
       {chat.partial && <Markdown text={chat.partial} streaming />}
       {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
+      {chat.queued?.map((message) => (
+        <QueuedMessage key={message.id} {...props} message={message} />
+      ))}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}
     </div>
   );

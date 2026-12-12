@@ -80,6 +80,7 @@ export const TurnTranscript = Type.Object({
 export type TurnTranscript = Static<typeof TurnTranscript>;
 export const ChatMessage = Type.Object({
   id: Type.String(),
+  workflow: Type.Optional(Workflow),
   role: Type.Enum(['user', 'assistant', 'event']),
   text: Type.String(),
   mention_bindings: Type.Optional(Type.Array(MentionBinding)),
@@ -98,6 +99,7 @@ export const ChatView = Type.Object({
   epoch: Type.Number(),
   reasoning: Type.Boolean(),
   messages: Type.Array(ChatMessage),
+  queued: Type.Optional(Type.Array(ChatMessage)),
   groups: Type.Array(ChatGroup),
   assets: strings,
   partial: optional.string,
@@ -174,6 +176,12 @@ export const ChatMessageBody = Closed({
   workflow: Type.Optional(Workflow),
 });
 export type ChatMessageBody = Static<typeof ChatMessageBody>;
+export const QueueChange = Closed({
+  id: Type.String(),
+  text: Nullable(ChatMessageBody.properties.text),
+  workflow: Type.Optional(Workflow),
+});
+export type QueueChange = Static<typeof QueueChange>;
 export const CardParams = Type.Object({ ...IdParams.properties, card: Type.String() });
 export type CardParams = Static<typeof CardParams>;
 export const DecisionBody = Closed({

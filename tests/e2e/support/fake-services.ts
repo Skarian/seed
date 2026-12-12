@@ -8,7 +8,7 @@ type ChatBody = {
 /** One assistant step: plain text, a create_request tool call with these arguments, a
  *  use_workflow call, or a reply that never comes, so the chat thinks until it is stopped. */
 export type ChatReply =
-  | { text: string; reasoning?: string }
+  | { text: string; reasoning?: string; wait?: Promise<void> }
   | { request: Record<string, unknown> }
   | { workflow: string }
   | 'until stopped';
@@ -170,7 +170,10 @@ export function fakeChat() {
         if (!signal) throw Error('The fake chat expected an abort signal.');
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
-    if ('text' in next) return sse({ reasoning: next.reasoning, content: next.text });
+    if ('text' in next) {
+      await next.wait;
+      return sse({ reasoning: next.reasoning, content: next.text });
+    }
     const [name, args] =
       'workflow' in next
         ? ['use_workflow', { workflow: next.workflow }]

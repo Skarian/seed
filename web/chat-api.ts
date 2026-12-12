@@ -6,6 +6,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
+  QueueChange,
   ChatConfig,
   ChatDetails,
   ChatMessage,
@@ -83,8 +84,8 @@ export function useChat(id: string | undefined) {
       const next = current && patch(current, event.data);
       if (!current || !next) return;
       client.setQueryData(cached, next);
-      // The stream carries the reply, not the cards and jobs: read those once a turn settles.
-      if (next.activity === 'idle' || next.activity === 'preparing') refresh();
+      // Read queued messages and cards when the version changes or the turn settles.
+      if (next.version > current.version || next.activity !== 'thinking') refresh();
     };
     return () => source.close();
   }, [client, id]);
@@ -202,11 +203,9 @@ export function useChatActions() {
       const { version } = await latest(client, id);
       return post(client, `/chats/${encode(id)}/messages`, { version, ...body });
     },
-    stop: async (id: string) => {
-      const chat = await post(client, `/chats/${encode(id)}/stop`, {});
-      jobsChanged(client);
-      return chat;
-    },
+    changeQueued: (id: string, body: QueueChange) =>
+      post(client, `/chats/${encode(id)}/messages`, body, 'PATCH'),
+    stop: (id: string) => post(client, `/chats/${encode(id)}/stop`, {}),
     remove: async (id: string) => {
       await api<object>(`/chats/${encode(id)}`, [], { method: 'DELETE' });
       client.removeQueries({ queryKey: chatKeys.chat(id) });
@@ -217,8 +216,7 @@ export function useChatActions() {
       const chat = await post(client, card(id, cardId, 'decision'), { revision, decision });
       const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
       const latestRevision = group?.cards.find((item) => item.id === cardId)?.revisions.at(-1);
-      // A request stopped while it was starting will not run, so it needs no workers.
-      if (approved && group?.state !== 'stopped' && latestRevision)
+      if (approved && latestRevision?.decision === 'approved')
         offerWorkers(client, latestRevision.request);
       jobsChanged(client);
       return chat;

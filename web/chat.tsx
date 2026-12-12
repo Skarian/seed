@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails } from '../shared/contracts/chat.js';
-import { jobActive } from '../shared/jobs.js';
 import { workflowIds } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
 import {
@@ -20,11 +19,10 @@ import {
 } from './chat-request.js';
 import { Attachments, useMentions } from './chat-inputs.js';
 import { useFollow, useSend } from './chat-send.js';
-import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
+import { AssetPreview, Timeline, workflowIn, commandName, tokens } from './chat-timeline.js';
 import { Composer, type Choice, type ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
 import { useInputs } from './input-panel.js';
-import { Confirm } from './overlays.js';
 import { ReviewDialog } from './review.js';
 import { navigate, useSearch } from './router.js';
 import { useMode, useStore } from './store.js';
@@ -33,8 +31,6 @@ import { Button, Notice, Spinner, toast } from './ui.js';
 // Chat: talk through what to make; the assistant prepares requests and nothing runs until
 // they are approved. The view is keyed by chat, so switching chats starts clean.
 
-const workflowIn = (text: string) =>
-  workflowIds.find((id) => new RegExp(`(?<!\\S)/${id}(?=\\s|$)`).test(text));
 let unsaved = '';
 
 export function Chat({ chatId }: { chatId?: string }) {
@@ -55,30 +51,6 @@ export function Chat({ chatId }: { chatId?: string }) {
   }, [chatId, mode, drafting, owner, wrongMode]);
   if (wrongMode) return null;
   return <ChatView key={`${mode}:${chatId ?? ''}`} chatId={chatId} query={query} />;
-}
-
-/** Stop, asking first when jobs or a preparing request would be cancelled with the agent. */
-function useStop(chat: ChatDetails | undefined) {
-  const actions = useChatActions();
-  const [asking, setAsking] = useState(false);
-  const active = !!chat?.jobs.some(jobActive);
-  if (!chat || (!active && chat.activity === 'idle')) return {};
-  const stop = () => actions.stop(chat.id).then(() => undefined);
-  return {
-    onStop: () =>
-      active || chat.activity !== 'thinking'
-        ? setAsking(true)
-        : void stop().catch((error: unknown) => toast.error(errorText(error))),
-    dialog: asking && (
-      <Confirm
-        title="Stop this chat?"
-        description="This will stop the agent and cancel all queued and running jobs in this chat. Completed media stays in Library."
-        action="Stop chat and jobs"
-        onClose={() => setAsking(false)}
-        onConfirm={stop}
-      />
-    ),
-  };
 }
 
 type TimelineProps = React.ComponentProps<typeof Timeline>;
@@ -108,7 +80,6 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
   const draft = useBranchDraft(mode, chatId);
   const [preview, setPreview] = useState<{ ids: string[]; initial: string }>();
   const composer = useRef<ComposerHandle>(null);
-  const stop = useStop(chat);
   const gone = query.error instanceof ApiError && query.error.status === 404;
   useEffect(() => {
     if (!gone) return;
@@ -139,7 +110,6 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
           onReview={(card, revision) => setReview({ card, revision })}
           onMention={mention}
           onOpen={open}
-          onStop={stop.onStop}
         />
       </div>
       <ComposerBar
@@ -149,7 +119,6 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
         draft={draft}
         onReview={(card) => setReview({ card })}
         onOpen={open}
-        onStop={stop.onStop}
         onSent={follow}
         connection={connection}
       />
@@ -159,12 +128,10 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
           cardId={review.card}
           revision={review.revision}
           onClose={() => setReview(undefined)}
-          onStop={stop.onStop}
           onMention={mention}
         />
       )}
       {preview && <AssetPreview {...preview} onClose={() => setPreview(undefined)} />}
-      {stop.dialog}
     </div>
   );
 }
@@ -184,7 +151,6 @@ type BarProps = {
   draft: ReturnType<typeof useBranchDraft>;
   onReview: (card: string) => void;
   onOpen: (ids: string[], initial: string) => void;
-  onStop?: () => void;
   onSent: () => void;
   connection: { state: Connection; reconnect: () => void };
 };
@@ -235,13 +201,8 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
     else unsaved = next;
     setText(next);
   }
-  // A thinking chat, a loading attachment or draft, or a lost connection holds the message back.
   const held =
-    send.busy ||
-    (!!chat && chat.activity !== 'idle' && chat.activity !== 'generating') ||
-    inputs.busy ||
-    (draft.pending && !draft.branch) ||
-    connection.state !== 'online';
+    send.busy || inputs.busy || (draft.pending && !draft.branch) || connection.state !== 'online';
   function submit() {
     // A slash command names this message's workflow; otherwise the agent chooses.
     const workflow = workflowIn(text);
@@ -314,7 +275,14 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           send={send}
           error={error}
           ready={!held && configured && !!text.trim() && !mentions.missing}
-          onStop={props.onStop}
+          onStop={
+            chat?.activity === 'thinking'
+              ? () =>
+                  void actions
+                    .stop(chat.id)
+                    .catch((failure: unknown) => toast.error(errorText(failure)))
+              : undefined
+          }
         >
           <Button
             variant="ghost"

@@ -268,9 +268,10 @@ export function requestTools(
         throw Error(
           `This request is ${named.workflow}. Call use_workflow with ${named.workflow} to edit it, or create a new request in ${workflow}.`,
         );
-      if (!group?.cards.includes(named) || latest(named).job_ids.length)
-        return { group, base: named };
-      if (snapshots.get(named.id) !== latest(named).number)
+      const revision = latest(named);
+      const starting = revision.decision === 'approved' && !revision.start_error;
+      if (!group?.cards.includes(named) || starting) return { group, base: named };
+      if (snapshots.get(named.id) !== revision.number)
         throw Error(
           'Request changed after this agent started. Read the current request before editing; no changes were saved.',
         );

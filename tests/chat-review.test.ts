@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest';
 import { Chats } from '../server/chat/service.js';
-import { drafted, idle, request, scripted } from './chat-fixture.js';
+import { partText, drafted, idle, request, scripted } from './chat-fixture.js';
 
 const stale = 'Review the current completed proposal.';
 /** A promise the test resolves, and one that settles when the code under test reaches it. */
@@ -46,7 +46,7 @@ it('starts each approved request at once, submits it once and closes the settled
     await expect(chats.decide(chat.id, cards[0]!.id, 1, 'approved')).rejects.toThrow(stale);
     expect(jobs.all()).toHaveLength(1);
     chats.stop(chat.id);
-    expect(jobs.all()[0]!.state).toBe('cancelled');
+    expect(jobs.all()[0]!.state).toBe('queued');
   }));
 
 it('freezes batch seeds at approval and edits a running request without cancelling it', () =>
@@ -83,7 +83,7 @@ it('freezes batch seeds at approval and edits a running request without cancelli
     chats.stop(chat.id);
   }));
 
-it('rejects stale versions, and Stop ends the open review', () =>
+it('rejects stale versions, and Stop preserves the open review', () =>
   scripted(async (studio) => {
     const { chats } = studio;
     let c = await drafted(studio);
@@ -93,7 +93,7 @@ it('rejects stale versions, and Stop ends the open review', () =>
       'another tab',
     );
     c = chats.stop(c.id);
-    expect(c.groups[0]!.state).toBe('stopped');
+    expect(c.groups[0]!.state).toBe('reviewing');
   }));
 
 it('creates new revisions, retains sibling approvals and rejects stale edits', () =>
@@ -152,8 +152,45 @@ it('a request that fails to start admits no jobs until retried, and leaves start
     expect(jobs.all()).toHaveLength(2);
   }));
 
+it('keeps preparing an approval while the next turn is stopped and its queue drains', () =>
+  scripted(async (studio) => {
+    const { chats, jobs, queue } = studio;
+    const c = await drafted(studio),
+      card = c.groups[0]!.cards[0]!,
+      prepared = gate();
+    const prepare = jobs.prepareSubmission.bind(jobs);
+    jobs.prepareSubmission = async (...args) => {
+      prepared.reached();
+      await prepared.opened;
+      return prepare(...args);
+    };
+    const approval = chats.decide(c.id, card.id, 1, 'approved');
+    await prepared.arrived;
+    const send = (text: string) =>
+      chats.send(c.id, { version: chats.view(c.id).version, text, assets: [] });
+    send('Think');
+    const queued = send('Make another version').queued?.[0];
+    if (!queued) throw Error('Missing queued message');
+    queue.push([
+      { operation: 'revise', request_id: card.id, changes: { prompt: 'Another version' } },
+    ]);
+    chats.stop(c.id);
+    try {
+      await expect.poll(() => chats.view(c.id).activity).toBe('preparing');
+      expect(() => chats.changeQueued(c.id, { id: queued.id, text: null })).toThrow(
+        'no longer queued',
+      );
+    } finally {
+      prepared.open();
+    }
+    const after = await approval;
+    expect(after.groups[0]!.cards).toHaveLength(2);
+    expect(after.groups[0]!.cards[0]!.revisions).toHaveLength(1);
+    expect(after.jobs).toHaveLength(1);
+  }));
+
 it.each(['resolve', 'reject'])(
-  'Stop fences %s of delayed preparation without a late error',
+  'Cancelling the card fences %s of delayed preparation without a late error',
   (outcome) =>
     scripted(async (studio) => {
       const { chats, jobs } = studio;
@@ -169,8 +206,7 @@ it.each(['resolve', 'reject'])(
       };
       const approval = chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
       await prepared.arrived;
-      const stopped = chats.stop(c.id);
-      expect(stopped.groups[0]!.state).toBe('stopped');
+      await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'denied');
       await expect(chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved')).rejects.toThrow(
         'Wait for the approved request to start.',
       );
@@ -178,7 +214,7 @@ it.each(['resolve', 'reject'])(
       await approval;
       const after = chats.view(c.id);
       expect(jobs.all()).toHaveLength(0);
-      expect(after.groups[0]!.state).toBe('stopped');
+      expect(after.groups[0]!.state).toBe('released');
       expect(after.groups[0]!.cards[0]!.revisions[0]!.start_error).toBeUndefined();
       expect(after.error).toBeNull();
       expect(after.activity).toBe('idle');
@@ -212,7 +248,7 @@ it('persists the preparing handoff and recovers it without automatically admitti
     expect(jobs.all()).toHaveLength(0);
     await expect(chats.decide(c.id, card.id, 1, 'approved')).rejects.toThrow('Wait');
     // Drain the old instance, then restore the exact pre-commit bytes a new process would read.
-    chats.stop(c.id);
+    await chats.decide(c.id, card.id, 1, 'denied');
     prepared.open();
     await approval;
     jobs.prepareSubmission = prepare;
@@ -300,19 +336,26 @@ it('clears preparation errors on new revisions and closes all-denied reviews wit
     expect(jobs.all()).toHaveLength(0);
   }));
 
-it('Stop allows discussion while remote cancellation remains pending', () =>
+it('reports current job states each turn and leaves jobs alone on Stop and deletion', () =>
   scripted(async (studio) => {
-    const { chats, jobs } = studio;
+    const { chats, jobs, requests } = studio;
     let c = await drafted(studio);
-    await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
+    c = await chats.decide(c.id, c.groups[0]!.cards[0]!.id, 1, 'approved');
     const job = jobs.all()[0]!;
+    for (const state of ['running', 'completed', 'failed', 'cancelled'] as const) {
+      job.state = state;
+      jobs.save(job);
+      chats.send(c.id, { version: c.version, text: 'How is it going?', assets: [] });
+      c = await idle(chats, c.id);
+      const body = requests.at(-1);
+      if (!body) throw Error('Missing provider request');
+      expect(partText(body)).toContain(JSON.stringify({ id: job.id, state, outputs: [] }));
+    }
     job.state = 'running';
     jobs.save(job);
-    c = chats.stop(c.id);
-    expect(c.activity).toBe('idle');
-    expect(jobs.get(job.id)!.state).toBe('cancel_requested');
-    chats.send(c.id, { version: c.version, text: 'Let us discuss the next shot', assets: [] });
-    c = await idle(chats, c.id);
-    expect(c.error).toBeNull();
-    expect(() => chats.delete(c.id)).toThrow('cancellation');
+    chats.send(c.id, { version: c.version, text: 'Follow up', assets: [] });
+    chats.stop(c.id);
+    await idle(chats, c.id);
+    chats.delete(c.id);
+    expect(jobs.get(job.id)?.state).toBe('running');
   }));

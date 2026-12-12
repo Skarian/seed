@@ -1,4 +1,9 @@
-import type { MentionBinding, TurnStep } from '../../shared/contracts/chat.js';
+import {
+  requestMentionPattern,
+  type ChatCard,
+  type MentionBinding,
+  type TurnStep,
+} from '../../shared/contracts/chat.js';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { chatMentions } from '../../shared/chat-mentions.js';
@@ -10,11 +15,10 @@ import {
 } from '../../shared/reference-labels.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
-import type { InputReference } from '../../shared/contracts/generation.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { referenceMode } from './prompts.js';
 import type { ToolAsset } from './tool-inputs.js';
-import { latest, openGroup, runOf, type ChatStore, type StoredChat } from './store.js';
+import { allCards, latest, openGroup, runOf, type ChatStore, type StoredChat } from './store.js';
 import type { visualContext } from './visual-context.js';
 
 /** Summarizes all but the latest messages once the recent conversation outgrows its budget. */
@@ -61,7 +65,20 @@ export function settingsOnlyMessage(text: string): boolean {
 
 type Mention = ReturnType<typeof chatMentions>[number];
 /** A request revision whose inputs a message can mention. */
-export type Scope = { card_id: string; revision: number; references: InputReference[] };
+export const requestScope = (card: ChatCard) => ({
+  card_id: card.id,
+  revision: latest(card).number,
+  references: latest(card).request.references ?? [],
+});
+export function mentionedRequests(chat: StoredChat, text: string) {
+  const cards = allCards(chat);
+  return [...text.matchAll(new RegExp(requestMentionPattern, 'g'))].map(([, , id]) => {
+    const card = cards.find((c) => c.id === id);
+    if (!card) throw Error('A mentioned request is not in this chat.');
+    return card;
+  });
+}
+type Scope = ReturnType<typeof requestScope>;
 /** The request input a mention names: its explicit id, or the one input with its numbered label. */
 function scopedInput(mention: Mention, assetId: string, scope?: Scope, explicit?: MentionBinding) {
   const labelled = [...inputLabels(scope?.references ?? [])]
@@ -299,6 +316,7 @@ export function turnContext(
     visual: Awaited<ReturnType<typeof visualContext>>;
     compact: Awaited<ReturnType<typeof compactConversation>>;
     contextCardIds: string[];
+    jobs: ReturnType<ChatStore['chatJobs']>;
   },
 ) {
   const { manifest, toolAssets, visual } = parts;
@@ -356,6 +374,9 @@ export function turnContext(
         workflow: c.workflow,
         state: g.state,
         decision: latest(c).decision,
+        jobs: parts.jobs
+          .filter((j) => latest(c).job_ids.includes(j.id))
+          .map(({ id, state, outputs }) => ({ id, state, outputs })),
         ...(c.based_on ? { based_on: c.based_on.card_id } : {}),
         prompt_start: latest(c).request.prompt.slice(0, 120),
       })),

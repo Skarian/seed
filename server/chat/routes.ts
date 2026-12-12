@@ -123,6 +123,11 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     { bodyLimit: 256 * 1024, schema: { body: api.ChatMessageBody } },
     perform<api.ChatMessageBody>((r, id) => chats.send(id, r.body)),
   );
+  app.patch(
+    '/api/v1/chats/:id/messages',
+    { schema: { body: api.QueueChange } },
+    perform<api.QueueChange>((r, id) => chats.changeQueued(id, r.body)),
+  );
   const cards = '/api/v1/chats/:id/cards/:card/';
   app.post(
     cards + 'decision',

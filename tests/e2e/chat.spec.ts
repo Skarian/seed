@@ -114,19 +114,82 @@ test('a chat has its own address that opens it in a new tab', async ({ page, see
   await tab.close();
 });
 
-test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
-  await seed.rent('image');
-  await expectWorkerStatus(page, '1 ready');
-  seed.gpu.scenario.generation = 'hold';
-  await page.goto('/chat');
-  await send(page, 'A mountain lake at dawn please');
-  await page.getByRole('button', { name: 'Approve' }).click();
-  await page.getByRole('button', { name: 'Stop' }).click();
-  await expect(page.getByText('Stop this chat?')).toBeVisible();
-  await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
-  const card = page.getByRole('article', { name: 'Text to image request' });
-  await expect(card.locator('header').getByText('Cancelled', { exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Cancelled' })).toHaveCount(0);
+test.describe('while a request is generating', () => {
+  test.beforeEach(async ({ page, seed, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 384, height: 824 });
+    await seed.rent('image');
+    await expectWorkerStatus(page, '1 ready');
+    seed.gpu.scenario.generation = 'hold';
+    await page.goto('/chat');
+    await send(page, 'A mountain lake at dawn please');
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(
+      page.locator('article header').getByText('Running', { exact: true }),
+    ).toBeVisible();
+  });
+
+  test('queue, edit and remove follow-ups, then deliver the batch in one turn', async ({
+    page,
+    seed,
+  }) => {
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    seed.chat.say({ text: 'First reply', wait }, { text: 'Batch reply' });
+    const before = seed.chat.bodies.length;
+    const queued = page.getByText('Queued', { exact: true });
+    try {
+      await send(page, 'Think about the next scene');
+      for (const text of ['Green trees', 'More mist', 'At sunset']) await send(page, text);
+      await expect(queued).toHaveCount(3);
+      await send(page, 'Discard this');
+      await expect(queued).toHaveCount(4);
+      await page.reload();
+      await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
+      await expect(queued).toHaveCount(3);
+      await page.getByRole('button', { name: 'Edit', exact: true }).last().click();
+      await page.getByLabel('Queued message').fill('At noon');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(page.getByText('At noon')).toBeVisible();
+      expect(seed.chat.bodies.length).toBe(before + 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    } finally {
+      release();
+    }
+    await expect(page.getByText('Batch reply')).toBeVisible();
+    await expect(queued).toHaveCount(0);
+    expect(seed.chat.bodies.length).toBe(before + 2);
+    const context = JSON.stringify(seed.chat.bodies.at(-1)?.messages);
+    expect(context).toMatch(/First reply.*Green trees.*More mist.*At noon/);
+    expect(context).not.toMatch(/At sunset|Discard this/);
+    await page.getByRole('article').getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.locator('article header')).toContainText('Cancelled');
+  });
+
+  test('Stop ends just the reply and the request completes', async ({ page, seed }) => {
+    seed.chat.say('until stopped');
+    await send(page, 'Consider another scene');
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    await stop.click();
+    await expect(stop).toBeHidden();
+    await expect(page.locator('article header')).toContainText('Running');
+    seed.gpu.scenario.generation = 'ok';
+    await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
+  });
+
+  test('delete the chat and receive the output in Library', async ({ page, seed }) => {
+    await openContextMenu(
+      page,
+      (await sidebar(page)).getByRole('button', { name: /Open chat: Mountain lake/ }),
+    );
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'Delete chat' }).click();
+    await expectChat(page, 'Mountain lake', false);
+    seed.gpu.scenario.generation = 'ok';
+    await page.goto('/library');
+    await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeVisible();
+  });
 });
 
 test('branch from a chat output or its request card', async ({ page, seed }) => {
