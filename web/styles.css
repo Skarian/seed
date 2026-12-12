@@ -181,6 +181,10 @@ body:has(.media-preview) #root {
 }
 .media-preview,
 .viewer-menu {
+  --color-canvas: #0d0e0d;
+  --color-panel: #121412;
+  --color-accent: #3f8a5c;
+  --color-on-accent: white;
   --color-surface: #171917;
   --color-sunken: #111311;
   --color-fg: #ecefe9;
@@ -195,23 +199,4 @@ html:has(.media-preview),
 body:has(.media-preview) {
   height: 100%;
   overflow: hidden;
-}
-@media (max-width: 639px) {
-  .viewer-actions > a,
-  .viewer-actions > .viewer-attach,
-  .viewer-actions > .viewer-edit {
-    position: absolute;
-    bottom: 10px;
-    min-height: 44px;
-  }
-  .viewer-actions > a {
-    left: 12px;
-  }
-  .viewer-attach {
-    right: 92px;
-  }
-  .viewer-edit {
-    right: 12px;
-    min-width: 72px;
-  }
 }

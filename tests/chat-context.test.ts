@@ -78,7 +78,9 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     c = await idle(chats, c.id);
     expect(c.error).toBeNull();
     expect(images(last())).toHaveLength(1);
-    expect(partText(last())).toContain('Amber reeds in the foreground');
+    expect(c.asset_manifest[0]?.metadata).not.toHaveProperty('prompt');
+    expect(c.asset_manifest[0]?.note).toBe('Keep the crop wide');
+    expect(partText(last())).not.toContain('Amber reeds in the foreground');
     expect(partText(last())).toContain('Keep the crop wide');
     expect(partText(last())).toContain('Green scene');
     expect(partText(last())).toContain('first_frame');

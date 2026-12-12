@@ -85,6 +85,18 @@ test('Details shows file dimensions, and Back closes the preview', async ({ page
   const information = preview.getByRole('complementary', { name: 'File details' });
   await expect(information).toContainText('1344 × 768');
 
+  const close = information.getByRole('button', { name: 'Close details' });
+  if (await close.isVisible()) {
+    await close.click();
+    await expect(information).toBeHidden();
+    await preview.getByRole('button', { name: 'Details', exact: true }).click();
+    await preview.getByRole('button', { name: 'Dismiss details and view media' }).click();
+    await expect(information).toBeHidden();
+    await preview.getByRole('button', { name: 'Details', exact: true }).click();
+    await page.goBack();
+    await expect(information).toBeHidden();
+    await expect(preview).toBeVisible();
+  }
   await page.goBack();
   await expect(preview).toBeHidden();
   await expect(page).toHaveURL(/\/library$/);

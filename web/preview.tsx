@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
+import { jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api.js';
 import { remembered, useChats } from './chat-api.js';
@@ -9,17 +10,16 @@ import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
 import { Menu } from './overlays.js';
 import { useSetFavorite, useAsset } from './library-api.js';
-import { content, MediaThumb, thumbnail } from './media-files.js';
+import { content } from './media-files.js';
 import { DeleteAsset, AssetCollections } from './collections.js';
-import { AssetNote, useHistoryEntry } from './organize.js';
+import { ViewerDetails, useViewerHistory } from './organize.js';
 import { useMode, useStore } from './store.js';
-import { CloseIcon, icons, toast } from './ui.js';
+import { Button, CloseIcon, icons, toast } from './ui.js';
 import {
   Arrows,
+  Filmstrip,
   Heading,
   FramePicker,
-  Info,
-  Pill,
   Stage,
   Tool,
   step,
@@ -68,22 +68,9 @@ type ToolbarProps = {
   job?: JobRecord;
   onDelete?: () => void;
 };
-function Toolbar({ media, panels, change, close, size, job, onDelete }: ToolbarProps) {
+function Toolbar({ media, panels, change, size, onDelete }: ToolbarProps) {
   const { id = '' } = media;
-  const route = useRoute();
   const favorite = useSetFavorite(id);
-  const attach = () =>
-    close(() => {
-      const mode = useStore.getState().alternate ? 'nsfw' : 'sfw';
-      const chatId =
-        route.page === 'chat' ? route.chatId : remembered.get(`selected.${mode}`) || undefined;
-      useStore.setState({
-        activityOpen: false,
-        attachment: { source: !id && media.file ? media.file : { id, name: media.name }, chatId },
-      });
-      if (route.page !== 'chat')
-        navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat');
-    });
   const items = [
     ...(id
       ? [
@@ -116,8 +103,13 @@ function Toolbar({ media, panels, change, close, size, job, onDelete }: ToolbarP
       : []),
   ];
   return (
-    <div className="viewer-actions flex shrink-0 items-center gap-0.5 sm:gap-2">
-      <a href={media.url} download={media.name} aria-label="Download file" className={tool}>
+    <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
+      <a
+        href={media.url}
+        download={media.name}
+        aria-label="Download file"
+        className={tool + ' max-sm:hidden'}
+      >
         {icons.download}
       </a>
       {!!items.length && (
@@ -130,16 +122,44 @@ function Toolbar({ media, panels, change, close, size, job, onDelete }: ToolbarP
       >
         {icons.info}
       </Tool>
-      {(id || media.file) && (
-        <Pill className="viewer-attach" onClick={attach}>
-          Attach
-        </Pill>
-      )}
+    </div>
+  );
+}
+
+function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' | 'close'>) {
+  const { id = '' } = media;
+  const route = useRoute();
+  const mode = useMode();
+  const attach = () =>
+    close(() => {
+      const chatId =
+        route.page === 'chat' ? route.chatId : remembered.get(`selected.${mode}`) || undefined;
+      useStore.setState({
+        activityOpen: false,
+        attachment: { source: !id && media.file ? media.file : { id, name: media.name }, chatId },
+      });
+      if (route.page !== 'chat')
+        navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat');
+    });
+  return (
+    <footer
+      aria-label="File actions"
+      className="col-span-full row-start-5 flex items-center justify-end gap-2 border-t border-line bg-panel px-3 py-2 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:border-t-0 sm:border-b"
+    >
+      <a
+        href={media.url}
+        download={media.name}
+        aria-label="Download file"
+        className={tool + ' mr-auto sm:hidden'}
+      >
+        {icons.download}
+      </a>
+      {(id || media.file) && <Button onClick={attach}>Attach</Button>}
       {job ? (
         <Menu
           dark
           align="end"
-          trigger={<Pill className="viewer-edit bg-[#3f8a5c]!">Edit &#9662;</Pill>}
+          trigger={<Button variant="primary">Edit &#9662;</Button>}
           items={(['chat', 'generate'] as const).flatMap((to) =>
             [false, true].map((fresh) => ({
               label: `Edit in ${to === 'chat' ? 'Chat' : 'Generate'} · ${fresh ? 'new' : 'same'} seed`,
@@ -150,15 +170,15 @@ function Toolbar({ media, panels, change, close, size, job, onDelete }: ToolbarP
       ) : (
         id &&
         media.kind === 'image' && (
-          <Pill
-            className="viewer-edit bg-[#3f8a5c]!"
+          <Button
+            variant="primary"
             onClick={() => close(() => useStore.getState().editImage({ id, name: media.name }))}
           >
             Edit
-          </Pill>
+          </Button>
         )
       )}
-    </div>
+    </footer>
   );
 }
 
@@ -202,76 +222,6 @@ function Extras({ media, panels, change, video, size, close }: Parts & { close: 
   );
 }
 
-/** Input editors and the note, beside the media on wide screens and below it on phones. */
-function Side(props: {
-  localNote?: React.ReactNode;
-  controls?: React.ReactNode;
-  noteId?: string;
-  media?: PreviewMedia;
-  job?: JobRecord;
-  size?: Size;
-  onSaved: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const prompt = props.media?.prompt ?? props.job?.request.prompt;
-  const job = props.job;
-  return (
-    <aside
-      aria-label="File details"
-      className="grid shrink-0 content-start gap-5 overflow-y-auto border-white/10 bg-[#171917] p-4 text-white max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[72%] max-sm:rounded-t-xl sm:w-[min(360px,40vw)] sm:border-l [&_h3]:mb-2 [&_h3]:text-xs [&_h3]:uppercase [&_h3]:tracking-wide [&_h3]:text-white/60"
-    >
-      {prompt && (
-        <section>
-          <div className="flex items-center justify-between">
-            <h3>Prompt</h3>
-            <Pill
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(prompt)
-                  .catch(() => toast.error('Could not copy prompt'))
-              }
-            >
-              Copy
-            </Pill>
-          </div>
-          <p
-            className={`rounded-lg border border-white/10 bg-[#111311] px-3 py-2 whitespace-pre-wrap ${expanded ? '' : 'line-clamp-10'}`}
-          >
-            {prompt}
-          </p>
-          <button
-            type="button"
-            className="min-h-11 text-sm font-medium text-[#8fd0a6]"
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? 'Show less' : `Show all · ${prompt.trim().split(/\s+/).length} words`}
-          </button>
-        </section>
-      )}
-      {props.localNote}
-      {props.noteId && <AssetNote id={props.noteId} onSaved={props.onSaved} />}
-      {job && (
-        <section>
-          <h3>Settings</h3>
-          <p>{workflowNames[job.request.workflow]}</p>
-          <p>Seed {job.seed}</p>
-          <p>
-            Size {job.request.output.size} · {job.request.output.aspect}
-          </p>
-          {job.request.steps && <p>Steps {job.request.steps}</p>}
-          {job.request.loras?.map((lora) => (
-            <p key={lora.id}>
-              LoRA {lora.id} · {lora.scale}
-            </p>
-          ))}
-        </section>
-      )}
-      {props.media && <Info media={props.media} size={props.size} />}
-      {props.controls}
-    </aside>
-  );
-}
-
 /** What the viewer shows for the current file. Panels and zoom belong to one file, so moving
  *  to another closes them. Saved files are completed with their full details. */
 function useViewer(given: PreviewMedia | undefined, source?: JobRecord, initialDetails = false) {
@@ -303,7 +253,9 @@ function useViewer(given: PreviewMedia | undefined, source?: JobRecord, initialD
 export function MediaPreview(props: PreviewProps) {
   const viewer = useViewer(props.media, props.job, !!props.controls);
   const { job, media, panels, change, size } = viewer;
-  const close = useHistoryEntry(props.onClose);
+  const { close, dismiss, sheet } = useViewerHistory(props.onClose, panels.note, () =>
+    change({ note: false }),
+  );
   const dialog = useRef<HTMLDivElement>(null);
   // Opened without a Radix trigger, so focus goes back to the opener by hand.
   const [opener] = useState(() =>
@@ -316,7 +268,7 @@ export function MediaPreview(props: PreviewProps) {
   return (
     <Primitive.Root open onOpenChange={(open) => !open && close()}>
       <Primitive.Portal>
-        <Primitive.Overlay className="fixed inset-0 z-50 animate-fade bg-[#0e0e0d]" />
+        <Primitive.Overlay className="fixed inset-0 z-50 animate-fade bg-black" />
         <Primitive.Content
           style={{ colorScheme: 'dark' }}
           ref={dialog}
@@ -326,10 +278,10 @@ export function MediaPreview(props: PreviewProps) {
             event.preventDefault();
             if (opener?.isConnected) opener.focus();
           }}
-          className="media-preview fixed inset-0 z-50 flex animate-fade flex-col bg-[#0d0e0d] text-white has-[.viewer-actions]:max-sm:pb-16 outline-none"
+          className="media-preview fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto_auto_auto] sm:grid-cols-[minmax(0,1fr)_auto] animate-fade bg-canvas text-fg outline-none"
         >
           <Primitive.Title className="sr-only">{props.label}</Primitive.Title>
-          <header className="flex items-center gap-1 border-b border-white/10 bg-[#121412] px-2 py-2 sm:px-3">
+          <header className="flex items-center gap-1 border-b border-line bg-panel px-2 py-2 sm:px-3">
             <Tool label="Close preview" onClick={() => close()}>
               <CloseIcon />
             </Tool>
@@ -345,7 +297,7 @@ export function MediaPreview(props: PreviewProps) {
               <Toolbar {...{ media, panels, change, close, size, job }} onDelete={props.onDelete} />
             )}
           </header>
-          <div className="relative flex min-h-0 flex-1 max-sm:flex-col">
+          <div className="col-span-full row-start-2 flex min-h-0 max-sm:flex-col">
             <div
               {...swipe}
               onClick={(event) => event.target === event.currentTarget && close()}
@@ -360,50 +312,93 @@ export function MediaPreview(props: PreviewProps) {
                 onPlay={() => change({ picking: false })}
                 onSize={viewer.setMeasured}
               />
+              {sheet && (
+                <button
+                  type="button"
+                  className="absolute inset-0"
+                  aria-label="Dismiss details and view media"
+                  onClick={() => dismiss()}
+                />
+              )}
               {nav && <Arrows nav={nav} />}
             </div>
             {panels.note && (
-              <Side
+              <ViewerDetails
                 key={media?.url}
                 localNote={props.localNote}
                 controls={props.controls}
                 {...{ media, job, size, noteId }}
-                onSaved={() => change({ note: false })}
+                onDismiss={() => dismiss()}
               />
             )}
           </div>
-          {nav?.slots && nav.slots.length > 1 && (
-            <nav
-              aria-label="Batch outputs"
-              className="flex justify-center-safe gap-2 overflow-x-auto border-t border-white/10 bg-[#121412] p-3"
-            >
-              {nav.slots.map((slot, i) => (
-                <button
-                  type="button"
-                  key={slot.key}
-                  aria-label={`View output ${i + 1}`}
-                  aria-current={i === nav.index}
-                  className="grid h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 place-items-center overflow-hidden rounded-lg border-2 border-transparent bg-white/5 text-xs aria-current:border-[#8fd0a6]"
-                  onClick={() => nav.go(i)}
-                >
-                  {slot.id ? (
-                    <MediaThumb
-                      kind={slot.kind ?? 'image'}
-                      image={thumbnail(slot.id)}
-                      video={slot.kind === 'video' ? content(slot.id) : undefined}
-                    />
-                  ) : slot.percent === undefined ? (
-                    slot.status
-                  ) : (
-                    `${slot.percent}%`
-                  )}
-                </button>
-              ))}
-            </nav>
-          )}
-          <Extras {...viewer} close={() => close()} />
+          {nav && <Filmstrip nav={nav} />}
+          <div className="col-span-full row-start-4">
+            <Extras {...viewer} close={() => close()} />
+          </div>
+          {media && <FileActions {...{ media, job, close }} />}
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>
+  );
+}
+
+/** The saved outputs of one submission in order, with Previous and Next output. */
+export function OutputPreview(props: {
+  onClose: () => void;
+  jobs: JobRecord[];
+  initial?: string;
+  chatName?: string;
+}) {
+  const slots = [...props.jobs]
+    .filter((job) => job.outputs.length || job.state !== 'completed')
+    .sort((a, b) => a.submission_index - b.submission_index)
+    .flatMap((job) =>
+      (job.outputs.length ? job.outputs : [undefined]).map((id) => ({
+        key: id ?? job.id,
+        id,
+        job,
+        kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
+        status: jobStateLabels[jobState(job)],
+        percent: id ? undefined : job.progress?.percent,
+      })),
+    );
+  const [selected, setSelected] = useState(() =>
+    Math.max(
+      0,
+      slots.findIndex((slot) => slot.id === props.initial),
+    ),
+  );
+  const index = Math.min(selected, Math.max(0, slots.length - 1));
+  const slot = slots[index];
+  const id = slot?.id;
+  const asset = useAsset(id);
+  const gone = !id || (asset.error && 'status' in asset.error && asset.error.status === 404);
+  return (
+    <MediaPreview
+      label={asset.data?.kind === 'image' ? 'Saved image' : 'Saved media'}
+      media={id && asset.data ? { ...asset.data, id, url: content(id) } : undefined}
+      error={
+        slot && !id
+          ? `Output ${index + 1} · ${slot.status}${slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}`
+          : gone
+            ? 'This output is no longer available.'
+            : asset.error
+              ? 'Could not load this output. Please try again.'
+              : undefined
+      }
+      // A deleted output cannot come back, so only a failed read offers Retry.
+      onRetry={gone ? undefined : () => void asset.refetch()}
+      nav={{
+        noun: 'output',
+        index,
+        slots,
+        total: slots.length,
+        go: setSelected,
+      }}
+      onClose={props.onClose}
+      job={slot?.job}
+      chatName={props.chatName}
+    />
   );
 }

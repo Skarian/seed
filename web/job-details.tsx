@@ -6,7 +6,7 @@ import { useJobAction, useRecoverJob } from './api.js';
 import { dateTime, workflowNames } from './format.js';
 import { Dialog, Menu } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
-import { OutputPreview } from './results.js';
+import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, ErrorText, IconButton, Notice, icons } from './ui.js';
 import { ChatLink, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';

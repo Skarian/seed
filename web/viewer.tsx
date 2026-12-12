@@ -1,3 +1,4 @@
+import { MediaThumb, thumbnail, content } from './media-files.js';
 import React, { useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
@@ -177,7 +178,7 @@ export function FramePicker(props: {
   return (
     <section
       aria-label="Pick a frame"
-      className="flex flex-wrap items-center gap-2 border-t border-white/10 p-3"
+      className="flex flex-wrap items-center gap-2 border-t border-line p-3"
     >
       <Tool
         label="Previous frame"
@@ -212,7 +213,7 @@ export function FramePicker(props: {
       )}
       {frame && <Pill onClick={() => props.onView({ ...frame, kind: 'image' })}>View frame</Pill>}
       {save.error && (
-        <p role="alert" className="basis-full text-sm text-[#f19a8c]">
+        <p role="alert" className="basis-full text-sm text-danger">
           {save.error.message}
         </p>
       )}
@@ -223,7 +224,7 @@ export function FramePicker(props: {
 /** Left and right of the media on wide screens; swipes and arrow keys everywhere. */
 export function Arrows({ nav }: { nav: PreviewNav }) {
   const round =
-    'absolute top-1/2 size-11! -translate-y-1/2 rounded-full! border border-white/15 bg-[#1d201dcc]';
+    'absolute top-1/2 size-11! -translate-y-1/2 rounded-full! border border-line bg-surface/85';
   if (nav.total < 2 && !nav.more) return null;
   return ([-1, 1] as const).map((by) => (
     <Tool
@@ -231,7 +232,7 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
       label={`${by < 0 ? 'Previous' : 'Next'} ${nav.noun}`}
       disabled={by < 0 ? !nav.index : last(nav)}
       onClick={() => step(nav, by)}
-      className={cx(round, by < 0 ? 'left-2' : 'right-2')}
+      className={cx(round, by < 0 ? 'left-2' : 'right-2 sm:right-5')}
     >
       {by < 0 ? icons.previous : icons.next}
       {by === 1 && nav.slots?.[nav.index + 1]?.percent !== undefined && (
@@ -247,7 +248,7 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
               r="20"
               pathLength="100"
               fill="none"
-              stroke="#8fd0a6"
+              className="stroke-accent-ink"
               strokeWidth="2"
               strokeDasharray={`${nav.slots[nav.index + 1]?.percent} 100`}
             />
@@ -351,5 +352,38 @@ export function Heading({
         </p>
       )}
     </div>
+  );
+}
+
+export function Filmstrip({ nav }: { nav: PreviewNav }) {
+  if (!nav.slots || nav.slots.length < 2) return null;
+  return (
+    <nav
+      aria-label="Batch outputs"
+      className="col-span-full row-start-3 flex justify-center-safe gap-2 overflow-x-auto border-t border-line bg-panel p-3"
+    >
+      {nav.slots.map((slot, i) => (
+        <button
+          type="button"
+          key={slot.key}
+          aria-label={`View output ${i + 1}`}
+          aria-current={i === nav.index}
+          className="grid h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 place-items-center overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
+          onClick={() => nav.go(i)}
+        >
+          {slot.id ? (
+            <MediaThumb
+              kind={slot.kind ?? 'image'}
+              image={thumbnail(slot.id)}
+              video={slot.kind === 'video' ? content(slot.id) : undefined}
+            />
+          ) : slot.percent === undefined ? (
+            slot.status
+          ) : (
+            `${slot.percent}%`
+          )}
+        </button>
+      ))}
+    </nav>
   );
 }

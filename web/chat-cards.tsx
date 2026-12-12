@@ -9,7 +9,7 @@ import { RequestHeader, requestWidth } from './chat-request.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs, requestJobState } from './jobs.js';
 import { ContextMenu, Popover, PopoverClose } from './overlays.js';
-import { OutputPreview } from './results.js';
+import { OutputPreview } from './preview.js';
 import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
 
 // A request the assistant prepared, in the chat's timeline: its state, decision and outputs.

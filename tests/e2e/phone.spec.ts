@@ -135,7 +135,11 @@ test('swipe between files, pinch to zoom, pan and reset in the preview @phone', 
   await swipe(-150);
   await preview.getByRole('button', { name: 'Details' }).click();
   await expect(note).toHaveValue('Use this one for the cover');
-  await preview.getByRole('button', { name: 'Details' }).click();
+  const handle = await preview.getByRole('heading', { name: 'Details', exact: true }).boundingBox();
+  if (!handle) throw Error('The sheet header is missing');
+  const from = { x: handle.x + 12, y: handle.y + handle.height / 2 };
+  await gesture(touch, [{ from, to: { x: from.x, y: from.y + 80 } }]);
+  await expect(note).toBeHidden();
 
   // Pinch: two fingers move apart, so the image zooms in.
   await gesture(touch, [

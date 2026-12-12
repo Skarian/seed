@@ -19,7 +19,7 @@ import { dateTime, money, providerName, spend, workflowNames } from './format.js
 import { JobDetails } from './job-details.js';
 import { ChatLink, OutputTile, ProgressText } from './jobs.js';
 import { Dialog } from './overlays.js';
-import { OutputPreview } from './results.js';
+import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
 import { Button, Empty, ErrorText, Notice, cx, icons } from './ui.js';
 
