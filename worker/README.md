@@ -87,9 +87,9 @@ never handles LoRA files.
 
 Capabilities and status report `installed_loras` as
 `[{filename, sha256, routes}]`. New imports require later workers. Each job sends
-`{prompt_id, prompt, route, loras}`; `loras` contains ordered
+`{prompt_id, prompt, route, loras}`; `loras` contains up to three ordered
 `{filename, sha256, strength_model}` selections, strengths 0–4. Adapter nodes
-starting at 30 form an ordered chain from model node 1. The worker
+30–32 form the same ordered chain from image node 1 or video node 16. The worker
 checks the LoRA inventory, safe paths, and canvas sizes. Graphs come from one
 builder, `server/worker-graphs.ts`, and are the same on every host.
 

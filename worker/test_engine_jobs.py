@@ -620,6 +620,7 @@ def install_adapters(tmp_path, count=1):
         "route",
         "unselected",
         "changed-file",
+        "too-many",
         "nan",
         "canvas",
     ],
@@ -627,7 +628,7 @@ def install_adapters(tmp_path, count=1):
 async def test_selected_loras_and_canvas_are_verified(tmp_path, monkeypatch, change):
     client, queue, _, _ = await engine(tmp_path, monkeypatch)
     try:
-        adapters = install_adapters(tmp_path, 4)
+        adapters = install_adapters(tmp_path, 4 if change == "too-many" else 3)
         job_id = str(uuid.uuid4())
         graph = high_graph(job_id, adapters)
         body = {"prompt_id": job_id, "prompt": graph, "loras": adapters, "route": "fl"}
@@ -652,7 +653,7 @@ async def test_selected_loras_and_canvas_are_verified(tmp_path, monkeypatch, cha
         assert queue.put_count == (0 if change else 1)
         if not change:
             record = spool.read_record(spool.job_directory(tmp_path / "volume", job_id))
-            assert [x["strength_model"] for x in record["submission"]["loras"]] == [0, 1.5, 4, 0]
+            assert [x["strength_model"] for x in record["submission"]["loras"]] == [0, 1.5, 4]
     finally:
         await client.close()
 

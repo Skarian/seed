@@ -258,12 +258,12 @@ export class Loras {
     );
   }
   resolve(selected: LoraSelection[] = [], route: Lora['route'], mode: 'sfw' | 'nsfw' = 'sfw') {
-    if (new Set(selected.map((e) => e.id)).size !== selected.length)
-      throw Error('Select distinct LoRAs.');
-    if (!selected.length) return [];
-    const catalog = this.all();
+    if (selected.length > 3 || new Set(selected.map((e) => e.id)).size !== selected.length)
+      throw Error('Select at most three distinct LoRAs.');
     return selected.map((selection) => {
-      const entry = catalog.find((e) => e.id === selection.id && e.revision === selection.revision);
+      const entry = this.all().find(
+        (e) => e.id === selection.id && e.revision === selection.revision,
+      );
       if (!entry || entry.enabled === false || entry.route !== route)
         throw Error(
           'LoRA version or model variant does not match this request, or the adapter is disabled.',

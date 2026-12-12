@@ -155,14 +155,14 @@ function videoModel(request: GenerationRequest, loras: GraphLora[], hardware: Ha
 }
 
 /**
- * Nodes after the adapter chain load each reference. Frame guides either feed the first/last-frame
+ * Nodes 40 onward load each reference. Frame guides either feed the first/last-frame
  * route directly or chain `MiniMaxH3AddGuide` nodes onto the positive conditioning.
  */
-function videoReferences(refs: PreparedReference[], id: string, route: string, firstNode: number) {
+function videoReferences(refs: PreparedReference[], id: string, route: string) {
   const nodes: Graph = {},
     conditioning: Inputs = {},
     used = { image: 0, video: 0, audio: 0 };
-  let next = firstNode,
+  let next = 40,
     positive: Link = ['6', 0];
   for (const ref of refs) {
     const key = String(next++),
@@ -213,7 +213,7 @@ function videoGraph(
     { width, height } = resolveDimensions(request.workflow, size, aspect),
     { models } = hardware,
     model = videoModel(request, loras, hardware),
-    inputs = videoReferences(refs, id, route, Math.max(40, 30 + loras.length));
+    inputs = videoReferences(refs, id, route);
   return {
     ...loaders(
       models.video.replace('{route}', route),

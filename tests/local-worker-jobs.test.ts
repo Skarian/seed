@@ -104,14 +104,14 @@ it('downloads selected LoRAs added after enablement, including additions while t
     expect(f.worker.submit.mock.calls[0]?.[1].loras).toMatchObject([
       { filename: `seed-${'a'.repeat(64)}.safetensors`, strength_model: 0.8 },
     ]);
-    const all = catalog(f.paths, ['a', 'b', 'c', 'd']);
-    const second = await f.one('four-local-loras', { target: 'local', loras: all });
+    const all = catalog(f.paths, ['a', 'b', 'c']);
+    const second = await f.one('three-local-loras', { target: 'local', loras: all });
     await f.settle();
     expect(f.read(second.id).state).toBe('completed');
     expect(f.runtime.prepareAdapters).toHaveBeenCalledTimes(2);
-    expect(f.runtime.prepareAdapters.mock.calls[1]?.[0]).toHaveLength(4);
+    expect(f.runtime.prepareAdapters.mock.calls[1]?.[0]).toHaveLength(3);
     expect(f.runtime.start).toHaveBeenCalledOnce();
-    expect(f.local.get()?.installed_loras).toHaveLength(4);
+    expect(f.local.get()?.installed_loras).toHaveLength(3);
   }));
 it('keeps failed LoRA downloads retryable without submitting or replacing the image attempt', () =>
   jobsFixture(async (f) => {
