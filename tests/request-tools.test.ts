@@ -156,7 +156,7 @@ describe('simple request adapter', () => {
     ).toBe(2);
   });
   it('clears note explicitly and invalidates saved output seeds only for seed/batch edits', () => {
-    const original = { ...previous(), note: 'old', resolved_seeds: ['4'] };
+    const original = { ...previous(), count: 1, note: 'old', resolved_seeds: ['4'] };
     expect(editTool(original, { note: '' }).note).toBeUndefined();
     expect(editTool(original, { duration_seconds: 7 }).resolved_seeds).toEqual(['4']);
     expect(editTool(original, { batch_size: 2 }).resolved_seeds).toBeUndefined();
