@@ -4,11 +4,12 @@ import { jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobAction, useRecoverJob } from './api.js';
 import { dateTime, workflowNames } from './format.js';
+import { useRoute } from './router.js';
 import { Dialog, Menu } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
-import { Button, Disclosure, ErrorText, IconButton, Notice, icons } from './ui.js';
+import { Button, Disclosure, ErrorText, Notice, icons } from './ui.js';
 import { ChatLink, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
 
 function unknownText(job: JobRecord) {
@@ -323,28 +324,48 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
         <span className="tabular-nums">
           Seed {job.seed} · {dateTime(job.metrics?.terminal_at ?? job.updated_at)}
         </span>
-        {['completed', 'cancelled'].includes(state) && <BranchMenu job={job} disabled={pending} />}
+        {['completed', 'cancelled'].includes(state) && (
+          <BranchMenu jobs={[job]} disabled={pending} />
+        )}
       </div>
     </div>
   );
 }
 
-function BranchMenu({ job, disabled }: { job: JobRecord; disabled: boolean }) {
-  const entries = (['generate', 'chat'] as const).flatMap((destination) =>
-    [false, true].map((fresh) => ({
-      label: `${fresh ? 'New' : 'Same'} seed in ${destination === 'chat' ? 'Chat' : 'Generate'}`,
-      onSelect: () => branchJobs([job], fresh, destination),
-    })),
-  );
+export function BranchMenu({
+  jobs,
+  disabled,
+  close,
+}: {
+  jobs: JobRecord[];
+  disabled?: boolean;
+  close?: (then: () => void) => void;
+}) {
+  const route = useRoute();
+  const activity = useStore((state) => state.activityOpen);
+  const chat = route.page === 'chat' && !activity;
+  const destinations: ('chat' | 'generate')[] = chat ? ['chat'] : ['chat', 'generate'];
   return (
     <Menu
+      dark={!!close}
       align="end"
-      items={entries}
       trigger={
-        <IconButton label="Create another request" disabled={disabled}>
-          {icons.plus}
-        </IconButton>
+        <Button size="sm" variant="ghost" disabled={disabled}>
+          {icons.edit} Edit request
+        </Button>
       }
+      items={destinations.flatMap((to) =>
+        [false, true].map((fresh) => ({
+          label:
+            (fresh ? 'New seed' : 'Same seed') +
+            (chat ? '' : to === 'chat' ? ' in Chat' : ' in Generate'),
+          onSelect: () => {
+            const branch = () => branchJobs(jobs, fresh, to);
+            if (close) close(branch);
+            else branch();
+          },
+        })),
+      )}
     />
   );
 }

@@ -179,10 +179,9 @@ test('mention inputs in a message and in a request, then branch it with the same
   // A branch draft offers the request's input, and the message mentions the branched request
   // and binds the input mention to it.
   await page.getByRole('button', { name: 'Edit request' }).click();
-  await page.getByRole('button', { name: 'Branch in chat' }).click();
-  await page.getByRole('button', { name: 'Same seed' }).click();
-  await expect(page.getByRole('dialog', { name: 'Edit request' })).toBeHidden();
-  await expect(page.getByText('Draft · same seed · not sent')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Same seed' }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(page.getByText('Draft · same seed')).toBeVisible();
   await composer(page).click();
   await composer(page).pressSequentially('Again, with ');
   await mention(page, composer(page), 'image1');
@@ -208,7 +207,7 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await clickInSidebar(page, /^Activity/);
   const activity = page.getByRole('dialog', { name: 'Activity' });
   await activity.getByRole('button', { name: 'View details' }).click();
-  await page.getByRole('button', { name: 'Create another request' }).click();
+  await page.getByRole('button', { name: 'Edit request' }).click();
   await page.getByRole('menuitem', { name: 'Same seed in Chat' }).click();
   const draft = page.getByRole('button', { name: 'View draft request' });
   const thumbnail = page.getByRole('button', { name: 'Preview output', exact: true });

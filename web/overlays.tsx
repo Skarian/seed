@@ -344,8 +344,6 @@ export function ContextMenu(props: {
   );
 }
 
-export const PopoverClose = RadixPopover.Close;
-
 /** `hover`: a mouse pointing at the trigger also shows it, and a click then keeps it open. */
 export function Popover(props: {
   trigger: React.ReactElement;

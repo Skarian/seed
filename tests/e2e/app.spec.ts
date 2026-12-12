@@ -44,7 +44,7 @@ test('Activity lists generations and workers, and clears finished ones', async (
 
   // The details offer the request again from a menu, which opens inside their dialog.
   await activity.getByRole('button', { name: 'View details' }).click();
-  await page.getByRole('button', { name: 'Create another request' }).click();
+  await page.getByRole('button', { name: 'Edit request' }).click();
   await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
   await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
   await expect(page.getByLabel('Starting seed')).toHaveValue('42');

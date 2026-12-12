@@ -6,9 +6,9 @@ import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
 import { RequestHeader } from './chat-request.js';
-import { JobDetails } from './job-details.js';
-import { OutputTile, branchJobs, requestJobState } from './jobs.js';
-import { ContextMenu, Popover, PopoverClose } from './overlays.js';
+import { BranchMenu, JobDetails } from './job-details.js';
+import { OutputTile, requestJobState } from './jobs.js';
+import { ContextMenu } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
 
@@ -89,34 +89,6 @@ const undecided = (chat: ChatDetails, group: ChatGroup) =>
     const revision = item.revisions.at(-1);
     return revision?.decision === 'undecided' && !revising(chat, revision);
   });
-
-/** Another request from these outputs: in Chat or Generate, with the same or a new seed. */
-function BranchChoices({ jobs }: { jobs: JobRecord[] }) {
-  const [to, setTo] = useState<'chat' | 'generate'>();
-  const choices = to
-    ? [false, true].map(
-        (fresh) => [fresh ? 'New seed' : 'Same seed', () => branchJobs(jobs, fresh, to)] as const,
-      )
-    : (['chat', 'generate'] as const).map(
-        (place) =>
-          [
-            place === 'chat' ? 'Branch in chat' : 'Generate',
-            // Choosing where keeps the popover open for the seed; choosing a seed closes it.
-            (event: React.MouseEvent) => (event.preventDefault(), setTo(place)),
-          ] as const,
-      );
-  return (
-    <PopoverClose asChild>
-      <div className="grid gap-1">
-        {choices.map(([label, choose]) => (
-          <Button key={label} variant="ghost" className="w-full justify-start" onClick={choose}>
-            {label}
-          </Button>
-        ))}
-      </div>
-    </PopoverClose>
-  );
-}
 
 /** On the last request waiting in a review, approving them all, each starting in turn. */
 function approveAll(
@@ -334,19 +306,7 @@ export function RequestCard(props: CardProps) {
                 {icons.note}
               </IconButton>
             )}
-            {branch && (
-              <Popover
-                label="Edit request"
-                align="start"
-                trigger={
-                  <Button size="sm" variant="ghost" disabled={chat.groups.some(isOpen)}>
-                    {icons.edit} Edit request
-                  </Button>
-                }
-              >
-                <BranchChoices jobs={jobs} />
-              </Popover>
-            )}
+            {branch && <BranchMenu jobs={jobs} disabled={chat.groups.some(isOpen)} />}
             {list.map(({ label, run: perform, tone, anytime }, index) => (
               <Button
                 key={label}
