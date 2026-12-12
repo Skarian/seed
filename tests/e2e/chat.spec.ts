@@ -24,7 +24,7 @@ test('describe an image, approve the request and get the result', async ({ page 
 
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
   await openContextMenu(page, page.getByRole('article', { name: 'Text to image request' }));
-  await page.getByRole('menuitem', { name: 'Mention in chat' }).click();
+  await page.getByRole('menuitem', { name: 'Provide feedback' }).click();
   const thumbnail = page.getByRole('button', { name: 'Preview output', exact: true });
   await expect(page.getByRole('form', { name: 'Message' }).locator(thumbnail)).toBeVisible();
   await send(page, 'Keep this composition');
@@ -160,7 +160,7 @@ test('read what the assistant did and mention the request in a message', async (
 
   for (let mention = 0; mention < 2; mention++) {
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await page.getByRole('button', { name: 'Mention in chat' }).click();
+    await page.getByRole('button', { name: 'Provide feedback' }).click();
   }
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   const tile = page.getByRole('button', { name: 'View feedback request' });

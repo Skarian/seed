@@ -257,7 +257,7 @@ export function RequestCard(props: CardProps) {
     return states.has(key) ? [outcomes.filter((value) => value === key).length + ' ' + key] : [];
   });
   return (
-    <ContextMenu items={[{ label: 'Mention in chat', onSelect: () => onMention(card.id) }]}>
+    <ContextMenu items={[{ label: 'Provide feedback', onSelect: () => onMention(card.id) }]}>
       <article
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
