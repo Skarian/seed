@@ -69,7 +69,17 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   const approve = card.getByRole('button', { name: 'Approve', exact: true });
   await expect(approve).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
-  await expect(page).toHaveScreenshot('chat-review.png');
+  const captureChat = async (state: string) => {
+    // The server measures the scripted turn on its own clock.
+    await page
+      .getByRole('button', { name: /^Worked for/ })
+      .locator('span.tabular-nums')
+      .evaluate((duration) => {
+        duration.textContent = '0s';
+      });
+    await expect(page).toHaveScreenshot('chat-' + state + '.png');
+  };
+  await captureChat('review');
   await approve.click();
   await page.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(card.getByRole('button', { name: 'View job details' })).toBeVisible();
@@ -104,7 +114,7 @@ test('request cards and batch viewer', async ({ page, seed }) => {
       failed: 'Failed',
     };
     await expect(card.locator('header')).toContainText(labels[state]);
-    await expect(page).toHaveScreenshot('chat-' + state + '.png');
+    await captureChat(state);
     if (state !== 'generating' && state !== 'completed') continue;
     if (state === 'generating') {
       const first = jobs[0];
