@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
 import { useStore } from './store.js';
 import { Menu, useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
-import { Badge, CheckIcon, ChevronIcon, IconButton, cx, icons } from './ui.js';
+import { Spinner, Badge, CheckIcon, ChevronIcon, IconButton, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
 import { Admin } from './admin.js';
-import { Chat } from './chat.js';
+
 import { ChatDialogs, ChatList } from './chat-list.js';
 import { Generate } from './generate.js';
 import { Library } from './library.js';
@@ -229,6 +230,13 @@ function Toasts() {
 const titles = { generate: 'Generate', chat: 'Chat', library: 'Library', admin: 'Admin' };
 export function Shell() {
   const route = useRoute();
+  const { data: chatPage } = useQuery({
+    queryKey: ['chat-page'],
+    queryFn: () => import('./chat.js'),
+    enabled: route.page === 'chat',
+    staleTime: Infinity,
+    throwOnError: true,
+  });
   const wide = useSyncExternalStore(onWide, () => matchMedia(wideQuery).matches);
   // Remembers the layout it was opened in, so crossing the breakpoint closes it.
   const [drawerState, setDrawerState] = useState({ open: false, wide });
@@ -294,7 +302,8 @@ export function Shell() {
         <main className="min-w-0 flex-1">
           {/* Generate stays mounted, hidden, while another page shows. */}
           <Generate active={route.page === 'generate'} />
-          {route.page === 'chat' && <Chat chatId={route.chatId} />}
+          {route.page === 'chat' &&
+            (chatPage ? <chatPage.Chat chatId={route.chatId} /> : <Spinner label="Loading chat" />)}
           {route.page === 'library' && <Library />}
           {route.page === 'admin' && <Admin section={route.section} />}
         </main>

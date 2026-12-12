@@ -1,3 +1,4 @@
+import type { ChatDetails } from '../../shared/contracts/chat.js';
 import { test, expect } from './support/seed.js';
 import {
   clickInSidebar,
@@ -180,4 +181,41 @@ test('Chat says when it cannot reach Seed and reconnects', async ({ page }) => {
   await page.unrouteAll();
   await page.getByRole('button', { name: 'Reconnect' }).click();
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+});
+test('the previous history group keeps focus and open reasoning when a new group starts', async ({
+  page,
+  seed,
+}) => {
+  const chat = await seed.api<ChatDetails>('POST', '/api/v1/chats', { mode: 'sfw' });
+  const messages: ChatDetails['messages'] = Array.from({ length: 13 }, (_, index) => ({
+    id: String(index),
+    role: 'assistant',
+    text: 'Reply ' + index,
+    reasoning_text: 'Reason ' + index,
+    assets: [],
+    created_at: chat.created_at,
+  }));
+  let length = 13;
+  await page.route('**/api/v1/chats/' + chat.id, (route) =>
+    route.fulfill({ json: { ...chat, messages: messages.slice(0, length) } }),
+  );
+  // Hold intersection delivery so this also exercises a group that becomes the tail
+  // before the browser has classified it as visible.
+  await page.addInitScript(() => {
+    window.IntersectionObserver = class extends IntersectionObserver {
+      override observe() {}
+    };
+  });
+  await page.goto('/chat/' + chat.id);
+  await expect(page.getByText('Reply 12', { exact: true })).toBeVisible();
+  length = 12;
+  const summary = page.locator('details summary').last();
+  await expect(page.getByText('Reply 11', { exact: true })).toBeVisible();
+  await summary.click();
+  await expect(page.getByText('Reason 11', { exact: true })).toBeVisible();
+  await summary.focus();
+  length = 13;
+  await expect(page.getByText('Reply 12', { exact: true })).toBeVisible();
+  await expect(page.getByText('Reason 11', { exact: true })).toBeVisible();
+  await expect(page.locator('details[open] summary')).toBeFocused();
 });

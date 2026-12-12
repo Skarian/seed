@@ -3,7 +3,8 @@ import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared
 import { workflowIds } from '../shared/studio.js';
 import { RequestHeader, requestAttachments, requestWidth } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
-import { Reply, Transcript } from './chat-transcript.js';
+import { Markdown } from './markdown.js';
+import { Transcript } from './chat-transcript.js';
 import { ApiError } from './api.js';
 import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
@@ -153,7 +154,7 @@ function Message(props: {
           )}
         </div>
       ) : (
-        message.text && <Reply text={message.text} />
+        message.text && <Markdown text={message.text} />
       )}
     </div>
   );
@@ -201,6 +202,7 @@ function HistoryGroup({
 }: TimelineProps & { entries: Entry[]; latest: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const [visited, setVisited] = useState(latest);
+  if (latest && !visited) setVisited(true);
   useEffect(() => {
     if (visited || !root.current) return undefined;
     const observer = new IntersectionObserver(
@@ -254,7 +256,7 @@ export function Timeline(props: TimelineProps) {
           <p className="whitespace-pre-wrap text-sm text-muted">{chat.partial_reasoning}</p>
         </Disclosure>
       )}
-      {chat.partial && <Reply text={chat.partial} streaming />}
+      {chat.partial && <Markdown text={chat.partial} streaming />}
       {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}
     </div>
