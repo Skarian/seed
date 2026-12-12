@@ -276,3 +276,99 @@ export async function resizePrompt(field: Locator) {
   await grip.press('ArrowUp');
   await expect.poll(height).toBeCloseTo(before + 56, 0);
 }
+
+export async function expectLibrarySelectionLayout(
+  page: Page,
+  tiles: Locator,
+  viewportWidth: number,
+) {
+  const bounds = await page.getByRole('region', { name: 'Library media' }).boundingBox();
+  const header = await page.locator('header:has(+ [aria-label="Library media"])').boundingBox();
+  if (!bounds || !header) throw Error('Missing Library layout');
+  expect(bounds.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
+  if (viewportWidth < 640) {
+    const footer = await page
+      .getByRole('button', { name: 'Favorite', exact: true })
+      .locator('..')
+      .boundingBox();
+    if (!footer) throw Error('Missing action bar');
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(footer.y + 1);
+  }
+  if (viewportWidth < 1440)
+    for (const rect of await tiles.evaluateAll((nodes) =>
+      nodes.map((n) => {
+        const r = n.getBoundingClientRect();
+        return { w: r.width, h: r.height };
+      }),
+    )) {
+      expect(rect.w).toBeGreaterThanOrEqual(43.5);
+      expect(rect.h).toBeGreaterThanOrEqual(43.5);
+    }
+}
+
+export async function exerciseScroll(
+  page: Page,
+  cdp: CDPSession,
+  point: { x: number; y: number },
+  name: string,
+  speed: number,
+  device: string,
+) {
+  if (name === 'fling')
+    return page
+      .getByRole('region', { name: 'Library media' })
+      .evaluate(async (scroller, targetSpeed) => {
+        const speeds: number[] = [];
+        scroller.scrollTop = 0;
+        for (const target of [4500, 0]) {
+          const origin = scroller.scrollTop;
+          const start = performance.now();
+          while (scroller.scrollTop !== target) {
+            await new Promise(requestAnimationFrame);
+            const distance = Math.min(
+              Math.abs(target - origin),
+              ((performance.now() - start) * targetSpeed) / 1000,
+            );
+            scroller.scrollTop = origin + Math.sign(target - origin) * distance;
+            if (performance.now() - start > 5000) throw Error('Scroll stalled');
+          }
+          speeds.push((Math.abs(scroller.scrollTop - origin) * 1000) / (performance.now() - start));
+        }
+        return speeds;
+      }, speed);
+  for (const sign of [-1, 1]) {
+    if (device === 'phone') {
+      for (let stroke = 0; stroke < 15; stroke++) {
+        const start = { x: point.x, y: point.y - sign * 150 };
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        const steps = Math.ceil(300 / (speed / 60));
+        for (let step = 1; step <= steps; step++) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: point.x, y: start.y + (sign * 300 * step) / steps }],
+          });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      }
+    } else if (name === 'wheel') {
+      for (let step = 0; step < 38; step++) {
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          ...point,
+          deltaX: 0,
+          deltaY: -sign * 120,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 120000 / speed));
+      }
+    } else
+      await cdp.send('Input.synthesizeScrollGesture', {
+        ...point,
+        yDistance: sign * 4500,
+        speed,
+        gestureSourceType: 'mouse',
+        preventFling: true,
+      });
+  }
+  return [];
+}

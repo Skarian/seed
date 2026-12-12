@@ -1,18 +1,21 @@
+import { metadataSql } from '../core/db.js';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { IdParams, Mode, ModeQuery } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/library.js';
 import { conflict, errorMessage, fail } from '../core/http.js';
 import { errorCode, type StudioPaths } from '../core/storage.js';
 import { removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
 import { pickFrame } from './frames.js';
-import { assetFile, type Media } from './media.js';
+import { assetFile, orientedSize, probe, type Media } from './media.js';
 import {
   assetOrganization,
-  metadataSql,
+  librarySql,
+  registerSelections,
   collection,
   collectionName,
   collections,
@@ -38,19 +41,7 @@ export function listAssets(
 ): api.LibraryAsset[] {
   const rows = db
     .prepare<[Record<string, unknown>], Omit<api.LibraryAsset, 'favorite'> & { favorite: number }>(
-      `WITH items AS NOT MATERIALIZED (
-    SELECT a.id, a.kind, a.name, a.created_at,
-      json_extract(a.metadata, '$.executor') AS executor,
-      json_extract(a.metadata, '$.execution_profile') AS execution_profile,
-      COALESCE(json_extract(a.metadata, '$.mode'), 'sfw') AS mode,
-      EXISTS(SELECT 1 FROM asset_favorites WHERE asset_id=a.id) AS favorite
-    FROM (SELECT *, ${metadataSql()} AS metadata FROM assets) a
-    WHERE COALESCE(json_extract(a.metadata, '$.state'), 'ready')='ready'
-  ) SELECT * FROM items WHERE (@mode IS NULL OR mode=@mode) AND (@kind IS NULL OR kind=@kind)
-    AND (@favorites=0 OR favorite=1)
-    AND (@collection IS NULL OR EXISTS(SELECT 1 FROM collection_assets ca JOIN collections c ON c.id=ca.collection_id WHERE ca.asset_id=items.id AND c.id=@collection AND c.mode=items.mode))
-    ${cursor ? 'AND (created_at,id) < (SELECT created_at,id FROM items WHERE id=@cursor)' : ''}
-    ORDER BY created_at DESC,id DESC LIMIT @limit`,
+      librarySql('*', mode, filters.favorites, cursor),
     )
     .all({
       mode: mode ?? null,
@@ -60,31 +51,100 @@ export function listAssets(
       ...(cursor ? { cursor } : {}),
       limit,
     });
-  return rows.map(({ executor, execution_profile, ...row }) => ({
-    ...row,
-    favorite: Boolean(row.favorite),
-    ...(executor === 'local' || executor === 'cloud' ? { executor } : {}),
-    ...(typeof execution_profile === 'string' ? { execution_profile } : {}),
-  }));
+  return rows.map(
+    ({ executor, execution_profile, width, height, duration, dominant_color, ...row }) => ({
+      ...row,
+      ...(typeof width === 'number' && width > 0 && { width }),
+      ...(typeof height === 'number' && height > 0 && { height }),
+      ...(typeof dominant_color === 'string' && { dominant_color }),
+      ...(typeof duration === 'number' && { duration }),
+      favorite: Boolean(row.favorite),
+      ...(executor === 'local' || executor === 'cloud' ? { executor } : {}),
+      ...(typeof execution_profile === 'string' ? { execution_profile } : {}),
+    }),
+  );
 }
 
-export function registerLibrary(
+function registerAssetLists(
   app: FastifyInstance,
   db: Database.Database,
-  paths: StudioPaths,
   media: Media,
-  previews: Previews,
-  jobs: LibraryJobs,
-  sweepCaches: () => void,
+  data: string,
 ) {
-  media.register(app);
+  const root = realpathSync.native(data) + path.sep;
   app.get<{ Querystring: api.LibraryQuery }>(
     '/api/v1/assets',
     { schema: { querystring: api.LibraryQuery } },
-    (request): api.LibraryPage => {
+    async (request): Promise<api.LibraryPage> => {
       const query = request.query;
-      const items = listAssets(db, query.cursor ?? '', 51, query.mode, query.kind, query);
-      return { items: items.slice(0, 50), next_cursor: items[50] ? (items[49]?.id ?? null) : null };
+      const limit = query.limit ?? 50;
+      const items = listAssets(db, query.cursor ?? '', limit + 1, query.mode, query.kind, query);
+      const page = items.slice(0, limit);
+      for (const asset of page) {
+        if (asset.kind === 'audio' || (asset.width && asset.height)) continue;
+        try {
+          const item = media.get(asset.id);
+          if (!item) continue;
+          const file = realpathSync.native(media.original(item.relative_path));
+          if (!file.startsWith(root)) continue;
+          if (asset.kind === 'image') {
+            const [width, height] = await orientedSize(file);
+            media.mark(asset.id, { width, height });
+            Object.assign(asset, { width, height });
+          } else {
+            const info = await probe(file);
+            media.mark(asset.id, info);
+            Object.assign(asset, {
+              width: info.width,
+              height: info.height,
+              duration: info.duration,
+            });
+          }
+        } catch {
+          // Keep unavailable originals in the list so they can still be removed.
+        }
+      }
+      return {
+        items: page,
+        next_cursor: items[limit] ? (items[limit - 1]?.id ?? null) : null,
+      };
+    },
+  );
+  app.get<{ Querystring: api.LibraryQuery }>(
+    '/api/v1/assets/count',
+    { schema: { querystring: api.LibraryQuery } },
+    ({ query }) =>
+      db.prepare(librarySql('count(*) AS count', query.mode, query.favorites)).get({
+        mode: query.mode ?? null,
+        kind: query.kind ?? null,
+        favorites: Number(!!query.favorites),
+        collection: query.collection_id ?? null,
+        limit: 1,
+      }),
+  );
+}
+function registerPreviews(app: FastifyInstance, db: Database.Database, previews: Previews) {
+  app.post<{ Body: api.PreviewBatch }>(
+    '/api/v1/assets/previews',
+    { schema: { body: api.PreviewBatch } },
+    async ({ body }) => {
+      const rows = db
+        .prepare<[string], { id: string; relative_path: string }>(
+          `SELECT id,relative_path FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND kind='image' AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
+        )
+        .all(JSON.stringify(body.ids));
+      const images: Record<string, string> = {};
+      await Promise.all(
+        rows.map(async (row) => {
+          try {
+            const file = previews.cached(row.id, row.relative_path, 384);
+            if (file) images[row.id] = 'data:image/webp;base64,' + (await readFile(file, 'base64'));
+          } catch {
+            /* Deleted while reading; the individual request handles it. */
+          }
+        }),
+      );
+      return { images };
     },
   );
   app.get<Id & { Querystring: api.PreviewQuery }>(
@@ -112,6 +172,20 @@ export function registerLibrary(
       }
     },
   );
+}
+export function registerLibrary(
+  app: FastifyInstance,
+  db: Database.Database,
+  paths: StudioPaths,
+  media: Media,
+  previews: Previews,
+  jobs: LibraryJobs,
+  sweepCaches: () => void,
+) {
+  media.register(app);
+  registerAssetLists(app, db, media, paths.data);
+  registerSelections(app, db);
+  registerPreviews(app, db, previews);
   app.post<Id & { Body: api.FrameBody }>(
     '/api/v1/assets/:id/frames',
     { schema: { params: IdParams, body: api.FrameBody } },

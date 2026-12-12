@@ -15,7 +15,7 @@ type DialogProps = {
   children: React.ReactNode;
   footer?: React.ReactNode;
   /** Full-screen sheet on phones (default), or a small centred card everywhere. */
-  sheet?: boolean;
+  sheet?: boolean | 'bottom';
   size?: keyof typeof sizes;
   role?: 'dialog' | 'alertdialog';
   /** The close button's name. Defaults to "Close <title>". */
@@ -86,9 +86,11 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
             'fixed z-50 flex animate-pop flex-col bg-surface text-fg outline-none',
             sizes[size],
             'sm:left-1/2 sm:top-1/2 sm:max-h-[min(88dvh,880px)] sm:w-[calc(100vw-48px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg sm:border sm:border-line sm:shadow-float',
-            sheet
-              ? 'inset-0 h-[var(--viewport-height,100dvh)] sm:inset-auto sm:h-auto'
-              : 'left-1/2 top-1/2 w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line shadow-float',
+            sheet === 'bottom'
+              ? 'inset-x-0 bottom-0 max-h-[85dvh] rounded-t-lg border-t border-line'
+              : sheet
+                ? 'inset-0 h-[var(--viewport-height,100dvh)] sm:inset-auto sm:h-auto'
+                : 'left-1/2 top-1/2 w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line shadow-float',
           )}
         >
           <header className="flex items-start gap-3 px-5 pb-3 pt-4">
