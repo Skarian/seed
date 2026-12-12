@@ -6,7 +6,7 @@ import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';
 import { Menu } from './overlays.js';
 import { useStore } from './store.js';
-import { Badge, Button, Disclosure, ErrorText, cx } from './ui.js';
+import { Badge, Button, ChevronIcon, ErrorText, cx } from './ui.js';
 import { Preparation } from './worker-setup.js';
 
 export type Shutdown = { action: 'finish' | 'quit'; worker?: PoolWorker };
@@ -80,6 +80,47 @@ function workerTone(worker: PoolWorker) {
   if (worker.issue || ['needs_attention', 'reconnecting'].includes(worker.state)) return 'warn';
   return worker.state === 'ready' ? 'success' : 'neutral';
 }
+export function QuitMenu(props: {
+  all?: boolean;
+  busy: boolean;
+  finish: boolean;
+  quit: boolean;
+  onShutdown: (action: Shutdown['action']) => void;
+}) {
+  if (!props.finish && !props.quit) return null;
+  return (
+    <Menu
+      align="end"
+      trigger={
+        <Button size="sm" disabled={props.busy}>
+          {props.all ? 'Quit all' : 'Quit'}
+        </Button>
+      }
+      items={[
+        {
+          label: 'Finish jobs, then quit',
+          disabled: !props.finish,
+          onSelect: () => props.onShutdown('finish'),
+        },
+        {
+          label: 'Cancel jobs and quit now',
+          danger: true,
+          disabled: !props.quit,
+          onSelect: () => props.onShutdown('quit'),
+        },
+      ]}
+    />
+  );
+}
+function activity(worker: PoolWorker) {
+  const text = worker.current_activity?.trim();
+  if (!text) return null;
+  const label = workerStatusLabel(worker).toLowerCase();
+  const plain = text.toLowerCase().replace(/[.…]+$/, '');
+  return [label, label + ' ' + worker.worker_class].includes(plain) ? null : (
+    <p className="text-sm">{text}</p>
+  );
+}
 export function WorkerCard(props: {
   worker: PoolWorker;
   serverTime?: string;
@@ -115,8 +156,12 @@ export function WorkerCard(props: {
           {spend(worker.estimated_spend)} spent
         </p>
       </div>
-      {worker.current_activity && <p className="text-sm">{worker.current_activity}</p>}
-      <Preparation worker={worker} serverTime={props.serverTime}>
+      {activity(worker)}
+      <Preparation
+        worker={worker}
+        serverTime={props.serverTime}
+        latest={<Acquisition worker={worker} />}
+      >
         {problem && <p className="text-sm">{problem}</p>}
         {failed.map((file) => (
           <p className="text-sm" key={file.path}>
@@ -154,31 +199,19 @@ export function WorkerCard(props: {
         </div>
         <ErrorText>{action.error?.message}</ErrorText>
       </Preparation>
-      <div className="relative min-w-0">
-        {(worker.actions.includes('finish') || worker.actions.includes('quit')) && (
-          <Menu
-            align="end"
-            trigger={
-              <Button className="absolute right-0 top-0" size="sm" disabled={busy}>
-                Quit
-              </Button>
-            }
-            items={[
-              {
-                label: 'Finish jobs, then quit',
-                disabled: !worker.actions.includes('finish'),
-                onSelect: () => props.onShutdown('finish'),
-              },
-              {
-                label: 'Cancel jobs and quit now',
-                disabled: !worker.actions.includes('quit'),
-                onSelect: () => props.onShutdown('quit'),
-              },
-            ]}
+      <StartupLogs
+        key={String(props.selected)}
+        worker={worker}
+        selected={props.selected}
+        action={
+          <QuitMenu
+            busy={busy}
+            finish={worker.actions.includes('finish')}
+            quit={worker.actions.includes('quit')}
+            onShutdown={props.onShutdown}
           />
-        )}
-        <StartupLogs worker={worker} selected={props.selected} />
-      </div>
+        }
+      />
     </article>
   );
 }
@@ -211,59 +244,61 @@ function WorkerDetails({ worker }: { worker: PoolWorker }) {
   );
 }
 
-const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' } as const;
-const time = (value?: string) => (value ? new Date(value).toLocaleTimeString([], clock) : '');
-function logStatus(record: StartupLogSnapshot | undefined, error: boolean) {
-  if (!record) return error ? 'Could not refresh startup logs.' : 'Loading startup logs…';
-  if (record.sealed_reason === 'not_captured') return 'Startup logs unavailable';
-  if (record.collection === 'sealed')
-    return record.sealed_reason === 'ready'
-      ? 'Startup complete · saved logs'
-      : 'Saved startup logs';
-  if (record.availability === 'unavailable') return 'Log updates delayed';
-  if (record.phase !== 'acquire') return 'Recording setup progress';
-  return record.sections.some((section) => section.source !== 'Worker setup' && section.text)
-    ? 'Receiving provider startup logs'
-    : 'Waiting for provider output';
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium', hourCycle: 'h23' });
+function localTimes(text: string) {
+  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, (stamp) => {
+    const ms = Date.parse(stamp);
+    return Number.isNaN(ms) ? stamp : clock.format(ms);
+  });
 }
-function logTime(record: StartupLogSnapshot) {
-  if (record.sealed_at) return `Saved at ${time(record.sealed_at)}`;
-  if (record.checked_at) return `Last checked ${time(record.checked_at)}`;
-  return record.attempted_at
-    ? `Last attempt ${time(record.attempted_at)}`
-    : 'Waiting for the first check';
+function Acquisition({ worker }: { worker: PoolWorker }) {
+  const { data } = useStartupLogs(worker.id, true, worker.state);
+  if (data?.worker_id !== worker.id) return null;
+  const line = data.sections
+    .find((section) => section.source !== 'Worker setup' && section.text.trim())
+    ?.text.trim()
+    .split(/\r?\n/)
+    .at(-1);
+  return line ? <p className="line-clamp-2 text-sm text-muted">{localTimes(line)}</p> : null;
 }
-
 export function StartupLogs({
   worker,
   selected = false,
+  action,
 }: {
   worker: PoolWorker;
   selected?: boolean;
+  action?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(selected);
-  const [wasSelected, setWasSelected] = useState(selected);
-  if (selected !== wasSelected) {
-    setWasSelected(selected);
-    if (selected) setOpen(true);
-  }
-  const root = useRef<HTMLDetailsElement>(null);
+  const root = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (selected) root.current?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
   const logs = useStartupLogs(worker.id, open, worker.state);
   const record = logs.data?.worker_id === worker.id ? logs.data : undefined;
   return (
-    <Disclosure
-      ref={root}
-      open={open}
-      onToggle={setOpen}
-      summary="Details"
-      className="min-w-0 [&>summary]:min-h-7 pointer-coarse:[&>summary]:min-h-11"
-    >
-      {worker.state !== 'released' && <WorkerDetails worker={worker} />}
-      {open && <LogRecord logs={logs} record={record} />}
-    </Disclosure>
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <button
+          ref={root}
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex min-h-7 items-center gap-1 text-sm font-medium text-muted hover:text-fg pointer-coarse:min-h-11"
+        >
+          <ChevronIcon className={cx('-ml-0.5 transition-transform', !open && '-rotate-90')} />
+          Details
+        </button>
+        {action}
+      </div>
+      {open && (
+        <div className="min-w-0">
+          {worker.state !== 'released' && <WorkerDetails worker={worker} />}
+          <LogRecord logs={logs} record={record} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -272,17 +307,10 @@ function LogRecord(props: {
   record?: StartupLogSnapshot;
 }) {
   const { logs, record } = props;
-  const notes = record && [
-    record.truncated && 'Showing the latest captured lines. Older lines were trimmed.',
-    record.sealed_reason !== 'not_captured' &&
-      'Startup and setup only. Generation logs are not included.',
-  ];
   return (
     <div className="grid gap-2 text-sm">
       <div className="flex items-center justify-between gap-3">
-        <span role="status" className="font-medium">
-          {logStatus(record, logs.isError)}
-        </span>
+        <strong className="font-medium">Startup logs</strong>
         <Button
           size="sm"
           variant="ghost"
@@ -293,33 +321,34 @@ function LogRecord(props: {
           {logs.isFetching ? 'Refreshing…' : 'Refresh'}
         </Button>
       </div>
-      {record && <p className="text-xs text-subtle">{logTime(record)}</p>}
-      {record?.reason && <p className="text-muted">{record.reason}</p>}
-      {logs.isError && record && (
+      {logs.isError && (
         <p role="alert" className="text-danger">
-          Could not refresh startup logs. Previous logs are still shown.
+          {record
+            ? 'Could not refresh startup logs. Previous logs are still shown.'
+            : 'Could not load startup logs.'}
         </p>
       )}
-      {record?.sections.map((section) => (
-        <section key={section.source} aria-label={section.source} className="grid gap-1">
-          <div className="flex justify-between text-xs text-muted">
-            <strong className="font-medium">{section.source}</strong>
-            <span>{time(section.captured_at)}</span>
-          </div>
-          <pre
-            tabIndex={0}
-            aria-label={`${section.source} log text`}
-            className="max-h-[210px] overflow-auto whitespace-pre-wrap rounded-md bg-sunken p-2.5 font-mono text-xs leading-relaxed sm:max-h-72"
-          >
-            {section.text}
-          </pre>
-        </section>
-      ))}
-      {notes?.filter(Boolean).map((note) => (
-        <p key={String(note)} className="text-xs text-subtle">
-          {note}
+      {record?.reason && <p className="text-muted">{record.reason}</p>}
+      {!logs.isError && !record?.reason && !record?.sections.some((section) => section.text) && (
+        <p role="status" className="text-muted">
+          {logs.isFetching ? 'Loading…' : 'No startup logs available.'}
         </p>
-      ))}
+      )}
+      {record?.sections
+        .filter((section) => section.text)
+        .map((section) => (
+          <section key={section.source} aria-label={section.source} className="grid gap-1">
+            <strong className="text-xs font-medium text-muted">{section.source}</strong>
+            <pre
+              tabIndex={0}
+              aria-label={`${section.source} log text`}
+              className="max-h-[210px] overflow-auto whitespace-pre-wrap rounded-md bg-sunken p-2.5 font-mono text-xs leading-relaxed sm:max-h-72"
+            >
+              {localTimes(section.text)}
+            </pre>
+          </section>
+        ))}
+      {record?.truncated && <p className="text-xs text-subtle">Older lines were trimmed.</p>}
     </div>
   );
 }

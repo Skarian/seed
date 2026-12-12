@@ -26,7 +26,7 @@ export function GpuTypeFilter(props: {
         ? value[0]
         : `${value.length} GPU types selected`;
   return (
-    <div className="grid gap-1.5">
+    <div className="grid min-w-0 gap-1.5">
       <span className="text-sm font-medium">GPU type</span>
       <Popover
         label="GPU type"
@@ -35,7 +35,7 @@ export function GpuTypeFilter(props: {
           <button
             type="button"
             aria-label={`GPU type: ${summary}`}
-            className="flex h-9 items-center justify-between gap-2 rounded-md border border-line-strong bg-surface px-3 text-left hover:border-subtle"
+            className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-md border border-line-strong bg-surface px-3 text-left hover:border-subtle"
           >
             <span className="truncate">{summary}</span>
             <ChevronIcon className="text-subtle" />
@@ -85,51 +85,31 @@ export function GpuTypeFilter(props: {
 const stockLabels = { HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' };
 const network = (mbps?: number) =>
   mbps === undefined
-    ? 'Not reported'
+    ? undefined
     : mbps >= 1000
       ? `${(mbps / 1000).toFixed(1)} Gbit/s`
       : `${Math.round(mbps)} Mbit/s`;
-const perGb = (rate?: number) => (rate === undefined ? 'Not quoted' : `${money(rate, 4)}/GB`);
-function memory(offer: WorkerOffer) {
-  if (offer.ram_gb !== undefined) return `${Math.round(offer.ram_gb)} GB RAM`;
-  return offer.min_ram_gb !== undefined ? `${offer.min_ram_gb} GB RAM minimum` : 'RAM not reported';
-}
-function signals(offer: WorkerOffer): Array<[string, string, string?]> {
-  if (offer.provider === 'vast') {
-    const cost = modelDownloadCost(offer);
-    return [
-      ['Model download', cost === undefined ? 'Not quoted' : `${money(cost)} est.`],
-      ['Advertised download', network(offer.download_mbps)],
-      [
-        'Host quality',
-        offer.verified ? 'Verified' : 'Not reported',
-        offer.reliability === undefined
-          ? undefined
-          : `${(offer.reliability * 100).toFixed(2)}% reliability`,
-      ],
-      ['Location', offer.region, offer.available ? 'Available now' : 'Unavailable'],
-    ];
-  }
-  const cloud = { secure: 'Secure Cloud', community: 'Community Cloud' };
-  return [
-    ['Availability', offer.stock ? stockLabels[offer.stock] : 'Not reported'],
-    ['Cloud', offer.cloud ? cloud[offer.cloud] : 'Not reported'],
-    ['Placement', offer.region],
-    [
-      'Regions with stock',
-      offer.locations?.length ? `${offer.locations.length} locations` : 'Not reported',
-    ],
-  ];
-}
-
+const perGb = (rate?: number) => (rate === undefined ? undefined : `${money(rate, 4)}/GB`);
 export function OfferCard({ offer, now }: { offer: WorkerOffer; now: number }) {
   const quantity = useStore((state) => state.selection[offer.id] ?? 0);
   const select = useStore((state) => state.select);
+  const meta = [
+    offer.region !== 'Unknown region' && offer.region,
+    offer.reliability !== undefined &&
+      `${Number((offer.reliability * 100).toFixed(2))}% reliability`,
+    !offer.available
+      ? 'Unavailable'
+      : offer.stock
+        ? stockLabels[offer.stock] + ' availability'
+        : 'Available now',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const stale = Date.parse(offer.expires_at) <= now;
   return (
     <article
       className={cx(
-        'grid gap-3 rounded-lg border bg-surface p-4 transition-colors',
+        'grid gap-1.5 rounded-lg border bg-surface px-3 py-2.5 transition-colors',
         quantity ? 'border-accent bg-accent-soft/40' : 'border-line',
       )}
     >
@@ -139,36 +119,25 @@ export function OfferCard({ offer, now }: { offer: WorkerOffer; now: number }) {
             checked={quantity > 0}
             disabled={!offer.available || stale}
             onCheckedChange={(checked) => select(offer.id, checked ? 1 : 0)}
-            label={<span className="font-semibold">{offer.gpu}</span>}
+            label={
+              <span className="flex flex-wrap items-baseline gap-x-2 font-semibold">
+                {offer.gpu}
+                <span className="text-sm font-normal text-muted">
+                  {Number(offer.vram_gb.toFixed(1))} GB VRAM
+                </span>
+              </span>
+            }
           />
-          <p className="mt-1 pl-[26px] text-sm text-muted">
-            {offer.hardware_profile && `${offer.hardware_profile} video settings · `}
-            {providerName(offer.provider)} · {Number(offer.vram_gb.toFixed(1))} GB VRAM ·{' '}
-            {memory(offer)}
-          </p>
+          <p className="pl-[26px] text-sm text-muted">{meta}</p>
         </div>
-        <div className="text-right">
-          <div className="font-semibold tabular-nums">{money(offer.hourly)}/hr</div>
-          <div className="text-xs text-subtle">Disk included</div>
-        </div>
+        <strong className="flex items-center whitespace-nowrap font-semibold tabular-nums pointer-coarse:min-h-11">
+          {money(offer.hourly)}/hr
+        </strong>
       </div>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
-        {signals(offer).map(([label, value, detail]) => (
-          <div key={label}>
-            <dt className="text-xs text-subtle">{label}</dt>
-            <dd>
-              {value}
-              {detail && <span className="block text-xs text-muted">{detail}</span>}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3 pl-[26px]">
         <MachineDetails offer={offer} />
         <span className="ml-auto text-sm text-muted">
-          {!offer.available ? (
-            'Currently unavailable'
-          ) : stale ? (
+          {stale ? (
             'Quote expired'
           ) : quantity > 0 && offer.max_quantity > 1 ? (
             <Select
@@ -181,11 +150,7 @@ export function OfferCard({ offer, now }: { offer: WorkerOffer; now: number }) {
                 <option key={index + 1}>{index + 1}</option>
               ))}
             </Select>
-          ) : offer.max_quantity === 1 ? (
-            'Single GPU'
-          ) : (
-            'Choose quantity'
-          )}
+          ) : null}
         </span>
       </div>
     </article>
@@ -193,7 +158,27 @@ export function OfferCard({ offer, now }: { offer: WorkerOffer; now: number }) {
 }
 
 function MachineDetails({ offer }: { offer: WorkerOffer }) {
+  const cost = modelDownloadCost(offer);
   const rows: Array<[string, string | undefined]> = [
+    ['Video settings', offer.hardware_profile],
+    [
+      'RAM',
+      offer.ram_gb !== undefined
+        ? Math.round(offer.ram_gb) + ' GB'
+        : offer.min_ram_gb !== undefined
+          ? offer.min_ram_gb + ' GB minimum'
+          : undefined,
+    ],
+    ['Cloud', offer.cloud && (offer.cloud === 'secure' ? 'Secure' : 'Community')],
+    ['Host', offer.verified ? 'Verified' : undefined],
+    ['Model download', cost === undefined ? undefined : money(cost) + ' estimated'],
+    [
+      'Base models',
+      offer.model_download_bytes === undefined
+        ? undefined
+        : (offer.model_download_bytes / 1e9).toFixed(1) + ' GB',
+    ],
+    ['Download speed', network(offer.download_mbps)],
     ['Disk', `${offer.disk_gb} GB · ${money(offer.storage_hourly)}/hr`],
     ['CPU', offer.cpu_cores === undefined ? undefined : `${offer.cpu_cores} cores`],
     ['Power limit', offer.power_watts === undefined ? undefined : `${offer.power_watts} W`],
@@ -203,7 +188,7 @@ function MachineDetails({ offer }: { offer: WorkerOffer }) {
   ];
   return (
     <Disclosure summary="Machine details" className="min-w-0 flex-1">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-3 gap-y-1 text-sm">
         {rows.map(([label, value]) =>
           value === undefined ? null : (
             <React.Fragment key={label}>
@@ -213,11 +198,7 @@ function MachineDetails({ offer }: { offer: WorkerOffer }) {
           ),
         )}
       </dl>
-      <p className="mt-2 text-sm text-muted">
-        {offer.provider === 'vast'
-          ? `${offer.model_download_bytes === undefined ? '' : `${(offer.model_download_bytes / 1e9).toFixed(1)} GB of base models. `}Download estimate excludes LoRAs, container layers and retries. Advertised speed is not a startup guarantee.`
-          : 'RunPod chooses the location at launch. Stock is not a reservation; RAM is a placement requirement.'}
-      </p>
+
       {!!offer.locations?.length && (
         <ul aria-label="Regional availability" className="mt-2 grid gap-0.5 text-sm">
           {offer.locations.map((location) => (

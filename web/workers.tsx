@@ -8,7 +8,7 @@ import { elapsed, money, plural, providerName, spend } from './format.js';
 import { Confirm, Dialog } from './overlays.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, Empty, Notice, TabPanel, Tabs, cx, icons, toast } from './ui.js';
-import { LaunchFailure, StartupLogs, WorkerCard, type Shutdown } from './worker-card.js';
+import { LaunchFailure, QuitMenu, StartupLogs, WorkerCard, type Shutdown } from './worker-card.js';
 import { ThisPc } from './worker-setup.js';
 
 /** Finishing workers count as busy, as on the server. */
@@ -201,34 +201,28 @@ export function WorkersDialog() {
   );
 }
 
-function shutdownText({ action, worker }: Shutdown, count: number) {
-  const target = worker
-    ? `this ${worker.worker_class} worker (${worker.gpu} on ${providerName(worker.provider)})`
-    : `all ${count} cloud workers`;
-  const effect =
-    action === 'quit'
-      ? worker
-        ? `Cancel this worker's jobs and delete ${target} and its disk now. Unfinished outputs will be lost.`
-        : `Cancel queued cloud-eligible jobs and jobs running on cloud workers, then delete ${target} and their disks now. Unfinished cloud outputs will be lost. This PC keeps its current job and local-only queue.`
-      : `Finish already accepted compatible jobs, then delete ${target} and ${worker ? 'its disk' : 'their disks'}. Later requests will not keep ${worker ? 'it' : 'them'} running.`;
-  const [title, button] = {
-    finish: worker
-      ? (['Finish jobs and quit?', 'Finish and quit'] as const)
-      : (['Finish jobs and quit cloud workers?', 'Finish and quit cloud workers'] as const),
-    quit: worker
-      ? (['Quit this worker now?', 'Quit now'] as const)
-      : (['Quit all cloud workers now?', 'Quit all cloud workers'] as const),
-  }[action];
+function shutdownText({ action, worker }: Shutdown) {
+  const target = worker?.gpu ?? 'all cloud workers';
+  const billing = worker
+    ? `Billing stops when ${providerName(worker.provider)} confirms release.`
+    : 'Billing stops as providers confirm release.';
+  if (action === 'finish')
+    return {
+      title: worker ? 'Finish jobs and quit?' : 'Finish jobs and quit all cloud workers?',
+      button: 'Finish and quit',
+      description: `Finish accepted jobs, then release ${target}. ${billing}`,
+    };
   return {
-    title,
-    button,
-    description: `${effect} Saved Library items stay. Billing continues until the provider confirms release.`,
+    title: `Quit ${target} now?`,
+    button: worker ? 'Quit now' : 'Quit all cloud workers',
+    description: worker
+      ? `Jobs assigned to this worker are cancelled and unfinished outputs are lost. ${billing}`
+      : 'Running cloud jobs and queued cloud-eligible jobs are cancelled. Unfinished outputs are lost. This PC keeps working.',
   };
 }
 function ShutdownConfirm({ request, onClose }: { request: Shutdown; onClose: () => void }) {
   const action = usePoolAction(request.worker?.id ?? 'pool');
-  const count = usePool().data?.workers.filter((item) => item.state !== 'released').length ?? 0;
-  const text = shutdownText(request, count);
+  const text = shutdownText(request);
   return (
     <Confirm
       title={text.title}
@@ -289,19 +283,15 @@ function WorkersTab() {
         />
       ))}
       {active.length > 1 && (
-        <div className="flex flex-col gap-2 rounded-md bg-sunken p-3 sm:flex-row sm:items-center">
-          <span className="mr-auto text-sm font-medium tabular-nums">
-            All {active.length} cloud workers
-          </span>
-          <Button
-            disabled={quitAll || !active.some((worker) => worker.actions.includes('finish'))}
-            onClick={() => setShutdown({ action: 'finish' })}
-          >
-            Finish jobs, then quit
-          </Button>
-          <Button disabled={quitAll} onClick={() => setShutdown({ action: 'quit' })}>
-            Cancel jobs and quit now
-          </Button>
+        <div className="flex items-center justify-between border-t border-line pt-3">
+          <span className="text-sm text-muted">All {active.length} cloud workers</span>
+          <QuitMenu
+            all
+            busy={quitAll}
+            finish={active.some((worker) => worker.actions.includes('finish'))}
+            quit
+            onShutdown={(action) => setShutdown({ action })}
+          />
         </div>
       )}
       <RecentlyReleased workers={workers} selectedId={dialog.workerId} />

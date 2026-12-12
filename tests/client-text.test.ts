@@ -76,9 +76,7 @@ function setup(values: Partial<PoolWorker>) {
 
 describe('worker setup progress', () => {
   it('names each provider stage before model downloads start', () => {
-    expect(setup({ state: 'starting' })).toBe(
-      'Acquire Models Engine Starting your worker Waiting for the provider to start the container and connect.',
-    );
+    expect(setup({ state: 'starting' })).toBe('Acquire Models Engine Starting your worker');
     const stages = [
       ['downloading_container', 'Downloading worker container'],
       ['verifying_container', 'Verifying worker container'],

@@ -4,8 +4,8 @@ import type { LocalSetupStatus, LocalWorkerView, PoolWorker } from '../shared/co
 import { LOCAL_MODEL_IDLE_MINUTES } from '../shared/local-worker.js';
 import { useLocalAction, useLocalSetup, usePool, type LocalAction } from './api.js';
 import { bytes } from './format.js';
-import { Confirm, Menu } from './overlays.js';
-import { Badge, Button, Disclosure, ErrorText, Progress, cx } from './ui.js';
+import { Confirm, Menu, type MenuEntry } from './overlays.js';
+import { Badge, Button, Disclosure, ErrorText, Progress, cx, icons } from './ui.js';
 
 // A cloud worker's setup progress, and This PC: the user's own GPU.
 
@@ -34,7 +34,7 @@ function downloadTime(seconds: number) {
 function preparationHint(worker: PoolWorker) {
   const prep = worker.preparation;
   if (worker.quit_mode) return 'This worker will quit after its accepted requests are saved.';
-  if (!prep) return 'Waiting for the provider to start the container and connect.';
+  if (!prep) return null;
   if (prep.stage === 'starting_engine')
     return 'Models are downloaded. Loading the runtime and checking the GPU.';
   if (prep.stage === 'verifying') return 'Verifying downloaded files before starting the engine.';
@@ -96,10 +96,12 @@ function Stages({ step }: { step: number }) {
 export function Preparation({
   worker,
   serverTime,
+  latest,
   children,
 }: {
   worker: PoolWorker;
   serverTime?: string;
+  latest?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   if (
@@ -124,6 +126,7 @@ export function Preparation({
         title
       )}
       {hint && <p className="text-sm text-muted">{hint}</p>}
+      {!prep && !failed && !worker.quit_mode && latest}
       {children}
       {step === 1 && prep && <ModelFiles worker={worker} prep={prep} />}
     </section>
@@ -169,7 +172,14 @@ function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation })
                 ? `Adapter ${adapters.indexOf(file.path) + 1}`
                 : fileLabel(file, worker)}
             </span>
-            <span className="tabular-nums text-muted">{fileStatus(file)}</span>
+            <span
+              className={cx(
+                'tabular-nums',
+                file.error && !file.omitted ? 'text-danger' : 'text-muted',
+              )}
+            >
+              {fileStatus(file)}
+            </span>
           </li>
         ))}
       </ul>
@@ -195,39 +205,17 @@ const cleanupText = {
   all: 'its downloaded models and runtime',
 };
 
-function localButtons(worker: LocalWorkerView | null, setup?: LocalSetupStatus) {
-  const buttons: { label: string; input: LocalAction; blocked?: boolean }[] = [];
-  if (worker?.issue)
-    buttons.push({
-      label:
-        worker.issue.code === 'local_adapter_failed' ? 'Retry LoRA download' : 'Retry recovery',
-      input: { action: 'recover' },
-    });
-  if (worker && (worker.current_job_id || (worker.enabled && !worker.paused))) {
-    buttons.push(
-      { label: 'Pause after current', input: { action: 'pause' } },
-      { label: 'Turn off after current', input: { action: 'disable' } },
-    );
-    if (worker.current_job_id)
-      buttons.push({ label: 'Cancel current and stop', input: { action: 'cancel' } });
-    else if (worker.state === 'ready')
-      buttons.push({ label: 'Unload now', input: { action: 'unload' } });
-  } else if (setup?.installed || worker?.paused)
-    buttons.push({
-      label: worker?.paused ? 'Resume This PC' : 'Enable This PC',
-      input: { action: 'enable' },
-    });
-  else
-    buttons.push({
-      label: setup?.state === 'failed' ? 'Resume setup' : 'Set up',
-      input: { action: 'setup' },
-      blocked: !setup,
-    });
-  return buttons;
+type LocalProps = { worker: LocalWorkerView | null; setup?: LocalSetupStatus };
+function LocalBadge({ worker, setup }: LocalProps) {
+  if (setup?.state === 'failed') return <Badge tone="warn">Setup failed</Badge>;
+  if (setup?.state === 'running') return <Badge>Setting up</Badge>;
+  if (!worker) return <Badge>Off</Badge>;
+  return (
+    <Badge tone={worker.issue ? 'warn' : worker.state === 'ready' ? 'success' : 'neutral'}>
+      {workerPhaseLabel(worker.current_phase) ?? localLabels[worker.state]}
+    </Badge>
+  );
 }
-const localTone = (worker: LocalWorkerView | null) =>
-  worker?.issue ? 'warn' : worker?.state === 'ready' ? 'success' : 'neutral';
-
 /** This PC: the user's own GPU. Its worker comes with the pool; setup has its own read. */
 export function ThisPc() {
   const worker = usePool().data?.local ?? null;
@@ -246,13 +234,7 @@ export function ThisPc() {
         <h3 className="font-semibold" title={worker?.gpu}>
           This PC
         </h3>
-        <Badge tone={localTone(worker)}>
-          {setup?.state === 'running'
-            ? 'Setting up'
-            : worker
-              ? (workerPhaseLabel(worker.current_phase) ?? localLabels[worker.state])
-              : 'Off'}
-        </Badge>
+        <LocalBadge worker={worker} setup={setup} />
         <LocalControls
           worker={worker}
           setup={setup}
@@ -279,7 +261,14 @@ export function ThisPc() {
       )}
       <LocalProgress worker={worker} setup={setup} />
 
-      <ErrorText>{error}</ErrorText>
+      {error && (
+        <p
+          role="alert"
+          className={cx('text-sm', setup?.state === 'failed' ? 'text-warn' : 'text-danger')}
+        >
+          {error}
+        </p>
+      )}
       {read.error && (
         <ErrorText>
           Could not check local setup.{' '}
@@ -303,67 +292,53 @@ export function ThisPc() {
   );
 }
 
-const gib = (value: number) => (value / 1024 ** 3).toFixed(1);
-const mib = (value: number) => (value / 1024 ** 2).toFixed(0);
-
-function LocalProgress(props: { worker: LocalWorkerView | null; setup?: LocalSetupStatus }) {
-  const { setup } = props;
-  const download = props.worker?.adapter_download;
+function LocalProgress({ worker, setup }: LocalProps) {
+  const installing = setup?.state === 'running';
+  const transfer = installing ? setup : worker?.adapter_download;
+  const show = (value: number) =>
+    installing ? (value / 1024 ** 3).toFixed(1) : (value / 1024 ** 2).toFixed(0);
+  const activity = installing ? setup.phase : !worker?.current_phase && worker?.current_activity;
+  if (!transfer && !activity) return null;
   return (
-    <>
-      {setup?.state === 'running' && (
-        <div role="status" className="grid gap-1.5 text-sm">
-          <span>{setup.phase}</span>
+    <div role="status" className="grid gap-1.5 text-sm">
+      {activity && <span>{activity}</span>}
+      {transfer && (
+        <>
           <Progress
-            label="Local setup"
-            value={setup.bytes_total ? setup.bytes_done / setup.bytes_total : undefined}
+            label={installing ? 'Local setup' : 'LoRA download'}
+            value={transfer.bytes_total ? transfer.bytes_done / transfer.bytes_total : undefined}
           />
           <span className="tabular-nums text-muted">
-            {gib(setup.bytes_done)} / {gib(setup.bytes_total)} GiB downloaded
+            {show(transfer.bytes_done)} / {show(transfer.bytes_total)}{' '}
+            {installing ? 'GiB downloaded' : 'MiB'}
           </span>
-        </div>
+        </>
       )}
-      {props.worker?.current_activity && !props.worker.current_phase && (
-        <p role="status" className="text-sm font-medium">
-          {props.worker.current_activity}
-        </p>
-      )}
-      {download && (
-        <div role="status" className="grid gap-1.5 text-sm">
-          <Progress
-            label="LoRA download"
-            value={download.bytes_total ? download.bytes_done / download.bytes_total : undefined}
-          />
-          <span className="tabular-nums text-muted">
-            {mib(download.bytes_done)} / {mib(download.bytes_total)} MiB
-          </span>
-        </div>
-      )}
-    </>
+    </div>
   );
 }
-
-function LocalControls(props: {
-  worker: LocalWorkerView | null;
-  setup?: LocalSetupStatus;
+type Controls = LocalProps & {
   pending: boolean;
   run: (input: LocalAction) => void;
   remove: (kind: keyof typeof cleanupText) => void;
-}) {
-  const { worker, setup, pending, run, remove } = props;
-  if (setup?.state === 'running') return null;
-  if (setup?.supported === false)
-    return <span className="ml-auto text-sm text-muted">Requires Windows</span>;
-  const buttons = localButtons(worker, setup);
-  const first = buttons[0];
-  const storage = setup && Boolean(setup.installed || setup.bytes_done || setup.state === 'failed');
-  const items = buttons.map((button) => ({
-    label: button.label,
-    disabled: button.blocked,
-    danger: button.input.action === 'cancel',
-    onSelect: () => run(button.input),
-  }));
-  if (storage)
+};
+function localMenu({ worker, setup, run, remove }: Controls) {
+  const items: MenuEntry[] = [];
+  const add = (label: string, action: 'recover' | 'pause' | 'disable' | 'cancel' | 'unload') =>
+    items.push({ label, danger: action === 'cancel', onSelect: () => run({ action }) });
+  if (worker?.issue)
+    add(
+      worker.issue.code === 'local_adapter_failed' ? 'Retry LoRA download' : 'Retry recovery',
+      'recover',
+    );
+  const active = worker && (worker.current_job_id || (worker.enabled && !worker.paused));
+  if (active) {
+    add('Pause after current', 'pause');
+    add('Turn off after current', 'disable');
+    if (worker.current_job_id) add('Cancel current and stop', 'cancel');
+    else if (worker.state === 'ready') add('Unload now', 'unload');
+  }
+  if (setup && (setup.installed || setup.bytes_done || setup.state === 'failed'))
     for (const kind of ['models', 'runtime', 'all'] as const)
       items.push({
         label: 'Remove ' + (kind === 'all' ? 'models and runtime' : kind),
@@ -371,26 +346,51 @@ function LocalControls(props: {
         danger: true,
         onSelect: () => remove(kind),
       });
-  if (items.length === 1 && first)
-    return (
-      <Button
-        className="ml-auto"
-        size="sm"
-        disabled={pending || first.blocked}
-        onClick={() => run(first.input)}
-      >
-        {first.label}
-      </Button>
-    );
+  return { items, active };
+}
+function LocalControls(props: Controls) {
+  const { worker, setup, pending, run } = props;
+  const { items, active } = localMenu(props);
+  if (setup?.state === 'running') return null;
+  if (setup?.supported === false)
+    return <span className="ml-auto text-sm text-muted">Requires Windows</span>;
+
+  const installed = setup?.state !== 'failed' && (setup?.installed || worker?.paused);
+  const label = installed
+    ? worker?.paused
+      ? 'Resume This PC'
+      : 'Turn on'
+    : setup?.state === 'failed'
+      ? 'Resume setup'
+      : 'Set up';
   return (
-    <Menu
-      align="end"
-      trigger={
-        <Button className="ml-auto" size="sm" disabled={pending}>
-          Manage
+    <div className="ml-auto flex items-center gap-1">
+      {!active && (
+        <Button
+          size="sm"
+          disabled={pending || !setup}
+          onClick={() => run(installed ? { action: 'enable' } : { action: 'setup' })}
+        >
+          {label}
         </Button>
-      }
-      items={items}
-    />
+      )}
+      {items.length > 0 && (
+        <Menu
+          align="end"
+          trigger={
+            !active ? (
+              <Button size="icon" variant="ghost" aria-label="Local storage" disabled={pending}>
+                {icons.more}
+              </Button>
+            ) : (
+              <Button size="sm" disabled={pending}>
+                Manage
+              </Button>
+            )
+          }
+          items={items}
+        />
+      )}
+    </div>
   );
 }

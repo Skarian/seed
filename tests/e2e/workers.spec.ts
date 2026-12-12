@@ -37,9 +37,11 @@ test('offers can be filtered and explain why none match', async ({ page, seed })
   const dialog = await openWorkers(page, 'Add workers');
   await expect(dialog.getByText("Couldn't reach Vast", { exact: false })).toBeVisible();
   await expect(dialog.getByText('No matching GPUs')).toHaveCount(0);
+  await expect(dialog.getByText('0 hosts')).toHaveCount(0);
 
   await dialog.getByRole('button', { name: /RunPod/ }).click();
   await expect(dialog.getByRole('checkbox', { name: /RTX PRO 6000/ })).toBeVisible();
+  await expect(dialog.getByRole('article')).not.toContainText(/Not reported|Not quoted/i);
   await dialog.getByLabel(/Maximum hourly rate/).fill('1');
   await expect(dialog.getByText('No matching GPUs')).toBeVisible();
   await dialog.getByLabel(/Maximum hourly rate/).fill('');
@@ -56,9 +58,7 @@ test('a rejected launch can be dismissed or retried on another GPU', async ({ pa
   await dialog.getByRole('button', { name: 'Start', exact: true }).click();
 
   const failures = dialog.getByRole('region', { name: 'Failed launches' });
-  await expect(
-    failures.getByText('This offer is no longer available.', { exact: false }),
-  ).toBeVisible();
+  await expect(failures.getByText(/This offer is no longer available/)).toBeVisible();
   await expectWorkerStatus(page, '1 launch failed');
   await openWorkers(page);
   await failures.getByRole('button', { name: 'Find another GPU' }).click();
@@ -88,11 +88,13 @@ test('quitting every cloud worker at once asks first', async ({ page, seed }) =>
   await seed.rent('image', 'runpod');
   const dialog = await openWorkers(page);
   await expect(dialog.getByText('2 workers · $2.16/hr')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Cancel jobs and quit now' }).click();
+  await dialog.getByRole('button', { name: 'Quit all' }).click();
+  await page.getByRole('menuitem', { name: 'Cancel jobs and quit now' }).click();
   await expect(page.getByText('Quit all cloud workers now?')).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog.getByText('2 workers · $2.16/hr')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Cancel jobs and quit now' }).click();
+  await dialog.getByRole('button', { name: 'Quit all' }).click();
+  await page.getByRole('menuitem', { name: 'Cancel jobs and quit now' }).click();
   await page.getByRole('button', { name: 'Quit all cloud workers' }).click();
   await expectWorkerStatus(page, 'No workers running');
 });
@@ -106,7 +108,8 @@ test('a LoRA that a worker cannot download can be skipped', async ({ page, seed 
   await expect(dialog.getByText('Civitai did not grant access', { exact: false })).toBeVisible();
   await dialog.getByRole('button', { name: 'Continue without this LoRA' }).click();
   await expect(dialog.getByText('Ready', { exact: true })).toBeVisible();
-  await expect(dialog.getByText('No custom LoRAs prepared.')).toBeAttached();
+  await dialog.getByRole('button', { name: 'Details' }).click();
+  await expect(dialog.getByText('No custom LoRAs prepared.')).toBeVisible();
 });
 
 test('startup logs record setup progress', async ({ page, seed }) => {
@@ -117,6 +120,7 @@ test('startup logs record setup progress', async ({ page, seed }) => {
   await dialog.getByText('Details').click();
   const log = dialog.getByRole('region', { name: 'Worker setup' }).last();
   await expect(log).toContainText('Worker requested. Waiting for the provider.');
+  await expect(log).not.toContainText(/\d{4}-\d\d-\d\dT/);
   await expect(log).toContainText('Preparing model files. 6.4 GB of 14.9 GB.');
 });
 
@@ -156,7 +160,7 @@ test('a worker fetches failed base models through this PC, and a failed quit say
   await card.getByRole('button', { name: 'Quit', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Cancel jobs and quit now' }).click();
   const confirm = page.getByRole('alertdialog');
-  await expect(confirm.getByText('Quit this worker now?')).toBeVisible();
+  await expect(confirm.getByText(/Quit RTX PRO 6000 Blackwell now/)).toBeVisible();
   // An impatient double tap sends one request, and the dialog stays while it is out.
   await confirm.getByRole('button', { name: 'Quit now' }).dblclick();
   await expect(confirm.getByRole('button', { name: 'Working…' })).toBeDisabled();
@@ -342,11 +346,9 @@ test('set up This PC, resume a failed setup and remove its files', async ({ page
     phase: 'Setup needs attention',
     error: 'Local models setup failed. Retry to resume verified downloads.',
   });
-  await expect(pc.getByRole('alert')).toHaveText(
-    'Local models setup failed. Retry to resume verified downloads.',
-  );
-  await pc.getByRole('button', { name: 'Manage' }).click();
-  await page.getByRole('menuitem', { name: 'Resume setup' }).click();
+  await expect(pc.getByRole('alert')).toContainText('Local models setup failed.');
+  await expect(pc.getByText('Setup failed', { exact: true })).toBeVisible();
+  await pc.getByRole('button', { name: 'Resume setup' }).click();
   await expect(pc.getByRole('alert')).toBeHidden();
   await expect(progress).toContainText('Installing native runtime');
 
@@ -357,8 +359,8 @@ test('set up This PC, resume a failed setup and remove its files', async ({ page
     bytes_done: 84 * gib,
     files_done: 6,
   });
-  await pc.getByRole('button', { name: 'Manage' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Enable This PC' })).toBeEnabled();
+  await expect(pc.getByRole('button', { name: 'Turn on' })).toBeEnabled();
+  await pc.getByRole('button', { name: 'Local storage' }).click();
   await page.getByRole('menuitem', { name: 'Remove models', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('removes its downloaded models.');
