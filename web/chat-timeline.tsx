@@ -18,7 +18,7 @@ export const mentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/;
 const commandPattern = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
 /** Every chip token, as one capture group for `split`. */
 export const tokens = new RegExp(
-  `(${commandPattern}|\\[[^\\]]+\\]\\((?:asset|request):[^)]+\\)|\\[removed reference\\])`,
+  `(${commandPattern}|\\[[^\\]]+\\]\\(asset:[^)]+\\)|\\[removed reference\\])`,
 );
 export const commandName = (token: string) => {
   const id = workflowIds.find((item) => `/${item}` === token);
@@ -137,7 +137,6 @@ function Message(props: {
               key={item.token}
               {...item}
               onOpen={onOpen}
-              kind="attached"
               onReview={() => props.onReview(item.id, item.revision)}
             />
           ))}

@@ -92,7 +92,6 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
     navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat', { replace: true });
   return {
     pending: !!from,
-    request: from ? jobs.data?.[0]?.request : undefined,
     branch: from && jobs.data ? { jobs: jobs.data, fresh } : undefined,
     error: from ? jobs.error?.message : undefined,
     clear,
@@ -125,21 +124,18 @@ export function requestAttachments(chat: ChatDetails | undefined, text: string, 
     )?.outputs[0];
     return { token, id, revision: revision?.number, request: revision?.request, output };
   });
-  const reference = (requests.length === 1 && requests[0]?.request) || undefined;
-  return { requests, body, reference };
+  return { requests, body };
 }
 
-export function AttachedRequest(props: {
-  request?: GenerationRequest;
-  output?: string;
-  onOpen: Open;
-  onReview: () => void;
-  onRemove?: () => void;
-  kind: 'draft' | 'feedback' | 'attached';
-  children?: React.ReactNode;
-}) {
-  const { request, output, onRemove } = props;
-  const count = request?.references?.length ?? 0;
+type Attachment = { request?: GenerationRequest; output?: string; branch?: Branch };
+export function AttachedRequest(
+  props: Attachment & { onOpen: Open; onReview: () => void; onRemove?: () => void },
+) {
+  const { branch, onRemove } = props;
+  const first = branch?.jobs[0];
+  const { request = first?.request, output = first?.outputs[0] } = props;
+  const kind = branch ? 'draft' : onRemove ? 'feedback' : 'attached';
+  const count = request?.references?.length;
   return (
     <div
       className={
@@ -148,7 +144,7 @@ export function AttachedRequest(props: {
           : 'flex w-fit max-w-full items-start gap-2 rounded-md border border-line bg-surface p-2 text-sm'
       }
     >
-      {request && count > 0 ? (
+      {request && count ? (
         <FirstInput request={request} onOpen={props.onOpen} />
       ) : (
         output && <img alt="" src={thumbnail(output)} className="size-9 rounded-md object-cover" />
@@ -156,18 +152,18 @@ export function AttachedRequest(props: {
       <div className="min-w-0 flex-1">
         <button
           type="button"
-          aria-label={`View ${props.kind} request`}
+          aria-label={`View ${kind} request`}
           className="min-h-0 text-left font-semibold hover:underline"
           onClick={props.onReview}
         >
           {request ? workflowNames[request.workflow] : 'Request unavailable'}
         </button>
-        {count > 0 && <div className="text-xs text-muted">{plural(count, 'input')}</div>}
+        {count ? <div className="text-xs text-muted">{plural(count, 'input')}</div> : null}
         {request && <LoraChips request={request} />}
-        {props.children}
+        {branch && <small>Draft · {branch.fresh ? 'new seed' : 'same seed'} · not sent</small>}
       </div>
       {onRemove && (
-        <IconButton label={`Remove ${props.kind} request`} size="sm" onClick={onRemove}>
+        <IconButton label={`Remove ${kind} request`} size="sm" onClick={onRemove}>
           {icons.close}
         </IconButton>
       )}
@@ -175,20 +171,19 @@ export function AttachedRequest(props: {
   );
 }
 
-export function BranchAttachment(props: {
-  branch?: Branch;
-  error?: string;
-  onOpen: Open;
-  onRemove: () => void;
-}) {
-  const { branch, error, onRemove } = props;
+export function BranchAttachment({
+  branch,
+  error,
+  clear,
+  onOpen,
+}: ReturnType<typeof useBranchDraft> & { onOpen: Open }) {
   const [details, setDetails] = useState(false);
   const first = branch?.jobs[0];
   if (error)
     return (
       <div className="flex items-center justify-between p-2">
         <ErrorText>{error}</ErrorText>
-        <IconButton label="Remove draft request" onClick={onRemove}>
+        <IconButton label="Remove draft request" onClick={clear}>
           {icons.close}
         </IconButton>
       </div>
@@ -198,15 +193,11 @@ export function BranchAttachment(props: {
   return (
     <>
       <AttachedRequest
-        request={request}
-        output={first.outputs[0]}
-        kind="draft"
+        branch={branch}
         onReview={() => setDetails(true)}
-        onOpen={props.onOpen}
-        onRemove={onRemove}
-      >
-        <small>Draft · {branch.fresh ? 'new seed' : 'same seed'} · not sent</small>
-      </AttachedRequest>
+        onOpen={onOpen}
+        onRemove={clear}
+      />
       {details && (
         <Dialog
           title={workflowNames[request.workflow]}

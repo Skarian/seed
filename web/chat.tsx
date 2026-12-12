@@ -190,9 +190,9 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
   const draftKey = `draft.${chatId ?? ''}`;
   const [text, setText] = useState(() => (chatId ? remembered.get(draftKey) : unsaved));
   const [local, setLocal] = useState({ reasoning: true });
-  const { body, requests, reference } = requestAttachments(chat, text);
+  const { body, requests } = requestAttachments(chat, text);
   const prefix = requests.map((item) => item.token + ' ').join('');
-  const mentions = useMentions(chat, inputs, text, props.onOpen, reference ?? draft.request);
+  const mentions = useMentions(chat, inputs, text, props.onOpen, requests, draft.branch);
   const reasoning = chat?.reasoning ?? local.reasoning;
   const send = useSend(
     chat,
@@ -262,18 +262,12 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           <AttachedRequest
             key={item.token}
             {...item}
-            kind="feedback"
             onOpen={props.onOpen}
             onReview={() => props.onReview(item.id)}
             onRemove={() => write(prefix.replace(item.token + ' ', '') + body)}
           />
         ))}
-        <BranchAttachment
-          onOpen={props.onOpen}
-          branch={draft.branch}
-          error={draft.error}
-          onRemove={draft.clear}
-        />
+        <BranchAttachment {...draft} onOpen={props.onOpen} />
         <Attachments
           inputs={inputs}
           disabled={send.busy}
