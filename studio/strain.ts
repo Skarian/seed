@@ -109,11 +109,11 @@ export function smoothFolds(v: Float32Array, { folds: rows, chart }: Prepared['a
       const inguinal = Math.max(
         0,
         1 -
-          ((Math.abs(chart[a]) - 0.025) / 0.062) ** 2 -
-          ((chart[a + 1] + 0.123) / 0.078) ** 2 -
-          ((chart[a + 2] - 0.051) / 0.064) ** 2,
+          ((Math.abs(chart[a]) - 0.049) / 0.095) ** 2 -
+          ((chart[a + 1] + 0.108) / 0.092) ** 2 -
+          ((chart[a + 2] - 0.072) / 0.092) ** 2,
       );
-      refine[a / 3] = Math.min(1, axilla * 3 + inguinal ** 3);
+      refine[a / 3] = Math.min(1, axilla * 3 + inguinal ** 2);
       general.push(i);
       if (axilla || inguinal) deep.push(i);
       i += n + 2;

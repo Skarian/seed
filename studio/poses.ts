@@ -44,7 +44,11 @@ export function compose(
       const spread = s.adipose * 5 + Math.max(0, s.quadMass) * 4;
       pose = rotate(pose, 'upperleg01.' + side, [0, 0, spread * direction]);
     }
-    const padding = 9 * s.adipose + 6 * Math.max(0, s.armMass) + 4 * Math.max(0, s.latMass);
+    const padding =
+      s.maturity * (4.5 + 5 * Math.max(0, s.latMass)) +
+      9 * s.adipose +
+      6 * Math.max(0, s.armMass) +
+      4 * Math.max(0, s.latMass);
     if (['Stride', 'Rest', 'Lunge', 'At ease'].includes(entry.name)) {
       const clearance =
         Math.max(0, s.weight - 0.36) * 11 +
@@ -58,7 +62,7 @@ export function compose(
       pose = rotate(pose, 'upperarm01.' + side, [0, 0, clearance * direction]);
     } else if (entry.seat && entry.support !== side) {
       pose = rotate(pose, 'upperarm01.' + side, [
-        -(18 * s.adipose + 9 * s.roundBelly + 7 * Math.max(0, s.quadMass)),
+        -(6 * s.maturity + 18 * s.adipose + 9 * s.roundBelly + 7 * Math.max(0, s.quadMass)),
         0,
         direction * padding,
       ]);
@@ -89,14 +93,9 @@ export function compose(
   if (entry.name === 'At ease')
     return palmOnBelly(rig, planted, masks ?? weights(prepared, shape.headSize), shape);
   if (!entry.support) return planted;
-  const { seat, vertices } = surface(
-    prepared,
-    rig,
-    planted,
-    masks ?? weights(prepared, shape.headSize),
-    shape,
-    true,
-  );
+  const band = masks ?? weights(prepared, shape.headSize);
+  const initial = surface(prepared, rig, planted, band, shape, true);
+  const { seat } = initial;
   if (seat === null) return planted;
   let leaning = planted;
   const side = entry.support;
@@ -105,7 +104,7 @@ export function compose(
     const shoulder = rig.position('upperarm01.' + side),
       elbow = rig.position('lowerarm01.' + side);
     const length = shoulder.distanceTo(elbow) + elbow.distanceTo(rig.position('wrist.' + side));
-    const clearance = 0.115 * shape.adipose + 0.054 * shape.lowerFold;
+    const clearance = 0.045 * shape.maturity + 0.115 * shape.adipose + 0.054 * shape.lowerFold;
     const gap =
       shoulder.y -
       seat -
@@ -118,7 +117,9 @@ export function compose(
       (side === 'L' ? -1 : 1) * Math.min(5, (gap * 340 * 170) / shape.height),
     ]);
   }
-  const supported = palmOnSeat(rig, leaning, side, seat);
+  const { seat: height, vertices } =
+    leaning === planted ? initial : surface(prepared, rig, leaning, band, shape, true);
+  const supported = palmOnSeat(rig, leaning, side, height ?? seat);
   return entry.name === 'Seated' ? palmOnThigh(rig, supported, vertices) : supported;
 }
 

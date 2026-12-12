@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { asset, sub, assertClear, navelDepth } from './model.ts';
+import { asset, sub, assertClear, navelDepth, builds, presetCount } from './model.ts';
 import { config, createRestModel } from '../character/kernel.ts';
 import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
 import { library } from '../library.ts';
@@ -43,61 +43,6 @@ function measure(vertices: Float32Array, edges: Float32Array) {
     stretch = Math.max(stretch, length / Math.sqrt(edges[j + 2]));
   }
   return { low, stretch };
-}
-const builds = [
-  defaults,
-  ...config.builds.flatMap((_, index) =>
-    [0, 1].map((gender) => applyBuild({ ...defaults, gender, height: gender ? 154 : 194 }, index)),
-  ),
-];
-const presetCount = builds.length;
-if (process.argv.includes('--stress')) {
-  for (const [i, profile] of config.profiles.entries()) {
-    if (!Object.keys(profile.values).length) continue;
-    for (const gender of [0, 1])
-      builds.push(applyBuild(applyBuild({ ...defaults, gender }, 0), 'region' + i));
-  }
-  const groups = new Set([...config.regions.map((r) => r.group), 'All']);
-  const ends = [0, 1].flatMap((gender) =>
-    (['min', 'max'] as const).map((limit) => ({ gender, limit })),
-  );
-  for (const { gender, limit } of ends)
-    for (const group of groups) {
-      const max = limit === 'max';
-      const shape = applyBuild({ ...defaults, gender }, 0);
-      for (const r of config.regions.filter((item) => group === 'All' || item.group === group))
-        shape[r.key] = r[limit];
-      if (group === 'All' || group === 'Bust')
-        Object.assign(shape, { cupsize: Number(max), bustSoft: Number(max) });
-      if (group === 'All')
-        Object.assign(shape, {
-          height: max ? 265 : 95,
-          headSize: max ? 1.65 : 0.78,
-          weight: Number(max),
-          muscle: Number(max),
-          gluteSoft: Number(max),
-          bellySoft: Number(max),
-        });
-      builds.push(shape);
-    }
-  let seed = 83;
-  const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
-  for (let i = 0; i < 72; i++) {
-    const shape: Record<string, number> = {
-      ...defaults,
-      gender: random(),
-      weight: random(),
-      muscle: random(),
-      cupsize: random(),
-      height: 95 + 170 * random(),
-      headSize: 0.78 + random() * 0.87,
-      bustSoft: random(),
-      bellySoft: random(),
-      gluteSoft: random(),
-    };
-    for (const { key, min, max } of config.regions) shape[key] = min + (max - min) * random();
-    builds.push(shape);
-  }
 }
 for (const [index, shape] of builds.entries()) {
   await test('all poses for build ' + index, () => {
@@ -337,7 +282,12 @@ await test('soft contact moves adjacent abdominal tissue with the same fixed pos
   assert.ok(shifted > 10, 'affected vertices ' + shifted);
 });
 
-for (const [build, index, gender] of [
+for (const [build, index, gender, maturity = 0] of [
+  [15, 3, 0, 1],
+  [15, 9, 0, 1],
+  [9, 1, 1, 1],
+  [19, 4, 1, 1],
+  [4, 9, 1, 1],
   [9, 1, 1],
   [9, 12, 1],
   [10, 3, 1],
@@ -359,9 +309,9 @@ for (const [build, index, gender] of [
   [19, 12],
 ]) {
   const entry = library[index];
-  await test(`Body clearance in ${entry.name} on build ${build}/${gender ?? 'base'}`, () => {
+  await test(`Body clearance in ${entry.name} on build ${build}/${gender ?? 'base'}/${maturity}`, () => {
     const shape = applyBuild(
-      { ...defaults, gender: gender ?? Number(build === 15 || build === 18) },
+      { ...defaults, maturity, gender: gender ?? Number(build === 15 || build === 18) },
       build,
     );
     const { prepared, rig, mask } = prepare(asset, { shape });

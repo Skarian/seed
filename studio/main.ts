@@ -1,6 +1,6 @@
 import type { Asset, App, View, Study } from './types.ts';
 import { mirrorPose, handPose, setFingerCurl, groundPose } from './character/posing.ts';
-import { thumbnails, castAction, prepare, preset, reshape, drawCast } from './cast.ts';
+import { fitForm, thumbnails, castAction, prepare, preset, reshape, drawCast } from './cast.ts';
 import { Stage, sets } from './scene.ts';
 import { panel, $, setup, defaults, filter } from './panel.ts';
 import { library } from './library.ts';
@@ -11,6 +11,7 @@ import {
   loadAsset,
   bindFiles,
   applyBuild,
+  startExample,
   initial,
   readStudy,
   exportFile,
@@ -20,9 +21,10 @@ import {
 import { markers } from './gestures.ts';
 
 const example = new URLSearchParams(location.search).get('study');
-const anime = example === 'anime';
 const slot =
-  anime || example === 'duet' || example === 'anatomy' ? 'forma-' + example : 'forma-study';
+  example && ['anime', 'anatomy', 'composition', 'duet'].includes(example)
+    ? 'forma-' + example
+    : 'forma-study';
 let app: App;
 const back: string[] = [],
   forward: string[] = [];
@@ -310,11 +312,13 @@ function slider(input: HTMLInputElement) {
 }
 function bind() {
   document.addEventListener('click', click);
+  $('#inspector').addEventListener('submit', (e) => void fitForm(e, app, asset));
   $('#inspector').addEventListener('input', (e) => {
     if (e.target instanceof HTMLInputElement) slider(e.target);
   });
   $('#inspector').addEventListener('change', (e) => {
     if (!(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)) return;
+    if (e.target.closest('#measurements')) return;
     if (e.target.id === 'joint') return select(e.target.value);
     if (e.target.id === 'format') {
       remember();
@@ -373,21 +377,9 @@ async function start() {
   }
   if (saved) applyStudy(saved);
   else {
-    if (anime || example === 'anatomy') {
-      title.value = anime ? 'Anime proportions' : 'Anatomy study';
-      Object.assign(state, { mode: 'Body', grid: false, handles: false });
-      const shape = { ...defaults, gender: 1, cupsize: anime ? 0.38 : 0.64 };
-      reshape(app, asset, applyBuild(shape, anime ? 21 : 17));
-      preset(app, anime ? 1 : 8);
-    }
-    if (example === 'duet') {
-      title.value = 'Palm to palm';
-      castAction(app, asset, 'add');
-      castAction(app, asset, 'pair');
-      Object.assign(state, { set: 'Arcade', grid: false, mode: 'Stage', format: '4:5' });
-    }
+    if (example) title.value = (await startExample(example, app, asset)) ?? title.value;
     refresh(true);
-    if (anime || example === 'duet') stage.frame(0);
+    if (example && ['anime', 'composition', 'duet'].includes(example)) stage.frame(0);
   }
   bind();
   $('#loading').hidden = true;

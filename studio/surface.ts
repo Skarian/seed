@@ -1,3 +1,4 @@
+import { standingMeasures } from './measure.ts';
 import { reliefMap } from './light.ts';
 import { tissueMasks, fitNavel } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
@@ -23,6 +24,7 @@ export function weights(prepared: Prepared, headSize: number) {
   const { model, index } = prepared;
   const standing = evaluatePose(prepared, presetPose());
   const { vertices, joints } = standing;
+  prepared.measures = standingMeasures(prepared, standing);
   prepared.sections = torsoSections(prepared, standing);
   prepared.edges = skinEdges(prepared, vertices);
   const size = model.settings.height / 170;

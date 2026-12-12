@@ -7,6 +7,7 @@ import {
   FINGERS,
   jointLabel,
 } from './character/posing.ts';
+import { buildOptions, measureLabel, tapeFields } from './measure.ts';
 import { config } from './character/kernel.ts';
 import { colors, sets, formats } from './scene.ts';
 import { icon, button } from './icons.ts';
@@ -139,16 +140,9 @@ export function regionValues(profile: (typeof config.profiles)[number]) {
     if (typeof value === 'number') result[key] = value;
   return result;
 }
-function bodyPanel(state: State, heads: number) {
+function bodyPanel(state: State, rig: Rig) {
   const { shape: s } = state;
   const [lo, hi] = config.heightRange;
-  const idx = config.builds.findIndex(
-    ({ values }) =>
-      Object.entries({ ...config.defaults, ...values }).every(
-        ([key, v]) => ['height', 'gender', 'cupsize'].includes(key) || state.shape[key] === v,
-      ) && state.shape.headSize === (values.headSize ?? 1),
-  );
-
   const base =
     range('Build blend', 'shape:gender', s.gender, 0, 1, 0.01) +
     '<div class="ends">Masculine<span>Feminine</span></div>';
@@ -157,10 +151,11 @@ function bodyPanel(state: State, heads: number) {
     Midsection: 'spine03',
     'Hips & glutes': 'root',
     'Muscle volume': 'spine01',
+    Face: 'head',
   };
-  const groups = [
-    ...new Set([...Object.keys(areas), 'Asymmetry', ...config.regions.map((r) => r.group)]),
-  ]
+  const names = new Set([...Object.keys(areas), 'Asymmetry']);
+  for (const r of config.regions) names.add(r.group);
+  const groups = [...names]
     .map((name) => {
       const options = config.profiles
         .map((p, i) => {
@@ -191,12 +186,12 @@ function bodyPanel(state: State, heads: number) {
     '<section>' +
     base +
     '<label>Physique<select id="build"><option value="">Custom</option>' +
-    config.builds
-      .map((b, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${b.label}</option>`)
-      .join('') +
+    buildOptions(s) +
     '</select></label>' +
-    `<div class="ends" title="Standing height divided by crown-to-chin length">Standing proportion<span><b id="head-count">${heads.toFixed(1)}</b> heads tall</span></div>` +
-    range('Height', 'shape:height', s.height, lo, hi, 1, ' cm') +
+    `<div class="ends" title="Standing height divided by crown-to-chin length">Standing proportion<span><b id="head-count">${rig.prepared.standingHeads.toFixed(1)}</b> heads tall</span></div>` +
+    `<div class="ends" id="tape" title="Approximate standing circumferences">${measureLabel(rig.prepared)}</div>` +
+    group('Fit by measurement', tapeFields(rig.prepared)) +
+    range('Height', 'shape:height', s.height, lo, hi, 0.1, ' cm') +
     range('Muscle', 'shape:muscle', s.muscle, 0, 1, 0.01) +
     range('Body fat', 'shape:weight', s.weight, 0, 1, 0.01) +
     range('Head scale', 'shape:headSize', s.headSize, 0.78, 1.65, 0.01, '×') +
@@ -367,7 +362,7 @@ export function panel(state: State, rig: Rig, stage: View) {
   const scroll = same ? area.scrollTop : 0;
   const content =
     state.mode === 'Body'
-      ? bodyPanel(state, rig.prepared.standingHeads)
+      ? bodyPanel(state, rig)
       : state.mode === 'Pose'
         ? posePanel(state, rig)
         : stagePanel(state, stage);

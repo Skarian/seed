@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "sourceCommit": "8f35dc2df1c4062fd2fae86734f9705de50c0c2b",
   "defaults": {
     "gender": 1,
@@ -70,7 +70,25 @@
     "adipose": 0,
     "verticalVolume": 0,
     "firmness": 0.55,
-    "relief": 0.23
+    "relief": 0.23,
+    "wristWidth": 0,
+    "kneeWidth": 0,
+    "ankleWidth": 0,
+    "ribcage": 0,
+    "jawWidth": 0,
+    "chinWidth": 0,
+    "chinHeight": 0,
+    "chinDepth": 0,
+    "cheekbones": 0,
+    "cheekVolume": 0,
+    "eyeSize": 0,
+    "noseWidth": 0,
+    "noseDepth": 0,
+    "mouthWidth": 0,
+    "lipVolume": 0,
+    "earSize": 0,
+    "faceAge": 0,
+    "maturity": 0
   },
   "regions": [
     {
@@ -570,6 +588,150 @@
       "min": 0,
       "max": 1,
       "targets": []
+    },
+    {
+      "key": "wristWidth",
+      "label": "Wrist circumference",
+      "targets": ["measure-wrist-circ-incr"],
+      "min": -0.45,
+      "max": 0.65,
+      "group": "Proportions"
+    },
+    {
+      "key": "kneeWidth",
+      "label": "Knee circumference",
+      "targets": ["measure-knee-circ-incr"],
+      "min": -0.35,
+      "max": 0.55,
+      "group": "Proportions"
+    },
+    {
+      "key": "ankleWidth",
+      "label": "Ankle circumference",
+      "targets": ["measure-ankle-circ-incr"],
+      "min": -0.4,
+      "max": 0.58,
+      "group": "Proportions"
+    },
+    {
+      "key": "ribcage",
+      "label": "Rib cage circumference",
+      "targets": ["measure-underbust-circ-incr"],
+      "min": -0.45,
+      "max": 0.52,
+      "group": "Proportions"
+    },
+    {
+      "key": "jawWidth",
+      "label": "Jaw breadth",
+      "targets": ["chin-bones-incr"],
+      "min": -0.6,
+      "max": 0.68,
+      "group": "Face"
+    },
+    {
+      "key": "chinWidth",
+      "label": "Chin width",
+      "targets": ["chin-width-incr"],
+      "min": -0.58,
+      "max": 0.65,
+      "group": "Face"
+    },
+    {
+      "key": "chinHeight",
+      "label": "Chin length",
+      "targets": ["chin-height-incr"],
+      "min": -0.48,
+      "max": 0.52,
+      "group": "Face"
+    },
+    {
+      "key": "chinDepth",
+      "label": "Chin projection",
+      "targets": ["chin-prominent-incr"],
+      "min": -0.47,
+      "max": 0.55,
+      "group": "Face"
+    },
+    {
+      "key": "cheekbones",
+      "label": "Cheekbones",
+      "targets": ["l-cheek-bones-incr", "r-cheek-bones-incr"],
+      "min": -0.5,
+      "max": 0.62,
+      "group": "Face"
+    },
+    {
+      "key": "cheekVolume",
+      "label": "Cheek fullness",
+      "targets": ["l-cheek-volume-incr", "r-cheek-volume-incr"],
+      "min": -0.62,
+      "max": 0.7,
+      "group": "Face"
+    },
+    {
+      "key": "eyeSize",
+      "label": "Eye size",
+      "targets": ["l-eye-scale-incr", "r-eye-scale-incr"],
+      "min": -0.25,
+      "max": 0.44,
+      "group": "Face"
+    },
+    {
+      "key": "noseWidth",
+      "label": "Nose width",
+      "targets": ["nose-scale-horiz-incr"],
+      "min": -0.42,
+      "max": 0.56,
+      "group": "Face"
+    },
+    {
+      "key": "noseDepth",
+      "label": "Nose projection",
+      "targets": ["nose-scale-depth-incr"],
+      "min": -0.46,
+      "max": 0.56,
+      "group": "Face"
+    },
+    {
+      "key": "mouthWidth",
+      "label": "Mouth width",
+      "targets": ["mouth-scale-horiz-incr"],
+      "min": -0.45,
+      "max": 0.54,
+      "group": "Face"
+    },
+    {
+      "key": "lipVolume",
+      "label": "Lip fullness",
+      "targets": ["mouth-upperlip-volume-incr", "mouth-lowerlip-volume-incr"],
+      "min": -0.4,
+      "max": 0.54,
+      "group": "Face"
+    },
+    {
+      "key": "earSize",
+      "label": "Ear size",
+      "targets": ["l-ear-scale-incr", "r-ear-scale-incr"],
+      "min": -0.42,
+      "max": 0.58,
+      "group": "Face"
+    },
+    {
+      "key": "faceAge",
+      "label": "Facial maturity",
+      "targets": ["head-age-incr"],
+      "min": 0,
+      "max": 0.9,
+      "group": "Face"
+    },
+    {
+      "key": "maturity",
+      "label": "Adult aging",
+      "targets": [],
+      "min": 0,
+      "max": 1,
+      "group": "Proportions"
     }
   ],
   "poses": {
@@ -596,7 +758,7 @@
       }
     }
   },
-  "fixedPhenotypes": { "age": 0.6666666666666666, "height": 0.5, "proportions": 0.5 },
+  "fixedPhenotypes": { "height": 0.5, "proportions": 0.5 },
   "heightRange": [95, 265],
   "builds": [
     { "label": "Balanced", "values": { "muscle": 0.45, "weight": 0.45 } },
@@ -938,6 +1100,79 @@
         "weight": 0.31,
         "muscle": 0.28
       }
+    },
+    {
+      "label": "Designed - Sculpted V",
+      "values": {
+        "shoulders": 0.56,
+        "waist": -0.2,
+        "vShape": 0.58,
+        "cinch": 0.47,
+        "latMass": 0.42,
+        "armMass": 0.48,
+        "deltMass": 0.55,
+        "pecMass": 0.53,
+        "weight": 0.28,
+        "muscle": 0.95,
+        "relief": 0.82,
+        "foreMass": 0.39,
+        "quadMass": 0.38,
+        "calfMass": 0.31,
+        "wristWidth": 0.23
+      }
+    },
+    {
+      "label": "Designed - Hourglass",
+      "values": {
+        "outerHip": 0.62,
+        "hips": 0.42,
+        "cinch": 0.65,
+        "seatDepth": 0.64,
+        "seatLift": 0.32,
+        "thighs": 0.3,
+        "legFat": 0.26,
+        "projection": 0.61,
+        "bustWidth": 0.27,
+        "upperPole": 0.41,
+        "bustLift": 0.25,
+        "firmness": 0.86,
+        "bustSoft": 0.27,
+        "weight": 0.41,
+        "muscle": 0.36
+      }
+    },
+    {
+      "label": "Designed - Power legs",
+      "values": {
+        "quadMass": 0.83,
+        "calfMass": 0.8,
+        "legLength": 0.33,
+        "kneeWidth": 0.38,
+        "ankleWidth": 0.28,
+        "seatDepth": 0.71,
+        "outerHip": 0.43,
+        "hips": 0.27,
+        "weight": 0.35,
+        "muscle": 0.83,
+        "relief": 0.89,
+        "armMass": 0.2
+      }
+    },
+    {
+      "label": "Designed - Elongated",
+      "values": {
+        "legLength": 0.8,
+        "shin": 0.7,
+        "armLength": 0.57,
+        "forearm": 0.49,
+        "neckLength": 0.48,
+        "headSize": 0.81,
+        "cinch": 0.54,
+        "shoulders": 0.05,
+        "hips": 0.18,
+        "weight": 0.26,
+        "muscle": 0.31
+      }
     }
   ],
   "profiles": [
@@ -1113,6 +1348,416 @@
     { "group": "Bust", "label": "Reset region", "values": {} },
     { "group": "Midsection", "label": "Reset region", "values": {} },
     { "group": "Hips & glutes", "label": "Reset region", "values": {} },
-    { "group": "Muscle volume", "label": "Reset region", "values": {} }
+    { "group": "Muscle volume", "label": "Reset region", "values": {} },
+    {
+      "group": "Face",
+      "label": "Angular",
+      "values": {
+        "jawWidth": 0.44,
+        "chinWidth": 0.32,
+        "cheekbones": 0.54,
+        "cheekVolume": -0.38,
+        "noseDepth": 0.26,
+        "mouthWidth": 0.19
+      }
+    },
+    {
+      "group": "Face",
+      "label": "Rounded",
+      "values": {
+        "chinHeight": -0.21,
+        "chinWidth": 0.29,
+        "cheekVolume": 0.55,
+        "cheekbones": -0.12,
+        "noseWidth": 0.19,
+        "lipVolume": 0.26
+      }
+    },
+    {
+      "group": "Face",
+      "label": "Mature",
+      "values": {
+        "faceAge": 0.8,
+        "cheekVolume": -0.28,
+        "cheekbones": 0.26,
+        "earSize": 0.19,
+        "noseDepth": 0.2,
+        "chinDepth": 0.17
+      }
+    },
+    {
+      "group": "Face",
+      "label": "Stylized",
+      "values": {
+        "eyeSize": 0.41,
+        "noseDepth": -0.37,
+        "noseWidth": -0.22,
+        "mouthWidth": -0.31,
+        "chinWidth": -0.49,
+        "chinHeight": -0.19,
+        "jawWidth": -0.34,
+        "cheekVolume": 0.14
+      }
+    },
+    { "group": "Face", "label": "Reset region", "values": {} }
+  ],
+  "adultAges": [0.6666666666666666, 1.0],
+  "survey": [
+    {
+      "label": "Male - Lean",
+      "values": {
+        "gender": 0,
+        "height": 178,
+        "maturity": 0.04,
+        "muscle": 0.51,
+        "weight": 0.31,
+        "relief": 0.21,
+        "hips": -0.25,
+        "hipDepth": -0.07,
+        "outerHip": -0.07,
+        "arms": 0.063,
+        "armFat": 0.029,
+        "armMass": 0.022,
+        "lowerFold": 0.027,
+        "roundBelly": 0.024
+      },
+      "target": [76, 91.2, 28.8]
+    },
+    {
+      "label": "Male - Middle",
+      "values": {
+        "gender": 0,
+        "height": 174.7,
+        "maturity": 0.31,
+        "muscle": 0.51,
+        "weight": 0.719,
+        "relief": 0.21,
+        "waist": 0.291,
+        "hips": -0.084,
+        "hipDepth": -0.006,
+        "outerHip": -0.091,
+        "arms": 0.214,
+        "armFat": 0.108,
+        "armMass": 0.075,
+        "flank": 0.154,
+        "lowerFold": 0.105,
+        "roundBelly": 0.286,
+        "adipose": 0.167
+      },
+      "target": [101.5, 103.3, 34.3]
+    },
+    {
+      "label": "Male - Full",
+      "values": {
+        "gender": 0,
+        "height": 173.9,
+        "maturity": 0.36,
+        "muscle": 0.51,
+        "weight": 0.888,
+        "relief": 0.21,
+        "waist": 0.518,
+        "hips": -0.104,
+        "hipDepth": -0.004,
+        "outerHip": -0.145,
+        "arms": 0.257,
+        "armFat": 0.132,
+        "armMass": 0.092,
+        "flank": 0.252,
+        "lowerFold": 0.125,
+        "roundBelly": 0.455,
+        "adipose": 0.288
+      },
+      "target": [115.2, 110.5, 36.9]
+    },
+    {
+      "label": "Male - Very full",
+      "values": {
+        "gender": 0,
+        "height": 174,
+        "maturity": 0.32,
+        "muscle": 0.51,
+        "weight": 1,
+        "relief": 0.21,
+        "waist": 0.694,
+        "hips": 0.21,
+        "hipDepth": 0.096,
+        "outerHip": -0.104,
+        "arms": 0.178,
+        "armFat": 0.061,
+        "armMass": 0.065,
+        "flank": 0.358,
+        "lowerFold": 0.149,
+        "roundBelly": 0.611,
+        "adipose": 0.919
+      },
+      "target": [142.4, 136.3, 43]
+    },
+    {
+      "label": "Male - Hip dominant",
+      "values": {
+        "gender": 0,
+        "height": 177.6,
+        "maturity": 0.01,
+        "muscle": 0.66,
+        "weight": 0.463,
+        "relief": 0.21,
+        "waist": 0.004,
+        "hips": -0.042,
+        "hipDepth": -0.012,
+        "outerHip": -0.013,
+        "arms": 0.112,
+        "armFat": 0.056,
+        "armMass": 0.039,
+        "roundBelly": 0.005
+      },
+      "target": [79.7, 96.6, 31]
+    },
+    {
+      "label": "Male - Waist dominant",
+      "values": {
+        "gender": 0,
+        "height": 174.8,
+        "maturity": 0.44,
+        "muscle": 0.51,
+        "weight": 0.86,
+        "relief": 0.21,
+        "waist": 0.754,
+        "hips": -0.181,
+        "hipDepth": -0.031,
+        "outerHip": -0.228,
+        "arms": 0.367,
+        "armFat": 0.189,
+        "armMass": 0.13,
+        "flank": 0.364,
+        "lowerFold": 0.102,
+        "roundBelly": 0.627,
+        "adipose": 0.242
+      },
+      "target": [122.8, 110.9, 37.4]
+    },
+    {
+      "label": "Male - Short",
+      "values": {
+        "gender": 0,
+        "height": 158.5,
+        "maturity": 0.34,
+        "muscle": 0.51,
+        "weight": 0.689,
+        "relief": 0.21,
+        "waist": 0.299,
+        "hips": -0.055,
+        "outerHip": -0.084,
+        "arms": 0.196,
+        "armFat": 0.096,
+        "armMass": 0.068,
+        "flank": 0.161,
+        "lowerFold": 0.108,
+        "roundBelly": 0.289,
+        "adipose": 0.247
+      },
+      "target": [94.2, 96.3, 31.5]
+    },
+    {
+      "label": "Male - Tall",
+      "values": {
+        "gender": 0,
+        "height": 190.5,
+        "maturity": 0.21,
+        "muscle": 0.51,
+        "weight": 0.66,
+        "relief": 0.21,
+        "waist": 0.187,
+        "hips": -0.055,
+        "outerHip": -0.056,
+        "arms": 0.148,
+        "armFat": 0.075,
+        "armMass": 0.053,
+        "flank": 0.112,
+        "lowerFold": 0.092,
+        "roundBelly": 0.199,
+        "adipose": 0.153
+      },
+      "target": [104.5, 110.4, 36.3]
+    },
+    {
+      "label": "Female - Lean",
+      "values": {
+        "gender": 1,
+        "height": 165.8,
+        "maturity": 0.11,
+        "muscle": 0.38,
+        "weight": 0.342,
+        "relief": 0.21,
+        "waist": -0.15,
+        "hips": -0.027,
+        "hipDepth": -0.016,
+        "outerHip": 0.043,
+        "arms": 0.117,
+        "armFat": 0.062,
+        "armMass": 0.043,
+        "flank": -0.099,
+        "adipose": 0.021
+      },
+      "target": [71.5, 91.7, 25.4]
+    },
+    {
+      "label": "Female - Middle",
+      "values": {
+        "gender": 1,
+        "height": 160.6,
+        "maturity": 0.34,
+        "muscle": 0.38,
+        "weight": 0.72,
+        "relief": 0.21,
+        "waist": 0.136,
+        "hips": 0.008,
+        "hipDepth": 0.009,
+        "outerHip": -0.04,
+        "arms": 0.23,
+        "armFat": 0.114,
+        "armMass": 0.081,
+        "flank": 0.077,
+        "lowerFold": 0.061,
+        "roundBelly": 0.161,
+        "adipose": 0.33
+      },
+      "target": [95.8, 106.3, 32.2]
+    },
+    {
+      "label": "Female - Full",
+      "values": {
+        "gender": 1,
+        "height": 160.3,
+        "maturity": 0.38,
+        "muscle": 0.38,
+        "weight": 0.902,
+        "relief": 0.21,
+        "waist": 0.257,
+        "hips": 0.08,
+        "hipDepth": 0.04,
+        "outerHip": -0.047,
+        "arms": 0.271,
+        "armFat": 0.142,
+        "armMass": 0.097,
+        "flank": 0.146,
+        "lowerFold": 0.086,
+        "roundBelly": 0.269,
+        "adipose": 0.641
+      },
+      "target": [113.1, 121.1, 37.2]
+    },
+    {
+      "label": "Female - Very full",
+      "values": {
+        "gender": 1,
+        "height": 159.9,
+        "maturity": 0.26,
+        "muscle": 0.38,
+        "weight": 1,
+        "relief": 0.21,
+        "waist": 0.31,
+        "hips": 0.442,
+        "hipDepth": 0.212,
+        "outerHip": 0.064,
+        "arms": 0.428,
+        "armFat": 0.24,
+        "armMass": 0.16,
+        "flank": 0.278,
+        "lowerFold": 0.242,
+        "roundBelly": 0.443,
+        "adipose": 1
+      },
+      "target": [136.6, 143.8, 44]
+    },
+    {
+      "label": "Female - Hip dominant",
+      "values": {
+        "gender": 1,
+        "height": 164.3,
+        "maturity": 0.11,
+        "muscle": 0.53,
+        "weight": 0.471,
+        "relief": 0.21,
+        "waist": -0.25,
+        "hips": 0.097,
+        "hipDepth": 0.029,
+        "outerHip": 0.137,
+        "arms": 0.092,
+        "armFat": 0.049,
+        "armMass": 0.033,
+        "flank": -0.167,
+        "adipose": 0.354
+      },
+      "target": [78.7, 104.7, 29.5]
+    },
+    {
+      "label": "Female - Waist dominant",
+      "values": {
+        "gender": 1,
+        "height": 160.5,
+        "maturity": 0.37,
+        "muscle": 0.38,
+        "weight": 0.878,
+        "relief": 0.21,
+        "waist": 0.577,
+        "hips": -0.092,
+        "hipDepth": -0.029,
+        "outerHip": -0.195,
+        "arms": 0.452,
+        "armFat": 0.244,
+        "armMass": 0.162,
+        "flank": 0.244,
+        "lowerFold": 0.094,
+        "roundBelly": 0.516,
+        "adipose": 0.225
+      },
+      "target": [113.5, 110.4, 35]
+    },
+    {
+      "label": "Female - Short",
+      "values": {
+        "gender": 1,
+        "height": 147,
+        "maturity": 0.39,
+        "muscle": 0.38,
+        "weight": 0.71,
+        "relief": 0.21,
+        "waist": 0.222,
+        "hips": 0.062,
+        "hipDepth": 0.03,
+        "outerHip": -0.047,
+        "arms": 0.266,
+        "armFat": 0.139,
+        "armMass": 0.093,
+        "flank": 0.128,
+        "lowerFold": 0.087,
+        "roundBelly": 0.236,
+        "adipose": 0.535
+      },
+      "target": [96.2, 104.5, 31.9]
+    },
+    {
+      "label": "Female - Tall",
+      "values": {
+        "gender": 1,
+        "height": 175.5,
+        "maturity": 0.18,
+        "muscle": 0.38,
+        "weight": 0.655,
+        "relief": 0.21,
+        "waist": 0.063,
+        "hips": 0.022,
+        "hipDepth": 0.012,
+        "outerHip": -0.013,
+        "arms": 0.139,
+        "armFat": 0.074,
+        "armMass": 0.05,
+        "flank": 0.043,
+        "lowerFold": 0.032,
+        "roundBelly": 0.077,
+        "adipose": 0.26
+      },
+      "target": [96.7, 112, 32.7]
+    }
   ]
 }

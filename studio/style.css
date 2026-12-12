@@ -919,3 +919,34 @@ dialog::backdrop {
 .profile select {
   flex: 1;
 }
+
+.sizes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.sizes input {
+  width: 100%;
+  border: 1px solid #49494e;
+  background: #26272a;
+  color: inherit;
+  margin-top: 5px;
+  padding: 9px 6px;
+  border-radius: 7px;
+  font-size: 16px;
+}
+#measurements button {
+  width: 100%;
+  min-height: 40px;
+  background: var(--accent);
+  color: #222;
+}
+#measurements p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+#tape {
+  margin: 6px 0;
+  font-variant-numeric: tabular-nums;
+}

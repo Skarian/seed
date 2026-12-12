@@ -1,10 +1,15 @@
+import test from 'node:test';
+import { applyBuild } from '../study.ts';
+import { defaults } from '../panel.ts';
+import { prepare } from '../cast.ts';
+import { fitMeasures } from '../measure.ts';
 import { Ray, Vector3 } from 'three';
 import { subdivision } from '../surface.ts';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { unpack } from '../character/kernel.ts';
+import { config, unpack } from '../character/kernel.ts';
 import meta from '../character/anny.json' with { type: 'json' };
 const bytes = gunzipSync(readFileSync(new URL('../public/character/anny.bin.gz', import.meta.url)));
 assert.equal(createHash('sha256').update(bytes).digest('hex'), meta.sha256);
@@ -106,4 +111,92 @@ export function navelDepth() {
   );
   const mean = left.clone().add(right).add(lower).add(upper).multiplyScalar(0.25);
   return mean.sub(center).dot(right.sub(left).cross(upper.sub(lower)).normalize());
+}
+
+for (const [i, { label, target }] of config.survey.entries()) {
+  await test('Standing circumferences for ' + label, () => {
+    const shape = applyBuild(defaults, config.builds.length + i);
+    const { waist, hip, arm } = prepare(asset, { shape }).prepared.measures;
+    for (const [j, n] of [waist, hip, arm].entries())
+      assert.ok(Math.abs(n - target[j]) < 0.3, label + ' ' + n + ' vs ' + target[j]);
+  });
+}
+await test('Fitting returns residuals and preserves unrelated settings', async () => {
+  const input = applyBuild(defaults, 0);
+  const fit = await fitMeasures(asset, input, [92, 102, 32], () => true);
+  assert.ok(fit && fit.error < 0.5);
+  for (const k of ['gender', 'height', 'muscle', 'maturity', 'headSize', 'cupsize'])
+    assert.equal(fit.shape[k], input[k]);
+  const impossible = await fitMeasures(asset, input, [12, 300, 4], () => true);
+  assert.ok(impossible && impossible.error > 1 && Number.isFinite(impossible.error));
+});
+
+await test('Same tape fit with different tissue distributions', async () => {
+  const shape = applyBuild(defaults, config.builds.length + 1);
+  for (const composition of ['soft', 'strong']) {
+    const fit = await fitMeasures(asset, shape, [101.5, 103.3, 34.3], () => true, composition);
+    assert.ok(fit && fit.error < 0.5, composition + ' residual ' + fit?.error);
+    assert.equal(fit.shape.muscle, composition === 'soft' ? 0.24 : 0.92);
+  }
+});
+
+export const builds = [
+  defaults,
+  ...config.survey.map((_, i) => applyBuild(defaults, config.builds.length + i)),
+  ...config.builds.flatMap((_, index) =>
+    [0, 1].map((gender) => applyBuild({ ...defaults, gender, height: gender ? 154 : 194 }, index)),
+  ),
+];
+if (process.argv.includes('--stress')) {
+  for (let i = 0; i < config.builds.length; i++)
+    for (const gender of [0, 1]) builds.push(applyBuild({ ...defaults, gender, maturity: 1 }, i));
+}
+export const presetCount = builds.length;
+if (process.argv.includes('--stress')) {
+  for (const [i, profile] of config.profiles.entries()) {
+    if (!Object.keys(profile.values).length) continue;
+    for (const gender of [0, 1])
+      builds.push(applyBuild(applyBuild({ ...defaults, gender }, 0), 'region' + i));
+  }
+  const groups = new Set([...config.regions.map((r) => r.group), 'All']);
+  const ends = [0, 1].flatMap((gender) =>
+    (['min', 'max'] as const).map((limit) => ({ gender, limit })),
+  );
+  for (const { gender, limit } of ends)
+    for (const group of groups) {
+      const max = limit === 'max';
+      const shape = applyBuild({ ...defaults, gender }, 0);
+      for (const r of config.regions.filter((item) => group === 'All' || item.group === group))
+        shape[r.key] = r[limit];
+      if (group === 'All' || group === 'Bust')
+        Object.assign(shape, { cupsize: Number(max), bustSoft: Number(max) });
+      if (group === 'All')
+        Object.assign(shape, {
+          height: max ? 265 : 95,
+          headSize: max ? 1.65 : 0.78,
+          weight: Number(max),
+          muscle: Number(max),
+          gluteSoft: Number(max),
+          bellySoft: Number(max),
+        });
+      builds.push(shape);
+    }
+  let seed = 83;
+  const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < 72; i++) {
+    const shape: Record<string, number> = {
+      ...defaults,
+      gender: random(),
+      weight: random(),
+      muscle: random(),
+      cupsize: random(),
+      height: 95 + 170 * random(),
+      headSize: 0.78 + random() * 0.87,
+      bustSoft: random(),
+      bellySoft: random(),
+      gluteSoft: random(),
+    };
+    for (const { key, min, max } of config.regions) shape[key] = min + (max - min) * random();
+    builds.push(shape);
+  }
 }

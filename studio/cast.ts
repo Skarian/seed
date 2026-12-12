@@ -1,3 +1,4 @@
+import { measureLabel, fitMeasures } from './measure.ts';
 import { Quaternion, Vector3 } from 'three';
 import type { Asset, Shape, State, App, View, Actor, Rig } from './types.ts';
 import { AnnyRig, prepareCharacter, groundPose, mirrorPose } from './character/posing.ts';
@@ -32,6 +33,8 @@ export function reshape(app: App, asset: Asset, shape: Shape) {
   const s = app.state;
   s.shape = shape;
   Object.assign(app, prepare(asset, s));
+  const tape = document.getElementById('tape');
+  if (tape) tape.textContent = measureLabel(app.prepared);
   const measure = document.getElementById('head-count');
   if (measure) measure.textContent = app.prepared.standingHeads.toFixed(1);
   const pinned = Object.keys(s.pins).length;
@@ -234,4 +237,36 @@ export function thumbnails(app: App, stage: View) {
   }
   stage.resize();
   stage.renderer.shadowMap.enabled = true;
+}
+
+export async function fitForm(event: SubmitEvent, app: App, asset: Asset) {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || form.id !== 'measurements') return;
+  event.preventDefault();
+  const values = new FormData(form);
+  const button = form.querySelector('button');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  button.textContent = 'Fitting...';
+  const shape = app.state.shape;
+  const inputs = form.querySelectorAll('input,select');
+  for (const input of inputs) input.setAttribute('disabled', '');
+  const active = () => form.isConnected && app.state.shape === shape;
+  try {
+    const target = ['waist', 'hip', 'arm'].map((key) => Number(values.get(key)));
+    const result = await fitMeasures(asset, shape, target, active, values.get('composition'));
+    if (!active() || !result) return;
+    app.remember();
+    reshape(app, asset, result.shape);
+    app.refresh(true);
+    app.message(
+      result.error < 0.5
+        ? 'Measurements fitted'
+        : 'Closest available fit. Check the resulting measurements.',
+    );
+  } finally {
+    for (const input of inputs) input.removeAttribute('disabled');
+    button.disabled = false;
+    button.textContent = 'Fit measurements';
+  }
 }

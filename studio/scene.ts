@@ -320,7 +320,15 @@ export class Stage {
   closeup = false;
   detail(key: string, app: App) {
     if (app.state.lock) return app.message('Unlock the camera in Stage to change view');
-    this.frame(null, app.rig.position(key), (0.72 * app.state.shape.height) / 170);
+    const { height, headSize } = app.state.shape;
+    const focus = app.rig.position(key);
+    if (key === 'head') {
+      const q = app.rig.nodes.head.getWorldQuaternion(new T.Quaternion());
+      focus.add(
+        new T.Vector3(0, 0.044, 0.035).applyQuaternion(q).multiplyScalar((headSize * height) / 170),
+      );
+    }
+    this.frame(null, focus, ((key === 'head' ? 0.39 * headSize : 0.72) * height) / 170);
   }
   view(index: number) {
     const angle = [0, 0.68, Math.PI / 2, Math.PI][index];

@@ -76,7 +76,9 @@ function sculptFields(
   adjacent: number[][],
   pairs: number[],
 ) {
-  const indices = meta.knots.flatMap((k, i) => (k.slice(1).every((x) => x === 0.5) ? [i] : []));
+  const indices = meta.knots.flatMap((k, i) =>
+    k[4] === config.adultAges[0] && k.slice(1, 4).every((x) => x === 0.5) ? [i] : [],
+  );
   const neutral = (data: ArrayLike<number>, n: number) => {
     const out = new Float64Array(n * 3);
     for (const i of indices) blendInto(out, data, i * n * 3, 1 / indices.length);
@@ -252,9 +254,12 @@ export function createRestModel(asset: Asset, input: Shape) {
   const vertices = new Float64Array(n),
     heads = new Float64Array(b * 3),
     covariance = new Float64Array(b * 9);
-  meta.knots.forEach(([gender, muscle, weight], i) => {
+  meta.knots.forEach(([gender, muscle, weight, , age], i) => {
     const w =
-      (gender ? s.gender : 1 - s.gender) * bracket(s.muscle, muscle) * bracket(s.weight, weight);
+      (age === config.adultAges[0] ? 1 - s.maturity : s.maturity) *
+      (gender ? s.gender : 1 - s.gender) *
+      bracket(s.muscle, muscle) *
+      bracket(s.weight, weight);
     blendInto(vertices, a.vertices, i * n, w);
     blendInto(heads, a.heads, i * b * 3, w);
     blendInto(covariance, a.covariance, i * b * 9, w);

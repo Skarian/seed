@@ -1,5 +1,6 @@
-import type { Shape, State, View, Study } from './types.ts';
-import { actor } from './cast.ts';
+import type { App, Asset, Shape, State, View, Study } from './types.ts';
+import { retained, fitMeasures } from './measure.ts';
+import { actor, reshape, preset, castAction } from './cast.ts';
 import { config, sanitize, unpack } from './character/kernel.ts';
 import { CHAINS, JOINTS, sanitizePose } from './character/posing.ts';
 import { defaults, regionValues, $ } from './panel.ts';
@@ -244,15 +245,10 @@ export function applyBuild(shape: Shape, index: string | number): Shape {
     if (!profile) return shape;
     return { ...shape, ...regionValues(profile) };
   }
-  const build = config.builds[Number(index)];
+  const build = config.builds[Number(index)] ?? config.survey[Number(index) - config.builds.length];
   if (!build) return shape;
-  const result: Shape = {
-    ...defaults,
-    ...config.defaults,
-    gender: shape.gender,
-    height: shape.height,
-    cupsize: shape.cupsize,
-  };
+  const result: Shape = { ...defaults, ...config.defaults };
+  for (const key of retained) result[key] = shape[key];
   for (const [key, value] of Object.entries(build.values))
     if (typeof value === 'number') result[key] = value;
   return result;
@@ -317,4 +313,39 @@ export async function loadAsset() {
           new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip')),
         ).arrayBuffer();
   return unpack(meta, buffer);
+}
+
+export async function startExample(name: string, app: App, asset: Asset) {
+  const { state } = app;
+  if (name === 'duet') {
+    castAction(app, asset, 'add');
+    castAction(app, asset, 'pair');
+    Object.assign(state, { set: 'Arcade', grid: false, mode: 'Stage', format: '4:5' });
+    return 'Palm to palm';
+  }
+  if (!['anatomy', 'anime', 'composition'].includes(name)) return null;
+  Object.assign(state, { mode: 'Body', grid: false, handles: false });
+  if (name === 'composition') {
+    const i = config.survey.findIndex((b) => b.label === 'Male - Middle');
+    const base = applyBuild(defaults, config.builds.length + i);
+    for (const distribution of ['soft', 'strong']) {
+      const result = await fitMeasures(
+        asset,
+        base,
+        config.survey[i].target,
+        () => true,
+        distribution,
+      );
+      if (distribution === 'strong') castAction(app, asset, 'add');
+      reshape(app, asset, result?.shape ?? base);
+      preset(app, 1);
+      state.color = 'Porcelain';
+    }
+    return 'Same measurements';
+  }
+  const anime = name === 'anime';
+  const shape = { ...defaults, gender: 1, cupsize: anime ? 0.38 : 0.64 };
+  reshape(app, asset, applyBuild(shape, anime ? 21 : 17));
+  preset(app, anime ? 1 : 8);
+  return anime ? 'Anime proportions' : 'Anatomy study';
 }

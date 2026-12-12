@@ -131,7 +131,26 @@ try {
     const heads = Number(await page.textContent('#head-count'));
     assert.ok(heads >= min && heads <= max, label + ' head count ' + heads);
   }
+  await page.selectOption('#build', { label: 'Female - Middle' });
+  const tape = page.locator('#tape');
+  const previousTape = await tape.textContent();
+  assert.match(previousTape ?? '', /95.8.*106.4.*32.2/);
+  await page.getByText('Fit by measurement', { exact: true }).tap();
+  for (const [name, value] of Object.entries({ waist: 88, hip: 104, arm: 31 }))
+    await page.locator('#measurements input[name=' + name + ']').fill(String(value));
+  await page.getByRole('button', { name: 'Fit measurements' }).tap();
+  await page.getByText('Measurements fitted', { exact: true }).waitFor();
+  assert.notEqual(await tape.textContent(), previousTape);
+  await action('undo').tap();
+  assert.equal(await tape.textContent(), previousTape);
+  await page.locator('summary').filter({ hasText: 'Face' }).tap();
+  await page.getByLabel('Face profile').selectOption({ label: 'Angular' });
   await page.selectOption('#build', '9');
+  assert.equal(
+    await page.getByLabel('Face profile').locator('option:checked').textContent(),
+    'Angular',
+  );
+  await page.getByLabel('Face profile').selectOption({ label: 'Reset region' });
   assert.equal(await page.inputValue('#build'), '9');
   const profile = page.getByLabel('Bust profile');
   await profile.selectOption({ label: 'Enhanced round' });

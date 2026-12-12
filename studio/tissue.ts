@@ -8,7 +8,10 @@ export function tissueChart(
   meta: typeof import('./character/anny.json'),
   arrays: Record<string, Float32Array | Uint32Array>,
 ) {
-  const id = meta.knots.findIndex(([g, m, w, c]) => g === 1 && m === 0.5 && w === 0.5 && c === 0.5);
+  const id = meta.knots.findIndex(
+    ([g, m, w, c, age]) =>
+      g === 1 && m === 0.5 && w === 0.5 && c === 0.5 && age === meta.knots[0][4],
+  );
   if (id < 0) throw Error('Missing neutral anatomical reference.');
   const chart = new Float32Array(meta.vertexCount * 3);
   const start = id * meta.vertexCount * 3,

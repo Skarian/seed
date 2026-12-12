@@ -105,6 +105,7 @@ export function prepareCharacter(asset: Asset, settings: Shape) {
     scale,
     floor: lo,
     standingHeads: 0,
+    measures: { arm: 0, waist: 0, hip: 0 },
     index,
     sections,
     crease: new Map<string, number[]>(),

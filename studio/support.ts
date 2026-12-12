@@ -62,18 +62,22 @@ export function palmOnSeat(rig: Rig, pose: Pose, side: string, seat: number) {
     new Vector3(0.25 * sign, 0.082, 0.97).normalize(),
     new Vector3(0, -1, 0),
   );
-  const placed = rig.setAngles(flat, 'finger1-1.' + side, [-16, 21 * sign, -sign * 9], false);
-  const { vertices } = evaluatePose(prepared, placed);
-  smoothFolds(vertices, asset);
-  relaxSkin(vertices, prepared);
-  let bottom = Infinity;
-  for (let i = 0; i < asset.meta.vertexCount; i++) {
-    const label = asset.dominant[i];
-    if (!label.endsWith(side) || !/^(wrist|metacarpal|finger)/.test(label)) continue;
-    bottom = Math.min(bottom, vertices[i * 3 + 1]);
+  let placed = rig.setAngles(flat, 'finger1-1.' + side, [-16, 21 * sign, -sign * 9], false);
+  for (let pass = 0; pass < 3; pass++) {
+    const { vertices } = evaluatePose(prepared, placed);
+    smoothFolds(vertices, asset);
+    relaxSkin(vertices, prepared);
+    let bottom = Infinity;
+    for (let i = 0; i < asset.meta.vertexCount; i++) {
+      const label = asset.dominant[i];
+      if (!label.endsWith(side) || !/^(wrist|metacarpal|finger)/.test(label)) continue;
+      bottom = Math.min(bottom, vertices[i * 3 + 1]);
+    }
+    if (Math.abs(seat - bottom) < 0.0004 * size) break;
+    target.y += seat - bottom;
+    placed = rig.reach(placed, key, target, pole);
   }
-  target.y += seat - bottom;
-  return rig.reach(placed, key, target, pole);
+  return placed;
 }
 
 export function meetPalm(rig: Rig, pose: Pose, sign: number, height: number) {
@@ -202,10 +206,15 @@ export function palmOnThigh(rig: Rig, pose: Pose, v: Float32Array) {
   }
   target.y = high + (0.025 + 0.011 * prepared.model.settings.adipose) * size;
   const bulk = prepared.model.settings.adipose;
-  target.x += (0.024 + 0.04 * bulk) * size;
+  // Large waist sections need a wider elbow path even when the hand
+  // can still rest over the centre of the knee.
+  const room = Math.min(0.05, Math.max(0, prepared.measures.waist / size - 133) * 0.0024);
+  target.x += (0.024 + 0.04 * bulk + room * 0.52) * size;
   const pole = target
     .clone()
-    .add(new Vector3(0.16 + bulk * 0.26, 0.05, -0.31 + 0.17 * bulk).multiplyScalar(size));
+    .add(
+      new Vector3(0.16 + bulk * 0.26, 0.05, -0.31 + 0.17 * bulk + room * 2).multiplyScalar(size),
+    );
   const desired = target
     .clone()
     .sub(shoulder)
@@ -313,7 +322,10 @@ export function palmOnBelly(rig: Rig, pose: Pose, mask: Float32Array, shape: Sha
   }
   target.addScaledVector(
     front,
-    Math.min(0.07 * size, -gap + (0.002 + 0.005 * reliefScale(shape)) * size),
+    Math.min(
+      0.07 * size,
+      -gap + (0.002 + 0.004 * shape.maturity + 0.005 * reliefScale(shape)) * size,
+    ),
   );
   return rig.reach(flat, key, target, pole);
 }
