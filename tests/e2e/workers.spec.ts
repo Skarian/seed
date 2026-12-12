@@ -169,9 +169,8 @@ test('a worker fetches failed base models through this PC, and a failed quit say
 
   await card.getByRole('button', { name: 'Cancel jobs and quit now' }).click();
   await confirm.getByRole('button', { name: 'Quit now' }).click();
-  await expect(confirm).toBeHidden();
-  expect(quits).toBe(2);
   await expectWorkerStatus(page, 'No workers running');
+  expect(quits).toBe(2);
 });
 
 test('Activity opens a released worker at its startup logs, which outlast a failed refresh', async ({

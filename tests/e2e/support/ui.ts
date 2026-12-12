@@ -61,6 +61,7 @@ export async function openWorkers(page: Page, view?: 'Add workers') {
 
 /** Closes the GPU workers dialog and checks the sidebar status line. */
 export async function expectWorkerStatus(page: Page, text: string) {
+  await expect(page.getByRole('alertdialog')).toBeHidden();
   await expect(async () => {
     const close = page.getByRole('button', { name: 'Close GPU workers' });
     if (await close.isVisible()) await close.click();
