@@ -26,7 +26,14 @@ export type PreviewNav = {
   total: number;
   noun: 'file' | 'output' | 'input';
   go: (index: number) => void;
-  slots?: { key: string; id?: string; kind?: string; status?: string; percent?: number }[];
+  slots?: {
+    key: string;
+    ratio?: number;
+    id?: string;
+    kind?: string;
+    status?: string;
+    percent?: number;
+  }[];
   more?: boolean;
   loading?: boolean;
 };
@@ -272,20 +279,25 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
           tabIndex={i === nav.index ? 0 : -1}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
-          className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
+          className="group grid h-11 shrink-0 place-items-center sm:h-[52px]"
           onClick={() => nav.go(i)}
         >
-          {slot.id ? (
-            <MediaThumb
-              kind={slot.kind ?? 'image'}
-              image={thumbnail(slot.id)}
-              video={slot.kind === 'video' ? content(slot.id) : undefined}
-            />
-          ) : slot.percent === undefined ? (
-            slot.status
-          ) : (
-            `${slot.percent}%`
-          )}
+          <span
+            style={{ aspectRatio: slot.ratio ?? 1 }}
+            className="flex h-full items-center justify-center overflow-hidden rounded-md border-2 border-transparent bg-surface text-xs group-aria-current:border-accent-ink"
+          >
+            {slot.id ? (
+              <MediaThumb
+                kind={slot.kind ?? 'image'}
+                image={thumbnail(slot.id)}
+                video={slot.kind === 'video' ? content(slot.id) : undefined}
+              />
+            ) : slot.percent === undefined ? (
+              slot.status
+            ) : (
+              `${slot.percent}%`
+            )}
+          </span>
         </button>
       ))}
     </nav>

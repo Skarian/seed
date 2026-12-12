@@ -103,7 +103,7 @@ async function geometry(dialog: Locator, strip: boolean) {
     if (!!nav !== hasStrip) throw Error('Unexpected filmstrip presence');
     if (!nav) return null;
     const highlighted = [...nav.querySelectorAll('button')].filter((slot) => {
-      const css = getComputedStyle(slot);
+      const css = getComputedStyle(slot.firstElementChild ?? slot);
       return (
         css.borderTopColor !== 'rgba(0, 0, 0, 0)' ||
         (slot.matches(':focus-visible') && css.outlineStyle !== 'none')
@@ -127,6 +127,61 @@ async function geometry(dialog: Locator, strip: boolean) {
 }
 
 type Layout = Awaited<ReturnType<typeof geometry>>;
+
+async function exerciseZoom(dialog: Locator, baseline: Layout, image: Locator) {
+  const page = dialog.page();
+  const surface = image.locator('..');
+  const box = await surface.boundingBox();
+  if (!box) throw Error('Missing image surface');
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  const reset = dialog.getByRole('button', { name: 'Reset zoom' });
+  await expect(reset).toBeHidden();
+  const phone = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  if (phone) {
+    const touch = await page.context().newCDPSession(page);
+    await gesture(
+      touch,
+      [-1, 1].map((sign) => ({
+        from: { x: x + sign * 15, y },
+        to: { x: x + sign * 45, y },
+      })),
+    );
+    await gesture(touch, [{ from: { x, y }, to: { x: x + 80, y } }]);
+    await touch.detach();
+    expect(await page.evaluate(() => visualViewport?.scale)).toBe(1);
+  } else {
+    await surface.click();
+    await expect(reset).toHaveText(/200%/);
+    await page.mouse.wheel(0, -200);
+    await expect(reset).toHaveText(/600%/);
+    for (const direction of [-1, 1]) {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + direction * box.width * 6, y + direction * box.height * 6);
+      await page.mouse.up();
+      const actual = await image.evaluate((img: HTMLImageElement) => {
+        const fit = Math.min(
+          img.clientWidth / img.naturalWidth,
+          img.clientHeight / img.naturalHeight,
+        );
+        const transform = new DOMMatrix(getComputedStyle(img).transform);
+        return [
+          [transform.e, Math.max(0, (img.naturalWidth * fit * 6 - img.clientWidth) / 2)],
+          [transform.f, Math.max(0, (img.naturalHeight * fit * 6 - img.clientHeight) / 2)],
+        ] as const;
+      });
+      for (const [offset, limit] of actual) expect(offset).toBeCloseTo(direction * limit, 1);
+      expect(await geometry(dialog, !!baseline)).toEqual(baseline);
+    }
+  }
+  await expect(reset).toBeInViewport();
+  expect(await geometry(dialog, !!baseline)).toEqual(baseline);
+  if (phone) await reset.click();
+  else await surface.click();
+  await expect(reset).toBeHidden();
+  expect(await geometry(dialog, !!baseline)).toEqual(baseline);
+}
 
 async function panels(
   dialog: Locator,
@@ -157,11 +212,7 @@ async function panels(
     if (await stage.locator('img').count()) {
       if (await stage.getByRole('button', { name: 'Dismiss details and view media' }).isVisible())
         continue;
-      await media.locator('..').dblclick();
-      const reset = stage.getByRole('button', { name: 'Reset zoom' });
-      await expect(reset).toBeInViewport();
-      expect(await geometry(dialog, !!baseline)).toEqual(baseline);
-      await reset.click();
+      await exerciseZoom(dialog, baseline, media);
     }
   }
   await toggle.click();
@@ -263,6 +314,14 @@ for (const [width, height] of [
       await stage.locator('img').evaluate((e: HTMLImageElement) => e.decode());
       await expect(dialog.getByRole('button', { name: 'Close preview' })).toBeFocused();
       const baseline = await geometry(dialog, strip);
+      if (strip) {
+        const slots = dialog.locator('nav button > span');
+        for (const [i, shape] of shapes.entries()) {
+          const box = await slots.nth(i).boundingBox();
+          if (!box) throw Error('Missing filmstrip slot');
+          expect(box.width / box.height).toBeCloseTo(shape.width / shape.height, 1);
+        }
+      }
       if (width < 640) {
         const info = dialog.getByRole('button', { name: 'Details', exact: true });
         await info.click();
@@ -300,6 +359,10 @@ for (const [width, height] of [
         }
         if (i < ids.length) {
           await panels(dialog, baseline, shapes[i]);
+          if (strip && i < images.length) {
+            await stage.locator('img').locator('..').click();
+            await expect(stage.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+          }
         } else {
           await expect(stage.getByRole('alert')).toContainText(
             item.state === 'failed' ? 'Failed' : 'Generating',

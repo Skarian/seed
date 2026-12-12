@@ -333,6 +333,7 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
     .flatMap((job) =>
       (job.outputs.length ? job.outputs : [undefined]).map((id) => ({
         key: id ?? job.id,
+        ratio: job.output_dimensions && job.output_dimensions.width / job.output_dimensions.height,
         id,
         job,
         kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
