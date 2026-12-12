@@ -62,6 +62,7 @@ test('decide on two requests one at a time, and retry the one that could not sta
   // The last request waiting offers to approve both.
   await expect(forest.getByRole('button', { name: 'Approve all 2' })).toBeVisible();
   await expect(lake.getByRole('button', { name: 'Approve all 2' })).toBeHidden();
+  await expect(forest.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
 
   // No worker can take it yet, so approving offers GPU workers. It starts without waiting for
   // the forest, and starting fails once.
@@ -84,7 +85,7 @@ test('decide on two requests one at a time, and retry the one that could not sta
   await expect(forest.getByRole('button', { name: 'Cancel' })).toBeVisible();
   await expect(lake.getByText('Couldn’t start')).toBeVisible();
 
-  await lake.getByRole('button', { name: 'Retry start' }).click();
+  await lake.getByRole('button', { name: 'Retry' }).click();
   await expect(workers).toBeVisible();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(lake.getByText('Couldn’t start')).toBeHidden();
@@ -107,7 +108,7 @@ test('with a worker ready, an approved request starts and a slower read does not
   await page.goto('/chat');
   await send(page, 'A mountain lake at dawn please');
   await cards(page).getByRole('button', { name: 'Approve' }).click();
-  const preparing = cards(page).getByText('Preparing…');
+  const preparing = cards(page).getByText('Preparing');
   await expect(preparing).toBeVisible();
 
   // A read taken while the request is preparing comes back after the approval does.
@@ -132,18 +133,18 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await send(page, 'A mountain lake at dawn please');
   const card = cards(page);
   await card.getByRole('button', { name: 'Approve' }).click();
-  await expect(card.getByText('Preparing…')).toBeVisible();
+  await expect(card.getByText('Preparing')).toBeVisible();
 
   const held = await holdChatRead(page);
   await held.read;
-  // The card's own Stop works while its Approve still waits for the start.
-  await card.getByRole('button', { name: 'Stop' }).click();
+  // Cancellation remains available while approval waits for the start.
+  await card.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
   const stopped = card.getByText('Stopped');
   await expect(stopped).toBeVisible();
   seed.gpu.scenario.start = 'ok';
   held.release();
-  await expectSteady(stopped, card.getByText('Preparing…'));
+  await expectSteady(stopped, card.getByText('Preparing'));
   const composerStop = page.getByRole('form', { name: 'Message' }).getByRole('button', {
     name: 'Stop',
     exact: true,

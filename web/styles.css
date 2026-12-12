@@ -154,3 +154,22 @@
     }
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .request-shimmer::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 35%, var(--color-accent-soft), transparent 65%);
+    opacity: 0.4;
+    animation: request-sweep 3.5s ease-in-out infinite;
+  }
+  @keyframes request-sweep {
+    from {
+      translate: -100%;
+    }
+    to {
+      translate: 100%;
+    }
+  }
+}

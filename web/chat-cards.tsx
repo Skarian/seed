@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
+import { jobActive, jobNeedsAttention, jobState, jobStateLabels } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
@@ -10,7 +10,7 @@ import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs } from './jobs.js';
 import { ContextMenu, Popover, PopoverClose } from './overlays.js';
 import { OutputPreview } from './preview.js';
-import { Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
+import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
 
 // A request the assistant prepared, in the chat's timeline: its state, decision and outputs.
 
@@ -52,10 +52,10 @@ export function requestStatus(
   if (revision.number !== card.revisions.at(-1)?.number) return { label: 'Replaced' };
   if (revision.decision === 'denied') return { label: 'Denied' };
   if (group.state === 'stopped') return { label: 'Stopped' };
-  if (revising(chat, revision)) return { label: 'Revising…' };
+  if (revising(chat, revision)) return { label: 'Revising' };
   if (!reviewable(group) || revision.decision === 'undecided') return undefined;
-  if (!revision.start_error) return { label: 'Preparing…' };
-  return { label: 'Couldn’t start', error: revision.start_error, retry: 'Retry start' };
+  if (!revision.start_error) return { label: 'Preparing' };
+  return { label: 'Couldn’t start', error: revision.start_error, retry: 'Retry' };
 }
 /** A review whose requests can be decided: one the assistant may still be adding to too. */
 const reviewable = (group: ChatGroup) => group.state === 'reviewing' || group.state === 'revising';
@@ -100,25 +100,20 @@ function approveAll(
   group: ChatGroup,
   card: ChatCard,
   decide: ReturnType<typeof useChatActions>['decide'],
-): Action[] {
+): Action {
   const waiting = undecided(chat, group);
-  if (waiting.length < 2 || waiting.at(-1)?.id !== card.id) return [];
+  const targets = waiting.at(-1)?.id === card.id ? waiting : [card];
   const run = async () => {
-    for (const item of waiting) {
+    for (const item of targets) {
       const latest = item.revisions.at(-1);
       if (latest) await decide(chat.id, item.id, latest.number, true);
     }
   };
-  return [{ label: `Approve all ${waiting.length}`, tone: 'primary', run }];
+  const label = targets.length > 1 ? `Approve all ${targets.length}` : 'Approve';
+  return [label, run, 'primary'];
 }
 
-type Action = {
-  label: string;
-  run: () => unknown;
-  tone?: 'primary' | 'danger-outline';
-  /** Usable while another action on this card is still running. */
-  anytime?: boolean;
-};
+type Action = [label: string, run: () => unknown, tone?: 'primary'];
 type CardProps = {
   chat: ChatDetails;
   group: ChatGroup;
@@ -131,7 +126,7 @@ type CardProps = {
 };
 /** The buttons a request offers in its state. */
 function useCardActions(
-  { chat, group, card, revision, onReview, onStop }: Omit<CardProps, 'onOpen' | 'onMention'>,
+  { chat, group, card, revision, onStop }: Omit<CardProps, 'onOpen' | 'onMention'>,
   jobs: JobRecord[],
   show: (job: string) => void,
 ) {
@@ -146,32 +141,22 @@ function useCardActions(
   const list: Action[] = [];
   const pending = reviewable(group) && revision.decision === 'undecided' && !status;
   if (pending)
-    list.push(
-      { label: 'Deny', run: () => decide(false), tone: 'danger-outline' },
-      { label: 'Approve', run: () => decide(true), tone: 'primary' },
-      ...approveAll(chat, group, card, actions.decide),
-    );
-  if (status?.label === 'Preparing…' && onStop)
-    // Approve is still waiting for the start it asked for, and Stop is how to end that wait.
-    list.push({ label: 'Stop', run: onStop, tone: 'danger-outline', anytime: true });
-  if (status?.retry)
-    list.push(
-      { label: 'Edit request', run: () => onReview(card.id) },
-      { label: status.retry, run: () => decide(true), tone: 'primary' },
-    );
+    list.push(['Deny', () => decide(false)], approveAll(chat, group, card, actions.decide));
+  if (status?.label === 'Preparing' && onStop)
+    // Allow cancellation while approval is still awaiting a start.
+    list.push(['Cancel', onStop]);
+  if (status?.retry) list.push([status.retry, () => decide(true), 'primary']);
   if (running.length)
-    list.push({
-      label: 'Cancel',
-      tone: 'danger-outline',
-      run: () =>
-        Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
-    });
+    list.push([
+      'Cancel',
+      () => Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
+    ]);
   if (jobs.length && !attention && jobs.every((job) => jobState(job) === 'failed'))
-    list.push({ label: 'Retry', run: () => actions.retry(chat.id, card.id, revision.number) });
-  if (attention) list.push({ label: 'Resolve issue', run: () => show(attention.id) });
-  const branch =
-    jobs.length > 0 && !running.length && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
-  return { list, status, pending, editable: pending || running.length > 0, branch };
+    list.push(['Retry', () => actions.retry(chat.id, card.id, revision.number), 'primary']);
+  if (attention) list.push(['Resolve issue', () => show(attention.id), 'primary']);
+  const branch = jobs.length > 0 && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
+  const editable = pending || running.length > 0 || !!status?.retry;
+  return { list, status, pending, branch, editable };
 }
 
 /** The latest entry of a revised request steps through its revisions in place, and returns
@@ -241,123 +226,138 @@ function Revisions({ revision, revisions }: { revision: ChatRevision; revisions:
   ) : null;
 }
 
-export function RequestCard({ onMention, ...props }: CardProps) {
-  const revisions = useShownRevision(props.card, props.revision);
+function cardLabel(jobs: JobRecord[], status: Status | undefined, pending: boolean) {
+  const states = jobs.map((job) => (job.recovery_blocked ? 'blocked' : jobState(job)));
+  const state =
+    'blocked unknown failed cancelling running saving starting queued cancelled completed'
+      .split(' ')
+      .find((s) => states.includes(s));
   return (
-    <ContextMenu
-      items={[
-        { label: 'Edit request', onSelect: () => props.onReview(props.card.id) },
-        { label: 'Mention in chat', onSelect: () => onMention(props.card.id) },
-      ]}
-    >
-      <CardBody {...props} revision={revisions.shown} revisions={revisions} />
-    </ContextMenu>
+    status?.label ??
+    (state === 'completed' ? 'Done' : state && jobStateLabels[state]) ??
+    (pending ? 'Review' : 'Preparing')
   );
 }
-
+function chipTone(label: string) {
+  if (['Review', 'Starting', 'Preparing', 'Revising', 'Saving', 'Generating'].includes(label))
+    return 'accent';
+  if (['Cancelling', 'Needs action', 'Status unknown'].includes(label)) return 'warn';
+  if (['Denied', 'Failed', 'Couldn’t start'].includes(label)) return 'danger';
+  return label === 'Done' ? 'success' : 'neutral';
+}
 type Shown = ReturnType<typeof useShownRevision>;
-type BodyProps = Omit<CardProps, 'onMention'> & { revisions: Shown };
-/** The card itself. Extra props come from the long-press menu's trigger. */
-function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof BodyProps>) {
-  const { chat, group, card, revision, onReview, onOpen, onStop, revisions, className, ...rest } =
-    props;
+export function RequestCard(props: CardProps) {
+  const { chat, card, onOpen, onReview, onMention } = props;
+  const revisions = useShownRevision(card, props.revision),
+    revision = revisions.shown;
   const { busy, error, run } = useRun();
   const [preview, setPreview] = useState<string>();
   const [details, setDetails] = useState<string>();
   const jobs = chat.jobs
     .filter((job) => revision.job_ids.includes(job.id))
     .sort((a, b) => a.submission_index - b.submission_index);
-  const { list, status, pending, editable, branch } = useCardActions(
-    { chat, group, card, revision, onReview, onStop },
+  const { list, status, pending, branch, editable } = useCardActions(
+    { ...props, revision },
     jobs,
     setDetails,
   );
+  const label = cardLabel(jobs, status, pending);
   return (
-    <article
-      {...rest}
-      aria-label={`${workflowNames[card.workflow]} request`}
-      className={cx(
-        className,
-        requestWidth,
-        'overflow-hidden rounded-lg border bg-surface',
-        pending ? 'border-accent/40 shadow-float' : 'border-line',
-      )}
-    >
-      <RequestHeader
-        request={revision.request}
-        output={jobs.find((job) => job.outputs.length)?.outputs[0]}
-        onOpen={onOpen}
-        cardLabel={jobs.length ? 'View job details' : 'Review request'}
-        onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
+    <ContextMenu items={[{ label: 'Mention in chat', onSelect: () => onMention(card.id) }]}>
+      <article
+        aria-label={`${workflowNames[card.workflow]} request`}
+        className={cx(
+          requestWidth,
+          'overflow-hidden rounded-lg border bg-surface',
+          ['Denied', 'Replaced'].includes(label) && 'opacity-70',
+          pending ? 'border-accent/40 shadow-float' : 'border-line',
+        )}
       >
-        <Revisions revision={revision} revisions={revisions} />
-        {editable && (
-          <IconButton label="Edit request" size="sm" onClick={() => onReview(card.id)}>
-            {icons.edit}
-          </IconButton>
-        )}
-      </RequestHeader>
-      {jobs.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-4 pb-3">
-          {jobs.map((job) => (
-            <OutputTile
-              key={job.id}
-              job={job}
-              className="size-24"
-              onSelect={() =>
-                job.state === 'completed' && job.outputs[0]
-                  ? setPreview(job.outputs[0])
-                  : setDetails(job.id)
-              }
-            />
-          ))}
-        </div>
-      )}
-      <ErrorText className="px-4 pb-3">{error || status?.error}</ErrorText>
-      <footer className="flex min-h-11 flex-wrap items-center justify-end gap-2 border-t border-line bg-sunken/60 px-4 py-2">
-        <span className="mr-auto text-sm font-medium text-muted">{status?.label}</span>
-        {list.map((action) => (
-          <Button
-            key={action.label}
-            size="sm"
-            variant={action.tone}
-            disabled={busy && !action.anytime}
-            onClick={() => run(action.run)}
+        <RequestHeader
+          request={revision.request}
+          onOpen={onOpen}
+          cardLabel={jobs.length ? 'View job details' : 'Review request'}
+          onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
+        >
+          <Revisions revision={revision} revisions={revisions} />
+          <Badge tone={chipTone(label)}>{label}</Badge>
+        </RequestHeader>
+        {jobs.length > 0 && (
+          <div
+            className={cx(
+              'grid grid-cols-6 gap-2 px-3 pb-3 [&>button]:col-span-3 [&>button:only-child]:col-span-6',
+              jobs.length % 2 !== 0 && '[&>button:nth-child(-n+3):not(:only-child)]:col-span-2',
+            )}
           >
-            {action.label}
-          </Button>
-        ))}
-        {branch && (
-          <Popover
-            label="Edit request"
-            align="end"
-            trigger={
-              <Button size="sm" variant="ghost" disabled={chat.groups.some(isOpen)}>
-                {icons.plus} Edit request
+            {jobs.map((job) => (
+              <OutputTile
+                key={job.id}
+                job={job}
+                requestCard
+                onSelect={() =>
+                  job.state === 'completed' && job.outputs[0]
+                    ? setPreview(job.outputs[0])
+                    : setDetails(job.id)
+                }
+              />
+            ))}
+          </div>
+        )}
+        <ErrorText className="px-4 pb-3">{error || status?.error}</ErrorText>
+        {(list.length > 0 || editable || branch) && (
+          <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
+            {editable && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onReview(card.id)}>
+                {icons.edit}
+                {status?.retry ? 'Edit request' : 'Edit'}
               </Button>
-            }
-          >
-            <BranchChoices jobs={jobs} />
-          </Popover>
+            )}
+            {branch && (
+              <Popover
+                label="Edit request"
+                align="start"
+                trigger={
+                  <Button size="sm" variant="ghost" disabled={chat.groups.some(isOpen)}>
+                    {icons.edit} Edit request
+                  </Button>
+                }
+              >
+                <BranchChoices jobs={jobs} />
+              </Popover>
+            )}
+            {list.map(([name, perform, tone], index) => (
+              <Button
+                key={name}
+                className={index === 0 && (editable || tone) ? 'ml-auto' : undefined}
+                size="sm"
+                variant={tone}
+                disabled={busy && !(name === 'Cancel' && status?.label === 'Preparing')}
+                onClick={() => run(perform)}
+              >
+                {name}
+              </Button>
+            ))}
+          </footer>
         )}
-      </footer>
-      {preview && (
-        <OutputPreview
-          jobs={jobs}
-          initial={preview}
-          onClose={() => setPreview(undefined)}
-          onEdit={(id) =>
-            branchJobs(
-              jobs.filter((job) => job.outputs.includes(id)),
-              false,
-              'chat',
-            )
-          }
-        />
-      )}
-      {details && (
-        <JobDetails jobs={jobs} initial={details} onClose={() => setDetails(undefined)} />
-      )}
-    </article>
+
+        {preview && (
+          <OutputPreview
+            jobs={jobs}
+            initial={preview}
+            onClose={() => setPreview(undefined)}
+            onEdit={(id) =>
+              branchJobs(
+                jobs.filter((job) => job.outputs.includes(id)),
+                false,
+                'chat',
+              )
+            }
+          />
+        )}
+        {details && (
+          <JobDetails jobs={jobs} initial={details} onClose={() => setDetails(undefined)} />
+        )}
+      </article>
+    </ContextMenu>
   );
 }

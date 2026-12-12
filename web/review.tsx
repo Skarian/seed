@@ -122,6 +122,7 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
   const actions = useChatActions();
   const candidates = usePreferences().data?.candidates === true;
   const draft = useDraft(chat, cardId, props.revision);
+  const mentionAfterClose = useRef(false);
   const { busy, error, run } = useRun();
   const { card, revision, request, inputs } = draft;
   const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
@@ -150,7 +151,7 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
       onRestore={() => run(() => send(true).then(onClose))}
       onSave={() => run(() => send(false).then(() => draft.show(total + 1)))}
       onMention={() => {
-        onMention(card.id);
+        mentionAfterClose.current = true;
         onClose();
       }}
       onApprove={() =>
@@ -167,6 +168,9 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
   return (
     <Dialog
       title={workflowNames[card.workflow]}
+      afterClose={() => {
+        if (mentionAfterClose.current) onMention(card.id);
+      }}
       closeLabel="Close review"
       size="lg"
       onClose={onClose}
@@ -187,14 +191,14 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
         {stop && working && (
           <Button
             size="sm"
-            variant="danger-outline"
+            variant="secondary"
             className="ml-auto"
             onClick={() => {
               stop();
               onClose();
             }}
           >
-            Stop
+            Cancel
           </Button>
         )}
       </div>

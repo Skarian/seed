@@ -131,7 +131,7 @@ describe('request card status', () => {
     const editing = card('a', { ...revision(1, 'undecided'), run_id: 'turn' });
     const turn = { id: 'turn', role: 'assistant' as const, text: '', assets: [], created_at: '' };
     const thinking = { activity: 'thinking' as const, messages: [turn] };
-    expect(statusOf('revising', [editing], thinking)).toEqual({ label: 'Revising…' });
+    expect(statusOf('revising', [editing], thinking)).toEqual({ label: 'Revising' });
     expect(statusOf('revising', [card('b', revision(1, 'undecided'))], thinking)).toBeUndefined();
   });
 
@@ -144,7 +144,7 @@ describe('request card status', () => {
   it('shows an approved request preparing, without waiting for the others', () => {
     const approved = card('a', revision(1, 'approved'));
     const others = [approved, card('b', revision(1, 'undecided'))];
-    expect(statusOf('reviewing', others)).toEqual({ label: 'Preparing…' });
+    expect(statusOf('reviewing', others)).toEqual({ label: 'Preparing' });
   });
 
   it('offers to retry a request that could not start', () => {
@@ -152,7 +152,7 @@ describe('request card status', () => {
     expect(statusOf('reviewing', [card('a', failed)])).toEqual({
       label: 'Couldn’t start',
       error: 'No worker accepted it.',
-      retry: 'Retry start',
+      retry: 'Retry',
     });
   });
 });

@@ -4,7 +4,6 @@ import { requestMentionPattern, type ChatDetails } from '../shared/contracts/cha
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { isVideoWorkflow } from '../shared/workflows.js';
 import { api } from './api.js';
 import { plural, workflowNames } from './format.js';
 import { RequestSummary } from './jobs.js';
@@ -16,22 +15,21 @@ import { cx, ErrorText, IconButton, icons } from './ui.js';
 
 type Open = (ids: string[], initial: string) => void;
 
-type RequestMedia = { request?: GenerationRequest; output?: string; onOpen: Open };
+type RequestMedia = { request?: GenerationRequest; onOpen: Open };
 
-function RequestThumbnail({ request, output, onOpen }: RequestMedia) {
+function RequestThumbnail({ request, onOpen }: RequestMedia) {
   const refs = request?.references ?? [];
-  const asset = refs[0]?.asset_id ?? output;
+  const asset = refs[0]?.asset_id;
   if (!asset) return null;
-  const kind = refs[0]?.kind ?? (request && isVideoWorkflow(request.workflow) ? 'video' : 'image');
-  const ids = refs.length ? [...new Set(refs.map((ref) => ref.asset_id))] : [asset];
+  const ids = [...new Set(refs.map((ref) => ref.asset_id))];
   return (
     <button
       type="button"
-      aria-label={refs.length ? 'Preview first input' : 'Preview output'}
+      aria-label="Preview first input"
       onClick={() => onOpen(ids, asset)}
       className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-md bg-sunken text-subtle"
     >
-      <MediaThumb kind={kind} image={thumbnail(asset)} />
+      <MediaThumb kind={refs[0]?.kind ?? 'image'} image={thumbnail(asset)} />
     </button>
   );
 }
@@ -39,7 +37,8 @@ function RequestThumbnail({ request, output, onOpen }: RequestMedia) {
 function LoraNames({ request }: { request: GenerationRequest }) {
   const names = useLoraNames(request).map(({ name }) => name);
   return names.length ? (
-    <p className="flex gap-1 text-xs text-muted" title={names.join(', ')}>
+    <p className="flex items-center gap-1 text-xs text-muted" title={names.join(', ')}>
+      {icons.layers}
       <span className="truncate">{names[0]}</span>
       {names.length > 1 && <span className="shrink-0">+{names.length - 1}</span>}
     </p>
@@ -112,10 +111,7 @@ export function requestAttachments(chat: ChatDetails | undefined, text: string, 
       revisions
         ?.filter((item) => !earlier || !item.after_message_id || earlier.has(item.after_message_id))
         .at(-1) ?? revisions?.[0];
-    const output = chat?.jobs.find(
-      (job) => revision?.job_ids.includes(job.id) && job.outputs.length,
-    )?.outputs[0];
-    return { token, id, revision: revision?.number, request: revision?.request, output };
+    return { token, id, revision: revision?.number, request: revision?.request };
   });
   return { requests, body };
 }
@@ -137,7 +133,7 @@ export function RequestHeader(
   return (
     <header
       className={cx(
-        'flex items-start gap-2 px-3 py-2 text-sm',
+        'flex items-center gap-2 px-3 py-3 text-sm',
         !cardLabel && 'border-b',
         onRemove ? 'border-line' : 'border-line-strong',
       )}
@@ -159,7 +155,7 @@ export function RequestHeader(
           )}
         </button>
         {request && <LoraNames request={request} />}
-        {caption && <small>{caption}</small>}
+        {caption && <small className="text-xs text-muted">{caption}</small>}
       </div>
       {props.children}
       {onRemove && (
@@ -194,7 +190,6 @@ export function BranchAttachment({
     <>
       <RequestHeader
         request={request}
-        output={first.outputs[0]}
         caption={`Draft · ${branch.fresh ? 'new seed' : 'same seed'} · not sent`}
         onReview={() => setDetails(true)}
         onOpen={onOpen}

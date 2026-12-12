@@ -29,7 +29,7 @@ test('describe an image, approve the request and get the result', async ({ page 
 test('revise a request before deciding on it', async ({ page }) => {
   await page.goto('/chat');
   await send(page, 'A mountain lake at dawn please');
-  await page.getByRole('button', { name: 'Edit request' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const review = page.getByRole('dialog');
   await review.getByRole('textbox', { name: 'Prompt' }).fill('A mountain lake at night');
   await review.getByRole('button', { name: 'Save changes' }).click();
@@ -40,7 +40,8 @@ test('revise a request before deciding on it', async ({ page }) => {
   const card = page.getByRole('article', { name: 'Text to image request' });
   await card.getByRole('button', { name: 'Previous request revision' }).click();
   await expect(card.getByText('1/2')).toBeVisible();
-  await expect(card.getByText('Replaced')).toBeVisible();
+  await expect(card.locator('header').getByText('Replaced')).toBeVisible();
+  await expect(card.locator('footer')).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Deny' })).toBeHidden();
   await card.getByRole('button', { name: 'Next request revision' }).click();
   await expect(card.getByText('2/2')).toBeVisible();
@@ -148,7 +149,7 @@ test('read what the assistant did and mention the request in a message', async (
   await expect(page.getByRole('button', { name: 'Copy result' })).toBeVisible();
 
   for (let mention = 0; mention < 2; mention++) {
-    await page.getByRole('button', { name: 'Edit request' }).click();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByRole('button', { name: 'Mention in chat' }).click();
   }
   const composer = page.getByRole('combobox', { name: 'Chat message' });

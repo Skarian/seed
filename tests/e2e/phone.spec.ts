@@ -81,7 +81,7 @@ test('a chat request and its review fit a phone @phone', async ({ page }) => {
   await send(page, 'A mountain lake at dawn please');
   await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
   await expectPhoneLayout(page, 'chat request');
-  await page.getByRole('button', { name: 'Edit request' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Text to image' });
   await expect(review.getByRole('textbox', { name: 'Prompt' })).toBeVisible();
   await expectPhoneLayout(page, 'request review');
