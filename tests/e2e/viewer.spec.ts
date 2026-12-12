@@ -7,7 +7,7 @@ import { resolveDimensions } from '../../shared/resolution.js';
 import type { Submission } from '../../shared/contracts/jobs.js';
 import type { Backend } from './support/backend.js';
 import { expect, test } from './support/seed.js';
-import { clickInSidebar, gesture, openPreview } from './support/ui.js';
+import { clickInSidebar, gesture, openPreview, viewerGeometry as geometry } from './support/ui.js';
 
 const orientations = ['16:9', '9:16'] as const;
 const images = [
@@ -57,76 +57,19 @@ async function fixtures(seed: Backend) {
   return { ids, source };
 }
 
-// The strip may scroll internally. Its selected slot and the viewer chrome must fit on screen.
-async function geometry(dialog: Locator, strip: boolean) {
-  return dialog.evaluate((el, hasStrip) => {
-    const bounds = (selector: string) => {
-      const node = el.querySelector(selector);
-      if (!node) throw Error('Missing ' + selector);
-      return node.getBoundingClientRect();
-    };
-    const inside = (r: DOMRect, left = 0, right = innerWidth) =>
-      r.width > 0 &&
-      r.height > 0 &&
-      r.left >= left - 1 &&
-      r.right <= right + 1 &&
-      r.top >= -1 &&
-      r.bottom <= innerHeight + 1;
-    const stage = bounds('[aria-label="Media stage"]');
-    const header = bounds(':scope > header'),
-      footer = bounds('footer');
-    const overlaps = (r: DOMRect) =>
-      stage.left < r.right && stage.right > r.left && stage.bottom > r.top && stage.top < r.bottom;
-    if (
-      !inside(bounds('[aria-label="Close preview"]')) ||
-      !inside(bounds('[aria-label="Details"]'))
-    )
-      throw Error('Hidden header action');
-    const download = [...el.querySelectorAll('[aria-label="Download file"]')].find(
-      (node) => node.getClientRects().length,
-    );
-    if (!download || !inside(download.getBoundingClientRect()))
-      throw Error('Missing download action');
-    const controls = el.querySelectorAll(':scope > header :is(button,a),footer :is(button,a)');
-    for (const node of controls)
-      if (node.getClientRects().length && !inside(node.getBoundingClientRect()))
-        throw Error('Clipped action: ' + (node.getAttribute('aria-label') ?? node.textContent));
-    if (![stage, header, footer].every((r) => inside(r)) || overlaps(header) || overlaps(footer))
-      throw Error('Viewer regions overlap or overflow');
-    if (
-      [el, document.documentElement, ...el.querySelectorAll(':scope > header,footer,aside')].some(
-        (node) => node.scrollWidth > node.clientWidth + 1,
-      )
-    )
-      throw Error('Horizontal page overflow');
-    const nav = el.querySelector('nav');
-    if (!!nav !== hasStrip) throw Error('Unexpected filmstrip presence');
-    if (!nav) return null;
-    const highlighted = [...nav.querySelectorAll('button')].filter((slot) => {
-      const css = getComputedStyle(slot.firstElementChild ?? slot);
-      return (
-        css.borderTopColor !== 'rgba(0, 0, 0, 0)' ||
-        (slot.matches(':focus-visible') && css.outlineStyle !== 'none')
-      );
-    });
-    if (highlighted.length !== 1 || highlighted[0] !== nav.querySelector('[aria-current=true]'))
-      throw Error('Expected exactly one highlighted slot');
-    const bar = nav.getBoundingClientRect(),
-      selected = bounds('nav [aria-current=true]');
-    if (!inside(bar) || overlaps(bar) || !inside(selected, bar.left, bar.right))
-      throw Error('Filmstrip or selection out of bounds');
-    return [
-      bar.bottom,
-      bar.height,
-      ...Array.from(nav.children, (slot) => {
-        const r = slot.getBoundingClientRect();
-        return [r.width, r.height];
-      }),
-    ];
-  }, strip);
-}
-
 type Layout = Awaited<ReturnType<typeof geometry>>;
+
+async function expectProgress(
+  stage: Locator,
+  selected: Locator,
+  phase: string,
+  detail: string | RegExp,
+  stripText: string,
+) {
+  await expect(stage.getByText(phase)).toBeVisible();
+  await expect(stage.getByText(detail)).toBeVisible();
+  if (await selected.count()) await expect(selected).toHaveText(stripText);
+}
 
 async function exerciseZoom(dialog: Locator, baseline: Layout, image: Locator) {
   const page = dialog.page();
@@ -292,9 +235,16 @@ for (const [width, height] of [
     );
     const first = saved[0];
     if (!first) throw Error('Missing fixture batch');
+    const since = new Date(Date.now() - 12000).toISOString();
     const items = [
       ...saved,
-      ...['running', 'failed'].map((state) => ({ ...first, id: state, state, outputs: [] })),
+      ...['running', 'failed'].map((state) => ({
+        ...first,
+        id: state,
+        state,
+        outputs: [],
+        progress: state === 'running' ? { phase: 'loading' as const, since } : undefined,
+      })),
     ].map((job, i) => ({ ...job, submission_id: first.submission_id, submission_index: i }));
     let visibleItems = items;
     await page.route('**/api/v1/jobs?mode=sfw', (r) =>
@@ -364,9 +314,19 @@ for (const [width, height] of [
             await expect(stage.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
           }
         } else {
-          await expect(stage.getByRole('alert')).toContainText(
-            item.state === 'failed' ? 'Failed' : 'Generating',
-          );
+          if (item.state === 'running') {
+            const selected = dialog.locator('nav [aria-current=true]');
+            await expectProgress(stage, selected, 'Loading models', /\d+ s$/, 'Loading models');
+            const before = await stage.boundingBox();
+            visibleItems = visibleItems.map((job) =>
+              job.id === item.id
+                ? { ...job, progress: { phase: 'generating', since, percent: 42 } }
+                : job,
+            );
+            await expectProgress(stage, selected, 'Generating', '42%', '42%');
+            expect(await stage.boundingBox()).toEqual(before);
+            expect(await geometry(dialog, strip)).toEqual(baseline);
+          } else await expect(stage.getByRole('alert')).toContainText('Failed');
           await panels(dialog, baseline);
         }
       }

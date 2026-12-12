@@ -1,11 +1,12 @@
 import React, { useCallback, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobState, jobStateLabels } from '../shared/jobs.js';
+import { progressParts } from '../shared/generation-progress.js';
+import { jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
 import { remembered } from './chat-api.js';
-import { BranchMenu } from './jobs.js';
+import { BranchMenu, TilePlaceholder } from './jobs.js';
 import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
 import { Stage, useSwipe } from './media-stage.js';
@@ -37,6 +38,7 @@ type PreviewProps = {
   /** Leave it out while the file loads; `error` then says why it did not. */
   media?: PreviewMedia;
   error?: string;
+  placeholder?: React.ReactNode;
   nav?: PreviewNav;
   onClose: () => void;
   onDelete?: () => void;
@@ -285,15 +287,17 @@ export function MediaPreview(props: PreviewProps) {
               onClick={(event) => event.target === event.currentTarget && close()}
               className="relative grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)] place-items-center overflow-hidden p-2 sm:px-[72px] sm:py-6"
             >
-              <Stage
-                media={media}
-                error={props.error}
-                asset={props.assetId ? viewer.asset : undefined}
-                noun={props.nav?.noun}
-                onZoom={(zoomed) => change({ zoomed })}
-                video={viewer.bindVideo}
-                onPlay={() => change({ picking: false })}
-              />
+              {props.placeholder ?? (
+                <Stage
+                  media={media}
+                  error={props.error}
+                  asset={props.assetId ? viewer.asset : undefined}
+                  noun={props.nav?.noun}
+                  onZoom={(zoomed) => change({ zoomed })}
+                  video={viewer.bindVideo}
+                  onPlay={() => change({ picking: false })}
+                />
+              )}
               {sheet && (
                 <button
                   type="button"
@@ -337,8 +341,11 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         id,
         job,
         kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
-        status: jobStateLabels[jobState(job)],
-        percent: id ? undefined : job.progress?.percent,
+        status:
+          !id && jobActive(job) && job.progress
+            ? progressParts(job.progress, job.request.workflow).name
+            : jobStateLabels[jobState(job)],
+        percent: !id && jobActive(job) ? job.progress?.percent : undefined,
       })),
     );
   const [selected, setSelected] = useState(() =>
@@ -352,6 +359,11 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
   const id = slot?.id;
   return (
     <MediaPreview
+      placeholder={
+        !id && slot && jobActive(slot.job) ? (
+          <TilePlaceholder job={slot.job} state={jobState(slot.job)} />
+        ) : undefined
+      }
       assetId={id}
       error={
         !slot
