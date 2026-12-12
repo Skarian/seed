@@ -270,16 +270,17 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           mentions={mentions.choices}
           onSubmit={submit}
           onFiles={(files) => !send.busy && void inputs.add(files)}
-          placeholder="Describe what you want to create… use / to name a workflow"
+          placeholder="What do you want to make?"
         />
         <Actions connection={connection} send={send} error={error} ready={ready} empty={empty}>
           <Button
             variant="ghost"
+            className="font-normal! text-fg! pointer-coarse:-my-1"
             aria-pressed={reasoning}
             title="Let the assistant reason before it replies"
             onClick={() => settings({ reasoning: !reasoning })}
           >
-            {`Reasoning ${reasoning ? 'on' : 'off'}`}
+            Reasoning <span className="text-muted">{reasoning ? 'On' : 'Off'}</span>
           </Button>
         </Actions>
       </form>
@@ -297,6 +298,8 @@ function Actions(props: {
   children: React.ReactNode;
 }) {
   const { connection, send } = props;
+  const circle =
+    'size-9! rounded-full! border-transparent bg-clip-padding pointer-coarse:-m-1 pointer-coarse:border-4 [&_svg]:size-5';
   const lost = connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed';
   const progress = send.state === 'uploading' ? 'Uploading…' : 'Sending…';
   const note = connection.state !== 'online' ? lost : send.busy && progress;
@@ -311,7 +314,7 @@ function Actions(props: {
       </span>
       {props.children}
       {props.empty && send.stop ? (
-        <IconButton label="Stop" className="rounded-full!" variant="danger" onClick={send.stop}>
+        <IconButton label="Stop" className={circle} variant="danger" onClick={send.stop}>
           {icons.stop}
         </IconButton>
       ) : connection.state === 'offline' ? (
@@ -322,7 +325,7 @@ function Actions(props: {
           type="submit"
           variant="primary"
           disabled={!props.ready}
-          className="rounded-full! disabled:bg-accent-soft! disabled:text-accent-ink!"
+          className={circle + ' disabled:bg-accent-soft! disabled:text-accent-ink!'}
         >
           {icons.send}
         </IconButton>
