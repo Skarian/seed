@@ -124,17 +124,16 @@ function approveAll(
   group: ChatGroup,
   card: ChatCard,
   decide: ReturnType<typeof useChatActions>['decide'],
-): Action {
+): Action[] {
   const waiting = undecided(chat, group);
-  const targets = waiting.at(-1)?.id === card.id ? waiting : [card];
+  if (waiting.length < 2 || waiting.at(-1)?.id !== card.id) return [];
   const run = async () => {
-    for (const item of targets) {
+    for (const item of waiting) {
       const latest = item.revisions.at(-1);
       if (latest) await decide(chat.id, item.id, latest.number, true);
     }
   };
-  const label = targets.length > 1 ? `Approve all ${targets.length}` : 'Approve';
-  return { label, run, tone: 'primary' };
+  return [{ label: `Approve all ${waiting.length}`, run }];
 }
 
 type Action = { label: string; run: () => unknown; tone?: 'primary'; anytime?: boolean };
@@ -165,7 +164,8 @@ function useCardActions(
   if (pending)
     list.push(
       { label: 'Deny', run: () => decide(false) },
-      approveAll(chat, group, card, actions.decide),
+      { label: 'Approve', run: () => decide(true), tone: 'primary' },
+      ...approveAll(chat, group, card, actions.decide),
     );
   if (status === 'preparing' && onStop)
     // Allow cancellation while approval is still awaiting a start.

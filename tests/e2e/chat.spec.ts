@@ -23,6 +23,13 @@ test('describe an image, approve the request and get the result', async ({ page 
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
 
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
+  await openContextMenu(page, page.getByRole('article', { name: 'Text to image request' }));
+  await page.getByRole('menuitem', { name: 'Mention in chat' }).click();
+  const thumbnail = page.getByRole('button', { name: 'Preview output', exact: true });
+  await expect(page.getByRole('form', { name: 'Message' }).locator(thumbnail)).toBeVisible();
+  await send(page, 'Keep this composition');
+  await expect(page.getByRole('button', { name: 'View attached request' })).toBeVisible();
+  await expect(thumbnail).toBeVisible();
   await page.goto('/library');
   await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeVisible();
 });
