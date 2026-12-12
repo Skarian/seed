@@ -68,6 +68,7 @@ describe('Seed Pi/OpenRouter integration', () => {
     const agent = createChatAgent({
       apiKey: 'fake',
       systemPrompt: 'Workflow guide',
+      chatId: 'synthetic-chat',
       tools: () => [
         {
           name: 'prepare_video',
@@ -101,6 +102,8 @@ describe('Seed Pi/OpenRouter integration', () => {
     expect(executions).toBe(1);
     expect(requests).toHaveLength(2);
     for (const request of requests) {
+      expect(request).toHaveProperty('session_id', 'synthetic-chat');
+      expect(request.provider).toEqual({ allow_fallbacks: true, require_parameters: true });
       expect(request.tools?.map((t) => t.function.name)).toEqual(['prepare_video']);
       expect(request.reasoning).toEqual({ enabled: true });
       expect(JSON.stringify(request.messages)).toContain('data:image/png;base64,aGVsbG8=');

@@ -274,6 +274,7 @@ export class ChatTurns {
     const compact = await compactConversation(history, chat.summary, async (input) => {
       const summarizer = createChatAgent({
         apiKey: key,
+        chatId: turn.id,
         systemPrompt: snapshot.summarySystem,
         reasoning: false,
         fetch: this.transport,
@@ -316,6 +317,7 @@ export class ChatTurns {
     const agent = createChatAgent({
       apiKey: key,
       systemPrompt: snapshot.system,
+      chatId: turn.id,
       tools,
       reasoning: chat.reasoning,
       fetch: this.transport,

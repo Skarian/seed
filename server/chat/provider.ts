@@ -143,6 +143,7 @@ export function explainToolValidation(
 
 export function createChatAgent(options: {
   apiKey: string;
+  chatId?: string;
   systemPrompt: string;
   /** The tools for each model call, read again before every call. */
   tools?: () => AgentTool[];
@@ -183,7 +184,12 @@ export function createChatAgent(options: {
           body.max_tokens = body.max_completion_tokens ?? 8192;
           delete body.max_completion_tokens;
           delete body.store;
-          body.provider = { order: ['parasail'], allow_fallbacks: true, require_parameters: true };
+          if (options.chatId) body.session_id = options.chatId;
+          body.provider = {
+            ...(options.chatId ? {} : { order: ['parasail'] }),
+            allow_fallbacks: true,
+            require_parameters: true,
+          };
           body.reasoning = { enabled: options.reasoning !== false };
           delete body.reasoning_effort;
           body.stream_options = { include_usage: true };
