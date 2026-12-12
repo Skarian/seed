@@ -11,7 +11,7 @@ import { conflict, errorMessage, fail } from '../core/http.js';
 import { errorCode, type StudioPaths } from '../core/storage.js';
 import { removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
 import { pickFrame } from './frames.js';
-import { assetFile, type Media } from './media.js';
+import { assetFile, orientedSize, probe, type Media } from './media.js';
 import {
   assetOrganization,
   librarySql,
@@ -65,16 +65,47 @@ export function listAssets(
   );
 }
 
-function registerAssetLists(app: FastifyInstance, db: Database.Database) {
+function registerAssetLists(
+  app: FastifyInstance,
+  db: Database.Database,
+  media: Media,
+  data: string,
+) {
+  const root = realpathSync.native(data) + path.sep;
   app.get<{ Querystring: api.LibraryQuery }>(
     '/api/v1/assets',
     { schema: { querystring: api.LibraryQuery } },
-    (request): api.LibraryPage => {
+    async (request): Promise<api.LibraryPage> => {
       const query = request.query;
       const limit = query.limit ?? 50;
       const items = listAssets(db, query.cursor ?? '', limit + 1, query.mode, query.kind, query);
+      const page = items.slice(0, limit);
+      for (const asset of page) {
+        if (asset.kind === 'audio' || (asset.width && asset.height)) continue;
+        try {
+          const item = media.get(asset.id);
+          if (!item) continue;
+          const file = realpathSync.native(media.original(item.relative_path));
+          if (!file.startsWith(root)) continue;
+          if (asset.kind === 'image') {
+            const [width, height] = await orientedSize(file);
+            media.mark(asset.id, { width, height });
+            Object.assign(asset, { width, height });
+          } else {
+            const info = await probe(file);
+            media.mark(asset.id, info);
+            Object.assign(asset, {
+              width: info.width,
+              height: info.height,
+              duration: info.duration,
+            });
+          }
+        } catch {
+          // Keep unavailable originals in the list so they can still be removed.
+        }
+      }
       return {
-        items: items.slice(0, limit),
+        items: page,
         next_cursor: items[limit] ? (items[limit - 1]?.id ?? null) : null,
       };
     },
@@ -105,13 +136,12 @@ function registerPreviews(app: FastifyInstance, db: Database.Database, previews:
       const images: Record<string, string> = {};
       await Promise.all(
         rows.map(async (row) => {
-          const file = previews.cached(row.id, row.relative_path, 384);
-          if (file)
-            try {
-              images[row.id] = 'data:image/webp;base64,' + (await readFile(file, 'base64'));
-            } catch {
-              /* Deleted while reading; the individual request handles it. */
-            }
+          try {
+            const file = previews.cached(row.id, row.relative_path, 384);
+            if (file) images[row.id] = 'data:image/webp;base64,' + (await readFile(file, 'base64'));
+          } catch {
+            /* Deleted while reading; the individual request handles it. */
+          }
         }),
       );
       return { images };
@@ -153,7 +183,7 @@ export function registerLibrary(
   sweepCaches: () => void,
 ) {
   media.register(app);
-  registerAssetLists(app, db);
+  registerAssetLists(app, db, media, paths.data);
   registerSelections(app, db);
   registerPreviews(app, db, previews);
   app.post<Id & { Body: api.FrameBody }>(

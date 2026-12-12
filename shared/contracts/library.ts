@@ -51,6 +51,11 @@ export const SelectionRequest = Closed({
     'clear',
   ]),
   id: optional.string,
+  days: Type.Optional(
+    Type.Array(Type.Object({ date: Type.String(), start: Type.String(), end: Type.String() }), {
+      maxItems: 64,
+    }),
+  ),
   anchor: optional.string,
   start: optional.string,
   end: optional.string,
@@ -60,6 +65,10 @@ export const SelectionRequest = Closed({
 });
 export type SelectionRequest = Static<typeof SelectionRequest>;
 export const SelectionResult = Type.Object({
+  allFavorite: Type.Optional(Type.Boolean()),
+  days: Type.Optional(
+    Type.Record(Type.String(), Type.Union([Type.Boolean(), Type.Literal('mixed')])),
+  ),
   sample: Type.Optional(Type.Array(Type.Object({ id: Type.String(), kind: MediaKind }))),
   token: Type.String(),
   count: Type.Integer(),

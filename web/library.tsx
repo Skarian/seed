@@ -64,7 +64,7 @@ function LibraryView({
     browse = useBrowse(items, query, JSON.stringify(filter)),
     { asset } = browse;
 
-  const { day, setVisible, setLibrary, collection, title, selected, selecting, toggle } = state;
+  const { setVisible, setLibrary, collection, title, selected, selecting, toggle } = state;
   return (
     <div className="mx-auto flex h-[var(--viewport-height,100dvh)] w-full max-w-[1600px] flex-col">
       <LibraryHeader drawerButton={drawerButton} state={state} items={items} filter={filter} />
@@ -84,7 +84,9 @@ function LibraryView({
           <Empty
             title={
               filter.kind === 'all'
-                ? 'No items in ' + title
+                ? !filter.collection && !filter.favorites
+                  ? 'No media yet'
+                  : 'No items in ' + title
                 : 'No ' +
                   kinds.find((k) => k[0] === filter.kind)?.[1].toLowerCase() +
                   ' in ' +
@@ -100,7 +102,11 @@ function LibraryView({
           </Empty>
         ) : (
           <div className="sm:px-6">
-            <LibraryGrid items={items} onDay={day} onVisible={selecting ? setVisible : undefined}>
+            <LibraryGrid
+              items={items}
+              selection={selecting ? state : undefined}
+              onVisible={selecting ? setVisible : undefined}
+            >
               {(item) => (
                 <Tile
                   asset={item}
@@ -125,7 +131,7 @@ function LibraryView({
                       overlay,
                       'absolute left-1 top-1 opacity-0 group-hover:opacity-100 focus:opacity-100 pointer-coarse:hidden',
                       selecting && 'opacity-100',
-                      selected.has(item.id) && 'bg-accent',
+                      selected.has(item.id) && 'bg-accent! hover:bg-accent!',
                     )}
                     onClick={(e) => toggle(item.id, e.shiftKey)}
                   >
@@ -191,7 +197,7 @@ export function LibraryNav({ close }: { close: () => void }) {
       className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left hover:bg-hover aria-[current=page]:bg-selected"
       onClick={() => dest(id, favorites)}
     >
-      {id ? icons.collect : favorites ? icons.star : icons.library}
+      {id ? icons.folder : favorites ? icons.star : icons.library}
       {label}
       <span className="ml-auto text-subtle">{count}</span>
     </button>
@@ -279,16 +285,20 @@ function LibraryHeader({
     </Button>
   );
   return (
-    <header className="relative z-20 shrink-0 border-b border-line bg-canvas px-3 py-2 sm:px-6 wide:top-0">
+    <header className="relative z-20 shrink-0 border-b border-line bg-canvas px-3 pb-3 pt-4 sm:px-6 sm:pt-6">
       {selecting ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button disabled={busy} variant="ghost" aria-label="Clear selection" onClick={clear}>
             {icons.close}
           </Button>
-          <strong>{count} selected</strong>
+          <strong role="status">{state.progress ?? count + ' selected'}</strong>
           {phone && selectButton}
           <div className="ml-auto flex items-center justify-around bg-canvas max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:min-h-[calc(64px+env(safe-area-inset-bottom))] max-sm:border-t max-sm:border-line max-sm:pb-[env(safe-area-inset-bottom)]">
-            {act('Favorite', icons.star, () => void changeItems('favorite'))}
+            {act(
+              state.allFavorite ? 'Unfavorite' : 'Favorite',
+              state.allFavorite ? icons.starred : icons.star,
+              () => void changeItems('favorite'),
+            )}
             {phone ? (
               act('Add to', icons.collect, () => {
                 setSearch('');
@@ -344,7 +354,7 @@ function LibraryHeader({
           )}
         </div>
       )}
-      <div className="mt-2 flex items-center justify-between">
+      <div className="mt-3 flex items-center justify-between sm:mt-4">
         <div
           role="group"
           aria-label="Media type"

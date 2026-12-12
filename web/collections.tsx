@@ -257,7 +257,8 @@ export function SelectionDialogs({ state }: SelectionProps) {
           action={`Delete ${plural(count, 'item')}`}
           onClose={() => setDialog('')}
           onConfirm={async () => {
-            await visit(true);
+            setDialog('');
+            await visit(true).catch(() => toast.error('Could not finish deleting items'));
           }}
         >
           <div className="flex gap-1 overflow-hidden">

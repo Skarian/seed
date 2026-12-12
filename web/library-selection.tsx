@@ -1,3 +1,4 @@
+import { CheckIcon, cx } from './ui.js';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast/headless';
@@ -27,6 +28,37 @@ const requestSelection = (body: SelectionRequest) =>
   api<SelectionResult>('/assets/selection', ['token', 'count', 'selected', 'collections', 'ids'], {
     body,
   });
+function useVisibleSelection(
+  result: SelectionResult | undefined,
+  visible: string[],
+  dates: string[],
+  setChecked: (ids: string[]) => void,
+  setDayStates: (days: SelectionResult['days']) => void,
+  scope: Pick<SelectionRequest, 'mode' | 'kind' | 'favorites' | 'collection_id'>,
+) {
+  useEffect(() => {
+    if (!result) return undefined;
+    let active = true;
+    void requestSelection({
+      ...scope,
+      token: result.token,
+      action: 'read',
+      visible,
+      days: dates.map((date) => ({ date, ...dayBounds(date) })),
+    }).then(
+      (r) => {
+        if (active) {
+          setChecked(r.selected);
+          setDayStates(r.days);
+        }
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [result, visible, dates, scope, setChecked, setDayStates]);
+}
 export function useLibrarySelection(filter: LibraryFilter) {
   const mode = useMode(),
     setLibrary = useStore((s) => s.setLibrary),
@@ -45,18 +77,25 @@ export function useLibrarySelection(filter: LibraryFilter) {
     [search, setSearch] = useState(''),
     [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SelectionResult>(),
-    [visible, setVisible] = useState<string[]>([]),
+    [{ ids: visible, dates }, setVisible] = useState<{ ids: string[]; dates: string[] }>({
+      ids: [],
+      dates: [],
+    }),
+    [dayStates, setDayStates] = useState<SelectionResult['days']>(),
     [checked, setChecked] = useState<string[]>([]);
   const token = useRef<string>(undefined),
     anchor = useRef(''),
     sequence = useRef(Promise.resolve()),
     epoch = useRef(0);
-  const base = {
-    mode,
-    kind: filter.kind === 'all' ? undefined : filter.kind,
-    favorites: filter.favorites,
-    collection_id: filter.collection || undefined,
-  };
+  const base = React.useMemo(
+    () => ({
+      mode,
+      kind: filter.kind === 'all' ? undefined : filter.kind,
+      favorites: filter.favorites,
+      collection_id: filter.collection || undefined,
+    }),
+    [mode, filter.kind, filter.collection, filter.favorites],
+  );
   const send = (action: SelectionRequest['action'], extra: Partial<SelectionRequest> = {}) =>
     requestSelection({ ...base, action, visible, token: token.current, ...extra });
   const clear = useCallback(() => {
@@ -68,6 +107,7 @@ export function useLibrarySelection(filter: LibraryFilter) {
     setSelecting(false);
     setDialog('');
     setChecked([]);
+    setDayStates(undefined);
     if (previous)
       void requestSelection({ mode, token: previous, action: 'clear', visible: [] }).catch(
         () => {},
@@ -84,19 +124,7 @@ export function useLibrarySelection(filter: LibraryFilter) {
     },
     [mode],
   );
-  useEffect(() => {
-    if (!result) return undefined;
-    let active = true;
-    void requestSelection({ mode, token: result.token, action: 'read', visible }).then(
-      (r) => {
-        if (active) setChecked(r.selected);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [mode, result, visible]);
+  useVisibleSelection(result, visible, dates, setChecked, setDayStates, base);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -136,7 +164,7 @@ export function useLibrarySelection(filter: LibraryFilter) {
       update('toggle', { id });
     }
   };
-  const { changeItems, visit } = useSelectionActions(
+  const { changeItems, visit, deleted } = useSelectionActions(
     mode,
     send,
     token,
@@ -153,6 +181,12 @@ export function useLibrarySelection(filter: LibraryFilter) {
     mode,
     collection,
     title,
+    dayStates,
+    allFavorite: !!result?.count && result.allFavorite,
+    progress:
+      deleted === undefined
+        ? undefined
+        : `Deleting ${deleted.toLocaleString()} of ${result?.count.toLocaleString()}\u2026`,
     selected: new Set(checked),
     setVisible,
     selecting,
@@ -261,10 +295,12 @@ function useSelectionActions(
       setBusy(false);
     }
   };
+  const [deleted, setDeleted] = useState<number>();
   const visit = async (deleting: boolean) => {
     await pending.current;
     if (!token.current) return;
     setBusy(true);
+    if (deleting) setDeleted(0);
     let after = '',
       failures = 0;
     try {
@@ -275,6 +311,7 @@ function useSelectionActions(
         for (const id of r.ids) {
           if (await processFile(id, deleting)) done.push(id);
           else failures++;
+          if (deleting) setDeleted((value) => (value ?? 0) + 1);
         }
         if (deleting && done.length) await send('forget', { visible: done });
         after = r.ids.at(-1) ?? '';
@@ -288,8 +325,43 @@ function useSelectionActions(
         await refresh();
       }
     } finally {
+      setDeleted(undefined);
       setBusy(false);
     }
   };
-  return { changeItems, visit };
+  return { changeItems, visit, deleted };
+}
+
+export function DayCheck({
+  state,
+  label,
+  date,
+}: {
+  state: SelectionProps['state'];
+  label: string;
+  date: string;
+}) {
+  const pressed = state.dayStates?.[date] ?? false;
+  return (
+    <button
+      type="button"
+      aria-label={`Select ${label}`}
+      aria-pressed={pressed}
+      className="grid size-11 place-items-center"
+      onClick={() => state.day(date)}
+    >
+      <span
+        className={cx(
+          'grid size-5 place-items-center rounded-full border border-current',
+          pressed && 'bg-accent text-white',
+        )}
+      >
+        {pressed === 'mixed' ? (
+          <span className="h-0.5 w-2.5 bg-current" />
+        ) : (
+          pressed && <CheckIcon />
+        )}
+      </span>
+    </button>
+  );
 }

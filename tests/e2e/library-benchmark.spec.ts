@@ -1,3 +1,4 @@
+import { exerciseScroll } from './support/ui.js';
 import { encodeFixture } from './support/fixture-media.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,48 +11,6 @@ import { test, expect } from './support/seed.js';
 declare global {
   interface Window {
     libraryPaints: WeakMap<Element, number>;
-  }
-}
-async function exerciseScroll(
-  cdp: import('@playwright/test').CDPSession,
-  point: { x: number; y: number },
-  name: string,
-  speed: number,
-  device: string,
-) {
-  for (const sign of [-1, 1]) {
-    if (device === 'phone') {
-      for (let stroke = 0; stroke < 15; stroke++) {
-        const start = { x: point.x, y: point.y - sign * 150 };
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
-        const steps = Math.ceil(300 / (speed / 60));
-        for (let step = 1; step <= steps; step++) {
-          await cdp.send('Input.dispatchTouchEvent', {
-            type: 'touchMove',
-            touchPoints: [{ x: point.x, y: start.y + (sign * 300 * step) / steps }],
-          });
-        }
-        await new Promise((resolve) => setTimeout(resolve, 80));
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      }
-    } else if (name === 'wheel') {
-      for (let step = 0; step < 38; step++) {
-        await cdp.send('Input.dispatchMouseEvent', {
-          type: 'mouseWheel',
-          ...point,
-          deltaX: 0,
-          deltaY: -sign * 120,
-        });
-        await new Promise((resolve) => setTimeout(resolve, 120000 / speed));
-      }
-    } else
-      await cdp.send('Input.synthesizeScrollGesture', {
-        ...point,
-        yDistance: sign * 4500,
-        speed,
-        gestureSourceType: 'mouse',
-        preventFling: true,
-      });
   }
 }
 for (const size of [500, 10_000, 100_000])
@@ -213,9 +172,13 @@ for (const size of [500, 10_000, 100_000])
     }
     for (const sample of samples.slice(0, 90)) await cache.get(sample.id, sample.file, 384);
     colors.close();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.clearBrowserCache');
+    await page.reload({ waitUntil: 'commit' });
+    const preGeneratedOpen = await opening();
+    expect(preGeneratedOpen.transfer).toBeGreaterThan(0);
     await page.reload({ waitUntil: 'commit' });
     const warmOpen = await opening();
-    const cdp = await page.context().newCDPSession(page);
     await cdp.send('Performance.enable');
     const runs = [];
     const bounds = await page.getByRole('region', { name: 'Library media' }).boundingBox();
@@ -310,11 +273,11 @@ for (const size of [500, 10_000, 100_000])
           p95: times.sort((a, b) => a - b)[Math.floor(times.length * 0.95)],
         };
       });
-      await exerciseScroll(cdp, point, name, speed, info.project.name);
+      const speeds = await exerciseScroll(page, cdp, point, name, speed, info.project.name);
       await page.evaluate(() => {
         document.body.dataset.stop = '1';
       });
-      runs.push({ name, ...(await sample) });
+      runs.push({ name, speeds, ...(await sample) });
     }
     const jump = await page.evaluate(async () => {
       const scroller = document.querySelector('[aria-label="Library media"]');
@@ -354,7 +317,11 @@ for (const size of [500, 10_000, 100_000])
         images = tiles.length;
         if (images && tiles.every((i) => i.dataset.decoded === 'true')) break;
       }
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      // Element Timing can arrive several frames after decode resolves.
+      for (let i = 0; i < 10; i++) {
+        await new Promise(requestAnimationFrame);
+        ticks.push(performance.now());
+      }
       const painted = Math.max(
         ...finalImages.map((img) => window.libraryPaints.get(img) ?? Infinity),
       );
@@ -381,20 +348,23 @@ for (const size of [500, 10_000, 100_000])
       device: info.project.name,
       coldOpen,
       warmOpen,
+      preGeneratedOpen,
       generationMs: generation.reduce((a, b) => a + b, 0) / generation.length,
       selectMs,
       jump,
       runs,
       heap,
     };
-    mkdirSync('.local/library-benchmark', { recursive: true });
+    mkdirSync('.local/library-review-benchmark', { recursive: true });
     writeFileSync(
-      `.local/library-benchmark/${info.project.name}-${size}.json`,
+      `.local/library-review-benchmark/${info.project.name}-${size}.json`,
       JSON.stringify(result, null, 2),
     );
     expect(runs.map((r) => r.missed + r.empty)).toEqual([0, 0, 0]);
     expect(runs.map((r) => r.late)).toEqual([0, 0, 0]);
     expect(runs.every((r) => r.maxOffset > 4000)).toBe(true);
+    expect(runs.flatMap((r) => r.speeds)).toHaveLength(2);
+    expect(runs.flatMap((r) => r.speeds).every((s) => s >= 2800 && s <= 3200)).toBe(true);
     expect(jump.firstColors).toBe(true);
     expect(jump.firstPaintFrame ?? Infinity).toBeLessThanOrEqual(2);
   });

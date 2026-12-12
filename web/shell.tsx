@@ -202,7 +202,14 @@ function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarPr
               <NavButton
                 key={id}
                 label={workflowNames[id]}
-                icon={icons.generate}
+                icon={
+                  {
+                    'text-to-image': icons.generate,
+                    'image-to-image': icons.edit,
+                    'text-to-video': icons.play,
+                    'reference-to-video': icons.layers,
+                  }[id]
+                }
                 current={workflow === id}
                 onClick={() => {
                   setWorkflow(id);

@@ -1,3 +1,5 @@
+import { unlinkSync } from 'node:fs';
+import path from 'node:path';
 import { test, expect } from './support/seed.js';
 import { clickInSidebar, openPreview, stepPreview } from './support/ui.js';
 
@@ -28,10 +30,21 @@ test('favorite, collect and delete saved media', async ({ page, seed }) => {
     await page.getByRole('button', { name: 'Select', exact: true }).click();
     await cards.first().click();
   };
+  const day = page.getByRole('heading').getByRole('button', { name: /^Select / });
+  await expect(day).toHaveCount(0);
   await select();
+  await expect(day).toHaveAttribute('aria-pressed', 'mixed');
+  await day.click();
+  await expect(day).toHaveAttribute('aria-pressed', 'true');
+  await day.click();
+  await expect(day).toHaveAttribute('aria-pressed', 'false');
+  await cards.first().click();
   await page.getByRole('button', { name: 'Favorite', exact: true }).click();
   await clickInSidebar(page, /^Favorites/);
   await expect(cards).toHaveCount(1);
+  await select();
+  await page.getByRole('button', { name: 'Unfavorite', exact: true }).click();
+  await expect(cards).toHaveCount(0);
   await clickInSidebar(page, /^All media/);
   await select();
   const add = page.getByRole('button', { name: /^Add to( collection)?$/ });
@@ -242,4 +255,27 @@ test('touch long press selects, then taps toggle @phone', async ({ page, seed })
   await page.getByRole('button', { name: /^Select all/ }).tap();
   await expect(page.getByText('151 selected')).toBeVisible();
   await touch.detach();
+});
+
+test('legacy dimensions and a missing original in a preview batch @desktop', async ({
+  page,
+  seed,
+}) => {
+  const [good, missing] = await seed.saveImages(2);
+  if (!good || !missing) throw Error('Missing fixture');
+  await page.goto('/library');
+  await expect(page.locator('main img[data-decoded="true"]')).toHaveCount(2);
+  const list = await seed.api<{ items: { width: number; height: number }[] }>(
+    'GET',
+    '/api/v1/assets',
+  );
+  expect(list.items).toHaveLength(2);
+  for (const item of list.items) expect(item).toMatchObject({ width: 1344, height: 768 });
+  unlinkSync(path.join(seed.paths.data, 'media', 'originals', missing + '.png'));
+  const batch = await seed.api<{ images: Record<string, string> }>(
+    'POST',
+    '/api/v1/assets/previews',
+    { ids: [good, missing] },
+  );
+  expect(Object.keys(batch.images)).toEqual([good]);
 });

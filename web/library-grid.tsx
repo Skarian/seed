@@ -1,3 +1,4 @@
+import { DayCheck, type SelectionProps } from './library-selection.js';
 import { api } from './api.js';
 import { flushSync } from 'react-dom';
 import React, {
@@ -13,7 +14,7 @@ import type { LibraryAsset } from '../shared/contracts/library.js';
 import { appendedTo } from './library-api.js';
 import { content, thumbnail } from './media-files.js';
 import { useLongPress } from './overlays.js';
-import { Spinner, cx, icons } from './ui.js';
+import { CheckIcon, Spinner, cx, icons } from './ui.js';
 const JumpPreviews = React.createContext<
   { ids: Set<string>; images: Record<string, string> | undefined } | undefined
 >(undefined);
@@ -140,14 +141,14 @@ export function LibraryGrid({
   items,
   children,
   compact,
-  onDay,
+  selection,
   onVisible,
 }: {
   items: LibraryAsset[];
   children: (asset: LibraryAsset) => React.ReactNode;
   compact?: boolean;
-  onVisible?: (ids: string[]) => void;
-  onDay?: (date: string) => void;
+  onVisible?: (view: { ids: string[]; dates: string[] }) => void;
+  selection?: SelectionProps['state'];
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState({ width: 0, top: 0, height: 0, phone: false });
@@ -204,7 +205,8 @@ export function LibraryGrid({
       viewport.removeEventListener('scroll', scroll);
     };
   }, []);
-  const margin = Math.max(target * 2, frame.height);
+  // Mount the destination first. Offscreen requests compete with the visible batch.
+  const margin = batch && !batch.images ? 0 : Math.max(target * 2, frame.height);
   const start = frame.top - margin;
   const first = items.length > 100 ? rowAt(result, start) : 0;
   let end = first;
@@ -212,7 +214,12 @@ export function LibraryGrid({
   if (items.length <= 100) end = result.length;
   const windowRows = useMemo(() => result.slice(first, end), [result, first, end]);
   useEffect(() => {
-    onVisible?.(windowRows.flatMap((row) => row.tiles.map((t) => t.asset.id)));
+    onVisible?.({
+      ids: windowRows.flatMap((row) => row.tiles.map((t) => t.asset.id)),
+      dates: windowRows.flatMap((row) =>
+        row.title && row.tiles[0] ? [row.tiles[0].asset.created_at] : [],
+      ),
+    });
   }, [windowRows, onVisible]);
 
   return (
@@ -224,6 +231,7 @@ export function LibraryGrid({
         style={{ height: top }}
       >
         {windowRows.map((row) => {
+          const date = row.tiles[0]?.asset.created_at ?? '';
           let visualLeft = 0,
             hitLeft = 0;
           return (
@@ -235,16 +243,7 @@ export function LibraryGrid({
               {row.title && (
                 <h2 className="flex h-11 items-center px-3 text-sm font-semibold text-muted sm:px-0">
                   {row.title}
-                  {onDay && (
-                    <button
-                      type="button"
-                      aria-label={`Select ${row.title}`}
-                      className="ml-1 size-11 pointer-coarse:hidden"
-                      onClick={() => onDay(row.tiles[0]?.asset.created_at ?? '')}
-                    >
-                      &#10003;
-                    </button>
-                  )}
+                  {selection && <DayCheck state={selection} label={row.title} date={date} />}
                 </h2>
               )}
               <div className="flex" style={{ gap, height: row.height }}>
@@ -282,9 +281,9 @@ export function LibraryGrid({
   );
 }
 function thumbnailSource(id: string, batch: React.ContextType<typeof JumpPreviews>) {
-  return batch && !batch.images ? undefined : (batch?.images?.[id] ?? thumbnail(id));
+  return batch?.ids.has(id) && !batch.images ? undefined : (batch?.images?.[id] ?? thumbnail(id));
 }
-/** One square tile: the media itself, with its loading and failure states. */
+/** One Library tile: the media itself, with its loading and failure states. */
 export function Tile(props: {
   asset: LibraryAsset;
   label: string;
@@ -296,11 +295,14 @@ export function Tile(props: {
 }) {
   const { asset } = props;
   const batch = useContext(JumpPreviews);
-  const waiting = batch?.images === undefined && batch !== undefined;
-  const source = thumbnailSource(asset.id, batch);
+
   const press = useLongPress(480, () => props.onHold?.());
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
+  const source =
+    state === 'ready' && batch && !batch.images
+      ? thumbnail(asset.id)
+      : thumbnailSource(asset.id, batch);
   const media = { src: content(asset.id), onError: () => setState('error') };
   const ready = () => setState('ready');
   return (
@@ -309,7 +311,7 @@ export function Tile(props: {
       className={cx(
         'group relative bg-sunken',
         props.pressed &&
-          'after:pointer-events-none after:absolute after:inset-0 after:border-[3px] after:border-accent after:bg-accent/15',
+          'after:pointer-events-none after:absolute after:inset-0 after:border-[3px] after:border-accent-ink after:bg-accent-ink/10',
       )}
     >
       <button
@@ -342,22 +344,22 @@ export function Tile(props: {
               src={source}
               alt=""
               loading="eager"
-              decoding="sync"
+              decoding="async"
               onLoad={(event) => {
                 void event.currentTarget.decode().then(ready, () => setState('error'));
               }}
-              className="size-full object-contain"
+              className="size-full object-cover"
             />
           ) : asset.kind === 'video' ? (
             <video
               key={attempt}
               {...media}
-              src={waiting ? undefined : `${media.src}#t=0.1`}
+              src={`${media.src}#t=0.1`}
               muted
               playsInline
               preload="metadata"
               onLoadedData={ready}
-              className="size-full object-contain"
+              className="size-full object-cover"
             />
           ) : (
             <span className="grid size-full place-items-center bg-panel text-subtle">
@@ -375,7 +377,7 @@ export function Tile(props: {
               Media unavailable. Click to retry.
             </span>
           )}
-          {asset.kind === 'video' && state === 'ready' && (
+          {asset.kind === 'video' && (asset.duration !== undefined || state === 'ready') && (
             <span className="absolute bottom-1.5 right-1.5 grid min-w-6 px-1 place-items-center rounded bg-black/50 text-white [&_svg]:size-3">
               {asset.duration === undefined
                 ? icons.play
@@ -392,7 +394,7 @@ export function Tile(props: {
                 props.onHold && 'pointer-fine:hidden',
               )}
             >
-              {props.pressed && '✓'}
+              {props.pressed && <CheckIcon />}
             </span>
           )}
         </span>

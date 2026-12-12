@@ -110,7 +110,7 @@ export function librarySql(
 }
 
 const members = 'SELECT asset_id FROM library_selected WHERE token=@token';
-function editSelection(db: Database.Database, q: SelectionRequest, token: string) {
+function selectionScope(q: SelectionRequest, token: string) {
   const args = {
     mode: q.mode,
     kind: q.kind ?? null,
@@ -120,6 +120,10 @@ function editSelection(db: Database.Database, q: SelectionRequest, token: string
     token,
   };
   const projection = librarySql('id,created_at', q.mode, q.favorites);
+  return { args, projection };
+}
+function editSelection(db: Database.Database, q: SelectionRequest, token: string) {
+  const { args, projection } = selectionScope(q, token);
   const scope = `SELECT id FROM (${projection})`;
   if (q.action === 'toggle') {
     if (!q.id) return;
@@ -181,7 +185,37 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
     db.prepare('INSERT INTO library_selections VALUES (?,?,?)').run(token, mode, Date.now());
     return token;
   };
-  const edit = db.transaction((q: SelectionRequest, token: string) => editSelection(db, q, token));
+  const favorites = (q: SelectionRequest, token: string) => {
+    if (q.days || q.action === 'inspect' || q.action === 'preview') return undefined;
+    const allFavorite = !db
+      .prepare(
+        `SELECT 1 FROM library_selected s WHERE token=@token AND NOT EXISTS (SELECT 1 FROM asset_favorites f WHERE f.asset_id=s.asset_id) LIMIT 1`,
+      )
+      .get({ token });
+    if (q.action === 'favorite')
+      db.prepare(
+        allFavorite
+          ? `DELETE FROM asset_favorites WHERE asset_id IN (${members})`
+          : `INSERT OR IGNORE INTO asset_favorites SELECT id FROM assets WHERE id IN (${members})`,
+      ).run({ token });
+    return allFavorite;
+  };
+  const edit = db.transaction((q: SelectionRequest, token: string) => {
+    if (q.action === 'read' && q.days?.length) {
+      const { args, projection } = selectionScope(q, token);
+      const statement = db.prepare<Record<string, unknown>, { total: number; selected: number }>(
+        `SELECT count(*) total,count(s.asset_id) selected FROM (${projection}) a LEFT JOIN library_selected s ON s.token=@token AND s.asset_id=a.id WHERE a.created_at>=@start AND a.created_at<@end`,
+      );
+      const days: NonNullable<SelectionResult['days']> = {};
+      for (const { date, start, end } of q.days) {
+        const counts = statement.get({ ...args, start, end });
+        days[date] = counts?.selected ? counts.total === counts.selected || 'mixed' : false;
+      }
+      return days;
+    }
+    editSelection(db, q, token);
+    return undefined;
+  });
   app.post<{ Body: SelectionRequest }>(
     '/api/v1/assets/selection',
     { schema: { body: SelectionRequest } },
@@ -206,7 +240,7 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
         drop(token);
         return result;
       }
-      edit(q, token);
+      result.days = edit(q, token);
       if (q.action === 'forget')
         db.prepare(
           'DELETE FROM library_selected WHERE token=? AND asset_id IN (SELECT value FROM json_each(?))',
@@ -221,10 +255,7 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
         return result;
       }
       const target = q.collection;
-      if (q.action === 'favorite')
-        db.prepare(
-          `INSERT OR IGNORE INTO asset_favorites SELECT id FROM assets WHERE id IN (${members})`,
-        ).run({ token });
+      result.allFavorite = favorites(q, token);
       if (q.action === 'add' || q.action === 'remove' || q.action === 'undo') {
         if (
           !target ||

@@ -12,7 +12,12 @@ for (const [device, width, height] of [
   ['desktop', 1440, 900],
 ] as const) {
   test.describe(device, () => {
-    test.use({ colorScheme: 'dark', viewport: { width, height }, hasTouch: device !== 'desktop' });
+    test.use({
+      deviceScaleFactor: 2,
+      colorScheme: 'dark',
+      viewport: { width, height },
+      hasTouch: device !== 'desktop',
+    });
     test('library design captures @desktop', async ({ page, seed }) => {
       test.skip(!process.env.LIBRARY_CAPTURES, 'Opt-in visual inventory');
       test.setTimeout(120000);
@@ -133,6 +138,7 @@ for (const [device, width, height] of [
       await page.evaluate(() =>
         document.querySelector('[aria-label="Library media"]')?.scrollTo(0, 0),
       );
+      await expect(page.getByText('7 selected')).toBeVisible();
       await shot('select');
       await page.getByRole('button', { name: /^Add to( collection)?$/ }).click();
       await expect(page.getByRole('textbox', { name: 'Find a collection' })).toBeVisible();
