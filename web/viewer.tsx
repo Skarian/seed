@@ -1,10 +1,10 @@
 import { MediaThumb, thumbnail, content } from './media-files.js';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
 import { bytes, workflowNames } from './format.js';
 
-import { Button, toast, cx, icons } from './ui.js';
+import { toast, cx, icons } from './ui.js';
 import { AssetNote } from './organize.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { dimensionLabel } from '../shared/resolution.js';
@@ -236,17 +236,7 @@ export function useArrowKeys(dialog: React.RefObject<HTMLElement | null>, nav?: 
 }
 
 /** The file's name and its position in the set. */
-export function Heading({
-  name,
-  badge,
-  nav,
-  chatName,
-}: {
-  chatName?: string;
-  name?: string;
-  badge?: string;
-  nav?: PreviewNav;
-}) {
+export function Heading({ name, badge, nav }: { name?: string; badge?: string; nav?: PreviewNav }) {
   const more = nav?.more ? '+' : '';
   return (
     <div className="min-w-0 px-2">
@@ -254,11 +244,9 @@ export function Heading({
         {badge && <span className="rounded bg-white/15 px-1.5 text-xs">{badge}</span>}
         <span className="truncate">{name}</span>
       </p>
-      {nav && (nav.total > 1 || nav.more || chatName) && (
+      {nav && (nav.total > 1 || nav.more) && (
         <p aria-live="polite" className="text-xs tabular-nums text-white/55">
-          {nav.loading
-            ? 'Loading more…'
-            : `${nav.index + 1} of ${nav.total}${more}${chatName ? ' · ' + chatName : ''}`}
+          {nav.loading ? 'Loading more…' : `${nav.index + 1} of ${nav.total}${more}`}
         </p>
       )}
     </div>
@@ -266,6 +254,10 @@ export function Heading({
 }
 
 export function Filmstrip({ nav }: { nav: PreviewNav }) {
+  const reveal = useCallback((slot: HTMLButtonElement | null) => {
+    if (slot?.parentElement?.contains(document.activeElement)) slot.focus({ preventScroll: true });
+    slot?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, []);
   if (!nav.slots || nav.slots.length < 2) return null;
   return (
     <nav
@@ -276,9 +268,11 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
         <button
           type="button"
           key={slot.key}
+          ref={i === nav.index ? reveal : undefined}
+          tabIndex={i === nav.index ? 0 : -1}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
-          className="grid h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 place-items-center overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
+          className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
           onClick={() => nav.go(i)}
         >
           {slot.id ? (
@@ -317,32 +311,32 @@ export function ViewerDetails(props: {
       className="grid shrink-0 content-start gap-5 overflow-y-auto border-line bg-surface p-4 text-fg max-sm:max-h-[60%] max-sm:border-t max-sm:rounded-t-xl sm:w-[min(360px,40vw)] sm:border-l [&_h3]:mb-2 [&_h3]:text-xs [&_h3]:uppercase [&_h3]:tracking-wide [&_h3]:text-muted"
     >
       <header
-        className="sticky -top-4 z-10 -mx-4 -mt-4 grid touch-none grid-cols-[1fr_auto] items-center bg-surface px-4 pt-2 sm:hidden"
+        className="sticky -top-4 z-10 -mx-4 -mt-4 touch-none bg-surface px-4 pb-2 sm:hidden"
         onPointerDown={(event) => {
           startY.current = event.clientY;
-          event.currentTarget.setPointerCapture(event.pointerId);
+          if (event.target instanceof Element) event.target.setPointerCapture(event.pointerId);
         }}
         onPointerCancel={() => {
           startY.current = undefined;
         }}
         onPointerUp={(event) => {
-          if (startY.current !== undefined && event.clientY - startY.current > 50)
+          if (startY.current !== undefined && event.clientY - startY.current > 50) {
+            startY.current = undefined;
             props.onDismiss();
-          startY.current = undefined;
+          }
         }}
       >
-        <span
-          aria-hidden="true"
-          className="col-span-full mx-auto h-1 w-10 rounded-full bg-line-strong"
-        />
-        <h2 className="font-semibold">Details</h2>
-        <Button
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={props.onDismiss}
-          variant="ghost"
+        <button
+          type="button"
+          aria-label="Dismiss details"
+          className="grid h-8 w-full place-items-center"
+          onClick={(event) => {
+            if (!event.detail || startY.current !== undefined) props.onDismiss();
+          }}
         >
-          Close details
-        </Button>
+          <span className="h-1 w-10 rounded-full bg-line-strong" />
+        </button>
+        <h2 className="font-semibold">Details</h2>
       </header>
       {prompt && (
         <section>
@@ -391,7 +385,13 @@ export function ViewerDetails(props: {
   );
 }
 
-export function Download({ media, className }: { media: PreviewMedia; className: string }) {
+export function Download({ media, className }: { media?: PreviewMedia; className: string }) {
+  if (!media)
+    return (
+      <Tool label="Download file" className={className} disabled>
+        {icons.download}
+      </Tool>
+    );
   return (
     <a
       href={media.url}

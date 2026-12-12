@@ -154,19 +154,13 @@ function Message(props: {
 }
 
 /** A chat file in the media preview, stepping through the files it was shown with. */
-export function AssetPreview(props: {
-  ids: string[];
-  initial: string;
-  chatName?: string;
-  onClose: () => void;
-}) {
+export function AssetPreview(props: { ids: string[]; initial: string; onClose: () => void }) {
   const { ids } = props;
   const [id, setId] = useState(props.initial);
   const nav = { noun: 'file' as const, index: Math.max(0, ids.indexOf(id)), total: ids.length };
   return (
     <MediaPreview
       label="Conversation asset"
-      chatName={props.chatName}
       assetId={id}
       nav={{ ...nav, go: (index) => setId(ids[index] ?? id) }}
       onClose={props.onClose}

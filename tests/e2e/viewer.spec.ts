@@ -1,0 +1,328 @@
+﻿import type { Locator, Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { resolveDimensions } from '../../shared/resolution.js';
+import type { Submission } from '../../shared/contracts/jobs.js';
+import type { Backend } from './support/backend.js';
+import { expect, test } from './support/seed.js';
+import { clickInSidebar, gesture, openPreview } from './support/ui.js';
+
+const orientations = ['16:9', '9:16'] as const;
+const images = [
+  ...orientations.map((aspect) => resolveDimensions('text-to-image', '2mp', aspect)),
+  resolveDimensions('image-to-image', '2mp', 'source', { width: 320, height: 1280 }),
+];
+const videos = orientations.map((aspect) => resolveDimensions('text-to-video', '480p', aspect));
+const shapes = [...images, ...videos];
+
+async function fixtures(seed: Backend) {
+  const files = await seed.saveImages(shapes.length + 1);
+  const ids = files.slice(0, -1);
+  const source = files.at(-1);
+  if (!source) throw Error('Missing edit source');
+  const ffmpeg: unknown = createRequire(import.meta.url)('ffmpeg-static');
+  if (typeof ffmpeg !== 'string') throw Error('Missing fixture encoder');
+  const db = new Database(path.join(seed.paths.data, 'studio.sqlite'));
+  try {
+    for (const [i, id] of files.entries()) {
+      const shape = id === source ? images[2] : shapes[i];
+      if (!shape) throw Error('Missing fixture dimensions');
+      const { width, height } = shape;
+      const video = id !== source && i >= images.length;
+      const file = 'media/originals/' + id + (video ? '.mp4' : '.png');
+      const target = path.join(seed.paths.data, file);
+      const inputArgs = [
+        '-loglevel',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        `color=s=${width}x${height}:d=1`,
+      ];
+      const codec = video ? ['-c:v', 'libx264'] : ['-frames:v', '1'];
+      execFileSync(ffmpeg, [...inputArgs, ...codec, target], { windowsHide: true });
+      db.prepare('UPDATE assets SET kind=?, relative_path=?, metadata_json=? WHERE id=?').run(
+        video ? 'video' : 'image',
+        file,
+        JSON.stringify({ width, height, mime_type: video ? 'video/mp4' : 'image/png' }),
+        id,
+      );
+    }
+  } finally {
+    db.close();
+  }
+  return { ids, source };
+}
+
+// The strip may scroll internally. Its selected slot and the viewer chrome must fit on screen.
+async function geometry(dialog: Locator, strip: boolean) {
+  return dialog.evaluate((el, hasStrip) => {
+    const bounds = (selector: string) => {
+      const node = el.querySelector(selector);
+      if (!node) throw Error('Missing ' + selector);
+      return node.getBoundingClientRect();
+    };
+    const inside = (r: DOMRect, left = 0, right = innerWidth) =>
+      r.width > 0 &&
+      r.height > 0 &&
+      r.left >= left - 1 &&
+      r.right <= right + 1 &&
+      r.top >= -1 &&
+      r.bottom <= innerHeight + 1;
+    const stage = bounds('[aria-label="Media stage"]');
+    const header = bounds(':scope > header'),
+      footer = bounds('footer');
+    const overlaps = (r: DOMRect) =>
+      stage.left < r.right && stage.right > r.left && stage.bottom > r.top && stage.top < r.bottom;
+    if (
+      !inside(bounds('[aria-label="Close preview"]')) ||
+      !inside(bounds('[aria-label="Details"]'))
+    )
+      throw Error('Hidden header action');
+    const download = [...el.querySelectorAll('[aria-label="Download file"]')].find(
+      (node) => node.getClientRects().length,
+    );
+    if (!download || !inside(download.getBoundingClientRect()))
+      throw Error('Missing download action');
+    const controls = el.querySelectorAll(':scope > header :is(button,a),footer :is(button,a)');
+    for (const node of controls)
+      if (node.getClientRects().length && !inside(node.getBoundingClientRect()))
+        throw Error('Clipped action: ' + (node.getAttribute('aria-label') ?? node.textContent));
+    if (![stage, header, footer].every((r) => inside(r)) || overlaps(header) || overlaps(footer))
+      throw Error('Viewer regions overlap or overflow');
+    if (
+      [el, document.documentElement, ...el.querySelectorAll(':scope > header,footer,aside')].some(
+        (node) => node.scrollWidth > node.clientWidth + 1,
+      )
+    )
+      throw Error('Horizontal page overflow');
+    const nav = el.querySelector('nav');
+    if (!!nav !== hasStrip) throw Error('Unexpected filmstrip presence');
+    if (!nav) return null;
+    const highlighted = [...nav.querySelectorAll('button')].filter((slot) => {
+      const css = getComputedStyle(slot);
+      return (
+        css.borderTopColor !== 'rgba(0, 0, 0, 0)' ||
+        (slot.matches(':focus-visible') && css.outlineStyle !== 'none')
+      );
+    });
+    if (highlighted.length !== 1 || highlighted[0] !== nav.querySelector('[aria-current=true]'))
+      throw Error('Expected exactly one highlighted slot');
+    const bar = nav.getBoundingClientRect(),
+      selected = bounds('nav [aria-current=true]');
+    if (!inside(bar) || overlaps(bar) || !inside(selected, bar.left, bar.right))
+      throw Error('Filmstrip or selection out of bounds');
+    return [
+      bar.bottom,
+      bar.height,
+      ...Array.from(nav.children, (slot) => {
+        const r = slot.getBoundingClientRect();
+        return [r.width, r.height];
+      }),
+    ];
+  }, strip);
+}
+
+type Layout = Awaited<ReturnType<typeof geometry>>;
+
+async function panels(
+  dialog: Locator,
+  baseline: Layout,
+  shape?: { width: number; height: number },
+) {
+  const toggle = dialog.getByRole('button', { name: 'Details', exact: true });
+  const stage = dialog.getByRole('group', { name: 'Media stage' });
+  for (const open of [false, true]) {
+    if (open) await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', String(open));
+    if (open)
+      await expect(dialog.getByRole('complementary', { name: 'File details' })).toBeInViewport();
+    expect(await geometry(dialog, !!baseline)).toEqual(baseline);
+    if (!shape) continue;
+    const media = stage.locator('img,video');
+    await expect
+      .poll(() =>
+        media.evaluate((e) =>
+          e instanceof HTMLVideoElement
+            ? [e.videoWidth, e.videoHeight]
+            : e instanceof HTMLImageElement
+              ? [e.naturalWidth, e.naturalHeight]
+              : [],
+        ),
+      )
+      .toEqual([shape.width, shape.height]);
+    if (await stage.locator('img').count()) {
+      if (await stage.getByRole('button', { name: 'Dismiss details and view media' }).isVisible())
+        continue;
+      await media.locator('..').dblclick();
+      const reset = stage.getByRole('button', { name: 'Reset zoom' });
+      await expect(reset).toBeInViewport();
+      expect(await geometry(dialog, !!baseline)).toEqual(baseline);
+      await reset.click();
+    }
+  }
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+}
+
+// Hold a real response until the assertions on the intervening layout have finished.
+async function hold(page: Page, url: string, fail = false) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    url,
+    async (route) => {
+      await gate;
+      if (fail) await route.fulfill({ status: 503, body: 'Unavailable' });
+      else await route.continue();
+    },
+    { times: 1 },
+  );
+  return release;
+}
+
+async function retryLoad(page: Page, dialog: Locator, url: string, baseline: Layout) {
+  const retry = dialog.getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeVisible();
+  await panels(dialog, baseline);
+  const release = await hold(page, url);
+  const request = page.waitForRequest(url);
+  await retry.click();
+  await request;
+  await panels(dialog, baseline);
+  release();
+}
+
+for (const [width, height] of [
+  [390, 844],
+  [820, 900],
+  [1440, 900],
+  [844, 390],
+  [1440, 800],
+] as const) {
+  test(`viewer geometry at ${width}x${height} ${width === 390 || width === 844 ? '@phone' : '@desktop'}`, async ({
+    page,
+    seed,
+  }) => {
+    test.setTimeout(90000);
+    await page.setViewportSize({ width, height });
+    const { ids, source } = await fixtures(seed);
+    const saved = await Promise.all(
+      ids.map(async (id, i) => {
+        const video = i >= images.length,
+          edit = i === 2;
+        const workflow = video ? 'text-to-video' : edit ? 'image-to-image' : 'text-to-image';
+        const aspect = edit ? 'source' : orientations[video ? i - images.length : i];
+        const {
+          jobs: [job],
+        } = await seed.api<Submission>('POST', '/api/v1/jobs', {
+          workflow,
+          prompt: 'Viewer shapes',
+          mode: 'sfw',
+          seed: '42',
+          count: 1,
+          output: {
+            aspect,
+            size: video ? '480p' : '2mp',
+            ...(video ? { duration_seconds: 5 } : {}),
+          },
+          ...(video ? { steps: 20, detail: 'standard', audio: { output: 'silent' } } : {}),
+          ...(edit
+            ? { references: [{ id: 'input1', asset_id: source, kind: 'image', role: 'source' }] }
+            : {}),
+        });
+        if (!job) throw Error('Missing fixture job');
+        expect(job.output_dimensions).toEqual(shapes[i]);
+        return { ...job, state: 'completed', outputs: [id] };
+      }),
+    );
+    const first = saved[0];
+    if (!first) throw Error('Missing fixture batch');
+    const items = [
+      ...saved,
+      ...['running', 'failed'].map((state) => ({ ...first, id: state, state, outputs: [] })),
+    ].map((job, i) => ({ ...job, submission_id: first.submission_id, submission_index: i }));
+    let visibleItems = items;
+    await page.route('**/api/v1/jobs?mode=sfw', (r) =>
+      r.fulfill({ json: { items: visibleItems, next_cursor: null } }),
+    );
+    const dialog = page.locator('.media-preview').last();
+    const stage = dialog.getByRole('group', { name: 'Media stage' });
+    for (const strip of [true, false]) {
+      visibleItems = strip ? items : items.slice(0, 1);
+      await page.reload();
+      const asset = '**/assets/' + ids[1],
+        content = asset + '/content';
+      const release = await hold(page, asset, true);
+      await page.route(content, (r) => r.abort(), { times: 1 });
+      await clickInSidebar(page, /^Activity/);
+      await page.getByRole('button', { name: 'Open details', exact: true }).first().click();
+      await stage.locator('img').evaluate((e: HTMLImageElement) => e.decode());
+      await expect(dialog.getByRole('button', { name: 'Close preview' })).toBeFocused();
+      const baseline = await geometry(dialog, strip);
+      if (width < 640) {
+        const info = dialog.getByRole('button', { name: 'Details', exact: true });
+        await info.click();
+        const handle = dialog.getByRole('button', { name: 'Dismiss details', exact: true });
+        const box = await handle.boundingBox();
+        if (!box) throw Error('Missing phone sheet handle');
+        const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const touch = await page.context().newCDPSession(page);
+        await gesture(touch, [{ from, to: { x: from.x, y: from.y + 80 } }]);
+        await touch.detach();
+        await expect(handle).toBeHidden();
+        await expect(info).toHaveAttribute('aria-expanded', 'false');
+        expect(await geometry(dialog, strip)).toEqual(baseline);
+      }
+      for (const [i, item] of items.entries()) {
+        if (strip) {
+          if (i) {
+            await dialog.locator('nav [aria-current=true]').click();
+            await page.keyboard.press('ArrowRight');
+            await expect(dialog.locator('nav [aria-current=true]')).toBeFocused();
+          }
+          await expect(dialog.locator('nav [aria-current=true]')).toHaveAccessibleName(
+            'View output ' + (i + 1),
+          );
+        } else if (i) {
+          visibleItems = [item];
+          await page.waitForResponse('**/api/v1/jobs?mode=sfw');
+        }
+        if (i === 1) {
+          await expect(stage.getByRole('status', { name: /Loading preview/ })).toBeVisible();
+          await panels(dialog, baseline);
+          release();
+          await retryLoad(page, dialog, asset, baseline);
+          await retryLoad(page, dialog, content, baseline);
+        }
+        if (i < ids.length) {
+          await panels(dialog, baseline, shapes[i]);
+        } else {
+          await expect(stage.getByRole('alert')).toContainText(
+            item.state === 'failed' ? 'Failed' : 'Generating',
+          );
+          await panels(dialog, baseline);
+        }
+      }
+    }
+    await page.goto('/library');
+    for (const [i, shape] of videos.entries()) {
+      await openPreview(page, 'Saved ' + (images.length + i + 1));
+      await panels(dialog, null, shape);
+      await dialog.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Pick frame' }).click();
+      await dialog.getByRole('button', { name: 'Save frame' }).click();
+      await dialog.getByRole('button', { name: 'View frame' }).click();
+      await expect(dialog).toHaveAccessibleName('Picked frame');
+      await expect(dialog.getByRole('button', { name: /^(Previous|Next) file$/ })).toHaveCount(0);
+      await panels(dialog, null, shape);
+      await dialog.getByRole('button', { name: 'Close preview' }).click();
+      await expect(dialog).toHaveAccessibleName('Saved media');
+      await dialog.getByRole('button', { name: 'Close preview' }).click();
+      await expect(dialog).toHaveCount(0);
+    }
+  });
+}

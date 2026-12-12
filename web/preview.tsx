@@ -4,7 +4,7 @@ import type { JobRecord } from '../shared/contracts/jobs.js';
 import { jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
-import { remembered, useChats } from './chat-api.js';
+import { remembered } from './chat-api.js';
 import { BranchMenu } from './jobs.js';
 import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
@@ -45,10 +45,9 @@ type PreviewProps = {
   localNote?: React.ReactNode;
   badge?: string;
   job?: JobRecord;
-  chatName?: string;
 };
 type Panels = {
-  url?: string;
+  key?: string;
   note?: boolean;
   picking?: boolean;
   organizing?: boolean;
@@ -57,7 +56,7 @@ type Panels = {
 };
 
 type ToolbarProps = {
-  media: PreviewMedia;
+  media?: PreviewMedia;
   panels: Panels;
   change: (patch: Panels) => void;
   close: (then?: () => void) => void;
@@ -66,15 +65,15 @@ type ToolbarProps = {
   onDelete?: () => void;
 };
 function Toolbar({ media, panels, change, video, onDelete }: ToolbarProps) {
-  const { id = '' } = media;
-  const favorite = useFavoriteAction(id, media.favorite);
+  const id = media?.id ?? '';
+  const favorite = useFavoriteAction(id, media?.favorite);
   const items: MenuEntry[] = [];
   if (id)
     items.push(favorite, {
       label: 'Add to collection',
       onSelect: () => change({ organizing: true }),
     });
-  if (id && media.kind === 'video')
+  if (id && media?.kind === 'video')
     items.push({
       label: 'Pick frame',
       disabled: !video?.duration,
@@ -104,32 +103,41 @@ function Toolbar({ media, panels, change, video, onDelete }: ToolbarProps) {
 }
 
 function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' | 'close'>) {
-  const { id = '' } = media;
+  const id = media?.id ?? '';
   const route = useRoute();
   const mode = useMode();
-  const attach = () =>
+  const attach = () => {
+    if (!media) return;
     close(() => {
       const chatId =
         route.page === 'chat' ? route.chatId : remembered.get(`selected.${mode}`) || undefined;
       useStore.setState({
         activityOpen: false,
-        attachment: { source: !id && media.file ? media.file : { id, name: media.name }, chatId },
+        attachment: {
+          source: !id && media.file ? media.file : { id, name: media.name },
+          chatId,
+        },
       });
       if (route.page !== 'chat')
         navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat');
     });
+  };
   return (
     <footer
       aria-label="File actions"
       className="col-span-full row-start-5 flex items-center justify-end gap-2 border-t border-line bg-panel px-3 py-2 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:border-t-0 sm:border-b"
     >
       <Download media={media} className="mr-auto sm:hidden" />
-      {(id || media.file) && <Button onClick={attach}>Attach</Button>}
+      {(!media || id || media.file) && (
+        <Button disabled={!media} onClick={attach}>
+          Attach
+        </Button>
+      )}
       {job ? (
         <BranchMenu align="end" jobs={[job]} dark variant="primary" close={close} />
       ) : (
         id &&
-        media.kind === 'image' && (
+        media?.kind === 'image' && (
           <Button
             variant="primary"
             onClick={() => close(() => useStore.getState().editImage({ id, name: media.name }))}
@@ -182,7 +190,7 @@ function Extras({
 
 /** What the viewer shows for the current file. Panels and zoom belong to one file, so moving
  *  to another closes them. Saved files are completed with their full details. */
-function useViewer({ media: given, assetId, job: source, controls }: PreviewProps) {
+function useViewer({ media: given, assetId, job: source, controls, nav }: PreviewProps) {
   const asset = useAsset(assetId ?? given?.id);
   const details = asset.data;
   const media = given
@@ -202,18 +210,16 @@ function useViewer({ media: given, assetId, job: source, controls }: PreviewProp
     };
   }, []);
   const [saved, setPanels] = useState<Panels>({});
-  const url = media?.url;
-  const panels = { note: !!controls, ...(saved.url === url ? saved : {}) };
-  const change = (patch: Panels) => setPanels({ ...panels, ...patch, url });
+  const key = assetId ?? media?.url ?? nav?.slots?.[nav.index]?.key;
+  const panels = { note: !!controls, ...(saved.key === key ? saved : {}) };
+  const change = (patch: Panels) => setPanels({ ...panels, ...patch, key });
   const origin = useQuery({
     queryKey: ['viewer-job', media?.job_id],
     enabled: !!media?.job_id && !source,
     queryFn: ({ signal }) => readJob(media?.job_id ?? '', signal),
   });
   const job = source ?? origin.data;
-  const chats = useChats(useMode());
-  const chatName = chats.data?.find((chat) => chat.id === job?.source?.chat_id)?.title;
-  return { asset, chatName, job, media, panels, change, video, bindVideo };
+  return { asset, job, media, panels, change, video, bindVideo };
 }
 
 function useViewerHistory(onClose: () => void, details: boolean, onDismiss: () => void) {
@@ -267,18 +273,14 @@ export function MediaPreview(props: PreviewProps) {
                 name={job ? workflowNames[job.request.workflow] : media?.name}
                 badge={props.badge}
                 nav={props.nav}
-                chatName={props.chatName ?? viewer.chatName}
               />
             </div>
-            {media && (
-              <Toolbar
-                {...{ media, panels, change, close, video, job }}
-                onDelete={props.onDelete}
-              />
-            )}
+            <Toolbar {...{ media, panels, change, close, video, job }} onDelete={props.onDelete} />
           </header>
           <div className="col-span-full row-start-2 flex min-h-0 max-sm:flex-col">
             <div
+              aria-label="Media stage"
+              role="group"
               {...swipe}
               onClick={(event) => event.target === event.currentTarget && close()}
               className="relative grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)] place-items-center overflow-hidden p-2 sm:px-[72px] sm:py-6"
@@ -316,7 +318,7 @@ export function MediaPreview(props: PreviewProps) {
           <div className="col-span-full row-start-4">
             <Extras {...viewer} close={() => close()} />
           </div>
-          {media && <FileActions {...{ media, job, close }} />}
+          <FileActions {...{ media, job, close }} />
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>
