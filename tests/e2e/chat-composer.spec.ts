@@ -1,7 +1,13 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './support/seed.js';
 import { fixtureMedia } from './support/fake-gpu.js';
-import { clickInSidebar, expectChat, expectWorkerStatus, send } from './support/ui.js';
+import {
+  clickInSidebar,
+  expectChat,
+  expectWorkerStatus,
+  resizePrompt,
+  send,
+} from './support/ui.js';
 
 // Writing in Chat: replies, Stop, drafts and workflow badges, input mentions, and requests
 // branched from earlier outputs.
@@ -160,6 +166,22 @@ test('mention inputs in a message and in a request, then branch it with the same
   const review = page.getByRole('dialog', { name: 'Image to image' });
   const prompt = review.getByRole('combobox', { name: 'Prompt' });
   await expect(prompt.getByRole('button', { name: 'image1' })).toBeVisible();
+  await resizePrompt(prompt);
+  const footer = review.locator('footer');
+  await expect(footer).toBeInViewport({ ratio: 1 });
+  expect(
+    await footer.evaluate(
+      (el) =>
+        (el.previousElementSibling?.getBoundingClientRect().bottom ?? Infinity) <=
+        el.getBoundingClientRect().top + 1,
+    ),
+  ).toBe(true);
+  expect(
+    await review.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
   await toEnd(prompt);
   await prompt.pressSequentially(' like ');
   await mention(page, prompt, 'image1');
