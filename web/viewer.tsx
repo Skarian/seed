@@ -1,4 +1,4 @@
-import { FilmstripThumb } from './media-files.js';
+import { MediaThumb, thumbnail, content } from './media-files.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
@@ -223,25 +223,6 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
   ));
 }
 
-/** ArrowLeft and ArrowRight, only in the topmost dialog and never from a field or player. */
-export function useArrowKeys(dialog: React.RefObject<HTMLElement | null>, nav?: PreviewNav) {
-  useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-      if (!nav || modified || event.defaultPrevented || !/^Arrow(Left|Right)$/.test(event.key))
-        return;
-      if (target?.closest('input,textarea,select,video,audio,[contenteditable="true"]')) return;
-      const dialogs = document.querySelectorAll('[role="dialog"],[role="alertdialog"]');
-      if ([...dialogs].at(-1) !== dialog.current) return;
-      event.preventDefault();
-      step(nav, event.key === 'ArrowLeft' ? -1 : 1);
-    };
-    addEventListener('keydown', keydown);
-    return () => removeEventListener('keydown', keydown);
-  }, [dialog, nav]);
-}
-
 /** The file's name and its position in the set. */
 export function Heading({ name, badge, nav }: { name?: string; badge?: string; nav?: PreviewNav }) {
   const more = nav?.more ? '+' : '';
@@ -257,6 +238,25 @@ export function Heading({ name, badge, nav }: { name?: string; badge?: string; n
         </p>
       )}
     </div>
+  );
+}
+
+function FilmstripThumb({ slot }: { slot: NonNullable<PreviewNav['slots']>[number] }) {
+  // Keep the initial shape for this job/output while its metadata and media arrive.
+  const [ratio] = useState(slot.ratio ?? 1);
+  return (
+    <span
+      style={{ aspectRatio: ratio }}
+      className="flex h-full items-center justify-center overflow-hidden rounded-md border-2 border-transparent bg-surface text-xs group-aria-current:border-accent-ink"
+    >
+      {slot.id ? (
+        <MediaThumb
+          kind={slot.kind ?? 'image'}
+          image={thumbnail(slot.id)}
+          video={slot.kind === 'video' ? content(slot.id) : undefined}
+        />
+      ) : null}
+    </span>
   );
 }
 

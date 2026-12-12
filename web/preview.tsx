@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { outputRatio, jobState, jobStateLabels } from '../shared/jobs.js';
@@ -25,10 +25,28 @@ import {
   Tool,
   step,
   Download,
-  useArrowKeys,
   type PreviewMedia,
   type PreviewNav,
 } from './viewer.js';
+
+/** ArrowLeft and ArrowRight, only in the topmost dialog and never from a field or player. */
+function useArrowKeys(dialog: React.RefObject<HTMLElement | null>, nav?: PreviewNav) {
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+      if (!nav || modified || event.defaultPrevented || !/^Arrow(Left|Right)$/.test(event.key))
+        return;
+      if (target?.closest('input,textarea,select,video,audio,[contenteditable="true"]')) return;
+      const dialogs = document.querySelectorAll('[role="dialog"],[role="alertdialog"]');
+      if ([...dialogs].at(-1) !== dialog.current) return;
+      event.preventDefault();
+      step(nav, event.key === 'ArrowLeft' ? -1 : 1);
+    };
+    addEventListener('keydown', keydown);
+    return () => removeEventListener('keydown', keydown);
+  }, [dialog, nav]);
+}
 
 type PreviewProps = {
   /** The dialog's accessible name, such as "Saved image". */
