@@ -1,3 +1,4 @@
+import { workerPhaseLabel } from '../shared/generation-progress.js';
 import React, { useState } from 'react';
 import type { LocalSetupStatus, LocalWorkerView, PoolWorker } from '../shared/contracts/pool.js';
 import { LOCAL_MODEL_IDLE_MINUTES } from '../shared/local-worker.js';
@@ -179,12 +180,12 @@ function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation })
   );
 }
 
-const localLabels: Record<string, string> = {
+const localLabels: Record<LocalWorkerView['state'], string> = {
   sleeping: 'Ready on demand',
   disabled: 'Off',
-  starting: 'Starting',
-  preparing: 'Loading models',
-  generating: 'Generating',
+  starting: 'Starting engine',
+  preparing: 'Preparing',
+  generating: 'Running',
   saving: 'Saving output',
   recovering: 'Recovering output',
   ready: 'Ready',
@@ -294,7 +295,7 @@ export function ThisPc() {
           </p>
         </div>
         <Badge tone={localTone(worker)}>
-          {worker ? (localLabels[worker.state] ?? worker.state) : 'Off'}
+          {worker ? (workerPhaseLabel(worker.current_phase) ?? localLabels[worker.state]) : 'Off'}
         </Badge>
       </div>
       {setup?.supported === false ? (
@@ -359,7 +360,7 @@ function LocalProgress(props: { worker: LocalWorkerView | null; setup?: LocalSet
           </span>
         </div>
       )}
-      {props.worker?.current_activity && (
+      {props.worker?.current_activity && !props.worker.current_phase && (
         <p role="status" className="text-sm font-medium">
           {props.worker.current_activity}
         </p>

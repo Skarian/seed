@@ -13,7 +13,7 @@ export function jobState(job: JobRecord) {
 export const jobStateLabels: Record<string, string> = {
   queued: 'Queued',
   starting: 'Starting',
-  running: 'Generating',
+  running: 'Running',
   saving: 'Saving',
   cancelling: 'Cancelling',
   completed: 'Complete',

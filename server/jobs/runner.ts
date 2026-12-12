@@ -11,7 +11,6 @@ import {
   QWEN_PROFILE,
   QWEN_SETTINGS,
 } from '../../shared/workflows.js';
-import { nextProgress } from '../../shared/generation-progress.js';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest as digest } from '../core/runtime.js';
 import { probe } from '../library/media.js';
@@ -102,6 +101,7 @@ export class JobRunner {
     const driver = this.pool.executionDriver(w),
       attempt = executionId(job);
     if (this.store.cancelled(job.id)) return this.store.settle(job, 'cancelled', undefined, true);
+    this.store.refreshProgress(job);
     for (const ref of job.prepared ?? []) {
       await driver.upload(attempt, ref.file, ref.filename);
       if (ref.audio_file && ref.audio_filename)
@@ -219,9 +219,6 @@ export class JobRunner {
       return this.store.settle(job, 'needs_attention');
     }
     move(job, this.store.cancelled(job.id) ? 'cancel_requested' : 'running');
-    const phase = w.current_phase?.phase ?? 'loading';
-    if (job.state === 'running')
-      job.progress = nextProgress(job.progress, phase, w.current_phase?.percent, new Date());
     job.error = null;
     this.store.save(job);
   }
