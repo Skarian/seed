@@ -87,7 +87,7 @@ export const useStore = create<State>()((set, get) => {
   return {
     alternate: readAlternate(),
     setAlternate: (alternate) => {
-      set({ alternate, activityOpen: false });
+      set({ alternate, activityOpen: false, attachment: null, chatDialog: null });
       try {
         sessionStorage.setItem(modeKey, String(alternate));
       } catch {

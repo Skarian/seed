@@ -34,6 +34,20 @@ test('describe an image, approve the request and get the result', async ({ page 
   await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeVisible();
 });
 
+test('switching modes restores the chat for that mode', async ({ page }) => {
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await expect(page).toHaveURL(/chat\?chat=/);
+  const original = page.url();
+  const side = await sidebar(page);
+  await side.getByRole('button', { name: 'Seed', exact: true }).click({ delay: 1000 });
+  await expect(page).toHaveURL(/\/chat$/);
+  await page.goto(original);
+  await expect(page.getByRole('heading', { name: 'What shall we create today?' })).toBeVisible();
+  await clickInSidebar(page, 'Return to Seed');
+  await expect(page).toHaveURL(original);
+});
+
 test('revise a request before deciding on it', async ({ page }) => {
   await page.goto('/chat');
   await send(page, 'A mountain lake at dawn please');
@@ -169,7 +183,7 @@ test('read what the assistant did and mention the request in a message', async (
   await page.reload();
   await expect(tile).toBeVisible();
   await expect(composer).toHaveText('Make it warmer');
-  await composer.press('Enter');
+  await send(page);
   await page.getByRole('button', { name: 'View attached request', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Text to image' })).toBeVisible();
 });

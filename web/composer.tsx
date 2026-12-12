@@ -40,7 +40,7 @@ type Props = {
   /** Without commands, `/` is plain text. */
   commands?: Choice[];
   mentions: Choice[];
-  /** Enter sends, and Shift+Enter starts a line. Without it, Enter starts a line. */
+  /** Plain Enter submits on devices with a fine primary pointer. */
   onSubmit?: () => void;
   onFiles?: (files: File[]) => void;
   placeholder: string;
@@ -249,7 +249,7 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
       const shown = part ? chip(part) : undefined;
       return shown ? chipNode(part, shown) : document.createTextNode(part);
     });
-    element.replaceChildren(...nodes, document.createTextNode(''));
+    element.replaceChildren(...nodes, value.endsWith('\n') ? document.createElement('br') : '');
     if (document.activeElement === element) place(Math.min(caret.current, value.length));
   });
   /** The chip ending at (Backspace) or starting at (Delete) the caret, with its trailing space. */
@@ -302,7 +302,9 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
     if (jump !== undefined) return place(jump);
     if (event.key === 'Enter') {
       event.preventDefault();
-      return event.shiftKey || !props.onSubmit ? replace(start, end, '\n') : props.onSubmit();
+      if (props.onSubmit && !event.shiftKey && matchMedia('(pointer: fine)').matches)
+        return props.onSubmit();
+      return replace(start, end, '\n');
     }
     const span = start === end ? chipAt(event.key, start) : undefined;
     if (!span || (event.key !== 'Backspace' && event.key !== 'Delete')) return;
