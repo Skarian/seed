@@ -193,7 +193,7 @@ test('mention inputs in a message and in a request, then branch it with the same
     text: expect.stringMatching(/^\[Request 2\]\(request:[^)]+\) Again, with /),
     mention_bindings: [{ token: expect.stringContaining('[image1]'), input_id: 'input1' }],
   });
-  await expect(page.getByRole('button', { name: 'Request 2', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Image to image', exact: true })).toBeVisible();
 });
 
 test('branch a Generate output into a new chat, keeping the draft across a reload', async ({
@@ -222,7 +222,7 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await composer(page).press('Enter');
   await expectChat(page, 'Mountain lake');
   await expect(page.getByRole('article', { name: 'Text to image request' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Request 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Text to image', exact: true })).toBeVisible();
   await expect(draft).toBeHidden();
 
   // A draft whose output is gone says so, and can be removed.

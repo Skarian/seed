@@ -3,7 +3,7 @@ import { useInputDialogs } from './input-dialogs.js';
 import { plural } from './format.js';
 import { InputErrors, Thumb, type Inputs } from './inputs.js';
 import { Popover } from './overlays.js';
-import { Button, IconButton, Spinner, icons } from './ui.js';
+import { badgeClass, Button, IconButton, Spinner, icons } from './ui.js';
 
 /** The inputs API for Generate and Chat: the hooks own the state and this panel shows it. */
 export { toReference, useInputs, usePromptLabels, type Inputs } from './inputs.js';
@@ -126,7 +126,7 @@ export function InputsPanel(props: { inputs: Inputs; onInsert: (label: string) =
                 type="button"
                 title={`Insert ${label} in prompt`}
                 onClick={() => props.onInsert(label)}
-                className="h-6 rounded-full border border-line-strong bg-surface px-2 font-mono text-xs text-muted hover:border-accent hover:text-accent-ink"
+                className={badgeClass()}
               >
                 {label}
               </button>

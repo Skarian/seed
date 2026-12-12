@@ -289,10 +289,8 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
             {workflowNames[card.workflow]}
           </button>
           <p className="text-sm text-subtle">
-            {`Request ${requestNumber(chat, card.id)}`}
-            {card.based_on && ` · based on Request ${requestNumber(chat, card.based_on.card_id)}`}
+            {`Quantity: ${revision.request.count}`}
             {count ? ` · ${plural(count, 'input')}` : ''}
-            {` · Quantity: ${revision.request.count}`}
           </p>
         </div>
         <Revisions revision={revision} revisions={revisions} />

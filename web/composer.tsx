@@ -1,6 +1,6 @@
 import React, { useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { MediaThumb } from './media-files.js';
-import { cx } from './ui.js';
+import { badgeClass, cx } from './ui.js';
 
 // A contenteditable where slash commands and input mentions are atomic chips: the chat
 // composer, and the prompt of requests with inputs. Its value is plain text with the raw
@@ -19,7 +19,14 @@ export type Choice = {
   onChoose?: () => void;
 };
 /** How a token in the text shows as a chip. */
-export type Chip = { label: string; title?: string; missing?: boolean; onOpen?: () => void };
+export type Chip = {
+  label: string;
+  title?: string;
+  missing?: boolean;
+  image?: string;
+  removable?: boolean;
+  onOpen?: () => void;
+};
 /** A mention of an input that is gone. */
 export const missingChip: Chip = {
   label: 'Missing input',
@@ -85,21 +92,29 @@ function chipNode(token: string, chip: Chip) {
   node.dataset.token = token;
   node.title = chip.title ?? '';
   node.className = cx(
-    'mx-0.5 inline-flex items-center gap-1 rounded px-1.5 text-sm font-medium',
-    command ? 'bg-accent-soft text-accent-ink' : 'cursor-pointer bg-selected',
-    chip.missing && 'bg-danger-soft text-danger',
+    badgeClass(chip.missing ? 'danger' : command ? 'accent' : 'neutral'),
+    !command && 'cursor-pointer',
   );
-  node.append(chip.label);
-  if (!command) {
-    node.setAttribute('role', 'button');
-    node.tabIndex = 0;
-    return node;
+  const label = command ? node : node.appendChild(document.createElement('button'));
+  if (label instanceof HTMLButtonElement) {
+    label.type = 'button';
+    label.className = 'inline-flex min-h-0 min-w-0 items-center gap-1';
   }
+  if (chip.image) {
+    const image = new Image();
+    image.src = chip.image;
+    image.alt = '';
+    image.className = 'size-4 rounded-full object-cover';
+    label.append(image);
+  }
+  label.append(chip.label);
+  if (!command && !chip.removable) return node;
   const remove = document.createElement('button');
+  remove.className = 'min-h-0 min-w-0';
   remove.type = 'button';
   remove.textContent = '×';
   remove.dataset.remove = '';
-  remove.setAttribute('aria-label', `Remove ${chip.label}`);
+  remove.setAttribute('aria-label', `Remove ${chip.label}${chip.removable ? ' request' : ''}`);
   remove.onpointerdown = (event) => event.preventDefault();
   node.append(remove);
   return node;
@@ -292,11 +307,7 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
     if (event.nativeEvent.isComposing || composing.current) return;
     if (picker && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key))
       return pick(event);
-    const target = tokenOf(event.target instanceof Node ? event.target : null);
-    if (target && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault();
-      return chip(target)?.onOpen?.();
-    }
+    if (event.target instanceof HTMLButtonElement) return;
     const { start, end } = selection();
     const jump = homeOrEnd(event, value, start, end);
     if (jump !== undefined) return place(jump);
@@ -314,7 +325,9 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
     const token = tokenOf(target?.closest('[data-token]') ?? null);
     if (!token) return track(selection().end);
     if (target?.closest('[data-remove]')) {
-      const from = value.indexOf(token);
+      const node = target.closest('[data-token]');
+      if (!root.current || !node) return;
+      const from = offset(root.current, node, 0);
       replace(from, from + token.length + (value[from + token.length] === ' ' ? 1 : 0), '');
     } else chip(token)?.onOpen?.();
   }

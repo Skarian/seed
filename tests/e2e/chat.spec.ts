@@ -144,10 +144,10 @@ test('read what the assistant did and mention the request in a message', async (
   await page.getByRole('button', { name: 'Edit request' }).click();
   await page.getByRole('button', { name: 'Mention in chat' }).click();
   const composer = page.getByRole('combobox', { name: 'Chat message' });
-  await expect(composer.getByText('Request 1')).toBeVisible();
+  await expect(composer.getByText('Text to image')).toBeVisible();
   await composer.pressSequentially('Make it warmer');
   await composer.press('Enter');
-  await page.getByRole('button', { name: 'Request 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Text to image', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Text to image' })).toBeVisible();
 });
 

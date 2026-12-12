@@ -15,7 +15,7 @@ import { requestToken } from './chat-cards.js';
 import { AttachedRequest, useBranchDraft } from './chat-request.js';
 import { Attachments, useMentions } from './chat-inputs.js';
 import { useFollow, useSend } from './chat-send.js';
-import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
+import { AssetPreview, Timeline, commandName, requestChip, tokens } from './chat-timeline.js';
 import { Composer, type Choice, type ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
 import { useInputs } from './input-panel.js';
@@ -267,7 +267,12 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
         }}
         className="relative mt-2 rounded-lg border border-line-strong bg-surface shadow-float focus-within:border-accent/60"
       >
-        <AttachedRequest branch={draft.branch} error={draft.error} onRemove={draft.clear} />
+        <AttachedRequest
+          onOpen={props.onOpen}
+          branch={draft.branch}
+          error={draft.error}
+          onRemove={draft.clear}
+        />
         <Attachments
           inputs={inputs}
           disabled={send.busy}
@@ -282,9 +287,14 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           tokens={tokens}
           chip={(token) => {
             const command = commandName(token);
-            const [, label, card] = requestMentionPattern.exec(token) ?? [];
-            if (label && card)
-              return { label, title: 'Review request', onOpen: () => props.onReview(card) };
+            const [, , card] = requestMentionPattern.exec(token) ?? [];
+            if (card)
+              return {
+                ...requestChip(chat, card),
+                removable: true,
+                title: 'Review request',
+                onOpen: () => props.onReview(card),
+              };
             return command ? { label: command } : mentions.chip(token);
           }}
           commands={commands}

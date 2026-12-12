@@ -99,17 +99,29 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
 
 /** The branch draft's row above the composer: open it, or remove it. It opens as it will be
  *  proposed: its request for as many outputs, and their seeds. */
-export function AttachedRequest(props: { branch?: Branch; error?: string; onRemove: () => void }) {
+export function AttachedRequest(props: {
+  branch?: Branch;
+  error?: string;
+  onOpen: Open;
+  onRemove: () => void;
+}) {
   const { branch } = props;
   const [details, setDetails] = useState(false);
   const first = branch?.jobs[0];
   const request = first?.request;
   if (!request && !props.error) return null;
+  const output = first?.outputs[0];
   const name = request ? workflowNames[request.workflow] : '';
   const label = `Draft · ${name} · ${branch?.fresh ? 'new seed' : 'same seed'} · not sent`;
   return (
     <div className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-sm">
-      <span className="text-accent-ink">{icons.generate}</span>
+      {request?.references?.length ? (
+        <FirstInput request={request} onOpen={props.onOpen} />
+      ) : output ? (
+        <img alt="" src={thumbnail(output)} className="size-9 rounded-md object-cover" />
+      ) : (
+        <span className="text-accent-ink">{icons.generate}</span>
+      )}
       {props.error ? (
         <ErrorText className="min-w-0 flex-1">{props.error}</ErrorText>
       ) : (
@@ -122,6 +134,7 @@ export function AttachedRequest(props: { branch?: Branch; error?: string; onRemo
           {label}
         </button>
       )}
+      {request && <LoraChips request={request} />}
       <IconButton label="Remove draft request" size="sm" onClick={props.onRemove}>
         {icons.close}
       </IconButton>

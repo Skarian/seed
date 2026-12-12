@@ -13,16 +13,16 @@ import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
 import { MediaThumb, content, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { Disclosure, Loading, Notice } from './ui.js';
+import { Badge, badgeClass, Disclosure, Loading, Notice } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
 
 export const mentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/;
-const command = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
+const commandPattern = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
 /** Every chip token, as one capture group for `split`. */
 export const tokens = new RegExp(
-  `(${command}|\\[[^\\]]+\\]\\((?:asset|request):[^)]+\\)|\\[removed reference\\])`,
+  `(${commandPattern}|\\[[^\\]]+\\]\\((?:asset|request):[^)]+\\)|\\[removed reference\\])`,
 );
 export const commandName = (token: string) => {
   const id = workflowIds.find((item) => `/${item}` === token);
@@ -63,9 +63,22 @@ function timeline(chat: ChatDetails): Entry[] {
   ];
 }
 
+export function requestChip(chat: ChatDetails | undefined, id: string) {
+  const card = chat?.groups.flatMap((group) => group.cards).find((item) => item.id === id);
+  const revision = card?.revisions.at(-1);
+  const asset =
+    revision?.request.references?.[0]?.asset_id ??
+    chat?.jobs.find((job) => revision?.job_ids.includes(job.id) && job.outputs.length)?.outputs[0];
+  return {
+    label: card ? workflowNames[card.workflow] : 'Request',
+    image: asset && thumbnail(asset),
+  };
+}
+
 /** A user's text with commands as badges, and mentions as buttons that open their input or
  *  request. */
 function UserText(props: {
+  chat: ChatDetails;
   text: string;
   onOpen: (asset: string) => void;
   onReview: (card: string) => void;
@@ -74,38 +87,29 @@ function UserText(props: {
   return props.text.split(tokens).map((part) => {
     const key = (at += part.length);
     const [, label, asset] = mentionPattern.exec(part) ?? [];
-    const [, name, card] = requestMentionPattern.exec(part) ?? [];
-    if (commandName(part))
+    const [, , card] = requestMentionPattern.exec(part) ?? [];
+    const command = commandName(part);
+    if (command)
       return (
-        <span
-          key={key}
-          className="mr-1 rounded bg-accent-soft px-1.5 text-sm font-medium text-accent-ink"
-        >
-          {commandName(part)}
-        </span>
+        <Badge key={key} tone="accent">
+          {command}
+        </Badge>
       );
-    if (card)
-      return (
-        <button
-          key={key}
-          type="button"
-          title="Review request"
-          onClick={() => props.onReview(card)}
-          className="rounded bg-surface px-1.5 text-sm font-medium"
-        >
-          {name}
-        </button>
-      );
-    if (!asset) return part;
+    const id = card || asset;
+    if (!id) return part;
+    const request = card && requestChip(props.chat, card);
     return (
       <button
         key={key}
         type="button"
-        title="Preview input"
-        onClick={() => props.onOpen(asset)}
-        className="rounded bg-surface px-1.5 text-sm font-medium"
+        title={card ? 'Review request' : 'Preview input'}
+        onClick={() => (card ? props.onReview(card) : props.onOpen(id))}
+        className={badgeClass()}
       >
-        {label}
+        {request && request.image && (
+          <img alt="" src={request.image} className="size-4 rounded-full object-cover" />
+        )}
+        {request ? request.label : label}
       </button>
     );
   });
@@ -155,6 +159,7 @@ function Message(props: {
       {user ? (
         <p className="whitespace-pre-wrap break-words rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
           <UserText
+            chat={chat}
             text={message.text}
             onOpen={(id) => onOpen([id], id)}
             onReview={props.onReview}
