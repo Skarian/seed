@@ -16,8 +16,74 @@ const kinds: Array<[LibraryKind, string]> = [
   ['video', 'Videos'],
   ['audio', 'Audio'],
 ];
-export const grid =
-  'grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]';
+export function LibraryGrid({
+  items,
+  children,
+  compact,
+}: {
+  items: LibraryAsset[];
+  children: (asset: LibraryAsset) => React.ReactNode;
+  compact?: boolean;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const [windowRows, setWindowRows] = useState({ row: 0, rows: 50, columns: 1, pitch: 0 });
+  const large = items.length > 100;
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return undefined;
+    const scroller = element.closest<HTMLElement>('.overflow-y-auto');
+    const viewport = scroller ?? window;
+    const measure = () => {
+      const tile = element.firstElementChild?.getBoundingClientRect();
+      if (!tile?.width) return;
+      const gap = parseFloat(getComputedStyle(element).columnGap);
+      const pitch = tile.width + gap;
+      const columns = Math.round((element.clientWidth + gap) / pitch);
+      const row = Math.max(
+        0,
+        Math.floor(
+          ((scroller?.getBoundingClientRect().top ?? 0) - element.getBoundingClientRect().top) /
+            pitch,
+        ) - 2,
+      );
+      const rows = Math.ceil((scroller?.clientHeight ?? innerHeight) / pitch) + 5;
+      setWindowRows((old) =>
+        old.row === row && old.rows === rows && old.columns === columns && old.pitch === pitch
+          ? old
+          : { row, rows, columns, pitch },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (scroller) observer.observe(scroller);
+    window.addEventListener('resize', measure);
+    if (large) viewport.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      viewport.removeEventListener('scroll', measure);
+    };
+  }, [large]);
+  const { row, rows, columns, pitch } = windowRows;
+  const totalRows = Math.ceil(items.length / columns);
+  const firstRow = large ? Math.min(row, Math.max(0, totalRows - rows)) : 0;
+  const lastRow = large ? Math.min(totalRows, firstRow + rows) : totalRows;
+  return (
+    <div
+      ref={root}
+      className={cx(
+        'grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-1.5',
+        compact
+          ? 'sm:grid-cols-[repeat(auto-fill,minmax(140px,1fr))]'
+          : 'sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]',
+      )}
+      style={{ paddingTop: firstRow * pitch, paddingBottom: (totalRows - lastRow) * pitch }}
+    >
+      {items.slice(firstRow * columns, lastRow * columns).map(children)}
+    </div>
+  );
+}
 const overlay =
   'grid size-8 place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70 disabled:opacity-40';
 
@@ -242,8 +308,8 @@ export function Library() {
       ) : !items.length ? (
         <Empty icon={icons.library} title={emptyText(filter)} />
       ) : (
-        <div className={grid}>
-          {items.map((item) => (
+        <LibraryGrid items={items}>
+          {(item) => (
             <Tile key={item.id} asset={item} label={item.name} onClick={() => browse.open(item)}>
               <FavoriteButton
                 id={item.id}
@@ -275,8 +341,8 @@ export function Library() {
                 </button>
               </div>
             </Tile>
-          ))}
-        </div>
+          )}
+        </LibraryGrid>
       )}
       <LoadMore query={query} />
       {asset && (

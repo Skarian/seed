@@ -193,3 +193,23 @@ test('unfavoriting the file on screen in Favorites moves to the next favorite', 
   await expect(preview).toBeHidden();
   await expect(page.getByText('No favorites yet.', { exact: false })).toBeVisible();
 });
+
+test('scrolling a large Library reaches the oldest file and returns to the newest', async ({
+  page,
+  seed,
+}) => {
+  await seed.saveImages(151);
+  await page.goto('/library');
+  const oldest = page.getByRole('button', { name: 'Saved 1', exact: true });
+  await expect(async () => {
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    expect(await oldest.count()).toBe(1);
+  }).toPass({ timeout: 10000 });
+  await expect(oldest).toBeInViewport();
+  await oldest.click();
+  await expect(page.getByText('151 of 151')).toBeVisible();
+  await page.getByRole('button', { name: 'Close preview' }).click();
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect(page.getByRole('button', { name: 'Saved 151', exact: true })).toBeInViewport();
+  await expect(oldest).toHaveCount(0);
+});
