@@ -198,25 +198,19 @@ function recovery(values: Partial<JobRecord>, checking = false) {
 
 describe('job recovery', () => {
   it('offers Retry, or Retry on This PC, only for jobs the server says can be retried', () => {
-    expect(
-      recovery({ recovery: { pending: false, action: 'retry', reason: 'submission_unknown' } }),
-    ).toEqual({
+    const retry = { pending: false, action: 'retry', reason: 'submission_unknown' } as const;
+    expect(recovery({ recovery: retry })).toEqual({
       text: 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.',
-      buttons: ['Retry'],
+      buttons: ['Retry', 'Cancel'],
     });
     const local = { pending: false, action: 'retry_local', reason: 'engine_interrupted' } as const;
     expect(recovery({ recovery: local })).toEqual({
       text: 'The local engine was interrupted. Retry on This PC checks saved output before starting a new attempt.',
-      buttons: ['Retry on This PC'],
+      buttons: ['Retry on This PC', 'Cancel'],
     });
-    const remote = { pending: false, action: 'retry', reason: 'worker_unavailable' } as const;
-    expect(recovery({ recovery: { ...remote, worker_id: 'w1' } }).buttons).toEqual([
-      'Retry',
-      'View worker',
-    ]);
-    expect(recovery({ recovery: { ...remote, worker_id: 'w1' } }, true).buttons).toEqual([
-      'View worker',
-    ]);
+    const remote = { recovery: { ...retry, worker_id: 'w1' } };
+    expect(recovery(remote).buttons).toEqual(['Retry', 'View worker', 'Cancel']);
+    expect(recovery(remote, true).buttons).toEqual(['View worker', 'Cancel']);
   });
 
   it('explains why a job cannot be retried', () => {
@@ -245,13 +239,17 @@ describe('job recovery', () => {
       ['submission_unknown', 'Seed still cannot confirm this request.'],
     ] as const;
     for (const [reason, text] of reasons)
-      expect(recovery({ recovery: { pending: false, reason } })).toEqual({ text, buttons: [] });
+      expect(recovery({ recovery: { pending: false, reason } })).toEqual({
+        text,
+        buttons: reason === 'cancelled' ? [] : ['Cancel'],
+      });
     expect(recovery({ recovery: { pending: true, reason: 'submission_unknown' } }).text).toMatch(
       /^Seed couldn’t confirm this request/,
     );
+    expect(recovery({ worker: { id: 'w1' } }).buttons).toEqual(['View worker', 'Cancel']);
     expect(recovery({})).toEqual({
       text: 'The worker hasn’t confirmed whether it received this request.',
-      buttons: [],
+      buttons: ['Cancel'],
     });
   });
 

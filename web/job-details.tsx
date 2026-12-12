@@ -8,7 +8,7 @@ import { Dialog } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
-import { Button, Disclosure, Empty, Notice, icons, useNow } from './ui.js';
+import { Button, Disclosure, Notice, useNow } from './ui.js';
 import {
   requestJobState,
   jobText,
@@ -182,7 +182,7 @@ export function outputButtons(job: JobRecord, state: string, checking: boolean, 
       tone: primary,
       onClick: on.recover,
     });
-  const workerId = recovery?.worker_id;
+  const workerId = recovery?.worker_id ?? job.worker?.id;
   if (recovering && workerId)
     buttons.push({ label: 'View worker', onClick: () => on.viewWorker(workerId) });
   if (state === 'queued') buttons.push({ label: 'Open workers', onClick: on.openWorkers });
@@ -194,7 +194,7 @@ export function outputButtons(job: JobRecord, state: string, checking: boolean, 
 function OutputMedia({ job, jobs }: { job: JobRecord; jobs: JobRecord[] }) {
   const [viewing, setViewing] = useState(false);
   const asset = job.outputs[0];
-  if (!asset) return <Empty icon={icons.library} title="Output deleted" />;
+  if (!asset) return <p className="text-sm text-muted">Output deleted</p>;
   return (
     <div className="overflow-hidden rounded-md bg-sunken">
       {isVideoWorkflow(job.request.workflow) ? (
@@ -277,7 +277,7 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
   });
   const label = requestJobState(job);
   const actions = (buttons.length > 0 || checking) && (
-    <div className="flex flex-wrap justify-center gap-2">
+    <div className="flex flex-wrap gap-2">
       {checking && job.recovery && (
         <Button size="sm" variant="primary" disabled>
           Checking worker…
@@ -296,40 +296,29 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
       ))}
     </div>
   );
+  const progress = job.progress && jobActive(job);
   const heading = <span className={jobText[label]}>{jobStateLabels[label]}</span>;
   return (
     <div
       aria-busy={checking}
       className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-line p-4"
     >
-      {['failed', 'unknown', 'blocked'].includes(state) ? (
-        <>
-          <Empty title={heading} icon={icons.info} action={actions}>
-            {explanation(job, state)}
-          </Empty>
-          {job.error && (
-            <Disclosure summary="Error details" className="min-w-0">
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-sunken p-2.5 font-mono text-xs">
-                {job.error}
-              </pre>
-              <Copy text={job.error} label="Copy error" />
-            </Disclosure>
-          )}
-        </>
+      {label !== 'missing' && (
+        <h4 className="font-semibold">{progress ? <ProgressText job={job} /> : heading}</h4>
+      )}
+      {state === 'completed' ? (
+        <OutputMedia job={job} jobs={jobs} />
       ) : (
-        <>
-          {label !== 'missing' && (
-            <h4 className="font-semibold">
-              {job.progress && jobActive(job) ? <ProgressText job={job} /> : heading}
-            </h4>
-          )}
-          {state === 'completed' ? (
-            <OutputMedia job={job} jobs={jobs} />
-          ) : (
-            !job.progress && <p className="text-sm">{explanation(job, state)}</p>
-          )}
-          {actions}
-        </>
+        !progress && <p className="text-sm wrap-anywhere">{explanation(job, state)}</p>
+      )}
+      {actions}
+      {job.error && ['failed', 'unknown', 'blocked'].includes(state) && (
+        <Disclosure summary="Error details" className="min-w-0">
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-sunken p-2.5 font-mono text-xs">
+            {job.error}
+          </pre>
+          <Copy text={job.error} label="Copy error" />
+        </Disclosure>
       )}
       {error && <Notice tone="danger">{error.message}</Notice>}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3 text-sm text-muted">
@@ -363,4 +352,6 @@ export function RelativeTime({ iso }: { iso: string }) {
   );
 }
 export const canCancelJob = (job: JobRecord) =>
-  job.state !== 'cancel_requested' && (jobActive(job) || job.state === 'blocked');
+  job.state !== 'cancel_requested' &&
+  job.recovery?.reason !== 'cancelled' &&
+  (jobActive(job) || job.state === 'blocked' || job.state === 'needs_attention');

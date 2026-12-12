@@ -107,8 +107,9 @@ test('browse a batch of outputs in Generate while they are deleted elsewhere', a
   await expect(preview.getByText('2 of 2')).toBeHidden();
   await expect(preview.getByRole('img')).toBeVisible();
   await seed.api('DELETE', `/api/v1/assets/${outputs[0]}`);
-  await expect(preview.getByText('This output is no longer available.')).toBeVisible();
+  await expect(preview.getByText('Output deleted')).toBeVisible();
   await expect(preview.getByRole('button', { name: 'Retry' })).toBeHidden();
   await preview.getByRole('button', { name: 'Close preview' }).click();
   await expect(preview).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Deleted', exact: true })).toHaveCount(2);
 });

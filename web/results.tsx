@@ -32,7 +32,7 @@ export function jobIssues(records: JobRecord[]) {
   return {
     first: failed[0] ?? issues[0],
     failed: failed.length,
-    count: failed.length || issues.length,
+    waiting: issues.length - failed.length,
   };
 }
 function notify(
@@ -41,15 +41,21 @@ function notify(
   id: string,
   view: (id: string) => void,
 ) {
-  const { first, failed, count } = jobIssues(records);
+  const { first, failed, waiting } = jobIssues(records);
+  const done = records.filter(saved).length;
   if (first) {
+    const count = failed || waiting;
     const subject =
       count === 1 ? (isVideoWorkflow(workflow) ? 'Video' : 'Image') : media(workflow, count);
     const message = failed ? 'failed' : count === 1 ? 'needs attention' : 'need attention';
-    notifyIssue(id, subject + ' ' + message, () => view(first.id), !failed);
-    return;
+    const summary = [
+      done && `${done} of ${records.length} saved`,
+      failed && `${failed} failed`,
+      waiting && `${waiting} need${waiting === 1 ? 's' : ''} attention`,
+    ].filter(Boolean);
+    const text = summary.length > 1 ? summary.join(' · ') : subject + ' ' + message;
+    return notifyIssue(id, text, () => view(first.id), !failed);
   }
-  const done = records.filter(saved).length;
   if (done) toast.success(media(workflow, done) + ' saved to Library', { id, duration: 5000 });
   else toast('Generation cancelled', { id });
 }
@@ -70,7 +76,7 @@ export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boo
       const records = jobs.filter((job) => ids.includes(job.id));
       if (records.length < ids.length || records.some(jobActive)) continue;
       const id = `generation-${ids[0]}`;
-      const signature = records.map((job) => `${jobState(job)}:${job.outputs.length}`).join();
+      const signature = records.map(jobState).join();
       if (notified.get(id) === signature) continue;
       notified.set(id, signature);
       if (made !== mode) continue;
@@ -123,7 +129,7 @@ function status(jobs: JobRecord[], workflow: WorkflowId) {
       <span className="text-warn">Needs attention</span>
     );
   if (done) return `${media(workflow, done)} saved to Library`;
-  return 'Generation cancelled';
+  return jobs.some((job) => job.state === 'completed') ? 'Output deleted' : 'Generation cancelled';
 }
 
 const shapes = { '16:9': 'aspect-video', '9:16': 'aspect-[9/16]', source: 'aspect-square' };
@@ -198,9 +204,9 @@ export function notifyIssue(id: string, message: string, view: () => void, atten
   report(
     <span className="flex items-center gap-4">
       <span>{message}</span>
-      <button type="button" className="font-semibold underline" onClick={open}>
+      <Button size="sm" onClick={open}>
         View
-      </button>
+      </Button>
     </span>,
     {
       id,

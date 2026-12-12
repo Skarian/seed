@@ -63,6 +63,7 @@ function LibraryView({
     browse = useBrowse(items, query, JSON.stringify(filter)),
     { asset } = browse;
 
+  const kind = { all: 'items', image: 'images', video: 'videos', audio: 'audio' }[filter.kind];
   const loadError = query.isFetchNextPageError
     ? 'Could not load older media. Try again.'
     : 'Could not load Library. Retrying…';
@@ -111,11 +112,11 @@ function LibraryView({
           <Empty
             icon={icons.library}
             title={
-              filter.kind === 'all'
-                ? collection || filter.favorites
-                  ? 'No items in ' + title
-                  : 'No media yet'
-                : 'No ' + kinds.find(([id]) => id === filter.kind)?.[1].toLowerCase() + ' yet'
+              collection || filter.favorites
+                ? 'No ' + kind + ' in ' + title
+                : filter.kind === 'all'
+                  ? 'No media yet'
+                  : 'No ' + kind + ' yet'
             }
             action={
               filter.kind !== 'all' && (
