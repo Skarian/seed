@@ -182,6 +182,7 @@ export function openDatabase(dataDirectory: string) {
         return retireLegacyRecords(db, dataDirectory);
       })()();
     }
+    db.exec('CREATE INDEX IF NOT EXISTS assets_newest ON assets(created_at DESC,id DESC)');
     return db;
   } catch (error) {
     db.close();

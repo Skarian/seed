@@ -339,3 +339,38 @@ for (const [width, height] of [
     }
   });
 }
+
+test('Library reserves square tiles for film images, videos and edit sources', async ({
+  page,
+  seed,
+}) => {
+  const { ids, source } = await fixtures(seed);
+  const releases = await Promise.all(
+    [...ids, source].map((id, i) =>
+      hold(
+        page,
+        '**/assets/' + id + (i >= images.length && i < shapes.length ? '/content' : '/preview'),
+      ),
+    ),
+  );
+  await page.goto('/library', { waitUntil: 'domcontentloaded' });
+  const tiles = page.getByRole('button', { name: /^Saved \d+$/ });
+  await expect(tiles).toHaveCount(shapes.length + 1);
+  const measure = () =>
+    tiles.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+  await expect(tiles.getByRole('status')).toHaveCount(shapes.length + 1);
+  const before = await measure();
+  for (const tile of before) {
+    expect(tile.width).toBeGreaterThan(100);
+    expect(tile.height).toBeCloseTo(tile.width, 1);
+  }
+  releases.forEach((release) => release());
+  await expect(tiles.getByRole('status')).toHaveCount(0);
+  await expect(tiles).toHaveCount(shapes.length + 1);
+  expect(await measure()).toEqual(before);
+});

@@ -38,7 +38,7 @@ export function listAssets(
 ): api.LibraryAsset[] {
   const rows = db
     .prepare<[Record<string, unknown>], Omit<api.LibraryAsset, 'favorite'> & { favorite: number }>(
-      `WITH items AS (
+      `WITH items AS NOT MATERIALIZED (
     SELECT a.id, a.kind, a.name, a.created_at,
       json_extract(a.metadata, '$.executor') AS executor,
       json_extract(a.metadata, '$.execution_profile') AS execution_profile,
@@ -49,7 +49,7 @@ export function listAssets(
   ) SELECT * FROM items WHERE (@mode IS NULL OR mode=@mode) AND (@kind IS NULL OR kind=@kind)
     AND (@favorites=0 OR favorite=1)
     AND (@collection IS NULL OR EXISTS(SELECT 1 FROM collection_assets ca JOIN collections c ON c.id=ca.collection_id WHERE ca.asset_id=items.id AND c.id=@collection AND c.mode=items.mode))
-    AND (@cursor = '' OR (created_at,id) < (SELECT created_at,id FROM items WHERE id=@cursor))
+    ${cursor ? 'AND (created_at,id) < (SELECT created_at,id FROM items WHERE id=@cursor)' : ''}
     ORDER BY created_at DESC,id DESC LIMIT @limit`,
     )
     .all({
@@ -57,7 +57,7 @@ export function listAssets(
       kind: kind ?? null,
       favorites: filters.favorites ? 1 : 0,
       collection: filters.collection_id ?? null,
-      cursor,
+      ...(cursor ? { cursor } : {}),
       limit,
     });
   return rows.map(({ executor, execution_profile, ...row }) => ({

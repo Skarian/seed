@@ -4,12 +4,12 @@ import type { LibraryAsset } from '../shared/contracts/library.js';
 import { errorText } from './api.js';
 import { Filters } from './collections.js';
 import { Thumb, type InputItem, type Inputs } from './inputs.js';
-import { LoadMore, Tile, grid } from './library.js';
+import { LibraryGrid, LoadMore, Tile } from './library.js';
 import { noteQuery, useLibrary, useSaveNote, type LibraryFilter } from './library-api.js';
 import { Dialog } from './overlays.js';
 import { MediaPreview } from './preview.js';
 import { useMode } from './store.js';
-import { Button, Checkbox, Field, Loading, Notice, Select, TextArea, TextInput, cx } from './ui.js';
+import { Button, Checkbox, Field, Loading, Notice, Select, TextArea, TextInput } from './ui.js';
 
 // The dialogs around inputs: previewing and editing one, describing new ones, choosing from the Library.
 
@@ -337,8 +337,8 @@ function GalleryPicker(props: {
       ) : !query.data.length ? (
         <p className="py-10 text-center text-muted">No matching files in the gallery.</p>
       ) : (
-        <div className={cx(grid, 'sm:grid-cols-[repeat(auto-fill,minmax(140px,1fr))]')}>
-          {query.data.map((asset) => {
+        <LibraryGrid items={query.data} compact>
+          {(asset) => {
             const on = selected.some((item) => item.id === asset.id);
             return (
               <Tile
@@ -354,8 +354,8 @@ function GalleryPicker(props: {
                 }
               />
             );
-          })}
-        </div>
+          }}
+        </LibraryGrid>
       )}
       <LoadMore query={query} disabled={saving} />
     </Dialog>
