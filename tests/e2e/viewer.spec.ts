@@ -109,7 +109,7 @@ async function geometry(dialog: Locator, strip: boolean) {
         (slot.matches(':focus-visible') && css.outlineStyle !== 'none')
       );
     });
-    if (highlighted.length !== 1 || highlighted[0]?.getAttribute('aria-current') !== 'true')
+    if (highlighted.length !== 1 || highlighted[0] !== nav.querySelector('[aria-current=true]'))
       throw Error('Expected exactly one highlighted slot');
     const bar = nav.getBoundingClientRect(),
       selected = bounds('nav [aria-current=true]');

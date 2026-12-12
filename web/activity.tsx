@@ -16,8 +16,8 @@ import { isRejectedLaunch, workerStatusLabel } from '../shared/worker-outcome.js
 import type { Mode } from '../shared/contracts/common.js';
 import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
 import { dateTime, money, providerName, spend, workflowNames } from './format.js';
-import { JobDetails } from './job-details.js';
-import { ChatLink, OutputTile, ProgressText } from './jobs.js';
+import { ChatLink, JobDetails } from './job-details.js';
+import { OutputTile, ProgressText } from './jobs.js';
 import { Dialog } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
