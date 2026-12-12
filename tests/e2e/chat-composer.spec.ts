@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './support/seed.js';
-import { fixtureMedia } from './support/fake-gpu.js';
+import { fixtureMedia } from './support/fixture-media.js';
 import {
   clickInSidebar,
   expectChat,

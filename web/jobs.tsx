@@ -12,6 +12,7 @@ import { isVideoWorkflow } from '../shared/workflows.js';
 import { ApiError, readAsset } from './api.js';
 import { useLoraNames } from './loras.js';
 import { MediaThumb, content, thumbnail } from './media-files.js';
+import { SamplingBar } from './sampling-bar.js';
 import { MediaPreview } from './preview.js';
 import { Menu } from './overlays.js';
 import { navigate, useRoute } from './router.js';
@@ -113,14 +114,15 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
       />
     );
   if (card && jobActive(job)) {
-    const percent = job.progress?.percent;
+    const progress = job.progress;
     return (
       <span className="request-shimmer">
         <TilePlaceholder job={job} state={state} />
-        {percent !== undefined && (
-          <span
-            className="absolute bottom-0 left-0 h-0.5 bg-accent"
-            style={{ width: percent + '%' }}
+        {progress?.phase === 'generating' && (
+          <SamplingBar
+            key={progress.since}
+            since={progress.since}
+            percent={progress.percent ?? 0}
           />
         )}
       </span>

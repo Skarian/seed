@@ -1,5 +1,5 @@
 import { test, expect } from './support/seed.js';
-import { fixtureMedia } from './support/fake-gpu.js';
+import { fixtureMedia } from './support/fixture-media.js';
 import { expectWorkerStatus, openPreview, prompt, send } from './support/ui.js';
 
 test('pick up to 10 images for editing across filters, then replace the draft', async ({

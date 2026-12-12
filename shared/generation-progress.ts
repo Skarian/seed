@@ -39,7 +39,20 @@ export function nextProgress(
   now: Date,
 ): GenerationProgress {
   const since = previous?.phase === phase ? previous.since : now.toISOString();
+  if (phase === 'generating')
+    return {
+      phase,
+      since,
+      percent: Math.max(previous?.phase === phase ? (previous.percent ?? 0) : 0, percent ?? 0),
+    };
   return percent === undefined ? { phase, since } : { phase, percent, since };
+}
+
+// Extrapolate at the last measured pace for at most one active polling interval.
+export function projectedPercent(percent: number, pace: number, elapsed: number, floor: number) {
+  const start = Math.max(floor, percent);
+  const end = Math.max(start, Math.min(99, percent + pace * 500));
+  return start + (end - start) * Math.min(1, Math.max(0, elapsed / 500));
 }
 
 function elapsedSeconds(progress: GenerationProgress, now: number) {
@@ -59,7 +72,7 @@ export function progressParts(progress: GenerationProgress, workflow: string, no
   if (progress.phase === 'generating')
     return {
       name: workflow === 'image-to-image' ? 'Editing' : 'Generating',
-      detail: progress.percent === undefined ? '' : `${progress.percent}%`,
+      detail: `${progress.percent ?? 0}%`,
     };
   const name = progress.preparing_loras
     ? 'Preparing LoRAs'
@@ -79,7 +92,6 @@ export function progressLabel(progress: GenerationProgress, workflow: string, no
 /** Worker cards show the same words without a timer. */
 export function workerPhaseLabel(phase: EnginePhase | undefined) {
   if (!phase) return undefined;
-  if (phase.phase === 'generating')
-    return phase.percent === undefined ? 'Generating' : `Generating · ${phase.percent}%`;
+  if (phase.phase === 'generating') return `Generating · ${phase.percent ?? 0}%`;
   return phase.phase === 'loading' ? 'Loading models' : 'Finishing';
 }

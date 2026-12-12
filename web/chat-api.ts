@@ -16,7 +16,7 @@ import type { Mode } from '../shared/contracts/common.js';
 import type { WorkflowId } from '../shared/studio.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { api, jobsChanged, keys, read } from './api.js';
+import { api, jobsChanged, keys, outputPoll, read } from './api.js';
 import { hasCapacity } from './generation.js';
 import { useStore } from './store.js';
 
@@ -69,7 +69,7 @@ export function useChat(id: string | undefined) {
       return newer(client.getQueryData<ChatDetails>(key), chat);
     },
     enabled: !!id,
-    refetchInterval: 2000,
+    refetchInterval: ({ state }) => outputPoll(state.data?.jobs, 2000),
     retry: false,
   });
   useEffect(() => {

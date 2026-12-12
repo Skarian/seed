@@ -170,9 +170,9 @@ test('shows worker phases in the badge and four-column portrait output tiles', a
   await send(page, 'A portrait of a quiet lake');
   const card = cards(page);
   await card.getByRole('button', { name: 'Approve' }).click();
-  const badge = card.locator('header').getByText('Running', { exact: true });
-  await expect(badge).toBeVisible();
-  const observed = await badge.evaluateHandle((element) => {
+  const initialBadge = card.locator('header').getByText('Running', { exact: true });
+  await expect(initialBadge).toBeVisible();
+  const observed = await initialBadge.evaluateHandle((element) => {
     const labels = [element.textContent];
     const observer = new MutationObserver(() => {
       if (labels.at(-1) !== element.textContent) labels.push(element.textContent);
@@ -202,16 +202,22 @@ test('shows worker phases in the badge and four-column portrait output tiles', a
       );
     });
   expect(await fits()).toBe(true);
+  scenario.phase = { phase: 'generating' };
+  const badge = card.getByText(/Generating ·/);
+  await expect(badge).toHaveText('Generating · 0%');
+  const bounds = await badge.boundingBox();
   scenario.phase = { phase: 'generating', percent: 42 };
-  await expect(card.getByText('42%', { exact: true })).toBeVisible();
-  await expect(card.getByText('Generating', { exact: true })).toHaveCount(2);
+  await expect(badge).toHaveText('Generating · 42%');
+  expect(await badge.boundingBox()).toEqual(bounds);
+  await expect(status).toHaveText('Generating');
   expect(await fits()).toBe(true);
   scenario.phase = { phase: 'finishing' };
   await expect(card.getByText('Finishing', { exact: true })).toHaveCount(2);
   expect(await observed.jsonValue()).toEqual([
     'Running',
     'Loading models',
-    'Generating',
+    'Generating · 0%',
+    'Generating · 42%',
     'Finishing',
   ]);
 });

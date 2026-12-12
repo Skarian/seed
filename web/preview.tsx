@@ -1,3 +1,4 @@
+import { SamplingBar } from './sampling-bar.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
@@ -56,6 +57,7 @@ type PreviewProps = {
   /** Leave it out while the file loads; `error` then says why it did not. */
   media?: PreviewMedia;
   error?: string;
+  progressBar?: React.ReactNode;
   nav?: PreviewNav;
   onClose: () => void;
   onDelete?: () => void;
@@ -313,6 +315,7 @@ export function MediaPreview(props: PreviewProps) {
                 video={viewer.bindVideo}
                 onPlay={() => change({ picking: false })}
               />
+              {props.progressBar}
               {sheet && (
                 <button
                   type="button"
@@ -359,7 +362,9 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         status: job.progress
           ? progressParts(job.progress, job.request.workflow).name
           : jobStateLabels[jobState(job)],
-        percent: id ? undefined : job.progress?.percent,
+        since: job.progress?.since,
+        percent:
+          !id && job.progress?.phase === 'generating' ? (job.progress.percent ?? 0) : undefined,
       })),
     );
   const [selected, setSelected] = useState(() =>
@@ -374,6 +379,12 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
   return (
     <MediaPreview
       assetId={id}
+      progressBar={
+        slot?.since &&
+        slot.percent !== undefined && (
+          <SamplingBar key={slot.key + slot.since} since={slot.since} percent={slot.percent} />
+        )
+      }
       error={
         !slot
           ? 'This output is no longer available.'

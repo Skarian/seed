@@ -244,7 +244,7 @@ export function Generate({ active }: { active: boolean }) {
   const { sets, inputs, missing, reading } = useInputSets(workflow);
   const submission = useSubmission();
   const resolution = useResolution(active ? scope : '', draft, submission.pending(scope));
-  const feedback = useFeedback(mode);
+  const feedback = useFeedback(mode, workflow, active);
   const pool = usePool().data;
   const offline = useStudio().isError;
   const candidates = usePreferences().data?.candidates === true;
@@ -354,7 +354,7 @@ export function Generate({ active }: { active: boolean }) {
           onCreate={() => void create()}
         />
         <div className="min-w-0 border-t border-line pt-6 lg:[grid-area:results]">
-          <Results latest={feedback.latest(workflow)} all={feedback.jobs} workflow={workflow} />
+          <Results latest={feedback.latest} all={feedback.jobs} workflow={workflow} />
         </div>
       </div>
       {replaceDialog}
