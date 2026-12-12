@@ -60,6 +60,10 @@ function accountingFetch(
         if (typeof chunk.provider === 'string') value.provider = chunk.provider;
         if (chunk.usage) {
           const usage = record(chunk.usage);
+          const details = record(usage.prompt_tokens_details);
+          value.cacheReadTokens = number(details.cached_tokens) ?? value.cacheReadTokens ?? null;
+          value.cacheWriteTokens =
+            number(details.cache_write_tokens) ?? value.cacheWriteTokens ?? null;
           value.inputTokens = number(usage.prompt_tokens) ?? value.inputTokens;
           value.outputTokens = number(usage.completion_tokens) ?? value.outputTokens;
           value.cost = number(usage.cost) ?? value.cost;

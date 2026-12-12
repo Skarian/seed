@@ -114,6 +114,8 @@ export const ChatAccounting = Type.Object({
   id: Nullable(Type.String()),
   provider: Nullable(Type.String()),
   inputTokens: nullableNumber,
+  cacheReadTokens: Type.Optional(nullableNumber),
+  cacheWriteTokens: Type.Optional(nullableNumber),
   outputTokens: nullableNumber,
   cost: nullableNumber,
 });
