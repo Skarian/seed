@@ -92,25 +92,41 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
     navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat', { replace: true });
   return {
     pending: !!from,
+    request: from ? jobs.data?.[0]?.request : undefined,
     branch: from && jobs.data ? { jobs: jobs.data, fresh } : undefined,
     error: from ? jobs.error?.message : undefined,
     clear,
   };
 }
 
-export function requestAttachments(chat: ChatDetails | undefined, text: string) {
-  const pattern = new RegExp(requestMentionPattern, 'g');
+export function requestAttachments(chat: ChatDetails | undefined, text: string, before?: string) {
+  const tokens = new Map<string, string>();
+  const body = text.replace(
+    new RegExp(requestMentionPattern.source + ' ?', 'g'),
+    (token, _name: string, id: string) => {
+      tokens.set(id, token.trimEnd());
+      return '';
+    },
+  );
+  const index = before ? chat?.messages.findIndex((message) => message.id === before) : undefined;
+  const earlier =
+    index === undefined || !tokens.size
+      ? undefined
+      : new Set(chat?.messages.slice(0, index).map((message) => message.id));
   const cards = chat?.groups.flatMap((group) => group.cards);
-  const tokens = [...new Set(Array.from(text.matchAll(pattern), (match) => match[0]))];
-  const requests = tokens.map((token) => {
-    const id = requestMentionPattern.exec(token)?.[2] ?? '';
-    const revision = cards?.find((card) => card.id === id)?.revisions.at(-1);
+  const requests = Array.from(tokens, ([id, token]) => {
+    const revisions = cards?.find((card) => card.id === id)?.revisions;
+    const revision =
+      revisions
+        ?.filter((item) => !earlier || !item.after_message_id || earlier.has(item.after_message_id))
+        .at(-1) ?? revisions?.[0];
     const output = chat?.jobs.find(
       (job) => revision?.job_ids.includes(job.id) && job.outputs.length,
     )?.outputs[0];
-    return { token, id, request: revision?.request, output };
+    return { token, id, revision: revision?.number, request: revision?.request, output };
   });
-  return { requests, body: text.replace(new RegExp(requestMentionPattern.source + ' ?', 'g'), '') };
+  const reference = (requests.length === 1 && requests[0]?.request) || undefined;
+  return { requests, body, reference };
 }
 
 export function AttachedRequest(props: {
@@ -119,13 +135,19 @@ export function AttachedRequest(props: {
   onOpen: Open;
   onReview: () => void;
   onRemove?: () => void;
-  label?: string;
+  kind: 'draft' | 'feedback' | 'attached';
   children?: React.ReactNode;
 }) {
   const { request, output, onRemove } = props;
   const count = request?.references?.length ?? 0;
   return (
-    <div className="flex items-start gap-2 rounded-md border border-line bg-surface p-2 text-sm">
+    <div
+      className={
+        onRemove
+          ? 'm-2 flex w-fit max-w-[calc(100%-1rem)] items-center gap-2 rounded-md border border-line bg-canvas p-2 text-sm'
+          : 'flex w-fit max-w-full items-start gap-2 rounded-md border border-line bg-surface p-2 text-sm'
+      }
+    >
       {request && count > 0 ? (
         <FirstInput request={request} onOpen={props.onOpen} />
       ) : (
@@ -134,8 +156,8 @@ export function AttachedRequest(props: {
       <div className="min-w-0 flex-1">
         <button
           type="button"
-          aria-label={props.label}
-          className="font-semibold hover:underline"
+          aria-label={`View ${props.kind} request`}
+          className="min-h-0 text-left font-semibold hover:underline"
           onClick={props.onReview}
         >
           {request ? workflowNames[request.workflow] : 'Request unavailable'}
@@ -145,15 +167,7 @@ export function AttachedRequest(props: {
         {props.children}
       </div>
       {onRemove && (
-        <IconButton
-          label={
-            props.label === 'View draft request'
-              ? 'Remove draft request'
-              : 'Remove feedback request'
-          }
-          size="sm"
-          onClick={onRemove}
-        >
+        <IconButton label={`Remove ${props.kind} request`} size="sm" onClick={onRemove}>
           {icons.close}
         </IconButton>
       )}
@@ -186,7 +200,7 @@ export function BranchAttachment(props: {
       <AttachedRequest
         request={request}
         output={first.outputs[0]}
-        label="View draft request"
+        kind="draft"
         onReview={() => setDetails(true)}
         onOpen={props.onOpen}
         onRemove={onRemove}

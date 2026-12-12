@@ -8,7 +8,7 @@ import { plural, workflowNames } from './format.js';
 import { FirstInput, LoraChips } from './chat-request.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs } from './jobs.js';
-import { ContextMenu, Popover } from './overlays.js';
+import { ContextMenu, Popover, PopoverClose } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
 
@@ -75,16 +75,22 @@ function BranchChoices({ jobs }: { jobs: JobRecord[] }) {
       )
     : (['chat', 'generate'] as const).map(
         (place) =>
-          [`Branch in ${place === 'chat' ? 'Chat' : 'Generate'}`, () => setTo(place)] as const,
+          [
+            place === 'chat' ? 'Branch in chat' : 'Generate',
+            // Choosing where keeps the popover open for the seed; choosing a seed closes it.
+            (event: React.MouseEvent) => (event.preventDefault(), setTo(place)),
+          ] as const,
       );
   return (
-    <div className="grid gap-1">
-      {choices.map(([label, choose]) => (
-        <Button key={label} variant="ghost" className="w-full justify-start" onClick={choose}>
-          {label}
-        </Button>
-      ))}
-    </div>
+    <PopoverClose asChild>
+      <div className="grid gap-1">
+        {choices.map(([label, choose]) => (
+          <Button key={label} variant="ghost" className="w-full justify-start" onClick={choose}>
+            {label}
+          </Button>
+        ))}
+      </div>
+    </PopoverClose>
   );
 }
 
@@ -337,11 +343,11 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
         ))}
         {branch && (
           <Popover
-            label="Create another request"
+            label="Edit request"
             align="end"
             trigger={
               <Button size="sm" variant="ghost" disabled={chat.groups.some(isOpen)}>
-                {icons.plus} Create another request
+                {icons.plus} Edit request
               </Button>
             }
           >
@@ -350,7 +356,18 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
         )}
       </footer>
       {preview && (
-        <OutputPreview jobs={jobs} initial={preview} onClose={() => setPreview(undefined)} />
+        <OutputPreview
+          jobs={jobs}
+          initial={preview}
+          onClose={() => setPreview(undefined)}
+          onEdit={(id) =>
+            branchJobs(
+              jobs.filter((job) => job.outputs.includes(id)),
+              false,
+              'chat',
+            )
+          }
+        />
       )}
       {details && (
         <JobDetails jobs={jobs} initial={details} onClose={() => setDetails(undefined)} />

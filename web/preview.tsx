@@ -40,6 +40,8 @@ type PreviewProps = {
   /** The asset whose note can be edited here. Defaults to the saved file. */
   noteId?: string;
   badge?: string;
+  /** Edit image here instead of in Generate. */
+  onEdit?: (id: string) => void;
 };
 type Panels = {
   url?: string;
@@ -56,12 +58,14 @@ type ToolbarProps = {
   close: (then?: () => void) => void;
   size?: Size;
   noteId?: string;
+  onEdit: PreviewProps['onEdit'];
   children: React.ReactNode;
 };
 /** Organize, pick a frame, edit, inspect, annotate and download the file on screen. */
-function Toolbar({ media, panels, change, close, size, noteId, children }: ToolbarProps) {
-  const { id } = media;
-  const edit = () => close(() => useStore.getState().editImage({ id: id ?? '', name: media.name }));
+function Toolbar({ media, panels, change, close, size, noteId, onEdit, children }: ToolbarProps) {
+  const { id = '' } = media;
+  const edit = () =>
+    close(() => (onEdit ? onEdit(id) : useStore.getState().editImage({ id, name: media.name })));
   return (
     <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-1 pb-1 sm:col-span-1 sm:row-start-1 sm:pb-0">
       {id && (
@@ -225,7 +229,7 @@ export function MediaPreview(props: PreviewProps) {
           <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-2 pt-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:px-3">
             <Heading name={media?.name} badge={props.badge} nav={props.nav} />
             {media && (
-              <Toolbar {...{ media, panels, change, close, size, noteId }}>
+              <Toolbar {...{ media, panels, change, close, size, noteId }} onEdit={props.onEdit}>
                 {props.onDelete && (
                   <Tool label="Delete file" onClick={props.onDelete}>
                     {icons.trash}
@@ -273,7 +277,9 @@ export function MediaPreview(props: PreviewProps) {
 }
 
 /** The saved outputs of one submission in order, with Previous and Next output. */
-export function OutputPreview(props: { jobs: JobRecord[]; initial?: string; onClose: () => void }) {
+export function OutputPreview(
+  props: Pick<PreviewProps, 'onClose' | 'onEdit'> & { jobs: JobRecord[]; initial?: string },
+) {
   const ids = [
     ...new Set(
       props.jobs
@@ -306,6 +312,7 @@ export function OutputPreview(props: { jobs: JobRecord[]; initial?: string; onCl
         go: (index) => setSelected(ids[index]),
       }}
       onClose={props.onClose}
+      onEdit={props.onEdit}
     />
   );
 }

@@ -93,7 +93,7 @@ function Message(props: {
   chat: ChatDetails;
   message: ChatMessage;
   onOpen: Open;
-  onReview: (card: string) => void;
+  onReview: (card: string, revision?: number) => void;
 }) {
   const { chat, message, onOpen } = props;
   const user = message.role === 'user';
@@ -101,7 +101,7 @@ function Message(props: {
     return /^Workflow( turned off\.$|: )/.test(message.text) ? null : (
       <p className="text-center text-sm text-subtle">{message.text}</p>
     );
-  const { requests, body } = requestAttachments(chat, user ? message.text : '');
+  const { requests, body } = requestAttachments(chat, user ? message.text : '', message.id);
   const files = message.assets.length > 0 && (
     <div className="flex flex-wrap justify-end gap-1.5">
       {message.assets.map((id) => (
@@ -137,8 +137,8 @@ function Message(props: {
               key={item.token}
               {...item}
               onOpen={onOpen}
-              label="View attached request"
-              onReview={() => props.onReview(item.id)}
+              kind="attached"
+              onReview={() => props.onReview(item.id, item.revision)}
             />
           ))}
           {body && (

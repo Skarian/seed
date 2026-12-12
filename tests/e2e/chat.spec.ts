@@ -104,7 +104,7 @@ test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
   await expect(page.getByRole('button', { name: 'Cancelled' })).toBeVisible();
 });
 
-test('branch a finished request into Generate with the same seed', async ({ page, seed }) => {
+test('edit an output in Chat or branch its request into Generate', async ({ page, seed }) => {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   await page.goto('/chat');
@@ -112,9 +112,15 @@ test('branch a finished request into Generate with the same seed', async ({ page
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Create another request' }).click();
-  await page.getByRole('button', { name: 'Branch in Generate' }).click();
-  await page.getByRole('button', { name: 'Same seed' }).click();
+  // Edit on an output stays in Chat and attaches a draft of its request to the next message.
+  await page.getByRole('img', { name: 'Generated output' }).click();
+  await page.getByRole('button', { name: 'Edit image' }).click();
+  await expect(page.getByText('Draft · same seed · not sent')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit request' }).click();
+  const choices = page.getByRole('dialog', { name: 'Edit request' });
+  await choices.getByRole('button', { name: 'Generate' }).click();
+  await choices.getByRole('button', { name: 'Same seed' }).click();
   await expect(page.getByRole('textbox', { name: 'Prompt' })).toHaveValue(
     'A quiet mountain lake at dawn',
   );
@@ -144,8 +150,12 @@ test('read what the assistant did and mention the request in a message', async (
   await page.getByRole('button', { name: 'Edit request' }).click();
   await page.getByRole('button', { name: 'Mention in chat' }).click();
   const composer = page.getByRole('combobox', { name: 'Chat message' });
-  await expect(page.getByRole('button', { name: 'View feedback request' })).toBeVisible();
+  const tile = page.getByRole('button', { name: 'View feedback request' });
+  await expect(tile).toHaveText('Text to image');
   await composer.pressSequentially('Make it warmer');
+  await page.reload();
+  await expect(tile).toBeVisible();
+  await expect(composer).toHaveText('Make it warmer');
   await composer.press('Enter');
   await page.getByRole('button', { name: 'View attached request', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Text to image' })).toBeVisible();
