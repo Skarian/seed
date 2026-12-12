@@ -117,8 +117,6 @@ export function requestAttachments(chat: ChatDetails | undefined, text: string, 
   return { requests, body };
 }
 
-export const requestWidth = 'w-full md:w-md max-w-full';
-
 export function RequestHeader(
   props: RequestMedia & {
     onReview: () => void;
