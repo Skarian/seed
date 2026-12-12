@@ -8,7 +8,11 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   timeout: 30_000,
-  expect: { timeout: 10_000 },
+  expect: {
+    timeout: 10_000,
+    toHaveScreenshot: { scale: 'css', animations: 'disabled', threshold: 0.01, maxDiffPixels: 0 },
+  },
+  testIgnore: process.platform === 'linux' ? [] : ['**/visual.spec.ts'],
   reporter: process.env.CI ? [['line'], ['github']] : 'line',
   use: { trace: 'retain-on-failure' },
   projects: [
