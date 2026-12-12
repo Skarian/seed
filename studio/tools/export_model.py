@@ -2,8 +2,8 @@
 
 Install NAVER/anny at the commit in character/config.json, then run this script.
 Macro interpolation is piecewise multilinear. Sampling every knot for the exposed
-axes is exact, not a learned approximation. Fixed phenotype axes come from the
-configuration (young-adult age 2/3, firmness 0.6). Local targets, joint locations,
+axes uses the adult phenotype. A sparse size and firmness basis lets the artist
+change chest shape independently of skeletal build. Local targets, joint locations,
 orientation covariance matrices,
 and ALL nine skin influences come from upstream. No optional SMPL assets.
 """
@@ -39,7 +39,8 @@ def add(name, value, dtype="<f4"):
     offset += len(b)
 
 
-knots = list(itertools.product([0.0, 1.0], [0.0, 0.5, 1.0], [0.0, 0.5, 1.0], [0.0, 0.5, 1.0]))
+levels = [0.0, 0.5, 1.0]
+knots = list(itertools.product([0.0, 1.0], levels, levels, [0.5]))
 coeff = model.get_phenotype_blendshape_coefficients(
     **{
         name: torch.tensor([k[i] for k in knots], dtype=model.dtype)
@@ -47,7 +48,21 @@ coeff = model.get_phenotype_blendshape_coefficients(
     },
     **CFG["fixedPhenotypes"],
 )
-add("vertices", model.get_rest_vertices(coeff))
+base = model.get_rest_vertices(coeff)
+add("vertices", base)
+chest = list(itertools.product(levels, repeat=4))
+samples = model.get_phenotype_blendshape_coefficients(
+    gender=1.0,
+    **{
+        name: torch.tensor([k[i] for k in chest], dtype=model.dtype)
+        for i, name in enumerate(["muscle", "weight", "cupsize", "firmness"])
+    },
+    **CFG["fixedPhenotypes"],
+)
+delta = (model.get_rest_vertices(samples) - base[9:].repeat_interleave(9, dim=0)).flatten(1)
+indices = torch.nonzero(delta.abs().amax(dim=0) > 1e-6).flatten()
+add("chestIndices", indices, "<u4")
+add("chestOffsets", delta[:, indices])
 add(
     "heads",
     model.template_bone_heads[None]
@@ -80,6 +95,7 @@ meta = {
     "parents": model.bone_parents,
     "localLabels": model.local_change_labels,
     "knots": knots,
+    "chest": chest,
     "sections": sections,
     "byteLength": len(blob),
     "sha256": hashlib.sha256(blob).hexdigest(),

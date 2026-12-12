@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Vector3 } from 'three';
+import { Ray, Vector3 } from 'three';
 import { asset } from './model.ts';
-import { config } from '../character/kernel.ts';
+import { config, createRestModel } from '../character/kernel.ts';
 import { AnnyRig, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
 import { library, compose, dragJoint, pinsFor } from '../poses.ts';
 import { surface, weights, subdivision } from '../surface.ts';
 import { applyBuild, readStudy, initial } from '../study.ts';
 import { defaults } from '../panel.ts';
 
-const sub = subdivision(asset.arrays.triangles, asset.meta.vertexCount);
+const sub = subdivision(asset.arrays.triangles, asset.chart);
 for (const [label, indices, count] of [
   ['base', asset.arrays.triangles, asset.meta.vertexCount],
   ['smooth', sub.triangles, sub.positions.length / 3],
@@ -49,6 +49,34 @@ const builds = [
   ),
 ];
 if (process.argv.includes('--stress')) {
+  for (const [i, profile] of config.profiles.entries()) {
+    if (!Object.keys(profile.values).length) continue;
+    for (const gender of [0, 1])
+      builds.push(applyBuild(applyBuild({ ...defaults, gender }, 0), 'region' + i));
+  }
+  const groups = new Set([...config.regions.map((r) => r.group), 'All']);
+  const ends = [0, 1].flatMap((gender) =>
+    (['min', 'max'] as const).map((limit) => ({ gender, limit })),
+  );
+  for (const { gender, limit } of ends)
+    for (const group of groups) {
+      const max = limit === 'max';
+      const shape = applyBuild({ ...defaults, gender }, 0);
+      for (const r of config.regions.filter((item) => group === 'All' || item.group === group))
+        shape[r.key] = r[limit];
+      if (group === 'All' || group === 'Bust')
+        Object.assign(shape, { cupsize: Number(max), bustSoft: Number(max) });
+      if (group === 'All')
+        Object.assign(shape, {
+          height: max ? 265 : 95,
+          headSize: max ? 1.65 : 0.78,
+          weight: Number(max),
+          muscle: Number(max),
+          gluteSoft: Number(max),
+          bellySoft: Number(max),
+        });
+      builds.push(shape);
+    }
   let seed = 83;
   const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
   for (let i = 0; i < 72; i++) {
@@ -58,7 +86,7 @@ if (process.argv.includes('--stress')) {
       weight: random(),
       muscle: random(),
       cupsize: random(),
-      height: 130 + 100 * random(),
+      height: 95 + 170 * random(),
       headSize: 0.78 + random() * 0.87,
       bustSoft: random(),
       bellySoft: random(),
@@ -76,7 +104,7 @@ for (const [index, shape] of builds.entries()) {
     for (const entry of library) {
       const pose = compose(prep, entry, shape, m);
       const { vertices, seat } = surface(prep, rig, pose, m, shape, entry.seat);
-      sub.update(vertices);
+      sub.update(vertices, shape);
       assert.ok(sub.positions.every(Number.isFinite), entry.name);
       if (entry.seat)
         assert.ok(seat !== null && seat > 0.15 && seat < 0.9, entry.name + ' seat ' + seat);
@@ -143,7 +171,7 @@ await test('study input is bounded and unknown fields cannot become markup', () 
   assert.equal(result.title.length, 64);
   assert.equal(result.state.color, initial.color);
   assert.deepEqual(result.state.pins, {});
-  assert.equal(result.state.shape.height, 230);
+  assert.equal(result.state.shape.height, 265);
 });
 
 await test('each tissue control deforms the surface without moving the skeleton', () => {
@@ -186,3 +214,132 @@ await test('singular, folded and unreachable limb targets remain finite', () => 
     }
   }
 });
+
+await test('region profiles preserve unrelated settings and round trip independently', () => {
+  const base = { ...defaults, gender: 0.65, height: 196, glutes: 0.34, bustBias: 0.15 };
+  for (const [i, profile] of config.profiles.entries()) {
+    const value = applyBuild(base, 'region' + i);
+    assert.equal(value.height, base.height);
+    assert.equal(value.gender, base.gender);
+    if (profile.group === 'Bust') assert.equal(value.glutes, base.glutes);
+    assert.equal(value.bustBias, base.bustBias);
+    for (const [key, setting] of Object.entries(profile.values)) assert.equal(value[key], setting);
+  }
+});
+await test('sweeping chest controls preserves bone positions and continuous surface motion', () => {
+  const s = applyBuild({ ...defaults, gender: 1, cupsize: 0.91 }, 17);
+  const base = createRestModel(asset, s);
+  const steps = process.argv.includes('--stress') ? 100 : 12;
+  for (const { key, min, max } of [
+    ...config.regions.filter((r) => r.group === 'Bust'),
+    { key: 'cupsize', min: 0, max: 1 },
+  ]) {
+    let last;
+    let maximum = 0;
+    for (let i = 0; i <= steps; i++) {
+      const { vertices, heads } = createRestModel(asset, {
+        ...s,
+        [key]: min + ((max - min) * i) / steps,
+      });
+      if (!config.regions.find((r) => r.key === key)?.targets.length)
+        assert.deepEqual(heads, base.heads);
+      if (last)
+        for (let j = 0; j < vertices.length; j++)
+          maximum = Math.max(maximum, Math.abs(last[j] - vertices[j]));
+      last = vertices;
+    }
+    assert.ok(maximum * steps < 0.58, key + ' discontinuity ' + maximum);
+    assert.ok(maximum > 0.00001, key + ' had no effect');
+  }
+});
+
+// Check the actual shaded surface, including subdivision and muscle relief.
+// Sweep the triangle bounds and test each candidate in both directions.
+const chart = (() => {
+  sub.update(asset.chart);
+  return sub.positions.slice();
+})();
+const faces: { region: boolean; indices: number[] }[] = [];
+for (let i = 0; i < sub.triangles.length; i += 3) {
+  const a = sub.triangles[i] * 3;
+  if (chart[a + 1] < -0.24 || chart[a + 1] > 0.625 || Math.abs(chart[a]) > 0.51) continue;
+  const region =
+    Math.abs(chart[a]) < 0.21 &&
+    chart[a + 1] > 0.16 &&
+    chart[a + 1] < 0.505 &&
+    chart[a + 2] > -0.07;
+  faces.push({ region, indices: [a, sub.triangles[i + 1] * 3, sub.triangles[i + 2] * 3] });
+}
+const ray = new Ray(),
+  point = new Vector3();
+function pierces(segment: Vector3[], triangle: Vector3[]) {
+  for (let k = 0; k < 3; k++) {
+    const start = segment[k],
+      end = segment[(k + 1) % 3];
+    ray.origin.copy(start);
+    ray.direction.subVectors(end, start).normalize();
+    if (!ray.intersectTriangle(triangle[0], triangle[1], triangle[2], false, point)) continue;
+    const along = start.distanceToSquared(point);
+    if (along > 1e-14 && along < start.distanceToSquared(end) - 1e-14) return true;
+  }
+  return false;
+}
+function assertClear() {
+  const bounds = faces
+    .map(({ region, indices }) => {
+      const verts = indices.map((i) => new Vector3().fromArray(sub.positions, i));
+      const [a, b, c] = verts;
+      const lo = a.clone().min(b).min(c),
+        hi = a.clone().max(b).max(c);
+      return { region, indices, lo, hi, verts };
+    })
+    .sort((a, b) => a.lo.y - b.lo.y);
+  for (let i = 0; i < bounds.length; i++) {
+    const a = bounds[i];
+    for (let j = i + 1; j < bounds.length; j++) {
+      const b = bounds[j];
+      if (a.hi.y < b.lo.y) break;
+      if (!a.region && !b.region) continue;
+      if (a.hi.x < b.lo.x || a.lo.x > b.hi.x || a.hi.z < b.lo.z || a.lo.z > b.hi.z) continue;
+      if (a.indices.some((k) => b.indices.includes(k))) continue;
+      if (pierces(a.verts, b.verts) || pierces(b.verts, a.verts))
+        assert.fail('Chest crossing at ' + a.indices + ' and ' + b.indices);
+    }
+  }
+}
+const checks = [
+  [0, 1, 0],
+  [0, 0.75, 0.5],
+  [0, 1, 0.5],
+  [0, 1, 1],
+  [17, 0.5, 0.85],
+  [17, 1, 0.9],
+  [15, 1, 0.5],
+  [17, 1, 0],
+  [17, 1, 1, -0.75],
+  [17, 1, 1, 1],
+  [15, 0.9, 0.25, -0.55],
+  [0, 1, 0.95, -0.6],
+  [0, 1, 0.7, 0, 1],
+];
+for (const [build, cupsize, firmness, bustSeparation = 0, projection] of process.argv.includes(
+  '--stress',
+)
+  ? checks
+  : [checks[4]]) {
+  const shape = applyBuild({ ...defaults, gender: 1, cupsize }, build);
+  Object.assign(shape, { firmness, bustSeparation });
+  if (projection) shape.projection = projection;
+  const prep = prepareCharacter(asset, shape),
+    mask = weights(prep),
+    rig = new AnnyRig(prep);
+  for (const index of [2, 3, 8, 10]) {
+    const entry = library[index];
+    await test(`Chest clearance ${entry.name} - ${build} / ${cupsize} / ${firmness} / ${bustSeparation}`, () => {
+      const pose = compose(prep, entry, shape, mask);
+      const result = surface(prep, rig, pose, mask, shape, entry.seat);
+      sub.update(result.vertices, shape);
+      assertClear();
+    });
+  }
+}

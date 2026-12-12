@@ -1,3 +1,4 @@
+import { tissueChart, fitTissue } from '../tissue.ts';
 import type { Asset, Model, Pose, Shape } from '../types.ts';
 // Browser/Node adapter for NAVER Anny, Apache-2.0. See THIRD_PARTY.md.
 // Portions Copyright (C) 2025 NAVER Corporation. Adapted for Still Lab in 2026.
@@ -54,12 +55,136 @@ export function unpack(meta: typeof import('./anny.json'), buffer: ArrayBuffer) 
   }
   return {
     meta,
+    chart: tissueChart(meta, arrays),
+    sculpt: sculptFields(meta, arrays, adjacent, pairs),
     arrays,
     dominant,
     adjacent,
     pairs: new Float32Array(pairs),
     folds: new Uint32Array(rows),
   };
+}
+
+// Material coordinates from a neutral pair of shapes. These weights stay on
+// the same skin vertices when body fat, lengths or rotations change.
+function sculptFields(
+  meta: typeof import('./anny.json'),
+  arrays: Record<string, Float32Array | Uint32Array>,
+  adjacent: number[][],
+  pairs: number[],
+) {
+  const indices = meta.knots.flatMap((k, i) => (k.slice(1).every((x) => x === 0.5) ? [i] : []));
+  const neutral = (data: ArrayLike<number>, n: number) => {
+    const out = new Float64Array(n * 3);
+    for (const i of indices) blendInto(out, data, i * n * 3, 1 / indices.length);
+    return out;
+  };
+  const skin = neutral(arrays.vertices, meta.vertexCount);
+  const joints = neutral(arrays.heads, meta.boneCount);
+  const fields: Record<string, Float64Array> = {};
+  const field = (key: string) => (fields[key] ??= new Float64Array(skin.length));
+  const bell = (t: number) => Math.max(0, 1 - t * t) ** 2;
+  const dome = (t: number) =>
+    Math.sqrt(Math.max(0, 1 - t * t)) *
+    bell(t * 0.62) *
+    Math.min(1, Math.max(0, (1 - Math.abs(t)) * 5));
+  const ease = (n: number) => {
+    const t = clamp(n, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < skin.length; i += 3) {
+    const raw = skin[i] - joints[0],
+      side = Math.sign(raw),
+      x = Math.abs(raw),
+      y = skin[i + 2] - joints[2],
+      z = joints[1] - skin[i + 1];
+    const add = (key: string, dx: number, dy: number, dz: number) => {
+      const f = field(key);
+      f[i] += side * dx;
+      f[i + 1] -= dz;
+      f[i + 2] += dy;
+    };
+    const front = ease((z + 0.015) / 0.116),
+      back = ease((0.015 - z) / 0.105);
+    const outer = ease(x / 0.155) * ease((0.31 - x) / 0.092);
+    const chest = dome((y - 0.36) / 0.141) * dome((x - 0.086) / 0.11) * front;
+    add(
+      'pecMass',
+      0.015 * chest,
+      0,
+      0.021 * dome((y - 0.419) / 0.132) * dome((x - 0.08) / 0.146) * front,
+    );
+    add(
+      'latMass',
+      0.054 * outer * bell((y - 0.305) / 0.179) * bell(x / 0.268) * 2.4,
+      0,
+      -0.027 * back * bell((y - 0.33) / 0.2) * outer,
+    );
+    // The axillary fold belongs to both regions. Reduce both offsets
+    // where the inner arm and side of the thorax meet.
+    const fold = ease((y - 0.212) / 0.185) * ease((x - 0.078) / 0.065);
+    const trunk = bell((y - 0.135) / 0.529) * ease((0.303 - x) / 0.116) * (1 - 0.73 * fold);
+    add('adipose', 0.047 * trunk * ease(x / 0.156), 0, 0.35 * trunk * z);
+    const flank = bell((y - 0.128) / 0.272) * outer * bell(x / 0.32);
+    add('flank', 0.064 * flank, 0, -0.043 * flank * back);
+    const taper = bell((y - 0.177) / 0.162) * bell(x / 0.295);
+    add('cinch', -0.4 * x * taper, 0, -0.23 * z * taper);
+    add('highHip', 0.047 * outer * bell((y - 0.027) / 0.144), 0, 0);
+    add('outerHip', 0.052 * outer * bell((y + 0.089) / 0.181), 0, 0);
+  }
+  const segments = [
+    ['upperarm01', 'lowerarm01', 'deltMass', 0.11, 0.405, 0.82],
+    ['upperarm01', 'lowerarm01', 'armMass', 0.56, 0.61, 0.8],
+    ['lowerarm01', 'wrist', 'foreMass', 0.32, 0.65, 0.69],
+    ['upperleg01', 'lowerleg01', 'quadMass', 0.46, 0.6, 0.49],
+    ['lowerleg01', 'foot', 'calfMass', 0.38, 0.593, 0.55],
+  ] as const;
+  for (const [a, b, key, center, width, strength] of segments) {
+    const leg = a.includes('leg');
+    const start = meta.boneLabels.indexOf(a + '.L') * 3,
+      end = meta.boneLabels.indexOf(b + '.L') * 3;
+    const origin = new Vector3().fromArray(joints, start);
+    const axis = new Vector3().fromArray(joints, end).sub(origin);
+    const delta = new Vector3();
+    for (let i = 0; i < skin.length; i += 3) {
+      const sign = Math.sign(skin[i]);
+      delta.set(Math.abs(skin[i]), skin[i + 1], skin[i + 2]).sub(origin);
+      const t = delta.dot(axis) / axis.lengthSq();
+      const w = bell((t - center) / width);
+      if (!w) continue;
+      delta.addScaledVector(axis, -t);
+      const influence =
+        w *
+        ease(((leg ? 0.168 : 0.117) - delta.length()) / (leg ? 0.059 : 0.042)) *
+        ease(Math.abs(skin[i]) / (leg ? 0.083 : 0.172));
+      const room = leg ? 1 : 0.18 + 0.82 * ease((delta.x + 0.064) / 0.065 + t * 0.63);
+      delta.x *= sign;
+      for (let k = 0; k < 3; k++) {
+        const d = influence * delta.getComponent(k) * room;
+        field(key)[i + k] += d * strength;
+        const tissue = leg ? 0.38 : 0.5 * room * (key === 'deltMass' ? 0.55 : 1);
+        fields.adipose[i + k] +=
+          delta.getComponent(k) *
+          tissue *
+          Math.sqrt(influence) *
+          ease((0.86 - Math.abs(t - 0.45)) / 0.42);
+        field(leg ? 'legBias' : 'armBias')[i + k] += d * 0.205 * sign;
+      }
+    }
+  }
+  const sculpt: Record<string, Float32Array> = {};
+  for (const [key, f] of Object.entries(fields)) {
+    const sparse: number[] = [];
+    for (let i = 0; i < f.length; i++) {
+      const links = adjacent[Math.floor(i / 3)];
+      let sum = 0;
+      for (const j of links) sum += f[pairs[j] + pairs[j + 1] - i + 2 * (i % 3)];
+      const value = 0.6 * f[i] + (0.4 * sum) / links.length;
+      if (Math.abs(value) > 1e-8) sparse.push(i, value);
+    }
+    sculpt[key] = new Float32Array(sparse);
+  }
+  return sculpt;
 }
 function bracket(value: number, knot: number) {
   return Math.max(0, 1 - Math.abs(value - knot) * 2);
@@ -124,12 +249,9 @@ export function createRestModel(asset: Asset, input: Shape) {
   const vertices = new Float64Array(n),
     heads = new Float64Array(b * 3),
     covariance = new Float64Array(b * 9);
-  meta.knots.forEach(([gender, muscle, weight, cupsize], i) => {
+  meta.knots.forEach(([gender, muscle, weight], i) => {
     const w =
-      (gender ? s.gender : 1 - s.gender) *
-      bracket(s.muscle, muscle) *
-      bracket(s.weight, weight) *
-      bracket(s.cupsize, cupsize);
+      (gender ? s.gender : 1 - s.gender) * bracket(s.muscle, muscle) * bracket(s.weight, weight);
     blendInto(vertices, a.vertices, i * n, w);
     blendInto(heads, a.heads, i * b * 3, w);
     blendInto(covariance, a.covariance, i * b * 9, w);
@@ -145,6 +267,11 @@ export function createRestModel(asset: Asset, input: Shape) {
       blendInto(heads, a.localHeads, j * b * 3, w);
       blendInto(covariance, a.localCovariance, j * b * 9, w);
     }
+  for (const [key, field] of Object.entries(asset.sculpt)) {
+    if (!s[key]) continue;
+    for (let i = 0; i < field.length; i += 2) vertices[field[i]] += field[i + 1] * s[key];
+  }
+  fitTissue(asset, vertices, s);
   const rest: Matrix4[] = [],
     inverse: Matrix4[] = [],
     reference: Matrix4[] = [],

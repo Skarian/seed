@@ -238,15 +238,38 @@ export function compose(
   const rig = new AnnyRig(prepared);
   let pose = presetPose(entry.seat ? 'seated' : 'standing');
   for (const [key, angles] of Object.entries(entry.joints)) pose = rotate(pose, key, angles);
-  for (const side of ['L', 'R']) {
+  const clear = (side: string) => {
+    const direction = side === 'L' ? 1 : -1;
+    const s = prepared.model.settings;
     pose = handPose(rig, pose, side, entry.name === 'Sprint' ? 'fist' : 'relaxed');
-    if (['Stride', 'Rest', 'Lunge'].includes(entry.name)) {
-      const s = prepared.model.settings;
-      const clearance =
-        Math.max(0, s.weight - 0.36) * 11 + Math.max(0, s.hips) * 9 + Math.max(0, s.armFat) * 6;
-      pose = rotate(pose, 'upperarm01.' + side, [0, 0, clearance * (side === 'L' ? 1 : -1)]);
+    if (['Rest', 'Sway', 'Open'].includes(entry.name)) {
+      const spread = s.adipose * 5 + Math.max(0, s.quadMass) * 4;
+      pose = rotate(pose, 'upperleg01.' + side, [0, 0, spread * direction]);
     }
-  }
+    const padding = 9 * s.adipose + 6 * Math.max(0, s.armMass) + 4 * Math.max(0, s.latMass);
+    if (['Stride', 'Rest', 'Lunge'].includes(entry.name)) {
+      const clearance =
+        Math.max(0, s.weight - 0.36) * 11 +
+        Math.max(0, s.hips) * 9 +
+        Math.max(0, s.armFat) * 6 +
+        padding;
+      pose = rotate(pose, 'upperarm01.' + side, [0, 0, clearance * direction]);
+    } else if (entry.seat && entry.support !== side) {
+      pose = rotate(pose, 'upperarm01.' + side, [
+        -(18 * s.adipose + 9 * s.roundBelly + 7 * Math.max(0, s.quadMass)),
+        0,
+        direction * padding,
+      ]);
+    } else if (['Sprint', 'Recline'].includes(entry.name)) {
+      pose = rotate(pose, 'upperarm01.' + side, [
+        0,
+        0,
+        direction * padding * (entry.floor ? 2.25 : 1.6),
+      ]);
+    }
+  };
+  clear('L');
+  clear('R');
   const grounded = groundPose(prepared, pose);
   const shape: Shape = {
     ...prepared.model.settings,
@@ -270,17 +293,17 @@ export function compose(
   if (seat === null) return planted;
   let leaning = planted;
   const side = entry.support;
-  for (let pass = 0; pass < 5; pass++) {
+  for (let pass = 0; pass < 9; pass++) {
     rig.apply(leaning);
     const shoulder = rig.position('upperarm01.' + side),
       elbow = rig.position('lowerarm01.' + side);
     const length = shoulder.distanceTo(elbow) + elbow.distanceTo(rig.position('wrist.' + side));
     const gap = shoulder.y - seat - (0.017 * shape.height) / 170 - length * 0.978;
     if (gap <= 0) break;
-    leaning = rotate(leaning, 'clavicle.' + side, [
+    leaning = rotate(leaning, pass < 3 ? 'clavicle.' + side : 'spine05', [
       0,
       0,
-      (side === 'L' ? -1 : 1) * Math.min(6, gap * 265),
+      (side === 'L' ? -1 : 1) * Math.min(5, (gap * 340 * 170) / shape.height),
     ]);
   }
   return palmOnSeat(rig, leaning, side, seat);

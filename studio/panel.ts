@@ -25,6 +25,7 @@ export const defaults: Shape = {
   shoulders: 0.18,
   chest: 0.21,
   abdomen: 0.42,
+  relief: 0.54,
   arms: 0.13,
   height: 180,
   headSize: 1,
@@ -57,11 +58,7 @@ export function setup() {
   $('#cards').innerHTML = library
     .map(
       (entry, index) =>
-        '<button type="button" data-pose="' +
-        index +
-        '"><img alt=""><span>' +
-        entry.name +
-        '</span></button>',
+        `<button type="button" data-pose="${index}"><img alt=""><span>${entry.name}</span></button>`,
     )
     .join('');
   $('#viewportTools').innerHTML =
@@ -125,20 +122,26 @@ function swatches(state: State) {
 }
 
 function group(title: string, contents: string, expanded = false) {
-  return (
-    '<details ' +
-    (expanded ? 'open' : '') +
-    '><summary>' +
-    title +
-    icon('dropdown') +
-    '</summary>' +
-    contents +
-    '</details>'
-  );
+  return `<details ${expanded ? 'open' : ''}><summary>${title}${icon('dropdown')}</summary>${contents}</details>`;
 }
 
+export function regionValues(profile: (typeof config.profiles)[number]) {
+  const result: Shape = {};
+  for (const { key, group: region } of config.regions)
+    if (region === profile.group) result[key] = defaults[key];
+  if (profile.group === 'Bust') {
+    result.cupsize = defaults.cupsize;
+    result.bustSoft = defaults.bustSoft;
+  }
+  if (profile.group === 'Midsection') result.bellySoft = defaults.bellySoft;
+  if (profile.group === 'Hips & glutes') result.gluteSoft = defaults.gluteSoft;
+  for (const [key, value] of Object.entries(profile.values))
+    if (typeof value === 'number') result[key] = value;
+  return result;
+}
 function bodyPanel(state: State) {
   const { shape: s } = state;
+  const [lo, hi] = config.heightRange;
   const idx = config.builds.findIndex(
     ({ values }) =>
       Object.entries({ ...config.defaults, ...values }).every(
@@ -149,17 +152,38 @@ function bodyPanel(state: State) {
   const base =
     range('Build blend', 'shape:gender', s.gender, 0, 1, 0.01) +
     '<div class="ends">Masculine<span>Feminine</span></div>';
-  const groups = ['Proportions', 'Torso', 'Definition', 'Limbs', 'Bust']
+  const areas: Record<string, string> = {
+    Bust: 'spine01',
+    Midsection: 'spine03',
+    'Hips & glutes': 'root',
+    'Muscle volume': 'spine01',
+  };
+  const groups = [
+    ...new Set([...Object.keys(areas), 'Asymmetry', ...config.regions.map((r) => r.group)]),
+  ]
     .map((name) => {
+      const options = config.profiles
+        .map((p, i) => {
+          if (p.group !== name) return '';
+          const match =
+            Object.keys(p.values).length &&
+            Object.entries(regionValues(p)).every(([key, value]) => s[key] === value);
+          return `<option value="region${i}" ${match ? 'selected' : ''}>${p.label}</option>`;
+        })
+        .join('');
       const fields = config.regions
         .filter((r) => r.group === name)
         .map((r) => range(r.label, 'shape:' + r.key, s[r.key], r.min, r.max, 0.01))
         .join('');
       return group(
         name,
-        (name === 'Bust' ? range('Bust volume', 'shape:cupsize', s.cupsize, 0, 1, 0.01) : '') +
+        (options
+          ? `<div class="profile"><select aria-label="${name} profile"><option value="">Choose a profile</option>${options}</select><button type="button" data-detail="${areas[name]}" title="Inspect ${name}" aria-label="Inspect ${name}">${icon('expand')}</button></div>`
+          : '') +
+          (name === 'Bust' ? range('Bust volume', 'shape:cupsize', s.cupsize, 0, 1, 0.01) : '') +
+          (name === 'Asymmetry' ? '<div class="ends">Right side<span>Left side</span></div>' : '') +
           fields,
-        name === 'Proportions',
+        name === 'Bust',
       );
     })
     .join('');
@@ -168,19 +192,10 @@ function bodyPanel(state: State) {
     base +
     '<label>Physique<select id="build"><option value="">Custom</option>' +
     config.builds
-      .map(
-        (b, i) =>
-          '<option value="' +
-          i +
-          '" ' +
-          (i === idx ? 'selected' : '') +
-          '>' +
-          b.label +
-          '</option>',
-      )
+      .map((b, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${b.label}</option>`)
       .join('') +
     '</select></label>' +
-    range('Height', 'shape:height', s.height, 130, 230, 1, ' cm') +
+    range('Height', 'shape:height', s.height, lo, hi, 1, ' cm') +
     range('Muscle', 'shape:muscle', s.muscle, 0, 1, 0.01) +
     range('Body fat', 'shape:weight', s.weight, 0, 1, 0.01) +
     range('Head scale', 'shape:headSize', s.headSize, 0.78, 1.65, 0.01, '×') +

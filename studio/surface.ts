@@ -1,8 +1,18 @@
+import { tissueMasks, supportAbdomen } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { torsoSections } from './contacts.ts';
-import { skinEdges, relaxSkin, smoothFolds, separate } from './strain.ts';
+import {
+  flexArm,
+  reliefMap,
+  skinEdges,
+  relaxSkin,
+  smoothFolds,
+  separate,
+  innerThighs,
+  chestContact,
+} from './strain.ts';
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -26,12 +36,13 @@ export function weights(prepared: Prepared) {
         dy = vertices[3 * i + 1] - origin[1];
       if (Math.abs(dy) > radius || x * origin[0] < 0) continue;
       const influence =
-        (offset ? smooth(0.105 * size, -0.025 * size, dy) : 1) *
+        (offset ? smooth(0.29 * size, 0.168 * size, dy) : 1) *
         smooth(radius, radius * 0.56, Math.abs(dy)) *
-        smooth(-0.085, 0.02, Math.abs(x) / size) *
+        smooth(0.0, 0.079, Math.abs(x) / size) *
         smooth(radius * 0.94, radius * 0.45, Math.abs(x - origin[0]));
       const inset = offset * (1 - smooth(0.03, 0.125, Math.abs(x) / size));
-      band.push(3 * i, dy + inset, influence);
+      const height = offset ? (prepared.asset.chart[3 * i + 1] + 0.02) * size : dy;
+      band.push(3 * i, height + inset, influence);
     }
     prepared.crease.set(joint, band);
   }
@@ -40,23 +51,12 @@ export function weights(prepared: Prepared) {
   const { influences, boneLabels } = prepared.asset.meta;
   const allowed = boneLabels.map((key) => /^(root|spine|pelvis|upperleg|neck|head|eye)/.test(key));
   for (let i = 0; i < points.length / 4; i++) {
-    const x = Math.abs(vertices[i * 3]) / size;
-    const y = (vertices[i * 3 + 1] - joints[index.root][1]) / size + 0.91;
-    const z = (vertices[i * 3 + 2] - joints[index.root][2]) / size;
     let core = 0;
     for (let j = 0; j < influences; j++) {
       const idx = i * influences + j;
       if (allowed[boneIndices[idx]]) core += skin[idx];
     }
-    points[i * 4] = core * smooth(0.86, 1.02, y) * smooth(1.24, 1.09, y) * smooth(-0.02, 0.095, z);
-    points[i * 4 + 1] =
-      core * smooth(0.67, 0.82, y) * smooth(1.03, 0.9, y) * smooth(0.015, -0.09, z);
-    points[i * 4 + 2] =
-      core *
-      smooth(1.12, 1.23, y) *
-      smooth(1.4, 1.29, y) *
-      smooth(0.015, 0.11, z) *
-      smooth(0.205, 0.13, x);
+    tissueMasks(points, i, prepared.asset.chart, core);
     points[i * 4 + 3] =
       core * smooth(-0.11, -0.025, (vertices[i * 3 + 1] - joints[index.head][1]) / size);
   }
@@ -74,7 +74,7 @@ export function weights(prepared: Prepared) {
   }
   prepared.patch = new Float32Array(patch);
   for (const side of ['L', 'R']) {
-    legBand('upperleg01.' + side, 0.23 * size, 0.073 * size);
+    legBand('upperleg01.' + side, 0.32 * size, 0.073 * size);
     legBand('lowerleg01.' + side, 0.15 * size, 0);
     const band: number[] = [];
     const name = 'upperarm01.' + side;
@@ -92,7 +92,9 @@ export function weights(prepared: Prepared) {
       band.push(
         3 * i,
         (0.5 - arm) * 0.085 * size,
-        smooth(0.32, 0.24, (center[1] - y) / size) * smooth(0.04, 0.11, Math.abs(x) / size),
+        smooth(0.32, 0.24, (center[1] - y) / size) *
+          smooth(0.06, 0.149, Math.abs(prepared.asset.chart[i * 3])) *
+          smooth(0.15, 0.078, prepared.asset.chart[i * 3 + 2]),
       );
     }
     prepared.crease.set(name, band);
@@ -151,14 +153,26 @@ export function surface(
   const layers = [
     gravity(rig, 'spine03').multiplyScalar(0.06 * shape.bellySoft * factor),
     gravity(rig, 'root').multiplyScalar(0.047 * shape.gluteSoft * factor),
-    gravity(rig, 'spine01').multiplyScalar(0.065 * shape.bustSoft * factor),
+    gravity(rig, 'spine02').multiplyScalar(
+      (0.028 +
+        0.037 *
+          Math.min(
+            1,
+            shape.gender * shape.cupsize +
+              0.68 * shape.projection +
+              Math.max(0, shape.cupsize - 0.5),
+          )) *
+        shape.bustSoft *
+        factor,
+    ),
   ];
-  const forward = new Vector3(0, 0, 1).applyQuaternion(
-    rig.nodes.spine01.getWorldQuaternion(new Quaternion()),
-  );
-  const axes = forward.multiplyScalar(
-    0.065 * Math.max(0, shape.cupsize - 0.5) * 2 * (1 - shape.gender) * factor,
-  );
+  // In supine poses the ribcage bears the load. Only part of the
+  // normal component compresses tissue and the remainder spreads outward.
+  const thorax = rig.nodes.spine02.getWorldQuaternion(new Quaternion());
+  const chestNormal = new Vector3(0, 0, 1).applyQuaternion(thorax);
+  const load = Math.max(0, -layers[2].dot(chestNormal));
+  layers[2].addScaledVector(chestNormal, 0.76 * load);
+  const outward = new Vector3(1, 0, 0).applyQuaternion(thorax).multiplyScalar(load * 0.51);
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
     const stretch = masks[j + 3] * (shape.headSize - 1);
@@ -171,9 +185,10 @@ export function surface(
       v[i + 1] += layers[k].y * w;
       v[i + 2] += layers[k].z * w;
     }
-    v[i] += axes.x * masks[j + 2];
-    v[i + 1] += axes.y * masks[j + 2];
-    v[i + 2] += axes.z * masks[j + 2];
+    const flow = masks[j + 2] * Math.tanh(prepared.asset.chart[i] / 0.063);
+    v[i] += outward.x * flow;
+    v[i + 1] += outward.y * flow;
+    v[i + 2] += outward.z * flow;
     if (masks[j + 1] > 0.18) bottom = Math.min(bottom, v[i + 1]);
   }
   settle(v, anchor, prepared.patch);
@@ -186,6 +201,7 @@ export function surface(
       if (Math.abs(dx) > 0.43 * factor || Math.abs(dz) > 0.215 * factor) continue;
       const depth = (v[i + 1] - seat) / factor;
       if (depth < -0.11 || depth > 0.09) continue;
+      if (/^(wrist|metacarpal|finger)/.test(prepared.asset.dominant[i / 3])) continue;
       const lift = (Math.sqrt(depth * depth + 0.000004) - depth) * 0.5;
       v[i + 1] += lift * factor;
       v[i] += dx * lift * 4 * shape.gluteSoft;
@@ -201,6 +217,7 @@ export function surface(
       .position('lowerarm01.' + side)
       .sub(pivot)
       .normalize();
+    flexArm(v, rig, side, factor);
     const angle = arm.dot(down);
     if (angle > 0.64) {
       const spread = inward.addScaledVector(down, -inward.dot(down)).normalize();
@@ -227,6 +244,8 @@ export function surface(
       rig.position('spine03').sub(root),
       lower.clone().sub(upper),
       factor,
+      factor *
+        (0.11 + 0.032 * shape.adipose + 0.024 * Math.max(0, shape.quadMass) + 0.015 * shape.weight),
     );
     separate(
       v,
@@ -237,7 +256,10 @@ export function surface(
       factor,
     );
   }
-  smoothFolds(v, prepared.asset.folds);
+  supportAbdomen(v, rig, shape);
+  innerThighs(v, rig, factor);
+  chestContact(v, rig, factor);
+  smoothFolds(v, prepared.asset);
   relaxSkin(v, prepared);
   if (seat !== null) {
     let minimum = Infinity;
@@ -248,13 +270,14 @@ export function surface(
       )
         minimum = Math.min(minimum, v[i + 1]);
     }
-    seat = Math.max(seat, Math.min(minimum, seat + 0.045 * factor));
+    if (Number.isFinite(minimum)) seat = minimum;
   }
   return { ...result, seat };
 }
 
 // Loop subdivision with shared edge indices. Build the stencil once for every pose.
-export function subdivision(indices: ArrayLike<number>, count: number) {
+export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
+  const count = chart.length / 3;
   const neighbors = Array.from({ length: count }, () => new Set<number>());
   const lookup = new Map<number, number>(),
     edges: number[][] = [];
@@ -285,26 +308,31 @@ export function subdivision(indices: ArrayLike<number>, count: number) {
   const stencils = neighbors.map((set) => Array.from(set, (n) => 3 * n));
   const offsets = edges.map((row) => row.map((n) => 3 * n));
   const positions = new Float32Array((count + edges.length) * 3);
+  function refine(input: Float32Array) {
+    for (let i = 0; i < count; i++) {
+      const list = stencils[i];
+      const weight = list.length === 3 ? 3 / 16 : 3 / (8 * list.length);
+      for (let axis = 0; axis < 3; axis++) {
+        let value = 0;
+        for (const n of list) value += input[n + axis];
+        positions[i * 3 + axis] = input[i * 3 + axis] * (1 - list.length * weight) + value * weight;
+      }
+    }
+    for (let i = 0; i < offsets.length; i++) {
+      const [a, b, c, d] = offsets[i];
+      for (let k = 0; k < 3; k++)
+        positions[3 * (count + i) + k] =
+          (input[a + k] + input[b + k]) * 0.375 + (input[c + k] + input[d + k]) * 0.125;
+    }
+  }
+  refine(chart);
+  const displace = reliefMap(positions, triangles);
   return {
     triangles,
     positions,
-    update(input: Float32Array) {
-      for (let i = 0; i < count; i++) {
-        const list = stencils[i];
-        const weight = list.length === 3 ? 3 / 16 : 3 / (8 * list.length);
-        for (let axis = 0; axis < 3; axis++) {
-          let value = 0;
-          for (const n of list) value += input[n + axis];
-          positions[i * 3 + axis] =
-            input[i * 3 + axis] * (1 - list.length * weight) + value * weight;
-        }
-      }
-      for (let i = 0; i < offsets.length; i++) {
-        const [a, b, c, d] = offsets[i];
-        for (let k = 0; k < 3; k++)
-          positions[3 * (count + i) + k] =
-            (input[a + k] + input[b + k]) * 0.375 + (input[c + k] + input[d + k]) * 0.125;
-      }
+    update(input: Float32Array, shape?: Shape) {
+      refine(input);
+      if (shape) displace(positions, shape);
     },
   };
 }

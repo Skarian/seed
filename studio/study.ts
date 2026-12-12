@@ -1,14 +1,15 @@
 import type { Shape, State, View, Study } from './types.ts';
 import { actor } from './cast.ts';
-import { config, sanitize } from './character/kernel.ts';
+import { config, sanitize, unpack } from './character/kernel.ts';
 import { CHAINS, JOINTS, sanitizePose } from './character/posing.ts';
-import { defaults, $ } from './panel.ts';
+import { defaults, regionValues, $ } from './panel.ts';
 import { library } from './poses.ts';
 import { colors, sets, formats } from './scene.ts';
 import { Box3, ShaderMaterial, MeshBasicMaterial, Color } from 'three';
 
 import { Type as T } from 'typebox';
 import { Check } from 'typebox/value';
+import meta from './character/anny.json' with { type: 'json' };
 const xyz = T.Array(T.Number({ minimum: -20, maximum: 20 }), { minItems: 3, maxItems: 3 });
 const fields = {
   pose: T.Object({
@@ -31,6 +32,7 @@ const schema = T.Object({
   format: T.Literal('forma-1'),
   title: T.String(),
   camera: T.Object({
+    closeup: T.Optional(T.Boolean()),
     aspect: T.Number({ exclusiveMinimum: 0 }),
     position: xyz,
     target: xyz,
@@ -139,12 +141,14 @@ export function snapshot(state: State, stage: View, title: string) {
     position: stage.camera.position.toArray(),
     target: stage.controls.target.toArray(),
     aspect: stage.camera.aspect,
+    closeup: stage.closeup,
     fov: stage.camera.fov,
   };
   return JSON.stringify({ format: 'forma-1', state, camera, title });
 }
 
 export function setCamera(stage: View, camera: Study['camera']) {
+  stage.closeup = camera.closeup ?? false;
   stage.camera.position.fromArray(camera.position);
   stage.camera.fov = camera.fov;
   stage.camera.updateProjectionMatrix();
@@ -234,6 +238,11 @@ export function renderFile(stage: View, pass: string, size: number, color: strin
 
 export function applyBuild(shape: Shape, index: string | number): Shape {
   if (index === '') return shape;
+  if (typeof index === 'string' && index.startsWith('region')) {
+    const profile = config.profiles[Number(index.slice(6))];
+    if (!profile) return shape;
+    return { ...shape, ...regionValues(profile) };
+  }
   const build = config.builds[Number(index)];
   if (!build) return shape;
   const result: Shape = {
@@ -294,4 +303,17 @@ export function bindFiles(
     $('#sizeLabel').hidden = json;
     $('#download').textContent = json ? 'Download study' : 'Download PNG';
   });
+}
+
+export async function loadAsset() {
+  const response = await fetch(new URL('./character/anny.bin.gz', document.baseURI));
+  if (!response.ok || !response.body) throw Error('Unable to load figure data.');
+  const raw = await response.arrayBuffer();
+  const buffer =
+    raw.byteLength === meta.byteLength
+      ? raw
+      : await new Response(
+          new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip')),
+        ).arrayBuffer();
+  return unpack(meta, buffer);
 }

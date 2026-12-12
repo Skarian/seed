@@ -1,4 +1,4 @@
-import type { Asset, Result, Actor } from './types.ts';
+import type { Asset, Result, Actor, App } from './types.ts';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -192,13 +192,13 @@ export class Stage {
     this.controls.maxPolarAngle = Math.PI * 0.82;
     this.controls.update();
     this.controls.addEventListener('change', redraw);
-    this.subdivision = subdivision(asset.arrays.triangles, asset.meta.vertexCount);
+    this.subdivision = subdivision(asset.arrays.triangles, asset.chart);
     const geometry = new T.BufferGeometry();
     geometry.setIndex(new T.BufferAttribute(this.subdivision.triangles, 1));
     geometry.setAttribute('position', new T.BufferAttribute(this.subdivision.positions, 3));
     this.figure = new T.Mesh(
       geometry,
-      new T.MeshStandardMaterial({ color: colors.Porcelain, roughness: 0.64, vertexColors: true }),
+      new T.MeshStandardMaterial({ color: colors.Porcelain, roughness: 0.76, vertexColors: true }),
     );
     this.figure.material.onBeforeCompile = studioShader;
     geometry.setAttribute(
@@ -247,9 +247,9 @@ export class Stage {
       this.key,
       this.key.target,
       this.grid,
-      new T.HemisphereLight(0xe6edff, 0xdfc6bc, 0.68),
-      lamp(0xcae0ff, 0.35, 3, 1, 2),
-      lamp(0xfff8ea, 2.85, 1, 2, -3),
+      new T.HemisphereLight(0xe6edff, 0xdfc6bc, 0.52),
+      lamp(0xcae0ff, 0.56, 3, 1, 2),
+      lamp(0xfff8ea, 1.68, 1.8, 2.8, -3),
     );
     const other = Object.assign(new T.Group(), {
       figure: this.figure.clone(),
@@ -280,7 +280,7 @@ export class Stage {
         this.subdivision,
         ambient(result.vertices, result.indices, size),
       );
-    this.subdivision.update(result.vertices);
+    this.subdivision.update(result.vertices, result.settings);
     const geo = layer.figure.geometry;
     if (layer !== this) geo.attributes.position.array.set(this.subdivision.positions);
     geo.attributes.position.needsUpdate = true;
@@ -321,7 +321,24 @@ export class Stage {
     this.camera.aspect = ratio || w / h;
     this.camera.updateProjectionMatrix();
   }
-  frame(angle: number | null = null, focus: T.Vector3 | null = null) {
+  closeup = false;
+  detail(key: string, app: App) {
+    if (app.state.lock) return app.message('Unlock the camera in Stage to change view');
+    this.frame(null, app.rig.position(key), (0.72 * app.state.shape.height) / 170);
+  }
+  view(index: number) {
+    const angle = [0, 0.68, Math.PI / 2, Math.PI][index];
+    if (!this.closeup) return this.frame(angle);
+    const { target } = this.controls;
+    const distance = this.camera.position.distanceTo(target);
+    this.camera.position
+      .set(Math.sin(angle), 0.03, Math.cos(angle))
+      .setLength(distance)
+      .add(target);
+    this.controls.update();
+  }
+  frame(angle: number | null = null, focus: T.Vector3 | null = null, span = 0.62) {
+    this.closeup = Boolean(focus);
     const box = new T.Box3().setFromObject(this.figure);
     if (this.other.visible) box.expandByObject(this.other.figure);
     const center = focus ?? box.getCenter(new T.Vector3());
@@ -335,7 +352,7 @@ export class Stage {
       ? 0.89
       : Math.max(0.52, 1 - 2 * Math.min(0.24, 72 / this.canvas.clientHeight));
     const delta = new T.Vector3();
-    let distance = 0.62 / (2 * halfFov);
+    let distance = span / (2 * halfFov * Math.min(1, this.camera.aspect * 1.1));
     if (!focus) {
       for (const figure of this.other.visible ? [this.figure, this.other.figure] : [this.figure]) {
         const points = figure.geometry.attributes.position;

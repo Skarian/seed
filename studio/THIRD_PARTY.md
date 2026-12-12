@@ -13,11 +13,7 @@ copyright 2025, https://github.com/naver/anny at commit
   kinematics, and dual-quaternion skinning. The adapter uses ml-matrix's SVD
   implementation (MIT), and Three.js matrix/quaternion operations (MIT).
 
-Changes: fixed young-adult age at the upstream 2/3 anchor (corrected from 0.5
-in the initial workbench); compiled multilinear basis over gender,
-muscle, weight, and bust size; 37 regional and proportion controls; authored pose
-presets; browser-side Float32 storage; Y-up conversion; height normalization and
-floor placement. Skinning retains every upstream influence. The native 104-bone
+Forma fixes the adult age at the upstream 2/3 anchor, samples 18 skeletal builds and stores 81 sparse adult chest deltas separately. The browser combines those deltas with the selected build and uses the authored regional targets, including vertical volume. It adds surface shaping, tissue and contact approximations, conversion to Y-up, height normalization and floor placement. Skinning retains every upstream influence. The native 104-bone
 Anny rig and topology are used. No SMPL, SMPL-X, SOMA, textures, or external avatar
 assets are included.
 

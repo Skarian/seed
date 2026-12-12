@@ -1,5 +1,4 @@
 import type { Asset, App, View, Study } from './types.ts';
-import { unpack } from './character/kernel.ts';
 import { mirrorPose, handPose, setFingerCurl, groundPose } from './character/posing.ts';
 import { thumbnails, castAction, prepare, preset, reshape, drawCast } from './cast.ts';
 import { Stage, sets } from './scene.ts';
@@ -8,6 +7,7 @@ import { library, pinsFor, dragJoint } from './poses.ts';
 import { fitPins as constrain } from './contacts.ts';
 
 import {
+  loadAsset,
   bindFiles,
   applyBuild,
   initial,
@@ -17,10 +17,9 @@ import {
   snapshot,
 } from './study.ts';
 import { markers } from './gestures.ts';
-import meta from './character/anny.json' with { type: 'json' };
 
-const duet = new URLSearchParams(location.search).get('study') === 'duet';
-const slot = duet ? 'forma-duet' : 'forma-study';
+const example = new URLSearchParams(location.search).get('study');
+const slot = example === 'duet' || example === 'anatomy' ? 'forma-' + example : 'forma-study';
 let app: App;
 const back: string[] = [],
   forward: string[] = [];
@@ -237,11 +236,12 @@ function click(event: MouseEvent) {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
   const { action: id, pose, filter: group, view, color, hand, set } = button.dataset;
+  if (button.dataset.detail) return stage.detail(button.dataset.detail, app);
   if (id) return action(id);
   if (group) return filter(group);
   if (view !== undefined) {
     if (app.state.lock) return message('Unlock the camera in Stage to change view');
-    stage.frame([0, 0.68, Math.PI / 2, Math.PI][Number(view)]);
+    stage.view(Number(view));
     return;
   }
   if (pose === undefined && !color && !hand && !set) return;
@@ -321,11 +321,13 @@ function bind() {
       refresh(true);
       return;
     }
-    if (e.target.id === 'build') {
+    if (e.target.matches('#build,.profile select')) {
       remember();
       reshape(app, asset, applyBuild(app.state.shape, e.target.value));
     }
-    refresh(e.target.id === 'build' || e.target.dataset.field?.startsWith('shape:'));
+    refresh(
+      (e.target.id === 'build' && !stage.closeup) || e.target.dataset.field === 'shape:height',
+    );
   });
   window.addEventListener('pagehide', flush);
   title.addEventListener('input', persist);
@@ -346,23 +348,14 @@ function bind() {
       return;
     }
     stage.resize();
-    if (!app.state.lock) stage.frame();
+    if (!app.state.lock && !stage.closeup) stage.frame();
     draw();
   }).observe($('#view'));
 }
 async function start() {
   setup();
   filter('All');
-  const response = await fetch(new URL('./character/anny.bin.gz', document.baseURI));
-  if (!response.ok || !response.body) throw Error('Unable to load figure data.');
-  const raw = await response.arrayBuffer();
-  const buffer =
-    raw.byteLength === meta.byteLength
-      ? raw
-      : await new Response(
-          new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip')),
-        ).arrayBuffer();
-  asset = unpack(meta, buffer);
+  asset = await loadAsset();
   stage = new Stage($('#stage', HTMLCanvasElement), asset, draw);
   stage.resize();
   const state = structuredClone(initial);
@@ -379,14 +372,20 @@ async function start() {
   }
   if (saved) applyStudy(saved);
   else {
-    if (duet) {
+    if (example === 'anatomy') {
+      title.value = 'Anatomy study';
+      Object.assign(state, { mode: 'Body', grid: false, handles: false });
+      reshape(app, asset, applyBuild({ ...defaults, gender: 1, cupsize: 0.64 }, 17));
+      preset(app, 8);
+    }
+    if (example === 'duet') {
       title.value = 'Palm to palm';
       castAction(app, asset, 'add');
       castAction(app, asset, 'pair');
       Object.assign(state, { set: 'Arcade', grid: false, mode: 'Stage', format: '4:5' });
     }
     refresh(true);
-    if (duet) stage.frame(0);
+    if (example === 'duet') stage.frame(0);
   }
   bind();
   $('#loading').hidden = true;

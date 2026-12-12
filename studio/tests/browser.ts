@@ -123,6 +123,18 @@ try {
   await action('Body').tap();
   await page.selectOption('#build', '9');
   assert.equal(await page.inputValue('#build'), '9');
+  const profile = page.getByLabel('Bust profile');
+  await profile.selectOption({ label: 'Enhanced round' });
+  assert.equal(await page.getByLabel('Projection', { exact: true }).inputValue(), '0.77');
+  assert.equal(await profile.locator('option:checked').textContent(), 'Enhanced round');
+  await page.getByRole('button', { name: 'Inspect Bust' }).tap();
+  await page.locator('[data-view="2"]').tap();
+  await action('fit').tap();
+  await action('undo').tap();
+  assert.equal(await page.getByLabel('Projection', { exact: true }).inputValue(), '0');
+  await action('redo').tap();
+  await profile.selectOption({ label: 'Reset region' });
+  assert.equal(await page.inputValue('#build'), '9');
   await action('library').tap();
   await page.locator('[data-pose="1"]').tap();
   await action('library').tap();

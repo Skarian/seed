@@ -1,3 +1,4 @@
+import { smoothFolds, relaxSkin } from './strain.ts';
 import type { Rig, Pose } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, handPose } from './character/posing.ts';
@@ -29,7 +30,7 @@ export function palmOnSeat(rig: Rig, pose: Pose, side: string, seat: number) {
   rig.apply(pose);
   const root = rig.position('root');
   const target = new Vector3(
-    root.x + sign * 0.31 * size,
+    root.x + sign * (0.31 + 0.044 * prepared.model.settings.adipose) * size,
     seat + 0.032 * size,
     root.z - 0.08 * size,
   );
@@ -43,7 +44,9 @@ export function palmOnSeat(rig: Rig, pose: Pose, side: string, seat: number) {
   horizontal.clampLength(0, maxAcross);
   target.x = shoulder.x + horizontal.x;
   target.z = shoulder.z + horizontal.z;
-  const pole = target.clone().add(new Vector3(sign * 0.062, 0.22, -0.33));
+  const pole = target
+    .clone()
+    .add(new Vector3(sign * (0.062 + 0.14 * prepared.model.settings.adipose), 0.22, -0.33));
   const open = handPose(rig, pose, side, 'open');
   const flat = flattenHand(
     rig,
@@ -54,6 +57,8 @@ export function palmOnSeat(rig: Rig, pose: Pose, side: string, seat: number) {
   );
   const placed = rig.setAngles(flat, 'finger1-1.' + side, [0, 0, -sign * 28], false);
   const { vertices } = evaluatePose(prepared, placed);
+  smoothFolds(vertices, asset);
+  relaxSkin(vertices, prepared);
   let bottom = Infinity;
   for (let i = 0; i < asset.meta.vertexCount; i++) {
     const label = asset.dominant[i];

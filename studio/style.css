@@ -903,3 +903,19 @@ dialog::backdrop {
     top: 6px;
   }
 }
+
+.profile {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 16px;
+}
+
+.profile button {
+  background: var(--raised);
+  flex: none;
+}
+.profile select {
+  flex: 1;
+}

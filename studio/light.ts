@@ -84,6 +84,18 @@ export function ambient(vertices: Float32Array, indices: ArrayLike<number>, scal
 }
 
 export function studioShader(shader: import('three').WebGLProgramParametersWithUniforms) {
+  // Approximate a broad studio softbox. The smooth positive part of the
+  // cosine softens the terminator where the key and rim cross on curved skin.
+  const physical = ShaderChunk.lights_physical_pars_fragment.replace(
+    'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+    `float incident = dot(geometryNormal, directLight.direction);
+     float energy = (incident + sqrt(incident * incident + 0.18)) * 0.478;
+     reflectedLight.directDiffuse += energy * directLight.color * BRDF_Lambert(material.diffuseColor);`,
+  );
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <lights_physical_pars_fragment>',
+    physical,
+  );
   const source = ShaderChunk.shadowmap_pars_fragment;
   const start = source.indexOf('#if defined( SHADOWMAP_TYPE_PCF )');
   const end = source.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )', start);
