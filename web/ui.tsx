@@ -206,7 +206,7 @@ function useField(props: { id?: string; 'aria-describedby'?: string }) {
 export function Resizable({ children }: { children: React.ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const drag = useRef<{ y: number; height: number }>(undefined);
-  const field = () => root.current?.querySelector<HTMLElement>('textarea,[contenteditable]');
+  const field = () => root.current?.querySelector<HTMLElement>('textarea,[role=combobox]');
   const measured = () => field()?.offsetHeight ?? 160;
   const resize = (value: number) => {
     const element = field();
@@ -219,7 +219,7 @@ export function Resizable({ children }: { children: React.ReactNode }) {
   return (
     <div
       ref={root}
-      className="relative grid [&>textarea]:resize-none [&_textarea]:pr-14 [&_[contenteditable]]:pr-14"
+      className="relative grid [&>textarea]:resize-none [&_textarea]:pr-14 [&_[role=combobox]]:pr-14"
     >
       {children}
       <button
