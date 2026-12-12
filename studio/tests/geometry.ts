@@ -80,7 +80,7 @@ for (const [index, shape] of builds.entries()) {
     for (const entry of library) {
       const pose = compose(prep, entry, shape, m);
       const { vertices, seat } = surface(prep, rig, pose, m, shape, entry.seat);
-      sub.update(vertices, shape);
+      sub.update(vertices, shape, seat, rig.position('root'));
       if (studies.includes(shape)) assertClear('Body');
       assert.ok(sub.positions.every(Number.isFinite), entry.name);
       const depth = (navelDepth() * 170) / shape.height;
@@ -278,7 +278,7 @@ for (const [build, cupsize, firmness, bustSeparation = 0, projection] of process
     await test(`Chest clearance ${entry.name} - ${build} / ${cupsize} / ${firmness} / ${bustSeparation}`, () => {
       const pose = compose(prep, entry, shape, mask);
       const result = surface(prep, rig, pose, mask, shape, entry.seat);
-      sub.update(result.vertices, shape);
+      sub.update(result.vertices, shape, result.seat, rig.position('root'));
       assertClear();
     });
   }
@@ -289,8 +289,8 @@ for (const index of [0, 12, 15, 17]) {
     const s = applyBuild({ ...defaults, gender: Number(index !== 12) }, index);
     const { prepared: prep, mask, rig } = prepare(asset, { shape: s });
     const pose = compose(prep, library[3], s, mask);
-    const { vertices } = surface(prep, rig, pose, mask, s, true);
-    sub.update(vertices, s);
+    const { vertices, seat } = surface(prep, rig, pose, mask, s, true);
+    sub.update(vertices, s, seat, rig.position('root'));
     assertClear('Hip');
   });
 }
@@ -347,7 +347,8 @@ for (const [build, index, gender, maturity = 0] of [
     );
     const { prepared, rig, mask } = prepare(asset, { shape });
     const pose = compose(prepared, entry, shape, mask);
-    sub.update(surface(prepared, rig, pose, mask, shape, entry.seat).vertices, shape);
+    const { vertices, seat } = surface(prepared, rig, pose, mask, shape, entry.seat);
+    sub.update(vertices, shape, seat, rig.position('root'));
     assertClear('Body');
   });
 }

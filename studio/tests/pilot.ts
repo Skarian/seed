@@ -204,7 +204,7 @@ function evaluate(k: number, id: number) {
       if (!result.settled) console.log('CAP', k, index, pressure);
       const v = result.vertices;
       assert.ok(v.every(Number.isFinite));
-      sub.update(v, shape);
+      sub.update(v, shape, result.seat, rig.position('root'));
       const wrist = partner ? other.position('wrist.R') : rig.position('wrist.L');
       const { distance, gap } = contactMetrics(
         mask,
@@ -290,7 +290,7 @@ function testSupport(
       offset,
     );
     assert.ok(supported.supportPlane !== null);
-    sub.update(supported.vertices, shape);
+    sub.update(supported.vertices, shape, supported.seat, rig.position('root'));
     const { gap } = contactMetrics(
       mask,
       rig.position('root'),

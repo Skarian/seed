@@ -1,4 +1,5 @@
 import { asset, assertClear, sub } from './model.ts';
+import { library } from '../library.ts';
 import { compose } from '../poses.ts';
 import { surface } from '../surface.ts';
 import { prepare } from '../cast.ts';
@@ -118,6 +119,34 @@ for (const [i, chest, waist, seat] of [
     }
   });
 
+  for (const entry of [library[3], library[9]]) {
+    await test(lineup[i].label + ' seat pressure in ' + entry.name, () => {
+      const shape = applyBuild(defaults, 'lineup' + i);
+      const { prepared, rig, mask } = prepare(asset, { shape });
+      const pose = compose(prepared, entry, shape, mask);
+      sub.update(asset.chart);
+      const material = sub.positions.slice();
+      const footprint = (gluteSoft: number) => {
+        const result = surface(prepared, rig, pose, mask, { ...shape, gluteSoft }, true);
+        assert.ok(result.seat !== null);
+        const root = rig.position('root');
+        sub.update(result.vertices, result.settings, result.seat, root);
+        assertClear('Body');
+        let low = Infinity,
+          span = 0;
+        for (let j = 0; j < material.length; j += 3) {
+          if (Math.abs(material[j]) > 0.21 || material[j + 1] < -0.21 || material[j + 1] > 0.03)
+            continue;
+          const gap = sub.positions[j + 1] - result.seat;
+          low = Math.min(low, gap);
+          if (gap < 0.004) span = Math.max(span, Math.abs(sub.positions[j] - root.x));
+        }
+        assert.ok(Math.abs(low) < 0.001, 'seat clearance ' + low);
+        return span;
+      };
+      assert.ok(footprint(1) > footprint(0) + 0.004);
+    });
+  }
   await test(lineup[i].label + ' close stance', () => {
     const shape = applyBuild(defaults, 'lineup' + i);
     const { prepared, rig, mask } = prepare(asset, { shape });

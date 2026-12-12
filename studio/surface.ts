@@ -1,7 +1,7 @@
 import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
 import { reliefMap } from './light.ts';
-import { tissueMasks, fitNavel } from './tissue.ts';
+import { settle, tissueMasks, fitNavel } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
@@ -118,33 +118,6 @@ export function weights(prepared: Prepared, headSize: number) {
   return points;
 }
 
-function settle(v: Float32Array, rest: Float32Array, patch: Float32Array) {
-  for (let pass = 0; pass < 5; pass++) {
-    for (let i = 0; i < patch.length; i += 4) {
-      const a = patch[i],
-        b = patch[i + 1],
-        share = patch[i + 2];
-      if (!pass)
-        patch[i + 3] = Math.hypot(
-          rest[a] - rest[b],
-          rest[a + 1] - rest[b + 1],
-          rest[a + 2] - rest[b + 2],
-        );
-      const x = v[a] - v[b],
-        y = v[a + 1] - v[b + 1],
-        z = v[a + 2] - v[b + 2];
-      const length = Math.sqrt(x * x + y * y + z * z);
-      if (length < 1e-7) continue;
-      const amount = 0.42 * (1 - patch[i + 3] / length);
-      for (let k = 0; k < 3; k++) {
-        const delta = (v[a + k] - v[b + k]) * amount;
-        v[a + k] -= delta * share;
-        v[b + k] += delta * (1 - share);
-      }
-    }
-  }
-}
-
 function gravity(rig: Rig, key: string) {
   const rotation = rig.nodes[key].getWorldQuaternion(new Quaternion());
   return new Vector3(0, 0.68, 0).applyQuaternion(rotation).sub(new Vector3(0, 1, 0));
@@ -186,21 +159,29 @@ export function surface(
   const chestNormal = new Vector3(0, 0, 1).applyQuaternion(thorax);
   const load = Math.max(0, -layers[2].dot(chestNormal));
   layers[2].addScaledVector(chestNormal, 0.76 * load);
-  const outward = new Vector3(1, 0, 0).applyQuaternion(thorax).multiplyScalar(load * 0.51);
+  const outward = new Vector3(1, 0, 0)
+    .applyQuaternion(thorax)
+    .multiplyScalar(load * 0.51 + 0.078 * travel * factor);
   motion?.offsets.forEach((delta, k) => layers[k].add(delta));
+  const response = [1, 1, 1];
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
     const stretch = masks[j + 3] * (shape.headSize - 1);
     v[i] += (v[i] - head.x) * stretch;
     v[i + 1] += (v[i + 1] - head.y) * stretch;
     v[i + 2] += (v[i + 2] - head.z) * stretch;
+    // Keep the upper attachment and sternum comparatively stationary.
+    // Tissue farthest from the rib cage travels farther under the same load.
+    const chart = prepared.asset.chart;
+    const mobile = smooth(0.102, 0.15, chart[i + 2]) * smooth(0.015, 0.066, Math.abs(chart[i]));
+    response[2] = 0.41 + 1.23 * mobile;
     for (let k = 0; k < 3; k++) {
-      const w = masks[j + k];
+      const w = masks[j + k] * response[k];
       v[i] += layers[k].x * w;
       v[i + 1] += layers[k].y * w;
       v[i + 2] += layers[k].z * w;
     }
-    const flow = masks[j + 2] * Math.tanh(prepared.asset.chart[i] / 0.063);
+    const flow = masks[j + 2] * response[2] * Math.tanh(chart[i] / 0.063);
     v[i] += outward.x * flow;
     v[i + 1] += outward.y * flow;
     v[i + 2] += outward.z * flow;
@@ -290,6 +271,7 @@ export function surface(
   const settled = supportHand(v, rig, partner, masks, shape, seat);
   return {
     ...result,
+    settings: { ...result.settings, gluteSoft: shape.gluteSoft },
     supportPlane: seat,
     settled,
     seat: supportHeight(v, prepared, root.z, factor, seat),
@@ -318,12 +300,13 @@ function compress(
     // The compressed pad spreads along the contact surface around
     // each ischial support, including skin just outside the footprint.
     const softness = shape.gluteSoft;
-    const radius = 0.054 + 0.057 * softness;
+    const radius = 0.049 + 0.04 * softness;
     const spread = smooth(radius, -0.025, depth) * (0.006 + 0.026 * softness) * pressure;
     const side = Math.tanh(prepared.asset.chart[i] / 0.04);
     const radial = dx / factor - side * 0.069;
     const rear = dz / factor + offset;
-    const amount = spread * factor * (0.21 + 0.34 * softness) * masks[4 * (i / 3) + 1];
+    const pad = masks[4 * (i / 3) + 1];
+    const amount = spread * factor * (0.25 + 0.59 * softness) * Math.sqrt(pad);
     v[i] += Math.tanh(radial / 0.072) * amount;
     v[i + 2] += Math.tanh(rear / 0.09) * amount;
   }
@@ -397,12 +380,39 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   }
   refine(chart);
   const displace = reliefMap(positions, triangles);
+  // Capture material coordinates before refine reuses the position buffer.
+  const pads: number[] = [];
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i],
+      y = positions[i + 1];
+    if (Math.abs(x) < 0.26 && y > -0.34 && y < 0.16) pads.push(i, Math.tanh(x / 0.055));
+  }
   return {
     triangles,
     positions,
-    update(input: Float32Array, shape?: Shape) {
+    update(input: Float32Array, shape?: Shape, seat: number | null = null, root?: Vector3) {
       refine(input);
-      if (shape) displace(positions, shape);
+      if (!shape) return;
+      displace(positions, shape);
+      if (seat === null || !root) return;
+      // Sculpting after subdivision can push the contact patch back into
+      // the support. Spread the displaced pad locally along the seat.
+      const scale = shape.height / 170;
+      for (let j = 0; j < pads.length; j += 2) {
+        const i = pads[j],
+          h = (positions[i + 1] - seat) / scale;
+        if (h > 0.1) continue;
+        const x = (positions[i] - root.x) / scale,
+          z = (positions[i + 2] - root.z) / scale;
+        const edge = smooth(0.43, 0.41, Math.abs(x)) * smooth(0.215, 0.195, Math.abs(z));
+        const lift = 0.5 * (Math.hypot(h, 0.002) - h) * scale * edge;
+        const load = edge * shape.gluteSoft * smooth(0.1, 0, h);
+        const flatten = 0.62 * load * (h * scale + lift);
+        const travel = lift * (0.15 + 0.47 * shape.gluteSoft) + 0.8 * flatten;
+        positions[i + 1] += lift - flatten;
+        positions[i] += travel * Math.tanh((x - 0.068 * pads[j + 1]) / 0.067);
+        positions[i + 2] += travel * Math.tanh((z + 0.03) / 0.08);
+      }
     },
   };
 }

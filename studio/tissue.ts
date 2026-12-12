@@ -128,9 +128,10 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
   const width = 0.066 + 0.021 * drive + 0.012 * size + 0.014 * s.bustWidth;
   const depth = 0.058 + 0.015 * drive + 0.008 * size;
   const height = 0.066 + 0.025 * drive + 0.014 * size;
-  const centerX = Math.max(width + 0.003, side * apex.x - 0.016);
+  const centerX = Math.max(width + 0.003, side * apex.x - 0.009);
   const centerZ = apex.y + 0.0025 - depth - 0.007 * drive;
-  const centerY = apex.z + 0.007;
+  const compliance = 0.76 - 0.59 * s.firmness;
+  const centerY = apex.z + 0.007 - 0.011 * compliance;
   for (let i = 0; i < v.length; i += 3) {
     const x = side * chart[i],
       y = chart[i + 1];
@@ -139,7 +140,15 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
       dy = v[i + 2] - centerY,
       dz = -v[i + 1] - centerZ;
     const top = ease((dy / height + 0.12) / 1.02);
-    const ratio = Math.hypot(dx / width, dy / (height * (1 + 0.14 * top)), dz / depth);
+    // A broader lower pole feeds into a sloping chest wall. Preserve
+    // the rib attachment as tissue moves down and slightly outward.
+    const lower = ease((0.3 - dy / height) / 0.86);
+    const span = width * (1 + 0.23 * compliance * lower - 0.09 * top);
+    const ratio = Math.hypot(
+      (dx - 0.009 * compliance * lower) / span,
+      dy / (height * (1 + 0.14 * top)),
+      dz / (depth * (1 + 0.14 * compliance * lower)),
+    );
     const transition = ease((dz / depth + 0.66) / 0.7) * ease((1.62 - ratio) / 0.53);
     const border =
       ease(x / 0.049) * ease((0.206 - x) / 0.069) * ease((chart[i + 2] - 0.006) / 0.069);
@@ -374,5 +383,32 @@ export function fitNavel(v: Float32Array, chart: Float32Array, scale: number) {
     v[i] += w * (p.x - v[i]);
     v[i + 1] += w * (p.y - v[i + 1]);
     v[i + 2] += w * (p.z - v[i + 2]);
+  }
+}
+
+export function settle(v: Float32Array, rest: Float32Array, patch: Float32Array) {
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < patch.length; i += 4) {
+      const a = patch[i],
+        b = patch[i + 1],
+        share = patch[i + 2];
+      if (!pass)
+        patch[i + 3] = Math.hypot(
+          rest[a] - rest[b],
+          rest[a + 1] - rest[b + 1],
+          rest[a + 2] - rest[b + 2],
+        );
+      const x = v[a] - v[b],
+        y = v[a + 1] - v[b + 1],
+        z = v[a + 2] - v[b + 2];
+      const length = Math.sqrt(x * x + y * y + z * z);
+      if (length < 1e-7) continue;
+      const amount = 0.42 * (1 - patch[i + 3] / length);
+      for (let k = 0; k < 3; k++) {
+        const delta = (v[a + k] - v[b + k]) * amount;
+        v[a + k] -= delta * share;
+        v[b + k] += delta * (1 - share);
+      }
+    }
   }
 }

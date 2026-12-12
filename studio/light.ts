@@ -249,11 +249,11 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       front * 0.0045 * bell((x - 0.124) / 0.026) * bell((y - 0.046 - 0.55 * (x - 0.124)) / 0.028);
     // The fold fades before the outer hip. Follow the posed surface
     // normal so the lower pole rolls into the hamstring under flexion.
-    const seam = y + 0.125 - 0.024 * bell(x / 0.037) - 0.029 * bell((x - 0.174) / 0.051);
+    const seam = y + 0.132 - 0.031 * bell(x / 0.035) - 0.037 * bell((x - 0.169) / 0.056);
     const seat =
       rear *
-      (0.021 * bell((x - 0.072) / 0.073) * bell((seam - 0.052) / 0.073) -
-        0.013 * bell(seam / 0.015) * bell((x - 0.063) / 0.065) * ramp(x / 0.028) -
+      (0.027 * bell((x - 0.072) / 0.069) * bell((seam - 0.05) / 0.069) -
+        0.016 * bell(seam / 0.014) * bell((x - 0.063) / 0.068) * ramp(x / 0.028) -
         0.017 * bell(x / 0.019) * bell((y + 0.048) / 0.079) -
         0.004 * bell((y - 0.09) / 0.078) * bell(x / 0.117));
     const torso = seat + 1.26 * collar + neck + 1.34 * blade + 1.4 * spine + 1.42 * sacrum + crest;

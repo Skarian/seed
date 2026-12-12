@@ -278,7 +278,7 @@ export class Stage {
         this.subdivision,
         ambient(result.vertices, result.indices, size),
       );
-    this.subdivision.update(result.vertices, result.settings);
+    this.subdivision.update(result.vertices, result.settings, result.seat, root);
     const geo = layer.figure.geometry;
     if (layer !== this) geo.attributes.position.array.set(this.subdivision.positions);
     geo.attributes.position.needsUpdate = true;
