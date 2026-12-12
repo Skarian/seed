@@ -22,7 +22,13 @@ const done = {
   id: 'gen-test',
   provider: 'Fallback provider',
   choices: [{ index: 0, delta: { content: 'Ready' }, finish_reason: 'stop' }],
-  usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, cost: 0.00042 },
+  usage: {
+    prompt_tokens: 20,
+    prompt_tokens_details: { cached_tokens: 16, cache_write_tokens: 0 },
+    completion_tokens: 5,
+    total_tokens: 25,
+    cost: 0.00042,
+  },
 };
 
 describe('Seed Pi/OpenRouter integration', () => {
@@ -57,6 +63,8 @@ describe('Seed Pi/OpenRouter integration', () => {
       id: 'gen-test',
       provider: 'Fallback provider',
       inputTokens: 20,
+      cacheReadTokens: 16,
+      cacheWriteTokens: 0,
       outputTokens: 5,
       cost: 0.00042,
     });
