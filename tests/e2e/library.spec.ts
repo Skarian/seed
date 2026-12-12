@@ -1,6 +1,23 @@
 import { test, expect } from './support/seed.js';
 import { openPreview, stepPreview } from './support/ui.js';
 
+test('Retry requests the failed preview image again', async ({ page, seed }) => {
+  await seed.create('text-to-image');
+  await page.goto('/library');
+  await page.route('**/assets/*/content', (route) => route.abort(), { times: 1 });
+  const preview = await openPreview(page, 'Generated image');
+  await expect(preview.getByRole('alert')).toHaveText('Could not load this image.');
+  const url = await preview
+    .getByRole('link', { name: 'Download file' })
+    .evaluate((a: HTMLAnchorElement) => a.href);
+  const response = page.waitForResponse(url);
+  await preview.getByRole('button', { name: 'Retry' }).click();
+  expect((await response).ok()).toBe(true);
+  await preview
+    .getByRole('img', { name: 'Generated image', exact: true })
+    .evaluate((img: HTMLImageElement) => img.decode());
+});
+
 test('favorite, collect and delete saved media', async ({ page, seed }) => {
   await seed.create('text-to-image', 2);
   await page.goto('/library');
