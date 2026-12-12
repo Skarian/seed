@@ -266,7 +266,7 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
           key={slot.key}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
-          className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink *:object-contain"
+          className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
           onClick={() => nav.go(i)}
         >
           {slot.id ? (
