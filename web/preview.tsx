@@ -5,7 +5,7 @@ import { jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
 import { remembered, useChats } from './chat-api.js';
-import { branchJobs } from './jobs.js';
+import { BranchMenu } from './jobs.js';
 import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
 import { Stage, useSwipe } from './media-stage.js';
@@ -126,17 +126,7 @@ function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' |
       <Download media={media} className="mr-auto sm:hidden" />
       {(id || media.file) && <Button onClick={attach}>Attach</Button>}
       {job ? (
-        <Menu
-          dark
-          align="end"
-          trigger={<Button variant="primary">Edit &#9662;</Button>}
-          items={(['chat', 'generate'] as const).flatMap((to) =>
-            [false, true].map((fresh) => ({
-              label: `Edit in ${to === 'chat' ? 'Chat' : 'Generate'} · ${fresh ? 'new' : 'same'} seed`,
-              onSelect: () => close(() => branchJobs([job], fresh, to)),
-            })),
-          )}
-        />
+        <BranchMenu align="end" jobs={[job]} dark variant="primary" close={close} />
       ) : (
         id &&
         media.kind === 'image' && (
@@ -334,12 +324,7 @@ export function MediaPreview(props: PreviewProps) {
 }
 
 /** The saved outputs of one submission in order, with Previous and Next output. */
-export function OutputPreview(props: {
-  onClose: () => void;
-  jobs: JobRecord[];
-  initial?: string;
-  chatName?: string;
-}) {
+export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; initial?: string }) {
   const slots = [...props.jobs]
     .filter((job) => job.outputs.length || job.state !== 'completed')
     .sort((a, b) => a.submission_index - b.submission_index)
@@ -381,7 +366,6 @@ export function OutputPreview(props: {
       }}
       onClose={props.onClose}
       job={slot?.job}
-      chatName={props.chatName}
     />
   );
 }

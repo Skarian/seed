@@ -13,9 +13,10 @@ import { ApiError, readAsset } from './api.js';
 import { useLoraNames } from './loras.js';
 import { MediaThumb, content, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { navigate } from './router.js';
+import { Menu } from './overlays.js';
+import { navigate, useRoute } from './router.js';
 import { useStore } from './store.js';
-import { Disclosure, Spinner, cx, icons, useNow } from './ui.js';
+import { Button, Disclosure, Spinner, cx, icons, useNow } from './ui.js';
 
 // A job's tile and progress, branching from it, and the summary of what a request asked for.
 
@@ -42,19 +43,36 @@ export function branchJobs(jobs: JobRecord[], fresh: boolean, destination: 'chat
   else navigate(`/chat?${chat ? `chat=${encodeURIComponent(chat)}&` : ''}${query}`);
 }
 
-/** " · View chat ↗" after a date, for a request made in Chat. */
-export function ChatLink({ chat }: { chat?: string }) {
-  if (!chat) return null;
+export function BranchMenu(
+  props: Pick<React.ComponentProps<typeof Menu>, 'align' | 'dark'> & {
+    jobs: JobRecord[];
+    disabled?: boolean;
+    variant?: React.ComponentProps<typeof Button>['variant'];
+    close?: (then: () => void) => void;
+  },
+) {
+  const { jobs, close = (branch: () => void) => branch() } = props;
+  const activity = useStore((state) => state.activityOpen);
+  const chat = useRoute().page === 'chat' && !activity;
+  const destinations: ('chat' | 'generate')[] = chat ? ['chat'] : ['chat', 'generate'];
   return (
-    <>
-      {' · '}
-      <a
-        href={`/chat?chat=${encodeURIComponent(chat)}`}
-        className="font-medium text-accent-ink hover:underline"
-      >
-        View chat ↗
-      </a>
-    </>
+    <Menu
+      align={props.align}
+      dark={props.dark}
+      trigger={
+        <Button size="sm" variant={props.variant ?? 'ghost'} disabled={props.disabled}>
+          {icons.edit} Edit request
+        </Button>
+      }
+      items={destinations.flatMap((to) =>
+        [false, true].map((fresh) => ({
+          label:
+            (fresh ? 'New seed' : 'Same seed') +
+            (chat ? '' : to === 'chat' ? ' in Chat' : ' in Generate'),
+          onSelect: () => close(() => branchJobs(jobs, fresh, to)),
+        })),
+      )}
+    />
   );
 }
 

@@ -299,8 +299,8 @@ function Footer(props: {
   onApprove: () => void;
 }) {
   const mention = !props.dirty && (
-    <Button title="Mention this request in your next message" onClick={props.onMention}>
-      Mention in chat
+    <Button title="Provide feedback on this request in your next message" onClick={props.onMention}>
+      Provide feedback
     </Button>
   );
   if (!props.editable)

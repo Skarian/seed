@@ -148,7 +148,7 @@ export async function stepPreview(preview: Locator, noun: string, by: -1 | 1) {
 }
 
 /** Sends a chat message. The assistant picks the workflow unless a slash command names one. */
-export async function send(page: Page, text: string, workflow?: string) {
+export async function send(page: Page, text = '', workflow?: string) {
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   await composer.click();
   if (workflow) {
@@ -156,6 +156,6 @@ export async function send(page: Page, text: string, workflow?: string) {
     await expect(page.getByRole('listbox', { name: 'Commands' })).toBeVisible();
     await composer.press('Enter');
   }
-  await composer.pressSequentially(text);
+  if (text) await composer.pressSequentially(text);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
 }

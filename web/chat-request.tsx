@@ -195,7 +195,7 @@ export function BranchAttachment({
       <RequestHeader
         request={request}
         output={branch.jobs.find((job) => job.outputs.length)?.outputs[0]}
-        caption={`Draft · ${branch.fresh ? 'new seed' : 'same seed'} · not sent`}
+        caption={`Draft · ${branch.fresh ? 'new seed' : 'same seed'}`}
         onReview={() => setDetails(true)}
         onOpen={onOpen}
         onRemove={clear}
@@ -203,7 +203,7 @@ export function BranchAttachment({
       {details && (
         <Dialog
           title={workflowNames[request.workflow]}
-          description="Draft · not sent"
+          description="Draft"
           onClose={() => setDetails(false)}
         >
           <RequestSummary

@@ -4,12 +4,12 @@ import { jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobAction, useRecoverJob } from './api.js';
 import { dateTime, workflowNames } from './format.js';
-import { Dialog, Menu } from './overlays.js';
+import { Dialog } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
-import { Button, Disclosure, ErrorText, IconButton, Notice, icons } from './ui.js';
-import { ChatLink, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
+import { Button, Disclosure, ErrorText, Notice } from './ui.js';
+import { BranchMenu, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
 
 function unknownText(job: JobRecord) {
   const recovery = job.recovery;
@@ -323,28 +323,26 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
         <span className="tabular-nums">
           Seed {job.seed} · {dateTime(job.metrics?.terminal_at ?? job.updated_at)}
         </span>
-        {['completed', 'cancelled'].includes(state) && <BranchMenu job={job} disabled={pending} />}
+        {['completed', 'cancelled'].includes(state) && (
+          <BranchMenu align="end" jobs={[job]} disabled={pending} />
+        )}
       </div>
     </div>
   );
 }
 
-function BranchMenu({ job, disabled }: { job: JobRecord; disabled: boolean }) {
-  const entries = (['generate', 'chat'] as const).flatMap((destination) =>
-    [false, true].map((fresh) => ({
-      label: `${fresh ? 'New' : 'Same'} seed in ${destination === 'chat' ? 'Chat' : 'Generate'}`,
-      onSelect: () => branchJobs([job], fresh, destination),
-    })),
-  );
+/** " · View chat ↗" after a date, for a request made in Chat. */
+export function ChatLink({ chat }: { chat?: string }) {
+  if (!chat) return null;
   return (
-    <Menu
-      align="end"
-      items={entries}
-      trigger={
-        <IconButton label="Create another request" disabled={disabled}>
-          {icons.plus}
-        </IconButton>
-      }
-    />
+    <>
+      {' · '}
+      <a
+        href={`/chat?chat=${encodeURIComponent(chat)}`}
+        className="font-medium text-accent-ink hover:underline"
+      >
+        View chat ↗
+      </a>
+    </>
   );
 }

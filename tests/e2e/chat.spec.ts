@@ -24,7 +24,7 @@ test('describe an image, approve the request and get the result', async ({ page 
 
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
   await openContextMenu(page, page.getByRole('article', { name: 'Text to image request' }));
-  await page.getByRole('menuitem', { name: 'Mention in chat' }).click();
+  await page.getByRole('menuitem', { name: 'Provide feedback' }).click();
   const thumbnail = page.getByRole('button', { name: 'Preview output', exact: true });
   await expect(page.getByRole('form', { name: 'Message' }).locator(thumbnail)).toBeVisible();
   await send(page, 'Keep this composition');
@@ -129,7 +129,7 @@ test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
   await expect(card.getByRole('button', { name: 'Cancelled' })).toHaveCount(0);
 });
 
-test('edit an output in Chat or branch its request into Generate', async ({ page, seed }) => {
+test('branch from a chat output or its request card', async ({ page, seed }) => {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   await page.goto('/chat');
@@ -143,18 +143,14 @@ test('edit an output in Chat or branch its request into Generate', async ({ page
     .getByRole('dialog', { name: 'Saved image' })
     .getByRole('button', { name: /^Edit/ })
     .click();
-  await page.getByRole('menuitem', { name: /Edit in Chat.*same seed/ }).click();
-  await expect(page.getByText('Draft · same seed · not sent')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Same seed' }).click();
+  await expect(page.getByText('Draft · same seed')).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit request' }).click();
-  const choices = page.getByRole('dialog', { name: 'Edit request' });
-  await choices.getByRole('button', { name: 'Generate' }).click();
-  await choices.getByRole('button', { name: 'Same seed' }).click();
-  await expect(page.getByRole('textbox', { name: 'Prompt' })).toHaveValue(
-    'A quiet mountain lake at dawn',
-  );
-  await expect(page.getByRole('combobox', { name: 'Seed mode' })).toHaveValue('fixed');
-  await expect(page.getByRole('textbox', { name: 'Starting seed' })).toHaveValue('42');
+  const choices = page.getByRole('menu');
+  await expect(choices.getByRole('menuitem')).toHaveCount(2);
+  await choices.getByRole('menuitem', { name: 'New seed' }).click();
+  await expect(page.getByText('Draft · new seed')).toBeVisible();
 });
 
 test.describe('without an OpenRouter key', () => {
@@ -178,7 +174,7 @@ test('read what the assistant did and mention the request in a message', async (
 
   for (let mention = 0; mention < 2; mention++) {
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await page.getByRole('button', { name: 'Mention in chat' }).click();
+    await page.getByRole('button', { name: 'Provide feedback' }).click();
   }
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   const tile = page.getByRole('button', { name: 'View feedback request' });
@@ -187,7 +183,7 @@ test('read what the assistant did and mention the request in a message', async (
   await page.reload();
   await expect(tile).toBeVisible();
   await expect(composer).toHaveText('Make it warmer');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await send(page);
   await page.getByRole('button', { name: 'View attached request', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Text to image' })).toBeVisible();
 });

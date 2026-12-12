@@ -85,7 +85,7 @@ test('edit a saved image from its Library preview', async ({ page, seed }) => {
   await page.goto('/library');
   await openPreview(page, 'Generated image');
   await page.getByRole('button', { name: /^Edit/ }).last().click();
-  await page.getByRole('menuitem', { name: /Edit in Generate.*same seed/ }).click();
+  await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
 
   await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
   await prompt(page).fill('Make the sky pink');
