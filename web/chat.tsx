@@ -27,7 +27,7 @@ import { useInputs } from './input-panel.js';
 import { Confirm } from './overlays.js';
 import { ReviewDialog } from './review.js';
 import { navigate, useSearch } from './router.js';
-import { useMode } from './store.js';
+import { useMode, useStore } from './store.js';
 import { Button, Notice, Spinner, toast } from './ui.js';
 
 // Chat: talk through what to make; the assistant prepares requests and nothing runs until
@@ -157,7 +157,9 @@ function ChatView({ chatId }: { chatId?: string }) {
           onMention={mention}
         />
       )}
-      {preview && <AssetPreview {...preview} onClose={() => setPreview(undefined)} />}
+      {preview && (
+        <AssetPreview chatName={chat?.title} {...preview} onClose={() => setPreview(undefined)} />
+      )}
       {stop.dialog}
     </div>
   );
@@ -187,6 +189,19 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
   const configured = useChatConfig().data?.configured !== false;
   const actions = useChatActions();
   const inputs = useInputs('reference-to-video', { defer: true });
+  const attachment = useStore((state) => state.attachment);
+  useEffect(() => {
+    if (
+      inputs.busy ||
+      !attachment ||
+      attachment.chatId !== chatId ||
+      useStore.getState().attachment !== attachment
+    )
+      return;
+    useStore.setState({ attachment: null });
+    void inputs.add([attachment.source]);
+    composer.current?.focus();
+  }, [attachment, chatId, inputs, composer]);
   const draftKey = `draft.${chatId ?? ''}`;
   const [text, setText] = useState(() => (chatId ? remembered.get(draftKey) : unsaved));
   const [local, setLocal] = useState({ reasoning: true });

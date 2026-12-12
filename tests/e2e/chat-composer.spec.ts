@@ -152,7 +152,8 @@ test('mention inputs in a message and in a request, then branch it with the same
   await mention(page, prompt, 'image1');
   await expect(prompt.getByRole('button', { name: 'image1' })).toHaveCount(2);
   await review.getByRole('button', { name: 'Preview output.png' }).click();
-  await page.getByRole('button', { name: 'Delete file' }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete file' }).click();
   await expect(prompt.getByRole('button', { name: 'Missing input' })).toHaveCount(2);
   // Adding the file back is a new input: the prompt still names the one that was removed.
   await review.getByRole('button', { name: 'Add from this chat' }).click();

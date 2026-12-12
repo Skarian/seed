@@ -298,7 +298,12 @@ export class ChatStore {
         id,
         name: asset?.name ?? 'Missing media',
         kind: asset?.kind,
-        metadata: asset?.metadata,
+        metadata: asset && {
+          ...asset.metadata,
+          prompt:
+            asset.metadata.prompt ??
+            (asset.metadata.job_id && this.jobs.get(asset.metadata.job_id)?.request.prompt),
+        },
         note: note.get(id)?.note ?? '',
       };
     });

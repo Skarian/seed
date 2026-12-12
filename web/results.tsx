@@ -8,7 +8,9 @@ import { useJobs } from './api.js';
 import { plural } from './format.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile } from './jobs.js';
-import { OutputPreview } from './preview.js';
+import { MediaPreview } from './preview.js';
+import { useAsset } from './library-api.js';
+import { content } from './media-files.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
 import { Button, Empty, Spinner, cx, icons, toast } from './ui.js';
@@ -161,5 +163,65 @@ export function Results(props: { latest: JobRecord[]; all: JobRecord[]; workflow
         />
       )}
     </section>
+  );
+}
+
+/** The saved outputs of one submission in order, with Previous and Next output. */
+export function OutputPreview(props: {
+  onClose: () => void;
+  jobs: JobRecord[];
+  initial?: string;
+  chatName?: string;
+}) {
+  const slots = [...props.jobs]
+    .filter((job) => job.outputs.length || job.state !== 'completed')
+    .sort((a, b) => a.submission_index - b.submission_index)
+    .flatMap((job) =>
+      (job.outputs.length ? job.outputs : [undefined]).map((id) => ({
+        key: id ?? job.id,
+        id,
+        job,
+        kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
+        status: job.state,
+        percent: id ? undefined : job.progress?.percent,
+      })),
+    );
+  const [selected, setSelected] = useState(() =>
+    Math.max(
+      0,
+      slots.findIndex((slot) => slot.id === props.initial),
+    ),
+  );
+  const index = Math.min(selected, Math.max(0, slots.length - 1));
+  const slot = slots[index];
+  const id = slot?.id;
+  const asset = useAsset(id);
+  const gone = !id || (asset.error && 'status' in asset.error && asset.error.status === 404);
+  return (
+    <MediaPreview
+      label={asset.data?.kind === 'image' ? 'Saved image' : 'Saved media'}
+      media={id && asset.data ? { ...asset.data, id, url: content(id) } : undefined}
+      error={
+        slot && !id
+          ? `Output ${index + 1} · ${slot.status}${slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}`
+          : gone
+            ? 'This output is no longer available.'
+            : asset.error
+              ? 'Could not load this output. Please try again.'
+              : undefined
+      }
+      // A deleted output cannot come back, so only a failed read offers Retry.
+      onRetry={gone ? undefined : () => void asset.refetch()}
+      nav={{
+        noun: 'output',
+        index,
+        slots,
+        total: slots.length,
+        go: setSelected,
+      }}
+      onClose={props.onClose}
+      job={slot?.job}
+      chatName={props.chatName}
+    />
   );
 }

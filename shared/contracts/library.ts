@@ -69,6 +69,7 @@ export type NoteBody = Static<typeof NoteBody>;
 
 /** What Seed records about a file. Uploads, outputs and frames each fill a subset. */
 const AssetMetadata = {
+  prompt: optional.string,
   state: Type.Optional(Type.Enum(['uploading', 'verifying', 'ready', 'error'])),
   error: optional.string,
   mime_type: optional.string,
@@ -99,6 +100,7 @@ const AssetMetadata = {
 export const StoredMetadata = Type.Object({ ...AssetMetadata, mode: Type.Optional(Mode) });
 /** GET `/assets/:id`: the file's metadata, name and organization. */
 export const AssetDetails = Type.Object({
+  created_at: optional.string,
   ...AssetMetadata,
   kind: MediaKind,
   name: Type.String(),

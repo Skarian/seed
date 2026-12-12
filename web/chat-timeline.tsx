@@ -161,7 +161,12 @@ function Message(props: {
 }
 
 /** A chat file in the media preview, stepping through the files it was shown with. */
-export function AssetPreview(props: { ids: string[]; initial: string; onClose: () => void }) {
+export function AssetPreview(props: {
+  ids: string[];
+  initial: string;
+  chatName?: string;
+  onClose: () => void;
+}) {
   const { ids } = props;
   const [id, setId] = useState(props.initial);
   const asset = useAsset(id);
@@ -170,6 +175,7 @@ export function AssetPreview(props: { ids: string[]; initial: string; onClose: (
   return (
     <MediaPreview
       label="Conversation asset"
+      chatName={props.chatName}
       media={asset.data && { ...asset.data, id, url: content(id) }}
       error={
         gone

@@ -271,6 +271,7 @@ export class Media {
               kind: item.kind,
               ...item.metadata,
               name: item.name,
+              created_at: item.created_at,
               ...assetOrganization(this.db, item.id, false),
             }
           : reply.code(404).send({ error: { message: 'File not found.' } });

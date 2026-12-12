@@ -82,9 +82,9 @@ test('browse a batch of outputs in Generate while they are deleted elsewhere', a
   await page.getByRole('button', { name: 'Open image 2' }).click();
   const preview = page.getByRole('dialog', { name: /^Saved/ });
   await expect(preview.getByText('2 of 2')).toBeVisible();
-  await stepPreview(page, preview, 'output', -1);
+  await stepPreview(preview, 'output', -1);
   await expect(preview.getByText('1 of 2')).toBeVisible();
-  await stepPreview(page, preview, 'output', 1);
+  await stepPreview(preview, 'output', 1);
   await expect(preview.getByText('2 of 2')).toBeVisible();
 
   // Another device deletes the output on screen, then the other one.

@@ -1,14 +1,22 @@
 import React, { useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { useAsset } from './library-api.js';
-import { content } from './media-files.js';
-import { AssetCollections } from './collections.js';
-import { AssetNote, FavoriteButton, useHistoryEntry } from './organize.js';
-import { useStore } from './store.js';
-import { CloseIcon, icons } from './ui.js';
+import { useQuery } from '@tanstack/react-query';
+import { api } from './api.js';
+import { remembered, useChats } from './chat-api.js';
+import { branchJobs } from './jobs.js';
+import { workflowNames } from './format.js';
+import { navigate, useRoute } from './router.js';
+import { Menu } from './overlays.js';
+import { useSetFavorite, useAsset } from './library-api.js';
+import { content, MediaThumb, thumbnail } from './media-files.js';
+import { DeleteAsset, AssetCollections } from './collections.js';
+import { AssetNote, useHistoryEntry } from './organize.js';
+import { useMode, useStore } from './store.js';
+import { CloseIcon, icons, toast } from './ui.js';
 import {
   Arrows,
+  Heading,
   FramePicker,
   Info,
   Pill,
@@ -37,17 +45,17 @@ type PreviewProps = {
   onDelete?: () => void;
   /** Editors for an input, such as its role and range. */
   controls?: React.ReactNode;
-  /** The asset whose note can be edited here. Defaults to the saved file. */
-  noteId?: string;
+  localNote?: React.ReactNode;
   badge?: string;
-  /** Edit image here instead of in Generate. */
-  onEdit?: (id: string) => void;
+  job?: JobRecord;
+  chatName?: string;
 };
 type Panels = {
   url?: string;
   note?: boolean;
   picking?: boolean;
   organizing?: boolean;
+  deleting?: boolean;
   zoomed?: boolean;
 };
 
@@ -57,73 +65,98 @@ type ToolbarProps = {
   change: (patch: Panels) => void;
   close: (then?: () => void) => void;
   size?: Size;
-  noteId?: string;
-  onEdit: PreviewProps['onEdit'];
-  children: React.ReactNode;
+  job?: JobRecord;
+  onDelete?: () => void;
 };
-/** Organize, pick a frame, edit, inspect, annotate and download the file on screen. */
-function Toolbar({ media, panels, change, close, size, noteId, onEdit, children }: ToolbarProps) {
+function Toolbar({ media, panels, change, close, size, job, onDelete }: ToolbarProps) {
   const { id = '' } = media;
-  const edit = () =>
-    close(() => (onEdit ? onEdit(id) : useStore.getState().editImage({ id, name: media.name })));
+  const route = useRoute();
+  const favorite = useSetFavorite(id);
+  const attach = () =>
+    close(() => {
+      const mode = useStore.getState().alternate ? 'nsfw' : 'sfw';
+      const chatId =
+        route.page === 'chat' ? route.chatId : remembered.get(`selected.${mode}`) || undefined;
+      useStore.setState({
+        activityOpen: false,
+        attachment: { source: !id && media.file ? media.file : { id, name: media.name }, chatId },
+      });
+      if (route.page !== 'chat')
+        navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat');
+    });
+  const items = [
+    ...(id
+      ? [
+          {
+            label: media.favorite ? 'Remove from favorites' : 'Add to favorites',
+            onSelect: () =>
+              favorite.mutate(!media.favorite, { onError: (e) => toast.error(e.message) }),
+            disabled: media.favorite === undefined || favorite.isPending,
+          },
+          { label: 'Add to collection', onSelect: () => change({ organizing: true }) },
+        ]
+      : []),
+    ...(id && media.kind === 'video'
+      ? [
+          {
+            label: 'Pick frame',
+            disabled: !size?.duration,
+            onSelect: () => change({ picking: !panels.picking }),
+          },
+        ]
+      : []),
+    ...(id || onDelete
+      ? [
+          {
+            label: 'Delete file',
+            danger: true,
+            onSelect: onDelete ?? (() => change({ deleting: true })),
+          },
+        ]
+      : []),
+  ];
   return (
-    <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-1 pb-1 sm:col-span-1 sm:row-start-1 sm:pb-0">
-      {id && (
-        <>
-          <FavoriteButton id={id} saved={media.favorite} className={tool} />
-          <Tool label="Add to collection" onClick={() => change({ organizing: true })}>
-            {icons.collect}
-          </Tool>
-        </>
-      )}
-      {id && media.kind === 'video' && (
-        <Pill
-          aria-pressed={!!panels.picking}
-          disabled={!size?.duration}
-          onClick={() => change({ picking: !panels.picking })}
-        >
-          Pick Frame
-        </Pill>
-      )}
-      {id && media.kind === 'image' && <Pill onClick={edit}>Edit image</Pill>}
-      <span className="flex-1 sm:hidden" />
-      <Info media={media} size={size} />
-      {noteId && (
-        <Tool
-          label="Edit note"
-          aria-expanded={!!panels.note}
-          onClick={() => change({ note: !panels.note })}
-        >
-          {icons.note}
-        </Tool>
-      )}
-      <a
-        href={media.url}
-        download={media.name}
-        aria-label="Download file"
-        title="Download"
-        className={tool}
-      >
+    <div className="viewer-actions flex shrink-0 items-center gap-0.5 sm:gap-2">
+      <a href={media.url} download={media.name} aria-label="Download file" className={tool}>
         {icons.download}
       </a>
-      {children}
-    </div>
-  );
-}
-
-/** The file's name and its position in the set. */
-function Heading({ name, badge, nav }: { name?: string; badge?: string; nav?: PreviewNav }) {
-  const more = nav?.more ? '+' : '';
-  return (
-    <div className="min-w-0 px-2">
-      <p className="flex items-center gap-2 text-sm font-medium">
-        {badge && <span className="rounded bg-white/15 px-1.5 text-xs">{badge}</span>}
-        <span className="truncate">{name}</span>
-      </p>
-      {nav && (nav.total > 1 || nav.more) && (
-        <p aria-live="polite" className="text-xs tabular-nums text-white/55">
-          {nav.loading ? 'Loading more…' : `${nav.index + 1} of ${nav.total}${more}`}
-        </p>
+      {!!items.length && (
+        <Menu dark align="end" trigger={<Tool label="More actions">&#8943;</Tool>} items={items} />
+      )}
+      <Tool
+        label="Details"
+        aria-expanded={!!panels.note}
+        onClick={() => change({ note: !panels.note })}
+      >
+        {icons.info}
+      </Tool>
+      {(id || media.file) && (
+        <Pill className="viewer-attach" onClick={attach}>
+          Attach
+        </Pill>
+      )}
+      {job ? (
+        <Menu
+          dark
+          align="end"
+          trigger={<Pill className="viewer-edit bg-[#3f8a5c]!">Edit &#9662;</Pill>}
+          items={(['chat', 'generate'] as const).flatMap((to) =>
+            [false, true].map((fresh) => ({
+              label: `Edit in ${to === 'chat' ? 'Chat' : 'Generate'} · ${fresh ? 'new' : 'same'} seed`,
+              onSelect: () => close(() => branchJobs([job], fresh, to)),
+            })),
+          )}
+        />
+      ) : (
+        id &&
+        media.kind === 'image' && (
+          <Pill
+            className="viewer-edit bg-[#3f8a5c]!"
+            onClick={() => close(() => useStore.getState().editImage({ id, name: media.name }))}
+          >
+            Edit
+          </Pill>
+        )
       )}
     </div>
   );
@@ -137,7 +170,7 @@ type Parts = {
   size?: Size;
 };
 /** The frame picker and the dialogs opened from the toolbar. */
-function Extras({ media, panels, change, video, size }: Parts) {
+function Extras({ media, panels, change, video, size, close }: Parts & { close: () => void }) {
   const [frame, setFrame] = useState<PreviewMedia>();
   const id = media?.id;
   return (
@@ -155,6 +188,13 @@ function Extras({ media, panels, change, video, size }: Parts) {
       {frame && (
         <MediaPreview label="Picked frame" media={frame} onClose={() => setFrame(undefined)} />
       )}
+      {panels.deleting && media && id && (
+        <DeleteAsset
+          onDeleted={close}
+          asset={{ id, kind: media.kind }}
+          onClose={() => change({ deleting: false })}
+        />
+      )}
       {panels.organizing && id && (
         <AssetCollections id={id} onClose={() => change({ organizing: false })} />
       )}
@@ -164,43 +204,105 @@ function Extras({ media, panels, change, video, size }: Parts) {
 
 /** Input editors and the note, beside the media on wide screens and below it on phones. */
 function Side(props: {
+  localNote?: React.ReactNode;
   controls?: React.ReactNode;
   noteId?: string;
-  note?: boolean;
+  media?: PreviewMedia;
+  job?: JobRecord;
+  size?: Size;
   onSaved: () => void;
 }) {
-  const note = props.note && props.noteId;
-  if (!note && !props.controls) return null;
+  const [expanded, setExpanded] = useState(false);
+  const prompt = props.media?.prompt ?? props.job?.request.prompt;
+  const job = props.job;
   return (
     <aside
       aria-label="File details"
-      className="grid max-h-[55%] content-start gap-5 overflow-y-auto bg-surface p-4 text-fg max-sm:rounded-t-lg sm:max-h-none sm:w-80 sm:border-l sm:border-line"
+      className="grid shrink-0 content-start gap-5 overflow-y-auto border-white/10 bg-[#171917] p-4 text-white max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[72%] max-sm:rounded-t-xl sm:w-[min(360px,40vw)] sm:border-l [&_h3]:mb-2 [&_h3]:text-xs [&_h3]:uppercase [&_h3]:tracking-wide [&_h3]:text-white/60"
     >
+      {prompt && (
+        <section>
+          <div className="flex items-center justify-between">
+            <h3>Prompt</h3>
+            <Pill
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(prompt)
+                  .catch(() => toast.error('Could not copy prompt'))
+              }
+            >
+              Copy
+            </Pill>
+          </div>
+          <p
+            className={`rounded-lg border border-white/10 bg-[#111311] px-3 py-2 whitespace-pre-wrap ${expanded ? '' : 'line-clamp-10'}`}
+          >
+            {prompt}
+          </p>
+          <button
+            type="button"
+            className="min-h-11 text-sm font-medium text-[#8fd0a6]"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? 'Show less' : `Show all · ${prompt.trim().split(/\s+/).length} words`}
+          </button>
+        </section>
+      )}
+      {props.localNote}
+      {props.noteId && <AssetNote id={props.noteId} onSaved={props.onSaved} />}
+      {job && (
+        <section>
+          <h3>Settings</h3>
+          <p>{workflowNames[job.request.workflow]}</p>
+          <p>Seed {job.seed}</p>
+          <p>
+            Size {job.request.output.size} · {job.request.output.aspect}
+          </p>
+          {job.request.steps && <p>Steps {job.request.steps}</p>}
+          {job.request.loras?.map((lora) => (
+            <p key={lora.id}>
+              LoRA {lora.id} · {lora.scale}
+            </p>
+          ))}
+        </section>
+      )}
+      {props.media && <Info media={props.media} size={props.size} />}
       {props.controls}
-      {note && <AssetNote key={note} id={note} onSaved={props.onSaved} />}
     </aside>
   );
 }
 
 /** What the viewer shows for the current file. Panels and zoom belong to one file, so moving
  *  to another closes them. Saved files are completed with their full details. */
-function useViewer(given: PreviewMedia | undefined) {
+function useViewer(given: PreviewMedia | undefined, source?: JobRecord, initialDetails = false) {
   const details = useAsset(given?.id).data;
   const media = given && { ...details, ...given, favorite: given.favorite ?? details?.favorite };
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [measured, setMeasured] = useState<Size>();
   const [saved, setPanels] = useState<Panels>({});
   const url = media?.url;
-  const panels = saved.url === url ? saved : {};
+  const panels = { note: initialDetails, ...(saved.url === url ? saved : {}) };
   const change = (patch: Panels) => setPanels({ ...panels, ...patch, url });
   const size = measured?.url === url ? measured : undefined;
-  return { media, panels, change, video, setVideo, size, setMeasured };
+  const origin = useQuery({
+    queryKey: ['viewer-job', media?.job_id],
+    enabled: !!media?.job_id && !source,
+    queryFn: () =>
+      api<JobRecord>(`/jobs/${encodeURIComponent(media?.job_id ?? '')}`, [
+        'request',
+        'submission_id',
+      ]),
+  });
+  const job = source ?? origin.data;
+  const chats = useChats(useMode());
+  const chatName = chats.data?.find((chat) => chat.id === job?.source?.chat_id)?.title;
+  return { chatName, job, media, panels, change, video, setVideo, size, setMeasured };
 }
 
 /** The full-screen viewer used everywhere. It owns a history entry, so Back closes it. */
 export function MediaPreview(props: PreviewProps) {
-  const viewer = useViewer(props.media);
-  const { media, panels, change, size } = viewer;
+  const viewer = useViewer(props.media, props.job, !!props.controls);
+  const { job, media, panels, change, size } = viewer;
   const close = useHistoryEntry(props.onClose);
   const dialog = useRef<HTMLDivElement>(null);
   // Opened without a Radix trigger, so focus goes back to the opener by hand.
@@ -208,7 +310,7 @@ export function MediaPreview(props: PreviewProps) {
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
   const nav = panels.picking || panels.organizing ? undefined : props.nav;
-  const noteId = props.noteId ?? media?.id;
+  const noteId = media?.id;
   useArrowKeys(dialog, nav);
   const swipe = useSwipe(nav && !panels.zoomed ? (by) => step(nav, by) : undefined);
   return (
@@ -216,6 +318,7 @@ export function MediaPreview(props: PreviewProps) {
       <Primitive.Portal>
         <Primitive.Overlay className="fixed inset-0 z-50 animate-fade bg-[#0e0e0d]" />
         <Primitive.Content
+          style={{ colorScheme: 'dark' }}
           ref={dialog}
           aria-describedby={undefined}
           onInteractOutside={(event) => event.preventDefault()}
@@ -223,33 +326,30 @@ export function MediaPreview(props: PreviewProps) {
             event.preventDefault();
             if (opener?.isConnected) opener.focus();
           }}
-          className="fixed inset-0 z-50 flex animate-fade flex-col text-white outline-none"
+          className="media-preview fixed inset-0 z-50 flex animate-fade flex-col bg-[#0d0e0d] text-white has-[.viewer-actions]:max-sm:pb-16 outline-none"
         >
           <Primitive.Title className="sr-only">{props.label}</Primitive.Title>
-          <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-2 pt-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:px-3">
-            <Heading name={media?.name} badge={props.badge} nav={props.nav} />
-            {media && (
-              <Toolbar {...{ media, panels, change, close, size, noteId }} onEdit={props.onEdit}>
-                {props.onDelete && (
-                  <Tool label="Delete file" onClick={props.onDelete}>
-                    {icons.trash}
-                  </Tool>
-                )}
-              </Toolbar>
-            )}
-            <Tool
-              label="Close preview"
-              onClick={() => close()}
-              className="col-start-2 row-start-1 sm:col-start-3"
-            >
+          <header className="flex items-center gap-1 border-b border-white/10 bg-[#121412] px-2 py-2 sm:px-3">
+            <Tool label="Close preview" onClick={() => close()}>
               <CloseIcon />
             </Tool>
+            <div className="min-w-0 flex-1">
+              <Heading
+                name={job ? workflowNames[job.request.workflow] : media?.name}
+                badge={props.badge}
+                nav={props.nav}
+                chatName={props.chatName ?? viewer.chatName}
+              />
+            </div>
+            {media && (
+              <Toolbar {...{ media, panels, change, close, size, job }} onDelete={props.onDelete} />
+            )}
           </header>
           <div className="relative flex min-h-0 flex-1 max-sm:flex-col">
             <div
               {...swipe}
               onClick={(event) => event.target === event.currentTarget && close()}
-              className="relative grid min-h-0 min-w-0 flex-1 place-items-center p-2 sm:p-6"
+              className="relative grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)] place-items-center overflow-hidden p-2 sm:px-[72px] sm:py-6"
             >
               <Stage
                 media={media}
@@ -262,57 +362,48 @@ export function MediaPreview(props: PreviewProps) {
               />
               {nav && <Arrows nav={nav} />}
             </div>
-            <Side
-              controls={props.controls}
-              noteId={noteId}
-              note={panels.note}
-              onSaved={() => change({ note: false })}
-            />
+            {panels.note && (
+              <Side
+                key={media?.url}
+                localNote={props.localNote}
+                controls={props.controls}
+                {...{ media, job, size, noteId }}
+                onSaved={() => change({ note: false })}
+              />
+            )}
           </div>
-          <Extras {...viewer} />
+          {nav?.slots && nav.slots.length > 1 && (
+            <nav
+              aria-label="Batch outputs"
+              className="flex justify-center-safe gap-2 overflow-x-auto border-t border-white/10 bg-[#121412] p-3"
+            >
+              {nav.slots.map((slot, i) => (
+                <button
+                  type="button"
+                  key={slot.key}
+                  aria-label={`View output ${i + 1}`}
+                  aria-current={i === nav.index}
+                  className="grid h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 place-items-center overflow-hidden rounded-lg border-2 border-transparent bg-white/5 text-xs aria-current:border-[#8fd0a6]"
+                  onClick={() => nav.go(i)}
+                >
+                  {slot.id ? (
+                    <MediaThumb
+                      kind={slot.kind ?? 'image'}
+                      image={thumbnail(slot.id)}
+                      video={slot.kind === 'video' ? content(slot.id) : undefined}
+                    />
+                  ) : slot.percent === undefined ? (
+                    slot.status
+                  ) : (
+                    `${slot.percent}%`
+                  )}
+                </button>
+              ))}
+            </nav>
+          )}
+          <Extras {...viewer} close={() => close()} />
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>
-  );
-}
-
-/** The saved outputs of one submission in order, with Previous and Next output. */
-export function OutputPreview(
-  props: Pick<PreviewProps, 'onClose' | 'onEdit'> & { jobs: JobRecord[]; initial?: string },
-) {
-  const ids = [
-    ...new Set(
-      props.jobs
-        .filter((job) => job.state === 'completed')
-        .sort((a, b) => a.submission_index - b.submission_index)
-        .flatMap((job) => job.outputs),
-    ),
-  ];
-  const [selected, setSelected] = useState(props.initial);
-  const id = selected && ids.includes(selected) ? selected : ids[0];
-  const asset = useAsset(id);
-  const gone = !id || (asset.error && 'status' in asset.error && asset.error.status === 404);
-  return (
-    <MediaPreview
-      label={asset.data?.kind === 'image' ? 'Saved image' : 'Saved media'}
-      media={id && asset.data ? { ...asset.data, id, url: content(id) } : undefined}
-      error={
-        gone
-          ? 'This output is no longer available.'
-          : asset.error
-            ? 'Could not load this output. Please try again.'
-            : undefined
-      }
-      // A deleted output cannot come back, so only a failed read offers Retry.
-      onRetry={gone ? undefined : () => void asset.refetch()}
-      nav={{
-        noun: 'output',
-        index: Math.max(0, ids.indexOf(id ?? '')),
-        total: ids.length,
-        go: (index) => setSelected(ids[index]),
-      }}
-      onClose={props.onClose}
-      onEdit={props.onEdit}
-    />
   );
 }

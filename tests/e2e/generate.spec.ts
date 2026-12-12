@@ -84,9 +84,10 @@ test('edit a saved image from its Library preview', async ({ page, seed }) => {
   await seed.create();
   await page.goto('/library');
   await openPreview(page, 'Generated image');
-  await page.getByRole('button', { name: 'Edit image' }).click();
+  await page.getByRole('button', { name: /^Edit/ }).last().click();
+  await page.getByRole('menuitem', { name: /Edit in Generate.*same seed/ }).click();
 
-  await expect(page.getByText('Source', { exact: true })).toBeVisible();
+  await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
   await prompt(page).fill('Make the sky pink');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
   await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
@@ -104,7 +105,8 @@ test('create a video with sound, then pick a frame from it', async ({ page, seed
 
   await page.goto('/library');
   await openPreview(page, 'Generated video');
-  await page.getByRole('button', { name: 'Pick Frame' }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Pick frame' }).click();
   await page.getByRole('slider', { name: 'Frame position' }).press('ArrowRight');
   await page.getByRole('button', { name: 'Save frame' }).click();
   await page.getByRole('button', { name: 'Close preview' }).click();

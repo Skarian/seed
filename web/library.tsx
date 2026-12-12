@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { LibraryAsset } from '../shared/contracts/library.js';
-import { useDeleteAsset, useLibrary, type LibraryFilter, type LibraryKind } from './library-api.js';
+import { useLibrary, type LibraryFilter, type LibraryKind } from './library-api.js';
 import { content, thumbnail } from './media-files.js';
-import { AssetCollections, CollectionManager, Filters } from './collections.js';
+import { DeleteAsset, AssetCollections, CollectionManager, Filters } from './collections.js';
 import { FavoriteButton } from './organize.js';
-import { Confirm } from './overlays.js';
+
 import { MediaPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
 import { Button, Empty, ErrorText, Loading, Notice, Spinner, cx, icons } from './ui.js';
@@ -184,7 +184,7 @@ export function Library() {
   const query = useLibrary(filter);
   const items = query.data ?? [];
   const browse = useBrowse(items, query, JSON.stringify([mode, filter]));
-  const remove = useDeleteAsset();
+
   const [deleting, setDeleting] = useState<LibraryAsset>();
   const [organizing, setOrganizing] = useState<string>();
   const [managing, setManaging] = useState(false);
@@ -268,7 +268,6 @@ export function Library() {
                   type="button"
                   aria-label={`Delete ${item.name}`}
                   title="Delete"
-                  disabled={remove.isPending}
                   className={overlay}
                   onClick={() => setDeleting(item)}
                 >
@@ -304,15 +303,7 @@ export function Library() {
           onClose={browse.close}
         />
       )}
-      {deleting && (
-        <Confirm
-          title={`Delete this ${deleting.kind}?`}
-          description="This permanently removes the saved file from your PC. This cannot be undone."
-          action="Delete"
-          onConfirm={() => remove.mutateAsync(deleting.id).then(() => undefined)}
-          onClose={() => setDeleting(undefined)}
-        />
-      )}
+      {deleting && <DeleteAsset asset={deleting} onClose={() => setDeleting(undefined)} />}
       {organizing && <AssetCollections id={organizing} onClose={() => setOrganizing(undefined)} />}
       {managing && <CollectionManager onClose={() => setManaging(false)} />}
     </div>

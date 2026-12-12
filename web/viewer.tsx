@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
 import { bytes } from './format.js';
-import { Popover } from './overlays.js';
+
 import { Spinner, cx, icons } from './ui.js';
 import { ZoomImage } from './zoom.js';
 
@@ -13,6 +13,7 @@ export type PreviewMedia = Partial<Omit<AssetDetails, 'kind' | 'name'>> & {
   id?: string;
   name: string;
   url: string;
+  file?: File;
   kind: AssetDetails['kind'];
 };
 /** Position in a set of files. `more`: stepping past the end loads another page. */
@@ -21,6 +22,7 @@ export type PreviewNav = {
   total: number;
   noun: 'file' | 'output' | 'input';
   go: (index: number) => void;
+  slots?: { key: string; id?: string; kind?: string; status?: string; percent?: number }[];
   more?: boolean;
   loading?: boolean;
 };
@@ -48,7 +50,7 @@ export const Pill = ({ className, ...props }: React.ComponentProps<'button'>) =>
     type="button"
     {...props}
     className={cx(
-      'h-9 shrink-0 rounded-md bg-white/10 px-3 text-sm font-medium text-white transition-colors hover:bg-white/15 disabled:opacity-40 aria-pressed:bg-white aria-pressed:text-black',
+      'h-9 pointer-coarse:min-h-11 shrink-0 rounded-md bg-white/10 px-3 text-sm font-medium text-white transition-colors hover:bg-white/15 disabled:opacity-40 aria-pressed:bg-white aria-pressed:text-black',
       className,
     )}
   />
@@ -109,16 +111,12 @@ export function Info({ media, size }: { media: PreviewMedia; size?: Size }) {
     media.size && bytes(media.size),
     media.executor && `Generated on ${media.executor === 'local' ? 'This PC' : 'Cloud'}`,
     media.execution_profile,
+    media.created_at && new Date(media.created_at).toLocaleString(),
     media.has_audio === undefined ? '' : media.has_audio ? 'Includes audio' : 'No audio track',
   ];
   return (
-    <Popover
-      label="File information"
-      align="end"
-      hover
-      trigger={<Tool label="File information">{icons.info}</Tool>}
-    >
-      <p className="break-words font-medium">{media.name}</p>
+    <section>
+      <h3>File</h3>
       <ul className="mt-1.5 grid gap-0.5 text-muted">
         {rows
           .filter((row) => !!row)
@@ -126,7 +124,7 @@ export function Info({ media, size }: { media: PreviewMedia; size?: Size }) {
             <li key={row}>{row}</li>
           ))}
       </ul>
-    </Popover>
+    </section>
   );
 }
 
@@ -224,7 +222,8 @@ export function FramePicker(props: {
 
 /** Left and right of the media on wide screens; swipes and arrow keys everywhere. */
 export function Arrows({ nav }: { nav: PreviewNav }) {
-  const round = 'absolute top-1/2 size-11 -translate-y-1/2 rounded-full bg-black/40 max-sm:hidden';
+  const round =
+    'absolute top-1/2 size-11! -translate-y-1/2 rounded-full! border border-white/15 bg-[#1d201dcc]';
   if (nav.total < 2 && !nav.more) return null;
   return ([-1, 1] as const).map((by) => (
     <Tool
@@ -235,6 +234,29 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
       className={cx(round, by < 0 ? 'left-2' : 'right-2')}
     >
       {by < 0 ? icons.previous : icons.next}
+      {by === 1 && nav.slots?.[nav.index + 1]?.percent !== undefined && (
+        <>
+          <svg
+            aria-hidden="true"
+            className="absolute inset-0 size-full -rotate-90"
+            viewBox="0 0 44 44"
+          >
+            <circle
+              cx="22"
+              cy="22"
+              r="20"
+              pathLength="100"
+              fill="none"
+              stroke="#8fd0a6"
+              strokeWidth="2"
+              strokeDasharray={`${nav.slots[nav.index + 1]?.percent} 100`}
+            />
+          </svg>
+          <small className="absolute top-full whitespace-nowrap">
+            Next {nav.slots[nav.index + 1]?.percent}%
+          </small>
+        </>
+      )}
     </Tool>
   ));
 }
@@ -299,5 +321,35 @@ export function Stage({ media, error, onRetry, ...props }: StageProps) {
         props.onSize({ url: media.url, width, height, duration })
       }
     />
+  );
+}
+
+/** The file's name and its position in the set. */
+export function Heading({
+  name,
+  badge,
+  nav,
+  chatName,
+}: {
+  chatName?: string;
+  name?: string;
+  badge?: string;
+  nav?: PreviewNav;
+}) {
+  const more = nav?.more ? '+' : '';
+  return (
+    <div className="min-w-0 px-2">
+      <p className="flex items-center gap-2 text-sm font-medium">
+        {badge && <span className="rounded bg-white/15 px-1.5 text-xs">{badge}</span>}
+        <span className="truncate">{name}</span>
+      </p>
+      {nav && (nav.total > 1 || nav.more || chatName) && (
+        <p aria-live="polite" className="text-xs tabular-nums text-white/55">
+          {nav.loading
+            ? 'Loading more…'
+            : `${nav.index + 1} of ${nav.total}${more}${chatName ? ' · ' + chatName : ''}`}
+        </p>
+      )}
+    </div>
   );
 }

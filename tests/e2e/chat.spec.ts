@@ -118,7 +118,11 @@ test('edit an output in Chat or branch its request into Generate', async ({ page
 
   // Edit on an output stays in Chat and attaches a draft of its request to the next message.
   await page.getByRole('img', { name: 'Generated output' }).click();
-  await page.getByRole('button', { name: 'Edit image' }).click();
+  await page
+    .getByRole('dialog', { name: 'Saved image' })
+    .getByRole('button', { name: /^Edit/ })
+    .click();
+  await page.getByRole('menuitem', { name: /Edit in Chat.*same seed/ }).click();
   await expect(page.getByText('Draft · same seed · not sent')).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit request' }).click();
