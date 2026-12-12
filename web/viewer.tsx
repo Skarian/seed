@@ -1,5 +1,5 @@
 import { MediaThumb, thumbnail, content } from './media-files.js';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
 import { bytes, workflowNames } from './format.js';
@@ -254,6 +254,9 @@ export function Heading({ name, badge, nav }: { name?: string; badge?: string; n
 }
 
 export function Filmstrip({ nav }: { nav: PreviewNav }) {
+  const reveal = useCallback((slot: HTMLButtonElement | null) => {
+    slot?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, []);
   if (!nav.slots || nav.slots.length < 2) return null;
   return (
     <nav
@@ -264,6 +267,7 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
         <button
           type="button"
           key={slot.key}
+          ref={i === nav.index ? reveal : undefined}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
           className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
@@ -377,7 +381,13 @@ export function ViewerDetails(props: {
   );
 }
 
-export function Download({ media, className }: { media: PreviewMedia; className: string }) {
+export function Download({ media, className }: { media?: PreviewMedia; className: string }) {
+  if (!media)
+    return (
+      <Tool label="Download file" className={className} disabled>
+        {icons.download}
+      </Tool>
+    );
   return (
     <a
       href={media.url}
