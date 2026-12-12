@@ -1,8 +1,8 @@
 import React, { useRef } from 'react';
 import type { LaunchRequest, WorkerOffer } from '../shared/contracts/pool.js';
 import { modelDownloadCost } from '../shared/worker-offers.js';
-import { ApiError, useLaunch, usePool } from './api.js';
-import { money, newId, plural, providerName, providers } from './format.js';
+import { ApiError, useLaunch } from './api.js';
+import { money, newId, plural, providerName } from './format.js';
 import { Popover } from './overlays.js';
 import { useStore } from './store.js';
 import { Button, Checkbox, ChevronIcon, Disclosure, ErrorText, Select, cx } from './ui.js';
@@ -26,7 +26,7 @@ export function GpuTypeFilter(props: {
         ? value[0]
         : `${value.length} GPU types selected`;
   return (
-    <div className="grid gap-1.5">
+    <div className="grid min-w-0 gap-1.5">
       <span className="text-sm font-medium">GPU type</span>
       <Popover
         label="GPU type"
@@ -35,7 +35,7 @@ export function GpuTypeFilter(props: {
           <button
             type="button"
             aria-label={`GPU type: ${summary}`}
-            className="flex h-9 items-center justify-between gap-2 rounded-md border border-line-strong bg-surface px-3 text-left hover:border-subtle"
+            className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-md border border-line-strong bg-surface px-3 text-left hover:border-subtle"
           >
             <span className="truncate">{summary}</span>
             <ChevronIcon className="text-subtle" />
@@ -89,7 +89,7 @@ const network = (mbps?: number) =>
     : mbps >= 1000
       ? `${(mbps / 1000).toFixed(1)} Gbit/s`
       : `${Math.round(mbps)} Mbit/s`;
-const perGb = (rate?: number) => (rate === undefined ? 'Not quoted' : `${money(rate, 4)}/GB`);
+const perGb = (rate?: number) => (rate === undefined ? 'Not reported' : `${money(rate, 4)}/GB`);
 function memory(offer: WorkerOffer) {
   if (offer.ram_gb !== undefined) return `${Math.round(offer.ram_gb)} GB RAM`;
   return offer.min_ram_gb !== undefined ? `${offer.min_ram_gb} GB RAM minimum` : 'RAM not reported';
@@ -98,8 +98,8 @@ function signals(offer: WorkerOffer): Array<[string, string, string?]> {
   if (offer.provider === 'vast') {
     const cost = modelDownloadCost(offer);
     return [
-      ['Model download', cost === undefined ? 'Not quoted' : `${money(cost)} est.`],
-      ['Advertised download', network(offer.download_mbps)],
+      ['Model download', cost === undefined ? 'Not reported' : `${money(cost)} est.`],
+      ['Advertised download speed', network(offer.download_mbps)],
       [
         'Host quality',
         offer.verified ? 'Verified' : 'Not reported',
@@ -107,7 +107,11 @@ function signals(offer: WorkerOffer): Array<[string, string, string?]> {
           ? undefined
           : `${(offer.reliability * 100).toFixed(2)}% reliability`,
       ],
-      ['Location', offer.region, offer.available ? 'Available now' : 'Unavailable'],
+      [
+        'Location',
+        offer.region === 'Unknown region' ? 'Not reported' : offer.region,
+        offer.available ? 'Available now' : 'Unavailable',
+      ],
     ];
   }
   const cloud = { secure: 'Secure Cloud', community: 'Community Cloud' };
@@ -117,7 +121,7 @@ function signals(offer: WorkerOffer): Array<[string, string, string?]> {
     ['Placement', offer.region],
     [
       'Regions with stock',
-      offer.locations?.length ? `${offer.locations.length} locations` : 'Not reported',
+      offer.locations ? plural(offer.locations.length, 'location') : 'Not reported',
     ],
   ];
 }
@@ -129,7 +133,7 @@ export function OfferCard({ offer, now }: { offer: WorkerOffer; now: number }) {
   return (
     <article
       className={cx(
-        'grid gap-3 rounded-lg border bg-surface p-4 transition-colors',
+        'grid gap-2 rounded-lg border bg-surface px-3 py-2.5 transition-colors',
         quantity ? 'border-accent bg-accent-soft/40' : 'border-line',
       )}
     >
@@ -141,13 +145,13 @@ export function OfferCard({ offer, now }: { offer: WorkerOffer; now: number }) {
             onCheckedChange={(checked) => select(offer.id, checked ? 1 : 0)}
             label={<span className="font-semibold">{offer.gpu}</span>}
           />
-          <p className="mt-1 pl-[26px] text-sm text-muted">
+          <p className="mt-1 pl-[26px] pointer-coarse:mt-0 text-sm text-muted">
             {offer.hardware_profile && `${offer.hardware_profile} video settings · `}
             {providerName(offer.provider)} · {Number(offer.vram_gb.toFixed(1))} GB VRAM ·{' '}
             {memory(offer)}
           </p>
         </div>
-        <div className="text-right">
+        <div className="shrink-0 text-right pointer-coarse:pt-3">
           <div className="font-semibold tabular-nums">{money(offer.hourly)}/hr</div>
           <div className="text-xs text-subtle">Disk included</div>
         </div>
@@ -203,7 +207,7 @@ function MachineDetails({ offer }: { offer: WorkerOffer }) {
   ];
   return (
     <Disclosure summary="Machine details" className="min-w-0 flex-1">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-3 gap-y-1 text-sm">
         {rows.map(([label, value]) =>
           value === undefined ? null : (
             <React.Fragment key={label}>
@@ -252,7 +256,6 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
   const { selected, searching, now } = props;
   const selection = useStore((state) => state.selection);
   const setWorkers = useStore((state) => state.setWorkers);
-  const hourly = usePool().data?.summary.hourly ?? 0;
   const launch = useLaunch();
   const keys = useLaunchKeys();
   const openCredentials = useStore((state) => state.openCredentials);
@@ -260,13 +263,6 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
   const count = selected.reduce((sum, offer) => sum + quantity(offer), 0);
   const rate = selected.reduce((sum, offer) => sum + offer.hourly * quantity(offer), 0);
   const expired = selected.some((offer) => Date.parse(offer.expires_at) <= now);
-  const byProvider = providers
-    .map((provider) => [provider, selected.filter((offer) => offer.provider === provider)] as const)
-    .filter(([, offers]) => offers.length)
-    .map(
-      ([provider, offers]) =>
-        `${offers.reduce((sum, offer) => sum + quantity(offer), 0)} ${providerName(provider)}`,
-    );
   function start() {
     if (launch.isPending) return;
     // max_hourly is a ceiling: the server refuses the launch if prices rose since the quote.
@@ -288,28 +284,21 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
   return (
     <div className="sticky -bottom-5 -mx-5 -mb-5 grid gap-2 border-t border-line bg-surface/95 px-5 py-3 backdrop-blur">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="font-semibold">
-            {count ? `${plural(count, 'worker')} selected` : 'Choose your workers'}
-          </div>
-          <div className="text-sm tabular-nums text-muted">
-            {count
-              ? `${money(rate)}/hr added · ${money(rate + hourly)}/hr total`
-              : 'Rates include listed compute and storage.'}
-            {byProvider.length > 0 && ` · ${byProvider.join(' · ')}`}
-          </div>
-        </div>
+        <span className="mr-auto text-sm tabular-nums text-muted">
+          {count ? (
+            <strong className="font-medium text-fg">
+              {plural(count, 'worker')} · {money(rate)}/hr
+            </strong>
+          ) : (
+            'Select a GPU to start'
+          )}
+        </span>
         <Button
           variant="primary"
-          size="lg"
           disabled={!count || expired || launch.isPending || searching}
           onClick={start}
         >
-          {launch.isPending
-            ? 'Starting…'
-            : count
-              ? `Start ${plural(count, 'worker')}`
-              : 'Start workers'}
+          {launch.isPending ? 'Starting…' : 'Start'}
         </Button>
       </div>
       <ErrorText>

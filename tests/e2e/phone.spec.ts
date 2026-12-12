@@ -36,7 +36,7 @@ test('every page and dialog fits a phone and has 44 px touch targets @phone', as
   await expectPhoneLayout(page, 'sidebar drawer');
   await closeSidebar(page);
   const workers = await openWorkers(page);
-  await expect(workers.getByText('Ready for your next request')).toBeVisible();
+  await expect(workers.getByText('Ready', { exact: true })).toBeVisible();
   await expectPhoneLayout(page, 'GPU workers');
   await tab(workers, 'Add workers').click();
   await expect(workers.getByRole('checkbox', { name: /RTX PRO 6000/ })).toBeVisible();

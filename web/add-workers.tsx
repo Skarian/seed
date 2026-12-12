@@ -5,7 +5,7 @@ import { useOffers } from './api.js';
 import { plural, providerName, providers } from './format.js';
 import { GpuTypeFilter, LaunchBar, OfferCard } from './offers.js';
 import { useStore } from './store.js';
-import { CredentialsButton } from './worker-card.js';
+import { credentialIssue, CredentialsButton } from './worker-card.js';
 import { Button, Empty, Field, Loading, Notice, Select, TextInput, cx, useNow } from './ui.js';
 
 type Filters = { region: string; ceiling: string; sort: OfferSort; gpuTypes: string[] };
@@ -45,15 +45,14 @@ export function AddWorkers() {
   const [provider, setProvider] = useState<Provider>('vast');
   const items = offers.data?.items ?? [];
   const view = useFilters(items, role, provider);
-  const issues = offers.data?.issues ?? [];
-  const shown = offers.error
-    ? []
-    : issues.filter((issue) => !issue.provider || issue.provider === provider);
+  const issues = offers.error ? [] : (offers.data?.issues ?? []);
+  const shown = issues.filter((issue) => !issue.provider || issue.provider === provider);
+  const unavailable = shown.find((issue) => issue.code === 'availability_unavailable');
   const searching = offers.isFetching;
   const selected = items.filter((offer) => selection[offer.id]);
   const now = useNow(5000);
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-3">
       <div role="group" aria-label="Worker type" className="grid grid-cols-2 gap-2">
         {(['image', 'video'] as const).map((value) => (
           <button
@@ -61,7 +60,7 @@ export function AddWorkers() {
             type="button"
             aria-pressed={role === value}
             onClick={() => setWorkers({ workerClass: value })}
-            className="grid gap-0.5 rounded-lg border border-line bg-surface px-4 py-3 text-left transition-colors hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-soft"
+            className="grid gap-0.5 rounded-lg border border-line bg-surface px-3 py-2 text-left transition-colors hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-soft"
           >
             <span className="font-semibold">{roles[value].label}</span>
             <span className="text-sm text-muted">{roles[value].hint}</span>
@@ -70,39 +69,56 @@ export function AddWorkers() {
       </div>
       <div className="flex items-center justify-between gap-3">
         <div role="group" aria-label="GPU provider" className="flex rounded-md bg-sunken p-1">
-          {providers.map((value) => (
-            <ProviderButton
-              key={value}
-              provider={value}
-              current={provider === value}
-              onClick={() => setProvider(value)}
-              selected={selected
-                .filter((offer) => offer.provider === value)
-                .reduce((sum, offer) => sum + (selection[offer.id] ?? 0), 0)}
-              status={providerStatus(value, items, issues, searching)}
-            />
-          ))}
+          {providers.map((value) => {
+            const own = items.filter((item) => item.provider === value);
+            const count = own.reduce((sum, item) => sum + (selection[item.id] ?? 0), 0);
+            const problem = issues.some((issue) => issue.provider === value);
+            const status =
+              !problem &&
+              !offers.error &&
+              !searching &&
+              plural(own.length, value === 'vast' ? 'host' : 'GPU type');
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-label={providerName(value)}
+                aria-description={problem ? 'Needs attention' : undefined}
+                aria-pressed={provider === value}
+                onClick={() => setProvider(value)}
+                className="grid min-w-24 content-center rounded-[6px] px-3 py-1.5 text-left transition-colors hover:text-fg aria-pressed:bg-surface dark:aria-pressed:bg-line-strong aria-pressed:shadow-sm aria-pressed:ring-1 aria-pressed:ring-line"
+              >
+                <span className="flex items-center gap-2 font-medium">
+                  {providerName(value)}
+                  {problem && <span className="size-1.5 rounded-full bg-warn" />}
+                </span>
+                <span className="text-xs text-muted">
+                  {[count > 0 && count + ' selected', status].filter(Boolean).join(' · ') || '—'}
+                </span>
+              </button>
+            );
+          })}
         </div>
         <Button disabled={searching} onClick={() => void offers.refetch()}>
           {searching ? 'Searching…' : 'Refresh'}
         </Button>
       </div>
       <OfferFilters provider={provider} view={view} searching={searching} />
-      {offers.error && (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="sm" onClick={() => void offers.refetch()}>
-              Retry search
-            </Button>
-          }
-        >
-          {offers.error.message || 'Could not search for workers.'}
+      {(offers.error || unavailable) && (
+        <Notice tone="danger" onRetry={() => void offers.refetch()}>
+          {unavailable?.provider
+            ? "Couldn't reach " + providerName(unavailable.provider)
+            : "Couldn't search for GPUs"}
         </Notice>
       )}
-      {shown.map((issue) => (
-        <IssueNotice key={`${issue.provider ?? ''}:${issue.code}:${issue.message}`} issue={issue} />
-      ))}
+      {shown
+        .filter((issue) => issue.code !== 'availability_unavailable')
+        .map((issue) => (
+          <IssueNotice
+            key={`${issue.provider ?? ''}:${issue.code}:${issue.message}`}
+            issue={issue}
+          />
+        ))}
       {searching && !items.length ? (
         <Loading className="justify-center py-10">Searching available GPUs…</Loading>
       ) : view.filtered.length ? (
@@ -121,48 +137,9 @@ export function AddWorkers() {
           />
         )
       )}
-      <p className="text-sm text-subtle">
-        Every new worker prepares all enabled compatible LoRAs. Availability is checked again when
-        you start. Workers remain rented until you quit them. Startup, idle time and transfers may
-        add to the total. Estimated spend begins when resources are allocated.
-      </p>
+
       <LaunchBar selected={selected} searching={searching} now={now} />
     </div>
-  );
-}
-
-function providerStatus(
-  provider: Provider,
-  items: WorkerOffer[],
-  issues: PoolIssue[],
-  searching: boolean,
-) {
-  if (searching) return 'Searching…';
-  if (issues.some((issue) => issue.provider === provider)) return 'Needs attention';
-  const count = items.filter((offer) => offer.provider === provider).length;
-  return plural(count, provider === 'vast' ? 'host' : 'GPU type');
-}
-function ProviderButton(props: {
-  provider: Provider;
-  current: boolean;
-  selected: number;
-  status: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={providerName(props.provider)}
-      aria-pressed={props.current}
-      onClick={props.onClick}
-      className="grid min-w-24 rounded-[6px] px-3 py-1.5 text-left transition-colors hover:text-fg aria-pressed:bg-surface aria-pressed:shadow-[0_1px_2px_rgb(0_0_0/0.08)] aria-pressed:ring-1 aria-pressed:ring-line"
-    >
-      <span className="font-medium">{providerName(props.provider)}</span>
-      <span className="text-xs text-muted">
-        {props.selected ? `${props.selected} selected · ` : ''}
-        {props.status}
-      </span>
-    </button>
   );
 }
 
@@ -172,7 +149,7 @@ function IssueNotice({ issue }: { issue: PoolIssue }) {
     name && !issue.message.toLowerCase().includes(name.toLowerCase()) ? `${name}: ` : '';
   return (
     <Notice
-      tone={issue.action ? 'warn' : 'danger'}
+      tone={issue.action || credentialIssue(issue.code) ? 'warn' : 'danger'}
       role="status"
       action={<CredentialsButton size="sm" code={issue.code} />}
     >
@@ -209,7 +186,12 @@ function OfferFilters(props: {
   const { filters, setFilter, own } = props.view;
   const vast = props.provider === 'vast';
   return (
-    <div className={cx('grid gap-3 sm:grid-cols-2', vast ? 'md:grid-cols-4' : 'md:grid-cols-3')}>
+    <div
+      className={cx(
+        'grid grid-cols-2 gap-3 [&>*]:min-w-0',
+        vast ? 'md:grid-cols-4' : 'md:grid-cols-3 max-md:[&>:last-child]:col-span-2',
+      )}
+    >
       <GpuTypeFilter
         options={props.view.gpuTypes}
         value={filters.gpuTypes}

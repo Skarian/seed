@@ -20,7 +20,7 @@ test('describe an image, approve the request and get the result', async ({ page 
   await page.getByRole('button', { name: 'Approve' }).click();
   const workers = page.getByRole('dialog', { name: 'GPU workers' });
   await workers.getByRole('checkbox', { name: /RTX PRO 6000/ }).check();
-  await workers.getByRole('button', { name: /Start 1 worker/ }).click();
+  await workers.getByRole('button', { name: 'Start', exact: true }).click();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
 
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();

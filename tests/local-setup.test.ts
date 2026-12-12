@@ -89,18 +89,15 @@ it('picks models for the detected GPU and removes duplicates', () =>
     const setup = new LocalSetup(resolvePaths(root), root);
     const video = 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
       image = 'diffusion_models/krea2_turbo_int8_convrot.safetensors';
-    await writeFile(
-      path.join(root, 'runtime-ready.json'),
-      JSON.stringify({ revision: engineSpec().revision, gpu: 'NVIDIA GeForce RTX 5090' }),
-    );
-    const paths = modelFiles('NVIDIA GeForce RTX 5090').map((file) => file.path);
+    const gpu = 'NVIDIA GeForce RTX 5090',
+      revision = engineSpec().revision,
+      ready = path.join(root, 'runtime-ready.json');
+    await writeFile(ready, JSON.stringify({ revision, gpu }));
+    const paths = modelFiles(gpu).map((file) => file.path);
     expect(paths).toContain(video);
     expect(new Set(paths).size).toBe(paths.length);
-    expect((await setup.status()).files_total).toBe(paths.length);
-    await writeFile(
-      path.join(root, 'runtime-ready.json'),
-      JSON.stringify({ revision: engineSpec().revision, gpu: 'Fixture GPU' }),
-    );
+    expect(await setup.status()).toMatchObject({ files_total: paths.length, gpu });
+    await writeFile(ready, JSON.stringify({ revision, gpu: 'Fixture GPU' }));
     const imageOnly = modelFiles('Fixture GPU').map((file) => file.path);
     expect(imageOnly).toContain(image);
     expect(imageOnly).not.toContain(video);

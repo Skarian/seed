@@ -56,7 +56,8 @@ export class LocalSetup {
   async status(): Promise<LocalSetupStatus> {
     const ready = readValid(path.join(this.root, 'runtime-ready.json'), Runtime);
     // The detected GPU picks the profile once the runtime exists; until then show the first estimate.
-    const models = modelFiles(ready?.gpu);
+    const gpu = ready?.gpu;
+    const models = modelFiles(gpu);
     let bytes = 0,
       complete = 0;
     for (const model of models) {
@@ -67,11 +68,8 @@ export class LocalSetup {
     }
     const runtime = ready?.revision === engineSpec().revision;
     const saved = readValid(path.join(this.root, 'models-verified.json'), Verified);
-    const verified = models.every((model) =>
-      saved?.files.some(
-        (entry) =>
-          entry.path === model.path && entry.sha256 === model.sha256 && entry.size === model.size,
-      ),
+    const verified = models.every(({ path: modelPath, size, sha256 }) =>
+      saved?.files.some((f) => f.path === modelPath && f.size === size && f.sha256 === sha256),
     );
     let disk: number | undefined;
     // The nearest existing ancestor holds the free space a new installation would use.
@@ -86,6 +84,7 @@ export class LocalSetup {
     const total = models.reduce((sum, file) => sum + file.size, 0);
     return {
       supported: process.platform === 'win32',
+      gpu,
       installed: runtime && verified && complete === models.length,
       ...this.progress,
       disk_free_bytes: disk,
