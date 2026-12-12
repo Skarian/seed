@@ -289,7 +289,7 @@ export function RequestCard(props: CardProps) {
       <article
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
-          'w-[85%] overflow-hidden rounded-lg border bg-surface',
+          'w-chat-lane overflow-hidden rounded-lg border bg-surface',
           chip.dimmed && 'opacity-70',
           pending ? 'border-accent/40 shadow-float' : 'border-line',
         )}

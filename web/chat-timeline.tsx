@@ -104,7 +104,7 @@ function Message(props: {
     );
   const { requests, body } = requestAttachments(chat, user ? message.text : '', message.id);
   const files = message.assets.length > 0 && (
-    <div className="flex flex-wrap justify-end gap-1.5 px-3 pt-2.5 last:pb-2.5">
+    <div className="flex flex-wrap justify-end gap-1.5">
       {message.assets.map((id) => (
         <button
           key={id}
@@ -123,7 +123,7 @@ function Message(props: {
   );
   const fitContent = user && !requests.length && 'justify-items-end';
   return (
-    <div className={cx('grid w-[85%] grid-cols-1 gap-2', user && 'ml-auto', fitContent)}>
+    <div className={cx('grid w-chat-lane grid-cols-1 gap-2', user && 'ml-auto', fitContent)}>
       {user && <span className="sr-only">You</span>}
       {message.transcript && <Transcript transcript={message.transcript} />}
       {!message.transcript && message.reasoning_text && (
@@ -131,7 +131,7 @@ function Message(props: {
           <p className="whitespace-pre-wrap text-sm text-muted">{message.reasoning_text}</p>
         </Disclosure>
       )}
-      {!user && files}
+      {files}
       {user ? (
         <div className="grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm bg-selected">
           {requests.map((item) => (
@@ -142,7 +142,6 @@ function Message(props: {
               onReview={() => props.onReview(item.id, item.revision)}
             />
           ))}
-          {files}
           {body && (
             <p className="whitespace-pre-wrap break-words px-3 py-2.5">
               <UserText text={body} onOpen={(id) => onOpen([id], id)} />
@@ -248,12 +247,12 @@ export function Timeline(props: TimelineProps) {
         />
       ))}
       {chat.partial_reasoning && (
-        <Disclosure summary="Thinking…" open className="w-[85%]">
+        <Disclosure summary="Thinking…" open className="w-chat-lane">
           <p className="whitespace-pre-wrap text-sm text-muted">{chat.partial_reasoning}</p>
         </Disclosure>
       )}
       {chat.partial && (
-        <div className="w-[85%]">
+        <div className="w-chat-lane">
           <Markdown text={chat.partial} streaming />
         </div>
       )}

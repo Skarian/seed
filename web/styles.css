@@ -5,6 +5,7 @@
    semantic colours only for state. Every colour is a token with a light and a dark value,
    picked by the system colour scheme. */
 @theme static {
+  --container-chat-lane: min(85%, 32rem);
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
