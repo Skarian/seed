@@ -382,7 +382,7 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
       progressBar={
         slot?.since &&
         slot.percent !== undefined && (
-          <SamplingBar key={slot.key + slot.since} since={slot.since} percent={slot.percent} />
+          <SamplingBar key={slot.key + slot.since} percent={slot.percent} />
         )
       }
       error={

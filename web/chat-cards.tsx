@@ -263,11 +263,7 @@ function requestBadge(
         <span className="relative tabular-nums">
           {phase} ·{' '}
           <span className="inline-block w-[4ch] text-right">{sampling.percent ?? 0}%</span>
-          <SamplingBar
-            key={sampling.since}
-            since={sampling.since}
-            percent={sampling.percent ?? 0}
-          />
+          <SamplingBar key={sampling.since} percent={sampling.percent ?? 0} />
         </span>
       ) : (
         (state === 'mixed' && problems.join(', ')) || phase
