@@ -1,4 +1,4 @@
-import { unlinkSync } from 'node:fs';
+import { existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect } from './support/seed.js';
 import { clickInSidebar, openPreview, stepPreview } from './support/ui.js';
@@ -62,6 +62,84 @@ test('favorite, collect and delete saved media', async ({ page, seed }) => {
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 2 items' }).click();
   await expect(cards).toHaveCount(0);
+});
+
+test('delete a large selection before the server replies', async ({ page, seed }) => {
+  const ids = await seed.saveImages(230);
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: /^Select all/ }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requests = 0;
+  await page.route('**/assets/selection', async (route) => {
+    if (route.request().postData()?.includes('"delete"')) {
+      requests++;
+      await hold;
+    }
+    await route.continue();
+  });
+  const empty = page.getByRole('heading', { name: 'No media yet' });
+  try {
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 230 items' }).click();
+    await expect(empty).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText('Deleted 230 items')).toBeVisible();
+  expect(requests).toBe(1);
+  await page.reload();
+  await expect(empty).toBeVisible();
+  await expect
+    .poll(() =>
+      ids.some((id) => existsSync(path.join(seed.paths.data, 'media/originals', id + '.png'))),
+    )
+    .toBe(false);
+});
+
+for (const [busy, other, message] of [
+  [2, 0, 'Deleted 2 items. 2 are in use and were kept.'],
+  [1, 0, 'Deleted 3 items. 1 is in use and was kept.'],
+  [0, 1, "Deleted 3 items. 1 couldn't be deleted."],
+  [1, 1, "Deleted 2 items. 2 couldn't be deleted."],
+  [4, 0, '4 are in use and were kept.'],
+] as const)
+  test(`partial delete reports ${message} @desktop`, async ({ page, seed }) => {
+    const ids = await seed.saveImages(4);
+    await page.goto('/library');
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: /^Select all/ }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    const count = 4 - busy - other;
+    await page.route('**/assets/selection', (route) =>
+      route.request().postData()?.includes('"delete"')
+        ? route.fulfill({
+            json: { count, inUse: ids.slice(0, busy), failed: ids.slice(busy, busy + other) },
+          })
+        : route.continue(),
+    );
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 4 items' }).click();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+  });
+
+test('a failed delete restores the selected tile', async ({ page, seed }) => {
+  await seed.saveImages(2);
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  const tile = page.getByRole('button', { name: 'Saved 1', exact: true });
+  await tile.click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.route('**/assets/selection', (route) =>
+    route.request().postData()?.includes('"delete"') ? route.abort() : route.continue(),
+  );
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 1 item' }).click();
+  await expect(page.getByText("Couldn't delete these items.")).toBeVisible();
+  await expect(tile).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Saved 2', exact: true })).toBeVisible();
 });
 
 test('browse previews with the keyboard and keep a note @desktop', async ({ page, seed }) => {

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { Page } from '@playwright/test';
 import sharp from 'sharp';
 import type { ChatDetails } from '../../shared/contracts/chat.js';
 import type { JobRecord } from '../../shared/contracts/jobs.js';
@@ -54,6 +55,36 @@ test('Generate, sidebar, Library and the shot editor', async ({ page, seed }) =>
   await expect(page).toHaveScreenshot('prompt-editor.png');
 });
 
+async function captureChat(page: Page, state: string) {
+  // The server measures the scripted turn on its own clock.
+  await page
+    .getByRole('button', { name: /^(Worked for|Stopped after)/ })
+    .locator('span.tabular-nums')
+    .evaluate((duration) => {
+      duration.textContent = '0s';
+    });
+  await expect(page).toHaveScreenshot('chat-' + state + '.png');
+}
+
+test('pending messages after Stop', async ({ page, seed }) => {
+  seed.chat.say('until stopped');
+  await page.goto('/chat');
+  await send(page, 'Frame a lake at dawn.');
+  await expect(page.getByRole('button', { name: /^Working/ })).toBeVisible();
+  await send(page, 'Add a wooden canoe near the shore.');
+  await send(page, 'Keep the water still.');
+  await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'Queued message 2 of 2, not sent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled();
+  await page.mouse.move(0, 0);
+  await captureChat(page, 'pending');
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
+  await page.mouse.move(0, 0);
+  await captureChat(page, 'editing');
+});
+
 test('request cards and batch viewer', async ({ page, seed }) => {
   const ids = await seed.saveImages(2);
   const portrait = ids[1];
@@ -74,16 +105,7 @@ test('request cards and batch viewer', async ({ page, seed }) => {
     await expect(approve.locator('span')).toHaveCSS('height', '36px');
   }
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
-  const captureChat = async (state: string) => {
-    // The server measures the scripted turn on its own clock.
-    const timer = page.getByRole('button', { name: /^Worked for/ }).locator('span.tabular-nums');
-    await timer.evaluate((duration) => {
-      duration.textContent = '0s';
-    });
-    expect(await card.evaluate((el) => el.clientWidth)).toBe(cardWidth);
-    await expect(page).toHaveScreenshot('chat-' + state + '.png');
-  };
-  await captureChat('review');
+  await captureChat(page, 'review');
   await approve.click();
   await page.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(card.getByRole('button', { name: 'View job details' })).toBeVisible();
@@ -123,7 +145,8 @@ test('request cards and batch viewer', async ({ page, seed }) => {
       await expect(tiles).toHaveCount(2);
       expect(await tiles.evaluateAll((ts) => new Set(ts.map((t) => t.clientHeight)).size)).toBe(1);
     }
-    await captureChat(state);
+    expect(await card.evaluate((el) => el.clientWidth)).toBe(cardWidth);
+    await captureChat(page, state);
     if (state !== 'generating' && state !== 'completed') continue;
     if (state === 'generating') {
       const saved = { id: 'saved-frame', submission_index: 2, outputs: ids.slice(0, 1) };

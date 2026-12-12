@@ -139,8 +139,7 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await held.read;
   // Cancellation remains available while approval waits for the start.
   await card.getByRole('button', { name: 'Cancel' }).click();
-  await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
-  const stopped = card.getByText('Stopped');
+  const stopped = card.getByText('Denied');
   await expect(stopped).toBeVisible();
   seed.gpu.scenario.start = 'ok';
   held.release();

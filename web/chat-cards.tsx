@@ -105,11 +105,10 @@ type CardProps = {
   onReview: (card: string, revision?: number) => void;
   onMention: (card: string) => void;
   onOpen: (ids: string[], initial: string) => void;
-  onStop?: () => void;
 };
 /** The buttons a request offers in its state. */
 function useCardActions(
-  { chat, group, card, revision, onStop }: Omit<CardProps, 'onOpen' | 'onMention'>,
+  { chat, group, card, revision }: Omit<CardProps, 'onOpen' | 'onMention'>,
   jobs: JobRecord[],
   show: (job: string) => void,
 ) {
@@ -127,9 +126,9 @@ function useCardActions(
       { label: 'Deny', tone: 'danger-outline', run: () => decide(false) },
       { label: 'Approve', run: () => decide(true), tone: 'primary' },
     );
-  if (status === 'preparing' && onStop)
+  if (status === 'preparing')
     // Allow cancellation while approval is still awaiting a start.
-    list.push({ label: 'Cancel', tone: 'danger-outline', run: onStop, anytime: true });
+    list.push({ label: 'Cancel', tone: 'danger-outline', run: () => decide(false), anytime: true });
   if (status === 'refused') list.push({ label: 'Retry', run: () => decide(true), tone: 'primary' });
   if (running.length)
     list.push({

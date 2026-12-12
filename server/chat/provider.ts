@@ -150,6 +150,7 @@ export function createChatAgent(options: {
   systemPrompt: string;
   /** The tools for each model call, read again before every call. */
   tools?: () => AgentTool[];
+  beforeStep?: (agent: Agent) => Promise<void>;
   reasoning?: boolean;
   maxTokens?: number;
   fetch?: typeof fetch;
@@ -157,21 +158,25 @@ export function createChatAgent(options: {
 }) {
   if (!options.apiKey.trim()) throw new Error('Add your OpenRouter key in Admin → Credentials.');
   let turns = 0;
+  const limit = 8;
   const tools = options.tools ?? (() => []);
-  return new Agent({
+  const agent: Agent = new Agent({
     initialState: {
       model,
       systemPrompt: options.systemPrompt,
       messages: [],
       tools: tools(),
-      thinkingLevel: options.reasoning === false ? 'off' : 'medium',
+      thinkingLevel: options.reasoning ? 'medium' : 'off',
     },
     toolExecution: 'sequential',
     // A tool such as use_workflow can change which tools the next call offers.
-    prepareNextTurnWithContext: ({ context }) => ({ context: { ...context, tools: tools() } }),
+    prepareNextTurnWithContext: async ({ context }) => {
+      if (turns < limit) await options.beforeStep?.(agent);
+      return { context: { ...context, tools: tools() } };
+    },
     transformContext: (messages) => Promise.resolve(explainToolValidation(messages, tools())),
     streamFn: (_model, context, streamOptions) => {
-      if (++turns > 8)
+      if (++turns > limit)
         throw new Error('Agent turn limit reached. Send another message to continue.');
       return streamSimple(model, context, {
         ...streamOptions,
@@ -188,7 +193,7 @@ export function createChatAgent(options: {
           delete body.max_completion_tokens;
           delete body.store;
           body.provider = { order: ['parasail'], allow_fallbacks: true, require_parameters: true };
-          body.reasoning = { enabled: options.reasoning !== false };
+          body.reasoning = { enabled: options.reasoning ?? false };
           delete body.reasoning_effort;
           body.stream_options = { include_usage: true };
           return body;
@@ -196,6 +201,7 @@ export function createChatAgent(options: {
       });
     },
   });
+  return agent;
 }
 // Keep display data structured; never persist binary media from tool output here.
 function displayResult(value: unknown): unknown {

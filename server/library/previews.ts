@@ -18,22 +18,21 @@ export class Previews {
     this.cache = cache;
   }
   async withDeletion<T>(assetIds: string[], operation: () => T | Promise<T>): Promise<T> {
-    const prefixes = assetIds.map((id) => id + '-');
     // Fence admission before waiting: another size must not join behind the drain.
-    for (const prefix of prefixes) this.blocked.add(prefix);
+    for (const id of assetIds) this.blocked.add(id);
     try {
       await Promise.allSettled(
         [...this.pending]
-          .filter(([key]) => prefixes.some((prefix) => key.startsWith(prefix)))
+          .filter(([key]) => this.blocked.has(key.slice(0, key.lastIndexOf('-'))))
           .map(([, task]) => task),
       );
       return await operation();
     } finally {
-      for (const prefix of prefixes) this.blocked.delete(prefix);
+      for (const id of assetIds) this.blocked.delete(id);
     }
   }
   cached(id: string, relative: string, size: 384 | 1280) {
-    if (this.blocked.has(id + '-')) return undefined;
+    if (this.blocked.has(id)) return undefined;
     const target = path.join(this.cache, 'previews', id + '-' + size + '.webp');
     if (!existsSync(target)) return undefined;
     const file = path.resolve(this.data, relative),
@@ -44,7 +43,7 @@ export class Previews {
   get(id: string, relative: string, size: 384 | 1280) {
     const key = id + '-' + size,
       existing = this.pending.get(key);
-    if (this.blocked.has(id + '-')) return Promise.reject(Error('This image is being deleted.'));
+    if (this.blocked.has(id)) return Promise.reject(Error('This image is being deleted.'));
     if (existing) return existing;
     const cached = this.cached(id, relative, size);
     if (cached) return Promise.resolve(cached);

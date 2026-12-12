@@ -74,7 +74,12 @@ test('a failed generation explains itself', async ({ page, seed }) => {
   const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
   await expect(details.getByRole('heading', { name: 'Failed' })).toBeVisible();
   seed.gpu.scenario.generation = 'ok';
-  await details.getByRole('button', { name: 'Retry' }).click();
+  const retry = details.getByRole('button', { name: 'Retry' });
+  if (test.info().project.name === 'phone') {
+    await expect(retry).toHaveCSS('height', '44px');
+    await expect(retry.locator('span')).toHaveCSS('height', '36px');
+  }
+  await retry.click();
   // Retry reloads the form with the same request and seed.
   await expect(prompt(page)).toHaveValue('A red kite in the wind');
   await expect(page.getByRole('combobox', { name: 'Seed mode' })).toHaveValue('fixed');

@@ -45,13 +45,14 @@ const sizes = {
   sm: 'h-7 px-2.5 text-sm pointer-coarse:h-9',
   md: 'h-8 px-3 pointer-coarse:h-9',
   lg: 'h-10 px-4',
+  icon: 'h-8 px-0',
 };
 type ButtonProps = React.ComponentProps<'button'> & {
   variant?: keyof typeof variants;
   size?: keyof typeof sizes;
 };
 export function Button({ variant = 'secondary', size = 'md', className, ...props }: ButtonProps) {
-  const compact = size !== 'lg' && variant !== 'ghost';
+  const compact = (size === 'sm' || size === 'md') && variant !== 'ghost';
   const face = cx(
     'inline-flex items-center justify-center gap-1.5 rounded-md transition-colors',
     variants[variant],
@@ -95,6 +96,7 @@ export function IconButton({
         >
           <Button
             variant="ghost"
+            size="icon"
             {...props}
             aria-label={label}
             className={cx('w-8 px-0', props.size === 'sm' && 'w-7', className)}

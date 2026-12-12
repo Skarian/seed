@@ -14,6 +14,7 @@ import type { WorkerPool } from '../pool/pool.js';
 import { imageRequest, seeds } from '../requests/workflows.js';
 import { JobRecovery } from './recovery.js';
 import { JobRunner } from './runner.js';
+import { busyAssets } from '../library/cache.js';
 import { assignment, JobStore, move, terminal, unavailable, type Job } from './store.js';
 
 /**
@@ -75,13 +76,7 @@ export class Jobs {
     return next;
   }
   usesAsset(id: string) {
-    return this.all().some(
-      (job) =>
-        (!terminal.includes(job.state) || this.isInFlight(job.id)) &&
-        [...(job.request.references ?? []), ...(job.prepared ?? [])].some(
-          (ref) => ref.asset_id === id,
-        ),
-    );
+    return busyAssets(this, this.all()).has(id);
   }
   start() {
     this.timer = setInterval(() => void this.tick(), 1500);

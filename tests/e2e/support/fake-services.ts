@@ -8,9 +8,9 @@ type ChatBody = {
 /** One assistant step: plain text, a create_request tool call with these arguments, a
  *  use_workflow call, or a reply that never comes, so the chat thinks until it is stopped. */
 export type ChatReply =
-  | { text: string; reasoning?: string }
+  | { text: string; reasoning?: string; wait?: Promise<void> }
   | { request: Record<string, unknown> }
-  | { workflow: string }
+  | { workflow: string; wait?: Promise<void> }
   | 'until stopped';
 
 /** A one-tensor LoRA file in the given family's key layout. */
@@ -170,6 +170,7 @@ export function fakeChat() {
         if (!signal) throw Error('The fake chat expected an abort signal.');
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
+    if ('wait' in next) await next.wait;
     if ('text' in next) return sse({ reasoning: next.reasoning, content: next.text });
     const [name, args] =
       'workflow' in next

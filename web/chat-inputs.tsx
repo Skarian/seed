@@ -198,7 +198,11 @@ export function Attachments(props: {
             { label: 'Add from Library', onSelect: dialogs.openGallery },
           ]}
           trigger={
-            <IconButton label="Add attachments" disabled={props.disabled || inputs.busy}>
+            <IconButton
+              className="size-9! pointer-coarse:-m-1"
+              label="Add attachments"
+              disabled={props.disabled || inputs.busy}
+            >
               {inputs.busy ? <Spinner /> : icons.plus}
             </IconButton>
           }

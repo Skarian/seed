@@ -254,11 +254,9 @@ export class ChatStore {
     this.damaged.add(id);
     return null;
   }
-  jobIds(chat: ChatView) {
-    return [...new Set(allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids)))];
-  }
   chatJobs(chat: ChatView) {
-    return this.jobs.all(this.jobIds(chat));
+    const ids = allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids));
+    return this.jobs.all([...new Set(ids)]);
   }
   collectOutputs(chat: StoredChat, jobs = this.chatJobs(chat)) {
     chat.assets = [...new Set([...chat.assets, ...jobs.flatMap((job) => job.outputs)])];
@@ -288,11 +286,11 @@ export class ChatStore {
       if (!chat.assets.includes(ref.asset_id)) throw Error(unattached);
     this.assertAssets(chat, assetIds(request));
   }
-  contextAssets(chat: StoredChat) {
+  contextAssets(chat: StoredChat, extra: string[] = []) {
     const note = this.db.prepare<[string], { note: string }>(
       'SELECT note FROM asset_notes WHERE id=?',
     );
-    return chat.assets.map((id) => {
+    return [...new Set([...chat.assets, ...extra])].map((id) => {
       const asset = this.jobs.media.get(id);
       const { prompt: _prompt, ...metadata } = asset?.metadata ?? {};
       return {
