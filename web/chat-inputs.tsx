@@ -56,6 +56,7 @@ export function useMentions(
 ) {
   const reference = requests.length === 1 ? requests[0]?.request : undefined;
   const instances = requestInputs(chat, reference ?? branch?.jobs[0]?.request);
+  const seen = new Set<string>();
   const sources: Source[] = [
     ...instances.map((item) => ({
       id: item.asset,
@@ -75,7 +76,7 @@ export function useMentions(
       url: content(asset.id),
       local: false,
     })),
-  ].filter((source, index, list) => list.findIndex((other) => other.id === source.id) === index);
+  ].filter((source) => !seen.has(source.id) && seen.add(source.id));
   const used = new Map<string, string>();
   const counts = { image: 0, video: 0, audio: 0 };
   const reserve = (label = '') => {

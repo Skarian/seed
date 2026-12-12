@@ -54,10 +54,10 @@ export class Chats {
   private activeJobs(chat: ChatView) {
     return this.store.chatJobs(chat).filter((job) => !terminal.includes(job.state));
   }
-  private generating(chat: ChatView) {
-    return this.activeJobs(chat).some(
+  private generating(jobs: ReturnType<ChatStore['chatJobs']>) {
+    return jobs.some(
       (job) =>
-        !['needs_attention', 'blocked'].includes(job.state) &&
+        ![...terminal, 'needs_attention', 'blocked'].includes(job.state) &&
         !job.recovery_blocked &&
         !cancelIntent(this.db, job.id),
     );
@@ -66,7 +66,7 @@ export class Chats {
     return this.turns.running(id) || this.preparing.has(id);
   }
   private busy(chat: ChatView) {
-    return this.working(chat.id) || this.generating(chat);
+    return this.working(chat.id) || this.generating(this.store.chatJobs(chat));
   }
   private checkVersion(chat: ChatView, version: number) {
     if (chat.version !== version)
@@ -82,40 +82,44 @@ export class Chats {
   }
   /** A chat as routes return it: its activity now, its attached files, jobs and cost. */
   private details(chat: StoredChat) {
+    const jobs = this.store.chatJobs(chat);
+    this.store.collectOutputs(chat, jobs);
     const { runs, ...view } = chat;
-    view.activity = this.turns.running(chat.id)
-      ? 'thinking'
-      : this.preparing.has(chat.id)
-        ? 'preparing'
-        : this.generating(chat)
-          ? 'generating'
-          : 'idle';
-    this.store.collectOutputs(chat);
     return {
       ...view,
+      activity: this.activity(chat.id, jobs),
       asset_manifest: this.store.contextAssets(chat),
-      jobs: this.store.chatJobs(chat).map((job) => this.jobs.publicJob(job)),
+      jobs: jobs.map((job) => this.jobs.publicJob(job)),
       accounting: [...runs.flatMap((run) => run.accounting), ...(chat.title_accounting ?? [])],
     };
+  }
+  private activity(id: string, jobs: ReturnType<ChatStore['chatJobs']>): ChatView['activity'] {
+    return this.turns.running(id)
+      ? 'thinking'
+      : this.preparing.has(id)
+        ? 'preparing'
+        : this.generating(jobs)
+          ? 'generating'
+          : 'idle';
   }
   list(mode: Mode) {
     return this.store
       .all(mode)
-      .map((chat) => this.details(chat))
-      .map((c) => ({
+      .map((chat) => ({ chat, jobs: this.store.chatJobs(chat) }))
+      .map(({ chat: c, jobs }) => ({
         id: c.id,
         title: c.title,
         last_reply_id: c.messages.filter((m) => m.role === 'assistant').at(-1)?.id ?? '',
-        activity: c.activity,
+        activity: this.activity(c.id, jobs),
         error:
           c.error ??
           c.groups
             .flatMap((g) => (g.state === 'reviewing' ? g.cards.map(latest) : []))
             .find((r) => r.start_error)?.start_error ??
-          c.jobs.find((j) => j.state === 'failed')?.error,
-        status: c.jobs.some((j) => j.state === 'failed')
+          jobs.find((j) => j.state === 'failed')?.error,
+        status: jobs.some((j) => j.state === 'failed')
           ? 'Failed'
-          : c.jobs.length && c.jobs.every((j) => terminal.includes(j.state))
+          : jobs.length && jobs.every((j) => terminal.includes(j.state))
             ? 'Completed'
             : '',
         updated_at: c.updated_at,

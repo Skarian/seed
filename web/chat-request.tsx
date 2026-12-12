@@ -99,9 +99,10 @@ export function requestAttachments(chat: ChatDetails | undefined, text: string, 
       return '';
     },
   );
+  if (!tokens.size) return { requests: [], body };
   const index = before ? chat?.messages.findIndex((message) => message.id === before) : undefined;
   const earlier =
-    index === undefined || !tokens.size
+    index === undefined
       ? undefined
       : new Set(chat?.messages.slice(0, index).map((message) => message.id));
   const cards = chat?.groups.flatMap((group) => group.cards);

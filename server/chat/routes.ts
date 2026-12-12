@@ -1,3 +1,5 @@
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import * as api from '../../shared/contracts/chat.js';
@@ -11,6 +13,7 @@ type Route<Body = unknown, Query = unknown> = {
   Querystring: Query;
 };
 const cardSchema = <T>(body: T) => ({ schema: { params: api.CardParams, body } });
+const compress = promisify(gzip);
 const cardRequest = { bodyLimit: 64 * 1024, ...cardSchema(api.CardRequestBody) };
 export function registerChats(app: FastifyInstance, chats: Chats, configured: () => boolean) {
   const streams = new Set<ServerResponse>();
@@ -78,8 +81,24 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
       streams.delete(reply.raw);
     });
   });
-  app.get(
+  app.get<Route>(
     '/api/v1/chats/:id',
+    {
+      onSend: async (request, reply, payload) => {
+        reply.header('Vary', 'Accept-Encoding');
+        if (
+          typeof payload !== 'string' ||
+          payload.length < 65536 ||
+          !request.headers['accept-encoding']
+            ?.split(',')
+            .some((value) => value.trim().toLowerCase() === 'gzip')
+        )
+          return payload;
+        const body = await compress(payload, { level: 1 });
+        reply.header('Content-Encoding', 'gzip');
+        return body;
+      },
+    },
     perform((_, id) => chats.view(id)),
   );
   app.patch(
