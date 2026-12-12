@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { ChatDetails, ChatMessage } from '../shared/contracts/chat.js';
+import type { ChatDetails, QueueEdit } from '../shared/contracts/chat.js';
 import { ApiError, errorText } from './api.js';
 import { remembered, useChatActions } from './chat-api.js';
 import { isOpen, requestToken } from './chat-cards.js';
@@ -79,14 +79,13 @@ export function useSend(
   done: (id: string) => void,
   lost: () => void,
   text: string,
-  editing?: ChatMessage,
+  editing?: QueueEdit,
 ) {
   const mode = useMode();
   const actions = useChatActions();
   const [stopping, setStopping] = useState(false);
   const [send, setSend] = useState<Send>({ state: 'compose' });
   const empty = !text.trim();
-  const edit_id = chat?.queued?.find((item) => item.id === editing?.id)?.id;
   const thinking = chat?.activity === 'thinking';
   const resume = !editing && empty && !thinking && !!chat?.queued?.length;
   async function submit(
@@ -127,15 +126,14 @@ export function useSend(
         ).values(),
       ];
       const result = await actions.send(current.id, {
-        edit_id,
+        edit: editing && { id: editing.id, token: editing.token },
         text: message,
         assets: [...new Set([...references, ...bindings].map((item) => item.asset_id))],
         mention_bindings: bindings,
         workflow: workflowIn(message),
       });
       setSend({ state: 'compose' });
-      if (edit_id && result.messages.some((item) => item.id === edit_id)) return;
-      done(current.id);
+      if (result) done(current.id);
     } catch (error) {
       setSend({ state: 'failed', error: errorText(error) });
       if (error instanceof ApiError && error.status === 0) lost();
@@ -160,8 +158,7 @@ export function useSend(
     ...send,
     stop: thinking && empty && !editing ? stop : undefined,
     stopping,
-    label: edit_id ? 'Update' : resume ? 'Resume' : thinking ? 'Steer' : 'Send',
-    stale: editing && !edit_id && send.state !== 'sending',
+    label: editing ? 'Update' : resume ? 'Resume' : thinking ? 'Steer' : 'Send',
     hasContent: !empty || resume,
     busy: send.state === 'uploading' || send.state === 'sending',
     submit,

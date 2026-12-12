@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { RequestHeader, requestAttachments } from './chat-request.js';
-import { useChatActions } from './chat-api.js';
+import { hold, useChatActions } from './chat-api.js';
 import { RequestCard, useRun } from './chat-cards.js';
 import { Markdown } from './markdown.js';
 import { Transcript } from './chat-transcript.js';
-import { workflowNames } from './format.js';
+import { newId, workflowNames } from './format.js';
 import { MediaThumb, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
 import {
@@ -43,6 +43,9 @@ type Entry = { key: string; message?: ChatMessage; card?: Card };
  *  as its successor; one replaced later in the chat stays where it was. */
 function timeline(chat: ChatDetails): Entry[] {
   const ids = new Set(chat.messages.map((message) => message.id));
+  for (const message of chat.messages)
+    for (const step of message.transcript?.steps ?? [])
+      if (step.kind === 'user') ids.delete(step.id);
   const after = new Map<string | null, Entry[]>();
   const place = (at: string | null, entry: Entry) =>
     after.set(at, [...(after.get(at) ?? []), entry]);
@@ -64,10 +67,9 @@ function timeline(chat: ChatDetails): Entry[] {
     }
   return [
     ...(after.get(null) ?? []),
-    ...chat.messages.flatMap((message) => [
-      { key: message.id, message },
-      ...(after.get(message.id) ?? []),
-    ]),
+    ...chat.messages
+      .filter((message) => ids.has(message.id))
+      .flatMap((message) => [{ key: message.id, message }, ...(after.get(message.id) ?? [])]),
     ...(after.get('end') ?? []),
   ];
 }
@@ -131,7 +133,15 @@ function Message(props: TimelineProps & { message: ChatMessage; queued?: boolean
   return (
     <div className={cx('grid grid-cols-1 gap-2', user && 'ml-auto w-chat-lane', fitContent)}>
       {user && <span className="sr-only">You</span>}
-      {message.transcript && <Transcript transcript={message.transcript} />}
+      {message.transcript && (
+        <Transcript
+          transcript={message.transcript}
+          renderUser={(id) => {
+            const item = chat.messages.find((m) => m.id === id && m.role === 'user');
+            return item && <Message key={id} {...props} message={item} />;
+          }}
+        />
+      )}
       {!message.transcript && message.reasoning_text && (
         <Disclosure summary="Reasoning">
           <p className="whitespace-pre-wrap text-sm text-muted">{message.reasoning_text}</p>
@@ -184,7 +194,7 @@ export function AssetPreview(props: { ids: string[]; initial: string; onClose: (
 
 type TimelineProps = {
   editing?: string;
-  onEdit: (message?: ChatMessage) => void;
+  onEdit: (message?: ChatMessage & { token: string }) => void;
   chat: ChatDetails;
   onReview: (card: string, revision?: number) => void;
   onMention: (card: string) => void;
@@ -282,7 +292,13 @@ export function Timeline(props: TimelineProps) {
                     label="Edit"
                     size="sm"
                     disabled={busy || !!props.editing}
-                    onClick={() => props.onEdit(message)}
+                    onClick={() =>
+                      run(async () => {
+                        const token = newId();
+                        if ((await hold(chat.id, { id: message.id, token })).held)
+                          props.onEdit({ ...message, token });
+                      })
+                    }
                   >
                     {icons.edit}
                   </IconButton>

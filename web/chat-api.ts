@@ -12,6 +12,7 @@ import type {
   ChatMessageBody,
   ChatSettings,
   ChatSummary,
+  QueueEdit,
 } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
@@ -175,6 +176,15 @@ function offerWorkers(client: QueryClient, request: GenerationRequest) {
     useStore.getState().openWorkers(isVideoWorkflow(request.workflow) ? 'video' : 'image');
 }
 
+export const hold = (
+  id: string,
+  { id: message, token }: QueueEdit,
+  action: 'hold' | 'unhold' = 'hold',
+) =>
+  api<{ held: boolean }>(`/chats/${encode(id)}/messages/${action}`, ['held'], {
+    body: { id: message, token },
+  });
+
 /** Every chat action. Each answers with the chat, which goes through the version floor. */
 export function useChatActions() {
   const client = useQueryClient();
@@ -188,7 +198,8 @@ export function useChatActions() {
     },
     send: async (id: string, body: Omit<ChatMessageBody, 'version'>) => {
       const { version } = await latest(client, id);
-      return post(client, `/chats/${encode(id)}/messages`, { version, ...body });
+      const result = await post(client, `/chats/${encode(id)}/messages`, { version, ...body });
+      return field(result, 'updated') !== false;
     },
     sendQueued: (id: string) => post(client, `/chats/${encode(id)}/messages/send`, {}),
     removePending: (id: string, message: string) =>

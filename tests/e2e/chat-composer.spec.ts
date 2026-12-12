@@ -80,6 +80,7 @@ test('edit a queued mention in the composer and restore the previous draft', asy
   await queued.getByRole('button', { name: 'Cancel' }).click();
   await expect(editor).toHaveText('Unsent draft');
   await edit.click();
+  await expect(editor.getByRole('button', { name: 'Picture 1' })).toBeVisible();
   await toEnd(editor);
   await editor.pressSequentially(' at dusk');
   await page.getByRole('button', { name: 'Update', exact: true }).click();
@@ -91,36 +92,84 @@ test('edit a queued mention in the composer and restore the previous draft', asy
   await expect(queued).toHaveCount(0);
 });
 
-test('delivery during Update keeps the edit available without sending twice', async ({
+test('steer up to an edit and wait for Update before delivering the rest', async ({
   page,
   seed,
 }) => {
-  const turn = gate();
-  const update = gate();
-  seed.chat.say({ text: 'First reply', wait: turn.wait }, { text: 'Second reply' });
+  const turn = gate(),
+    next = gate();
+  seed.chat.say(
+    { workflow: 'text-to-image', wait: turn.wait },
+    { text: 'First reply', wait: next.wait },
+    { text: 'Updated reply' },
+  );
+  await page.goto('/chat');
+  const queued = page.getByRole('group', { name: /Queued message/ });
+  try {
+    await send(page, 'Think about a lake');
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    for (const text of ['More mist', 'A blue sky', 'At dusk']) await send(page, text);
+    await expect(queued).toHaveCount(3);
+    await queued.nth(1).getByRole('button', { name: 'Edit' }).click();
+    await expect(composer(page)).toHaveText('A blue sky');
+    await composer(page).fill('A grey sky');
+    turn.release();
+    await expect.poll(() => seed.chat.bodies.length).toBe(2);
+    const context = JSON.stringify(seed.chat.bodies.at(-1)?.messages.at(-1));
+    expect(context).toContain('More mist');
+    expect(context).not.toMatch(/A blue sky|At dusk/);
+    await expect(queued).toHaveCount(2);
+    const work = page
+      .locator('section')
+      .filter({ has: page.getByRole('button', { name: /^Working/ }) })
+      .last();
+    await expect(work).toHaveText(/use_workflow[\s\S]*More mist/);
+  } finally {
+    turn.release();
+    next.release();
+  }
+  await expect(page.getByText('First reply', { exact: true })).toBeVisible();
+  await expect(page.getByText('More mist', { exact: true })).toBeVisible();
+  await expect(queued).toHaveCount(2);
+  await page.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(page.getByText('Updated reply', { exact: true })).toBeVisible();
+  expect(seed.chat.bodies).toHaveLength(3);
+  const context = JSON.stringify(seed.chat.bodies.at(-1)?.messages.at(-1));
+  expect(context).toMatch(/A grey sky.*At dusk/);
+  expect(context).not.toContain('A blue sky');
+  await page.reload();
+  await page
+    .getByRole('button', { name: /^Worked for/ })
+    .first()
+    .click();
+  await expect(page.locator('section').filter({ hasText: 'More mist' }).last()).toHaveText(
+    /use_workflow[\s\S]*More mist/,
+  );
+});
+
+test('removing an edit in another tab leaves the edited text as a draft', async ({
+  page,
+  seed,
+}) => {
+  seed.chat.say('until stopped');
   await page.goto('/chat');
   await send(page, 'Think');
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
   await send(page, 'A blue sky');
   const queued = page.getByRole('group', { name: /Queued message/ });
   await queued.getByRole('button', { name: 'Edit' }).click();
+  await expect(composer(page)).toHaveText('A blue sky');
   await composer(page).fill('A grey sky');
-  await page.route('**/chats/*/messages', async (route) => {
-    await update.wait;
-    await route.continue();
-  });
-  try {
-    await page.getByRole('button', { name: 'Update' }).click();
-    await expect(page.getByRole('button', { name: 'Sending…' })).toBeDisabled();
-    turn.release();
-    await expect(page.getByText('Second reply')).toBeVisible();
-  } finally {
-    turn.release();
-    update.release();
-  }
-  await expect(page.getByText('Original sent', { exact: true })).toBeVisible();
+  const tab = await page.context().newPage();
+  await tab.goto(page.url());
+  await tab.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(queued).toHaveCount(0);
+  await tab.close();
+  await expect(page.getByRole('button', { name: 'Steer' })).toBeEnabled();
   await expect(composer(page)).toHaveText('A grey sky');
-  expect(seed.chat.bodies).toHaveLength(2);
+  await page.reload();
+  await expect(composer(page)).toHaveText('A grey sky');
+  await expect(queued).toHaveCount(0);
 });
 
 test('send a two-line chat message', async ({ page, seed, hasTouch }) => {

@@ -162,6 +162,7 @@ export class Chats {
       this.stop(id);
       await Promise.all([this.turns.settled(id), this.preparing.get(id)]);
     }
+    this.queue.clear(this.store.get(id));
     this.db.prepare('DELETE FROM chats WHERE id=?').run(id);
   }
   stop(id: string) {
@@ -175,23 +176,18 @@ export class Chats {
     this.turns.abort(id);
     return this.commit(chat);
   }
+  get queue() {
+    return this.turns.queue;
+  }
   removePending(id: string, message: string) {
-    const chat = this.store.get(id);
-    const index = chat.queued?.findIndex((m) => m.id === message) ?? -1;
-    if (index < 0) return this.details(chat);
-    chat.queued?.splice(index, 1);
-    return this.commit(chat);
+    this.queue.change(this.store.get(id), message);
+    return this.view(id);
   }
   send(id: string, input?: ChatMessageBody) {
     const chat = this.store.get(id);
-    if (input?.edit_id !== undefined) {
-      const index = chat.queued?.findIndex((m) => m.id === input.edit_id) ?? -1;
-      if (!chat.queued || index < 0) return this.details(chat);
-      this.checkVersion(chat, input.version);
-      this.store.assertAssets(chat, input.assets);
-      // A fresh ID makes steering resample if the previous message was already being read.
-      chat.queued[index] = this.turns.message(chat, input);
-      return this.commit(chat);
+    if (input?.edit) {
+      const updated = this.queue.change(chat, input.edit.id, input);
+      return { ...this.view(id), updated };
     }
     if (input) this.checkVersion(chat, input.version);
     else if (this.turns.running(id) || !chat.queued?.length) return this.details(chat);
@@ -199,12 +195,11 @@ export class Chats {
     if (!key) throw Error('Add your OpenRouter key in Admin → Credentials.');
     this.store.collectOutputs(chat);
     if (input) {
-      this.store.assertAssets(chat, input.assets);
-      (chat.queued ??= []).push(this.turns.message(chat, input));
+      (chat.queued ??= []).push(this.queue.message(chat, input));
       if (this.turns.running(id)) return this.commit(chat);
     }
 
-    this.turns.start(chat, key);
+    if (!this.turns.start(chat, key)) return this.commit(chat);
     return this.view(id);
   }
   revise(id: string, cardId: string, number: number, raw: object) {
@@ -410,6 +405,7 @@ export class Chats {
     });
   }
   async close() {
+    this.queue.clear();
     await this.turns.stopTitles();
     for (const id of this.turns.active()) this.stop(id);
     await this.turns.settled();

@@ -128,6 +128,12 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     { schema: { body: EmptyBody } },
     perform((_, id) => chats.send(id)),
   );
+  for (const action of ['hold', 'unhold'] as const)
+    app.post(
+      '/api/v1/chats/:id/messages/' + action,
+      { schema: { body: api.QueueEdit } },
+      perform<api.QueueEdit>((r, id) => chats.queue[action](id, r.body)),
+    );
   app.post(
     '/api/v1/chats/:id/messages/remove',
     { schema: { body: IdParams } },
@@ -141,20 +147,14 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
       chats.decide(id, card, r.body.revision, r.body.decision),
     ),
   );
-  app.post(
-    cards + 'revise',
-    cardRequest,
-    perform<api.CardRequestBody>((r, id, card) =>
-      chats.revise(id, card, r.body.revision, r.body.request),
-    ),
-  );
-  app.post(
-    cards + 'restore',
-    cardRequest,
-    perform<api.CardRequestBody>((r, id, card) =>
-      chats.restore(id, card, r.body.revision, r.body.request),
-    ),
-  );
+  for (const action of ['revise', 'restore'] as const)
+    app.post(
+      cards + action,
+      cardRequest,
+      perform<api.CardRequestBody>((r, id, card) =>
+        chats[action](id, card, r.body.revision, r.body.request),
+      ),
+    );
   app.post(
     cards + 'repeat',
     cardSchema(api.CardRepeatBody),

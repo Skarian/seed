@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { Chats } from '../server/chat/service.js';
 import { partText, drafted, idle, request, scripted } from './chat-fixture.js';
 
@@ -165,6 +165,39 @@ it('finishes an approved submission before deleting its chat and keeps the job',
     expect(submitted.jobs).toHaveLength(1);
     expect(jobs.all().map((job) => job.id)).toEqual(submitted.jobs.map((job) => job.id));
     expect(() => chats.view(chat.id)).toThrow('Chat not found.');
+  }));
+
+it('expires an abandoned edit and delivers the waiting queue in order', () =>
+  scripted(async ({ chats }) => {
+    const { id } = chats.create('sfw');
+    const send = (text: string) =>
+      chats.send(id, { version: chats.view(id).version, text, assets: [] });
+    send('Think');
+    const first = send('First').queued?.[0];
+    if (!first) throw Error('Missing queued message');
+    chats.stop(id);
+    await idle(chats, id);
+    vi.useFakeTimers();
+    try {
+      const edit = { id: first.id, token: 'owner' };
+      chats.queue.hold(id, edit);
+      expect(() => chats.queue.hold(id, { ...edit, token: 'other' })).toThrow('another tab');
+      send('Second');
+      vi.advanceTimersByTime(120000);
+      chats.queue.hold(id, edit);
+      vi.advanceTimersByTime(120000);
+      expect(chats.view(id).queued?.map((m) => m.text)).toEqual(['First', 'Second']);
+      vi.advanceTimersByTime(60000);
+      expect(
+        chats
+          .view(id)
+          .messages.slice(-3, -1)
+          .map((m) => m.text),
+      ).toEqual(['First', 'Second']);
+    } finally {
+      vi.useRealTimers();
+    }
+    await idle(chats, id);
   }));
 
 it('keeps preparing an approval across Stop and manual queue delivery', () =>

@@ -3,6 +3,7 @@ import type { ChatDetails, ChatMessage } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
 import {
+  hold,
   remembered,
   useChat,
   useChatActions,
@@ -78,10 +79,18 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
   const chat = chatId ? query.data : undefined;
   const [review, setReview] = useState<{ card: string; revision?: number }>();
   const draft = useBranchDraft(mode, chatId);
-  const [editing, setEditing] = useState<ChatMessage>();
+  const [editing, setEditing] = useState<ChatMessage & { token: string }>();
+  useEffect(() => {
+    if (!editing || !chatId) return undefined;
+    const timer = setInterval(() => void hold(chatId, editing).catch(() => {}), 45_000);
+    return () => {
+      clearInterval(timer);
+      void hold(chatId, editing, 'unhold').catch(() => {});
+    };
+  }, [editing, chatId]);
   const draftInputs = useInputs('reference-to-video', { defer: true });
   const editInputs = useInputs('reference-to-video', { defer: true });
-  const edit = (message?: ChatMessage) => {
+  const edit: TimelineProps['onEdit'] = (message) => {
     editInputs.reset();
     setEditing(message);
     if (!message) return;
@@ -180,7 +189,7 @@ const commands: Choice[] = workflowIds.map((id) => ({
 
 type BarProps = {
   inputs: ReturnType<typeof useInputs>;
-  editing?: ChatMessage;
+  editing?: ChatMessage & { token: string };
   onCancel: () => void;
   chat?: ChatDetails;
   chatId?: string;
@@ -224,6 +233,12 @@ function ComposerBar(props: BarProps) {
     prefix + body,
     editing,
   );
+  useLayoutEffect(() => {
+    if (editing && !send.busy && !chat?.queued?.some((item) => item.id === editing.id)) {
+      remembered.set(draftKey, text);
+      props.onCancel();
+    }
+  }, [editing, chat, send.busy, draftKey, text, props]);
   const settings = (change: { reasoning: boolean }) => {
     if (!chat) return setLocal(change);
     actions.settings(chat.id, change).catch((error: unknown) => toast.error(errorText(error)));
@@ -273,20 +288,6 @@ function ComposerBar(props: BarProps) {
         }}
         className="relative mt-2 rounded-lg border border-line-strong bg-surface shadow-float focus-within:border-accent/60"
       >
-        {send.stale && (
-          <Notice
-            tone="neutral"
-            action={
-              <Button size="sm" onClick={props.onCancel}>
-                Cancel
-              </Button>
-            }
-          >
-            {chat?.messages.some((item) => item.id === editing?.id)
-              ? 'Original sent'
-              : 'No longer queued'}
-          </Notice>
-        )}
         {requests.map((item) => (
           <RequestHeader
             key={item.token}
