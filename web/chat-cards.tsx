@@ -124,17 +124,16 @@ function approveAll(
   group: ChatGroup,
   card: ChatCard,
   decide: ReturnType<typeof useChatActions>['decide'],
-): Action {
+): Action[] {
   const waiting = undecided(chat, group);
-  const targets = waiting.at(-1)?.id === card.id ? waiting : [card];
+  if (waiting.length < 2 || waiting.at(-1)?.id !== card.id) return [];
   const run = async () => {
-    for (const item of targets) {
+    for (const item of waiting) {
       const latest = item.revisions.at(-1);
       if (latest) await decide(chat.id, item.id, latest.number, true);
     }
   };
-  const label = targets.length > 1 ? `Approve all ${targets.length}` : 'Approve';
-  return { label, run, tone: 'primary' };
+  return [{ label: `Approve all ${waiting.length}`, run }];
 }
 
 type Action = { label: string; run: () => unknown; tone?: 'primary'; anytime?: boolean };
@@ -164,8 +163,9 @@ function useCardActions(
   const pending = reviewable(group) && revision.decision === 'undecided' && !status;
   if (pending)
     list.push(
+      ...approveAll(chat, group, card, actions.decide),
       { label: 'Deny', run: () => decide(false) },
-      approveAll(chat, group, card, actions.decide),
+      { label: 'Approve', run: () => decide(true), tone: 'primary' },
     );
   if (status === 'preparing' && onStop)
     // Allow cancellation while approval is still awaiting a start.
@@ -323,12 +323,16 @@ export function RequestCard(props: CardProps) {
           {error || (state === 'refused' && revision.start_error)}
         </ErrorText>
         {(list.length > 0 || editable || branch) && (
-          <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
+          <footer className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-2 sm:gap-2 sm:px-3">
             {editable && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onReview(card.id)}>
-                {icons.edit}
-                {state === 'refused' ? 'Edit request' : 'Edit'}
-              </Button>
+              <IconButton
+                label={state === 'refused' ? 'Edit request' : 'Edit'}
+                className="min-h-11 min-w-11"
+                disabled={busy}
+                onClick={() => onReview(card.id)}
+              >
+                {icons.note}
+              </IconButton>
             )}
             {branch && (
               <Popover

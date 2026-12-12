@@ -210,6 +210,8 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await page.getByRole('button', { name: 'Create another request' }).click();
   await page.getByRole('menuitem', { name: 'Same seed in Chat' }).click();
   const draft = page.getByRole('button', { name: 'View draft request' });
+  const thumbnail = page.getByRole('button', { name: 'Preview output', exact: true });
+  await expect(thumbnail).toBeVisible();
   await expect(draft).toHaveText(/Text to image\s*1 output/);
   await page.reload();
   await draft.click();
