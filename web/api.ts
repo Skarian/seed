@@ -25,6 +25,16 @@ import type {
   WorkerClass,
 } from '../shared/contracts/pool.js';
 
+import { jobActive } from '../shared/jobs.js';
+
+export function outputPoll(
+  jobs: JobRecord[] | undefined,
+  idle: number,
+  visible = !document.hidden,
+) {
+  return visible && jobs?.some((job) => jobActive(job) && job.state !== 'queued') ? 500 : idle;
+}
+
 /** A failed API call. `message` is the server's user-facing text when it sent one. */
 export class ApiError extends Error {
   readonly status: number;
@@ -166,12 +176,16 @@ export const usePool = () =>
     refetchIntervalInBackground: true,
   });
 
-export const useJobs = () =>
+export const useJobs = (ids: string[]) =>
   useQuery({
     queryKey: keys.jobs,
     queryFn: read<JobsPage>('/jobs', ['items']),
     select: (page) => page.items,
-    refetchInterval: 3000,
+    refetchInterval: ({ state }) =>
+      outputPoll(
+        state.data?.items.filter((job) => ids.includes(job.id)),
+        3000,
+      ),
   });
 
 export const jobsChanged = (client: QueryClient) => {
@@ -273,7 +287,7 @@ export function useActivity(mode: Mode) {
   const jobs = useQuery({
     queryKey: [...keys.activity, 'jobs', mode],
     queryFn: read<JobsPage>(`/jobs?mode=${mode}`, ['items']),
-    ...poll,
+    refetchInterval: ({ state }) => outputPoll(state.data?.items, 2000),
   });
   const imports = useQuery({
     queryKey: [...keys.activity, 'imports', mode],

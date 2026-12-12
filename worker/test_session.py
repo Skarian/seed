@@ -156,7 +156,7 @@ def test_image_phases_follow_node_classes_not_node_ids(tmp_path, monkeypatch):
         ("loading", None),
         ("loading", None),
         (None, None),
-        ("generating", None),
+        ("generating", 0),
         ("generating", 25),
         ("generating", 50),
         ("finishing", None),
@@ -196,7 +196,7 @@ def test_video_phases_ignore_sampler_settings_and_find_the_save_node(tmp_path, m
     ) == [
         None,
         (None, None),
-        ("generating", None),
+        ("generating", 0),
         ("generating", 75),
         ("generating", 75),
         ("finishing", None),

@@ -4,10 +4,12 @@ import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   enginePhase,
+  projectedPercent,
   nextProgress,
   progressLabel,
   workerPhaseLabel,
 } from '../shared/generation-progress.js';
+import { outputPoll } from '../web/api.js';
 import type { EnginePhase } from '../shared/contracts/pool.js';
 import { openDatabase } from '../server/core/db.js';
 import { Jobs } from '../server/jobs/jobs.js';
@@ -26,6 +28,15 @@ it('keeps only known engine phases and a bounded percent', () => {
   expect(enginePhase({ phase: 'loading', percent: 10 })).toEqual({ phase: 'loading' });
   for (const raw of [undefined, null, 'loading', { phase: 'sampling' }, { phase: 1 }])
     expect(enginePhase(raw)).toBeUndefined();
+});
+
+it('moves smoothly for one poll, holds an overestimate, and waits for confirmed completion', () => {
+  const middle = projectedPercent(40, 0.1, 250, 0);
+  expect(middle).toBe(65);
+  const held = projectedPercent(50, 0.01, 500, middle);
+  expect(held).toBe(middle);
+  expect(projectedPercent(90, 0.2, 5000, held)).toBe(99);
+  expect(projectedPercent(100, 0, 0, 99)).toBe(100);
 });
 
 it('shows four plain steps, with a percent while generating and elapsed time otherwise', () => {
@@ -167,6 +178,23 @@ for (const [workflow, role] of [
       const loadingSince = jobs.get(job.id)!.progress!.since;
       await settle();
       expect(jobs.get(job.id)!.progress!.since).toBe(loadingSince);
+      phase = { phase: 'generating' };
+      await settle();
+      expect(jobs.get(job.id)?.progress).toMatchObject({ phase: 'generating', percent: 0 });
+      for (const idle of [2000, 3000]) {
+        expect(outputPoll([{ ...job, state: 'running' }], idle, true)).toBe(500);
+        expect(outputPoll([{ ...job, state: 'running' }], idle, false)).toBe(idle);
+        expect(
+          outputPoll(
+            [
+              { ...job, state: 'completed' },
+              { ...job, state: 'queued' },
+            ],
+            idle,
+            true,
+          ),
+        ).toBe(idle);
+      }
       phase = { phase: 'generating', percent: 42 };
       await settle();
       expect(jobs.get(job.id)!.progress).toMatchObject({ phase: 'generating', percent: 42 });
