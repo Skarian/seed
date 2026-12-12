@@ -41,12 +41,12 @@ function LoraChips({ request }: { request: GenerationRequest }) {
   const names = useLoraNames(request.mode, picked, false);
   if (!picked.length) return null;
   return (
-    <ul aria-label="LoRAs" className="flex w-full min-w-0 flex-wrap gap-1.5">
+    <ul aria-label="LoRAs" className="flex w-full min-w-0 flex-col items-start gap-1">
       {picked.map((pick, index) => (
         <li
           key={pick.id}
           title={names[index]}
-          className="max-w-[calc(50%-0.1875rem)] truncate rounded-full border border-line-strong px-2 py-0.5 text-xs text-muted"
+          className="max-w-full truncate rounded-full border border-line-strong px-2 py-0.5 text-xs text-muted"
         >
           {names[index]}
         </li>
