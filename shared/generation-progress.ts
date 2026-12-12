@@ -48,6 +48,17 @@ export function nextProgress(
   return percent === undefined ? { phase, since } : { phase, percent, since };
 }
 
+type Sample = { percent: number; time: number; pace: number; floor: number };
+
+// Only client observations share a clock. The server's phase start cannot establish a pace.
+export function nextSample(previous: Sample | undefined, percent: number, time: number): Sample {
+  if (!previous) return { percent, time, pace: 0, floor: percent };
+  const elapsed = time - previous.time;
+  const pace = elapsed > 0 ? Math.max(0, percent - previous.percent) / elapsed : 0;
+  const floor = projectedPercent(previous.percent, previous.pace, elapsed, previous.floor);
+  return { percent, time, pace, floor };
+}
+
 // Extrapolate at the last measured pace for at most one active polling interval.
 export function projectedPercent(percent: number, pace: number, elapsed: number, floor: number) {
   const start = Math.max(floor, percent);

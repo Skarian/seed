@@ -98,7 +98,7 @@ function WorkflowPicker(props: { value: WorkflowId; onChange: (workflow: Workflo
     <div
       role="group"
       aria-label="Workflow"
-      className="grid w-full grid-cols-2 gap-1 rounded-lg bg-sunken p-1 ring-1 ring-line ring-inset sm:w-auto sm:grid-cols-4"
+      className="grid w-full grid-cols-2 gap-1 rounded-lg bg-sunken p-1 ring-1 ring-line ring-inset sm:w-auto sm:grid-cols-4 wide:hidden"
     >
       {workflowIds.map((id) => (
         <button
@@ -302,9 +302,7 @@ export function Generate({
     >
       <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 wide:mb-8">
         <h1 className="text-2xl font-semibold tracking-[-0.025em] max-wide:sr-only">Generate</h1>
-        <div className="wide:hidden">
-          <WorkflowPicker value={workflow} onChange={setWorkflow} />
-        </div>
+        <WorkflowPicker value={workflow} onChange={setWorkflow} />
       </header>
       <div
         key={`${scope}:${active}:${view}`}

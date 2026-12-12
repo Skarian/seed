@@ -288,7 +288,7 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
         >
           <FilmstripThumb slot={slot} />
           {slot.since && slot.percent !== undefined && (
-            <SamplingBar key={slot.since} percent={slot.percent} since={slot.since} />
+            <SamplingBar key={slot.since} percent={slot.percent} />
           )}
           {!slot.id && (
             <span aria-hidden="true" className="absolute rounded bg-surface px-0.5 text-xs">

@@ -1,18 +1,14 @@
 import { useLayoutEffect, useRef } from 'react';
-import { projectedPercent } from '../shared/generation-progress.js';
+import { nextSample, projectedPercent } from '../shared/generation-progress.js';
 
-export function SamplingBar({ percent, since }: { percent: number; since: string }) {
+export function SamplingBar({ percent }: { percent: number }) {
   const bar = useRef<HTMLSpanElement>(null);
-  const sample = useRef({ percent: 0, time: Date.parse(since), pace: 0, floor: 0 });
+  const sample = useRef<ReturnType<typeof nextSample> | undefined>(undefined);
   useLayoutEffect(() => {
     const element = bar.current;
     if (!element) return undefined;
-    const now = Date.now();
-    const previous = sample.current;
-    const elapsed = Math.max(1, now - previous.time);
-    const floor = projectedPercent(previous.percent, previous.pace, elapsed, previous.floor);
-    const pace = Math.max(0, percent - previous.percent) / elapsed;
-    sample.current = { percent, time: now, pace, floor };
+    sample.current = nextSample(sample.current, percent, performance.now());
+    const { pace, floor } = sample.current;
     const start = Math.max(percent, floor);
     const end = projectedPercent(percent, pace, 500, floor);
     const animation = element.animate(
