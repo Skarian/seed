@@ -4,8 +4,8 @@ import type { JobRecord } from '../shared/contracts/jobs.js';
 import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
-import { plural, workflowNames } from './format.js';
-import { FirstInput, LoraChips } from './chat-request.js';
+import { workflowNames } from './format.js';
+import { RequestHeader } from './chat-request.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs } from './jobs.js';
 import { ContextMenu, Popover, PopoverClose } from './overlays.js';
@@ -272,7 +272,6 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
     jobs,
     setDetails,
   );
-  const count = revision.request.references?.length;
   return (
     <article
       {...rest}
@@ -283,34 +282,20 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
         pending ? 'border-accent/40 shadow-float' : 'border-line',
       )}
     >
-      <header className="flex items-start gap-2 px-4 py-3">
-        <FirstInput request={revision.request} onOpen={onOpen} />
-        <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
-            aria-label={jobs.length ? 'View job details' : 'Review request'}
-            className="font-medium hover:underline"
-          >
-            {workflowNames[card.workflow]}
-          </button>
-          <p className="text-sm text-subtle">
-            {`Quantity: ${revision.request.count}`}
-            {count ? ` · ${plural(count, 'input')}` : ''}
-          </p>
-        </div>
+      <RequestHeader
+        request={revision.request}
+        output={jobs.find((job) => job.outputs.length)?.outputs[0]}
+        onOpen={onOpen}
+        cardLabel={jobs.length ? 'View job details' : 'Review request'}
+        onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
+      >
         <Revisions revision={revision} revisions={revisions} />
         {editable && (
           <IconButton label="Edit request" size="sm" onClick={() => onReview(card.id)}>
             {icons.edit}
           </IconButton>
         )}
-      </header>
-      {revision.request.loras?.length ? (
-        <div className="px-4 pb-3">
-          <LoraChips request={revision.request} />
-        </div>
-      ) : null}
+      </RequestHeader>
       {jobs.length > 0 && (
         <div className="flex flex-wrap gap-2 px-4 pb-3">
           {jobs.map((job) => (

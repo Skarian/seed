@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
-import { AttachedRequest, requestAttachments } from './chat-request.js';
+import { RequestHeader, requestAttachments } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
 import { Reply, Transcript } from './chat-transcript.js';
 import { ApiError } from './api.js';
@@ -133,7 +133,7 @@ function Message(props: {
       {user ? (
         <div className="grid gap-2 rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
           {requests.map((item) => (
-            <AttachedRequest
+            <RequestHeader
               key={item.token}
               {...item}
               onOpen={onOpen}

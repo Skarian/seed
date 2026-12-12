@@ -13,7 +13,7 @@ import {
 } from './chat-api.js';
 import { requestToken } from './chat-cards.js';
 import {
-  AttachedRequest,
+  RequestHeader,
   BranchAttachment,
   requestAttachments,
   useBranchDraft,
@@ -259,7 +259,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
         className="relative mt-2 rounded-lg border border-line-strong bg-surface shadow-float focus-within:border-accent/60"
       >
         {requests.map((item) => (
-          <AttachedRequest
+          <RequestHeader
             key={item.token}
             {...item}
             onOpen={props.onOpen}

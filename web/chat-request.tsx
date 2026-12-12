@@ -4,6 +4,7 @@ import { requestMentionPattern, type ChatDetails } from '../shared/contracts/cha
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
+import { isVideoWorkflow } from '../shared/workflows.js';
 import { api } from './api.js';
 import { plural, workflowNames } from './format.js';
 import { RequestSummary } from './jobs.js';
@@ -11,41 +12,41 @@ import { useLoraNames } from './loras.js';
 import { MediaThumb, thumbnail } from './media-files.js';
 import { Dialog } from './overlays.js';
 import { navigate, useSearch } from './router.js';
-import { ErrorText, IconButton, icons } from './ui.js';
-
-// A request as Chat shows it outside its card: the input and LoRA summary of a card header,
-// and a branch from finished outputs, attached to the message being written and proposed
-// when it is sent.
+import { cx, ErrorText, IconButton, icons } from './ui.js';
 
 type Open = (ids: string[], initial: string) => void;
 
-/** The first input of a request, opening the request's inputs. */
-export function FirstInput(props: { request: GenerationRequest; onOpen: Open }) {
-  const refs = props.request.references ?? [];
-  const [first] = refs;
-  if (!first) return null;
-  const ids = [...new Set(refs.map((ref) => ref.asset_id))];
+type RequestMedia = { request?: GenerationRequest; output?: string; onOpen: Open };
+
+function RequestThumbnail({ request, output, onOpen }: RequestMedia) {
+  const refs = request?.references ?? [];
+  const asset = refs[0]?.asset_id ?? output;
+  if (!asset) return null;
+  const kind = refs[0]?.kind ?? (request && isVideoWorkflow(request.workflow) ? 'video' : 'image');
+  const ids = refs.length ? [...new Set(refs.map((ref) => ref.asset_id))] : [asset];
   return (
     <button
       type="button"
-      aria-label="Preview first input"
-      onClick={() => props.onOpen(ids, first.asset_id)}
+      aria-label={refs.length ? 'Preview first input' : 'Preview output'}
+      onClick={() => onOpen(ids, asset)}
       className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-md bg-sunken text-subtle"
     >
-      <MediaThumb kind={first.kind} image={thumbnail(first.asset_id)} />
+      <MediaThumb kind={kind} image={thumbnail(asset)} />
     </button>
   );
 }
 
-/** The request's LoRAs by name and strength. */
-export function LoraChips({ request }: { request: GenerationRequest }) {
+function LoraChips({ request }: { request: GenerationRequest }) {
   const picked = request.loras ?? [];
   const names = useLoraNames(request.mode, picked);
   if (!picked.length) return null;
   return (
-    <ul aria-label="LoRAs" className="flex flex-wrap gap-1.5">
+    <ul aria-label="LoRAs" className="mt-1 flex flex-wrap gap-1.5">
       {picked.map((pick, index) => (
-        <li key={pick.id} className="rounded-full bg-sunken px-2 py-0.5 text-xs text-muted">
+        <li
+          key={pick.id}
+          className="rounded-full border border-line-strong px-2 py-0.5 text-xs text-muted"
+        >
           {names[index]}
         </li>
       ))}
@@ -127,47 +128,53 @@ export function requestAttachments(chat: ChatDetails | undefined, text: string, 
   return { requests, body };
 }
 
-type Attachment = { request?: GenerationRequest; output?: string; branch?: Branch };
-export function AttachedRequest(
-  props: Attachment & { onOpen: Open; onReview: () => void; onRemove?: () => void },
+export function RequestHeader(
+  props: RequestMedia & {
+    onReview: () => void;
+    cardLabel?: string;
+    onRemove?: () => void;
+    caption?: string;
+    children?: React.ReactNode;
+  },
 ) {
-  const { branch, onRemove } = props;
-  const first = branch?.jobs[0];
-  const { request = first?.request, output = first?.outputs[0] } = props;
-  const kind = branch ? 'draft' : onRemove ? 'feedback' : 'attached';
+  const { request, cardLabel, onRemove, caption } = props;
   const count = request?.references?.length;
+  const kind = caption ? 'draft' : onRemove ? 'feedback' : 'attached';
   return (
-    <div
-      className={
-        onRemove
-          ? 'm-2 flex w-fit max-w-[calc(100%-1rem)] items-center gap-2 rounded-md border border-line bg-canvas p-2 text-sm'
-          : 'flex w-fit max-w-full items-start gap-2 rounded-md border border-line bg-surface p-2 text-sm'
-      }
-    >
-      {request && count ? (
-        <FirstInput request={request} onOpen={props.onOpen} />
-      ) : (
-        output && <img alt="" src={thumbnail(output)} className="size-9 rounded-md object-cover" />
+    <header
+      className={cx(
+        'flex items-start gap-2 p-2 text-sm',
+        !cardLabel && 'w-fit rounded-md border border-line',
+        !cardLabel &&
+          (onRemove ? 'm-2 max-w-[calc(100%-1rem)] bg-canvas' : 'max-w-full bg-surface'),
       )}
+    >
+      <RequestThumbnail {...props} />
       <div className="min-w-0 flex-1">
         <button
           type="button"
-          aria-label={`View ${kind} request`}
-          className="min-h-0 text-left font-semibold hover:underline"
+          aria-label={cardLabel ?? `View ${kind} request`}
+          className="flex flex-col justify-center text-left hover:underline"
           onClick={props.onReview}
         >
-          {request ? workflowNames[request.workflow] : 'Request unavailable'}
+          <strong>{request ? workflowNames[request.workflow] : 'Request unavailable'}</strong>
+          {request && (
+            <span className="text-xs text-muted">
+              Quantity: {request.count}
+              {count ? ` · ${plural(count, 'input')}` : ''}
+            </span>
+          )}
         </button>
-        {count ? <div className="text-xs text-muted">{plural(count, 'input')}</div> : null}
         {request && <LoraChips request={request} />}
-        {branch && <small>Draft · {branch.fresh ? 'new seed' : 'same seed'} · not sent</small>}
+        {caption && <small>{caption}</small>}
       </div>
+      {props.children}
       {onRemove && (
         <IconButton label={`Remove ${kind} request`} size="sm" onClick={onRemove}>
           {icons.close}
         </IconButton>
       )}
-    </div>
+    </header>
   );
 }
 
@@ -192,8 +199,10 @@ export function BranchAttachment({
   const request = first.request;
   return (
     <>
-      <AttachedRequest
-        branch={branch}
+      <RequestHeader
+        request={request}
+        output={first.outputs[0]}
+        caption={`Draft · ${branch.fresh ? 'new seed' : 'same seed'} · not sent`}
         onReview={() => setDetails(true)}
         onOpen={onOpen}
         onRemove={clear}
