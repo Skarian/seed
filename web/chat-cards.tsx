@@ -323,12 +323,16 @@ export function RequestCard(props: CardProps) {
           {error || (state === 'refused' && revision.start_error)}
         </ErrorText>
         {(list.length > 0 || editable || branch) && (
-          <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
+          <footer className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-2 sm:gap-2 sm:px-3">
             {editable && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onReview(card.id)}>
+              <IconButton
+                label={state === 'refused' ? 'Edit request' : 'Edit'}
+                size="sm"
+                disabled={busy}
+                onClick={() => onReview(card.id)}
+              >
                 {icons.edit}
-                {state === 'refused' ? 'Edit request' : 'Edit'}
-              </Button>
+              </IconButton>
             )}
             {branch && (
               <Popover
