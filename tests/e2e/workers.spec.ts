@@ -41,7 +41,7 @@ test('offers can be filtered and explain why none match', async ({ page, seed })
 
   await dialog.getByRole('button', { name: /RunPod/ }).click();
   await expect(dialog.getByRole('checkbox', { name: /RTX PRO 6000/ })).toBeVisible();
-  await expect(dialog.getByRole('article')).not.toContainText(/Not reported|Not quoted/i);
+  await expect(dialog.getByText('Not reported', { exact: true })).toHaveCount(3);
   await dialog.getByLabel(/Maximum hourly rate/).fill('1');
   await expect(dialog.getByText('No matching GPUs')).toBeVisible();
   await dialog.getByLabel(/Maximum hourly rate/).fill('');
@@ -338,8 +338,7 @@ test('set up This PC, resume a failed setup and remove its files', async ({ page
     bytes_done: 21 * gib,
   });
   await expect(progress).toContainText('21.0 / 84.0 GiB downloaded');
-  const bar = pc.getByRole('progressbar');
-  await expect(bar).toHaveAttribute('aria-valuenow', '25');
+  await expect(pc.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
 
   Object.assign(seed.local.status, {
     state: 'failed',
@@ -354,13 +353,15 @@ test('set up This PC, resume a failed setup and remove its files', async ({ page
 
   Object.assign(seed.local.status, {
     installed: true,
+    gpu: 'NVIDIA GeForce RTX 5090',
     state: 'complete',
     phase: 'Ready to enable',
     bytes_done: 84 * gib,
     files_done: 6,
   });
+  await expect(pc).toContainText(/This PC\s*· RTX 5090/);
   await expect(pc.getByRole('button', { name: 'Turn on' })).toBeEnabled();
-  await pc.getByRole('button', { name: 'Local storage' }).click();
+  await pc.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Remove models', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('removes its downloaded models.');

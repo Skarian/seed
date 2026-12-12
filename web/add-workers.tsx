@@ -93,7 +93,7 @@ export function AddWorkers() {
                   {problem && <span className="size-1.5 rounded-full bg-warn" />}
                 </span>
                 <span className="text-xs text-muted">
-                  {[count > 0 && count + ' selected', status].filter(Boolean).join(' · ')}
+                  {[count > 0 && count + ' selected', status].filter(Boolean).join(' · ') || '—'}
                 </span>
               </button>
             );
@@ -108,7 +108,7 @@ export function AddWorkers() {
         <Notice tone="danger" onRetry={() => void offers.refetch()}>
           {unavailable?.provider
             ? "Couldn't reach " + providerName(unavailable.provider)
-            : "Couldn't search for GPUs."}
+            : "Couldn't search for GPUs"}
         </Notice>
       )}
       {shown

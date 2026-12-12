@@ -266,7 +266,7 @@ function WorkersTab() {
           title="No cloud workers"
           action={
             <Button variant="primary" onClick={() => setWorkers({ tab: 'add' })}>
-              Find workers ↗
+              Find workers
             </Button>
           }
         >
@@ -284,7 +284,7 @@ function WorkersTab() {
       ))}
       {active.length > 1 && (
         <div className="flex items-center justify-between border-t border-line pt-3">
-          <span className="text-sm text-muted">All {active.length} cloud workers</span>
+          <span className="text-sm text-muted">{active.length} cloud workers</span>
           <QuitMenu
             all
             busy={quitAll}

@@ -140,20 +140,23 @@ export function WorkerCard(props: {
       className={cx(card, props.selected ? 'border-accent ring-2 ring-accent/15' : 'border-line')}
     >
       <div className="grid gap-1">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold">{worker.gpu}</h3>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 sm:grid-cols-[minmax(0,auto)_1fr_auto]">
+          <h3 className="col-start-1 row-start-1 truncate font-semibold" title={worker.gpu}>
+            {worker.gpu}
+          </h3>
+          <div className="col-span-2 row-start-2 flex gap-2 sm:col-span-1 sm:row-start-1">
             <RoleBadge worker={worker} />
             <Badge tone={workerTone(worker)}>{workerStatusLabel(worker)}</Badge>
           </div>
-          <div className="flex items-baseline gap-2 text-sm tabular-nums">
-            <strong className="font-semibold">{money(worker.hourly)}/hr</strong>
-            <span className="text-muted">{elapsed(worker.elapsed_seconds)} rented</span>
-          </div>
+          <strong className="col-start-2 row-start-1 whitespace-nowrap text-sm font-semibold tabular-nums sm:col-start-3">
+            {money(worker.hourly)}/hr
+          </strong>
         </div>
-        <p className="text-sm text-muted">
-          {providerName(worker.provider)} · {worker.region} · {worker.vram_gb} GB ·{' '}
-          {spend(worker.estimated_spend)} spent
+        <p className="text-sm text-pretty text-muted">
+          {providerName(worker.provider)} · {worker.region} ·{' '}
+          <span className="whitespace-nowrap">{worker.vram_gb} GB VRAM</span> ·{' '}
+          <span className="whitespace-nowrap">{elapsed(worker.elapsed_seconds)} rented</span> ·{' '}
+          <span className="whitespace-nowrap">{spend(worker.estimated_spend)} spent</span>
         </p>
       </div>
       {activity(worker)}

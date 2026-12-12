@@ -221,6 +221,7 @@ export function ThisPc() {
   const worker = usePool().data?.local ?? null;
   const read = useLocalSetup();
   const setup = read.data;
+  const gpu = worker?.gpu ?? setup?.gpu;
   const action = useLocalAction();
   const [confirmSetup, setConfirmSetup] = useState(false);
   const [cleanup, setCleanup] = useState<keyof typeof cleanupText | null>(null);
@@ -230,9 +231,14 @@ export function ThisPc() {
       aria-label="This PC worker"
       className="grid gap-2 rounded-lg border border-line px-4 py-2"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-semibold" title={worker?.gpu}>
+      <div className="flex items-center gap-2">
+        <h3 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap font-semibold">
           This PC
+          {gpu && (
+            <span className="truncate text-sm font-normal text-muted" title={gpu}>
+              · {gpu.replace(/^NVIDIA (GeForce )?/i, '')}
+            </span>
+          )}
         </h3>
         <LocalBadge worker={worker} setup={setup} />
         <LocalControls
@@ -357,7 +363,7 @@ function LocalControls(props: Controls) {
 
   const installed = setup?.state !== 'failed' && (setup?.installed || worker?.paused);
   const label = installed
-    ? worker?.paused
+    ? worker?.enabled
       ? 'Resume This PC'
       : 'Turn on'
     : setup?.state === 'failed'
@@ -379,7 +385,7 @@ function LocalControls(props: Controls) {
           align="end"
           trigger={
             !active ? (
-              <Button size="icon" variant="ghost" aria-label="Local storage" disabled={pending}>
+              <Button size="icon" variant="ghost" aria-label="More actions" disabled={pending}>
                 {icons.more}
               </Button>
             ) : (
