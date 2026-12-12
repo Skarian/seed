@@ -45,7 +45,7 @@ function LoraChips({ request }: { request: GenerationRequest }) {
       {picked.map((pick, index) => (
         <li
           key={pick.id}
-          className="rounded-full border border-line-strong px-2 py-0.5 text-xs text-muted"
+          className="max-w-full rounded-md border border-line-strong px-2 py-0.5 wrap-anywhere text-xs text-muted"
         >
           {names[index]}
         </li>
@@ -160,8 +160,8 @@ export function RequestHeader(
           <strong>{request ? workflowNames[request.workflow] : 'Request unavailable'}</strong>
           {request && (
             <span className="text-xs text-muted">
-              Quantity: {request.count}
-              {count ? ` · ${plural(count, 'input')}` : ''}
+              {count ? `${plural(count, 'input')} → ` : ''}
+              {plural(request.count, 'output')}
             </span>
           )}
         </button>

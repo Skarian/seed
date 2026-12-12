@@ -151,7 +151,7 @@ test('read what the assistant did and mention the request in a message', async (
   await page.getByRole('button', { name: 'Mention in chat' }).click();
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   const tile = page.getByRole('button', { name: 'View feedback request' });
-  await expect(tile).toHaveText(/Text to image\s*Quantity: 1/);
+  await expect(tile).toHaveText(/Text to image\s*1 output/);
   await composer.pressSequentially('Make it warmer');
   await page.reload();
   await expect(tile).toBeVisible();
