@@ -1,6 +1,6 @@
 import { test, expect } from './support/seed.js';
 import { fixtureMedia } from './support/fake-gpu.js';
-import { expectWorkerStatus, openPreview, prompt } from './support/ui.js';
+import { expectWorkerStatus, openPreview, prompt, send } from './support/ui.js';
 
 test('pick up to 10 images for editing across filters, then replace the draft', async ({
   page,
@@ -127,9 +127,7 @@ test('ask Chat to edit an image from the Library', async ({ page, seed }) => {
     .getByRole('button', { name: 'Save' })
     .click();
 
-  await composer.click();
-  await composer.pressSequentially('Make the sky pink');
-  await composer.press('Enter');
+  await send(page, 'Make the sky pink');
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
 });

@@ -40,6 +40,19 @@ async function mention(page: Page, editor: Locator, label: string) {
   await picker.getByRole('option', { name: label }).click();
 }
 
+test('send a two-line chat message', async ({ page, seed, hasTouch }) => {
+  seed.chat.say({ text: 'Received both lines.' });
+  await page.goto('/chat');
+  const editor = composer(page);
+  await editor.pressSequentially('First line');
+  await editor.press(hasTouch ? 'Enter' : 'Shift+Enter');
+  await editor.pressSequentially('Second line');
+  await expect(editor).toHaveJSProperty('textContent', 'First line\nSecond line');
+  if (hasTouch) await page.getByRole('button', { name: 'Send', exact: true }).click();
+  else await editor.press('Enter');
+  await expect(page.getByText('Received both lines.')).toBeVisible();
+});
+
 test('read a reply, stop one, and keep a draft with a workflow badge across chats', async ({
   page,
   seed,
@@ -223,9 +236,7 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await details.getByRole('button', { name: /^Close/ }).click();
 
   seed.chat.say({ text: 'Here is the same scene again.' });
-  await composer(page).click();
-  await composer(page).pressSequentially('The same scene in winter');
-  await composer(page).press('Enter');
+  await send(page, 'The same scene in winter');
   await expectChat(page, 'Mountain lake');
   await expect(page.getByRole('article', { name: 'Text to image request' })).toBeVisible();
   await expect(

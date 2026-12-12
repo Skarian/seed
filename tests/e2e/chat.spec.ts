@@ -187,7 +187,7 @@ test('read what the assistant did and mention the request in a message', async (
   await page.reload();
   await expect(tile).toBeVisible();
   await expect(composer).toHaveText('Make it warmer');
-  await composer.press('Enter');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await page.getByRole('button', { name: 'View attached request', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Text to image' })).toBeVisible();
 });
