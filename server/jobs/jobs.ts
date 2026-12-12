@@ -37,7 +37,7 @@ export class Jobs {
     this.media = new Media(db, paths, pool.diagnostics);
     this.loras = new Loras(paths);
     this.store = new JobStore(db, pool);
-    this.runner = new JobRunner(this.store, paths, this.loras);
+    this.runner = new JobRunner(this.store, this.media, this.loras);
     this.recovery = new JobRecovery(this.store, this.runner);
     pool.bindJobs({
       pending: (w) =>
@@ -87,6 +87,7 @@ export class Jobs {
     clearInterval(this.timer);
     await this.chain;
     await this.store.tasks();
+    await this.media.previews.drain();
   }
   retrySave(id: string) {
     const job = this.open(id);

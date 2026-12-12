@@ -4,16 +4,16 @@ import { existsSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path';
 import sharp from 'sharp';
 import { fileDigest as digest } from '../core/runtime.js';
-import { assetFile, probe, readAsset, transcode } from './media.js';
-import type { StudioPaths } from '../core/storage.js';
+import { assetFile, type Media, probe, readAsset, transcode } from './media.js';
 
 // Called through the job mutation queue, so deleting the source cannot race extraction.
 export async function pickFrame(
   db: Database.Database,
-  paths: StudioPaths,
+  media: Media,
   sourceId: string,
   seconds: number,
 ) {
+  const { paths, previews } = media;
   const source = readAsset(db, sourceId);
   if (!source || source.kind !== 'video') throw Error('Choose a saved video.');
   const { metadata } = source;
@@ -60,12 +60,13 @@ export async function pickFrame(
       source_asset_id: sourceId,
       source_time_seconds: time,
     };
+    const relative = path.relative(paths.data, file).split(path.sep).join('/');
     db.transaction(() => {
       db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
         id,
         'image',
         `${source.name} · ${time.toFixed(2)}s`,
-        path.relative(paths.data, file).split(path.sep).join('/'),
+        relative,
         JSON.stringify(saved),
         new Date().toISOString(),
       );
@@ -74,6 +75,7 @@ export async function pickFrame(
         .get(sourceId);
       if (note?.note) db.prepare('INSERT INTO asset_notes VALUES (?,?,0)').run(id, note.note);
     })();
+    await previews.warm(id, relative, 'image');
     return { id, url, time_seconds: time, ...saved };
   } catch (error) {
     rmSync(temporary, { force: true });

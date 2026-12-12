@@ -1,18 +1,10 @@
 import { DayCheck, type SelectionProps } from './library-selection.js';
 import { api } from './api.js';
 import { flushSync } from 'react-dom';
-import React, {
-  useContext,
-  useCallback,
-  useEffectEvent,
-  useState,
-  useMemo,
-  useRef,
-  useEffect,
-} from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import type { LibraryAsset } from '../shared/contracts/library.js';
 import { appendedTo } from './library-api.js';
-import { content, thumbnail } from './media-files.js';
+import { thumbnail } from './media-files.js';
 import { useLongPress } from './overlays.js';
 import { CheckIcon, Spinner, cx, icons } from './ui.js';
 const JumpPreviews = React.createContext<
@@ -101,7 +93,7 @@ function useRowLayout(width: number, compact: boolean, target: number, gap: numb
 function useJumpPreviews(rows: GridRow[]) {
   const [batch, setBatch] = useState<React.ContextType<typeof JumpPreviews>>();
   const last = useRef(0);
-  const prepareJump = useCallback(
+  const prepareJump = React.useCallback(
     (top: number, height: number) => {
       const jump = ++last.current,
         ids = new Set<string>();
@@ -110,7 +102,7 @@ function useJumpPreviews(rows: GridRow[]) {
         if (!row || row.top >= top + height) break;
         if (row.top + row.height + 44 > top)
           for (const t of row.tiles)
-            if (t.asset.kind === 'image' && ids.size < 96) ids.add(t.asset.id);
+            if (t.asset.kind !== 'audio' && ids.size < 96) ids.add(t.asset.id);
       }
       if (!ids.size) {
         setBatch(undefined);
@@ -152,7 +144,7 @@ export function LibraryGrid({
   const layout = useRowLayout(frame.width, !!compact, target, gap);
   const { result, top } = useMemo(() => layout(items), [layout, items]);
   const { batch, prepareJump } = useJumpPreviews(result);
-  const jumpTo = useEffectEvent(prepareJump);
+  const jumpTo = React.useEffectEvent(prepareJump);
   useEffect(() => {
     const element = root.current;
     if (!element) return undefined;
@@ -276,8 +268,13 @@ export function LibraryGrid({
     </JumpPreviews.Provider>
   );
 }
-function thumbnailSource(id: string, batch: React.ContextType<typeof JumpPreviews>) {
-  return batch?.ids.has(id) && !batch.images ? undefined : (batch?.images?.[id] ?? thumbnail(id));
+function thumbnailSource(
+  id: string,
+  batch: React.ContextType<typeof JumpPreviews>,
+  ready: boolean,
+) {
+  if (!ready && batch?.ids.has(id) && !batch.images) return undefined;
+  return batch?.images?.[id] ?? thumbnail(id);
 }
 /** One Library tile: the media itself, with its loading and failure states. */
 export function Tile(props: {
@@ -290,17 +287,26 @@ export function Tile(props: {
   children?: React.ReactNode;
 }) {
   const { asset } = props;
-  const batch = useContext(JumpPreviews);
+  const batch = React.useContext(JumpPreviews);
 
   const press = useLongPress(480, () => props.onHold?.());
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [state, setState] = useState<'loading' | 'ready' | 'retry' | 'error'>(
+    asset.kind === 'audio' ? 'ready' : 'loading',
+  );
   const [attempt, setAttempt] = useState(0);
-  const source =
-    state === 'ready' && batch && !batch.images
-      ? thumbnail(asset.id)
-      : thumbnailSource(asset.id, batch);
-  const media = { src: content(asset.id), onError: () => setState('error') };
-  const ready = () => setState('ready');
+  const source = attempt
+    ? thumbnail(asset.id)
+    : thumbnailSource(asset.id, batch, state === 'ready');
+  const failed = () => setState(attempt < 2 ? 'retry' : 'error');
+  useEffect(() => {
+    if (state !== 'retry') return undefined;
+    const retry = () => {
+      setAttempt(attempt + 1);
+      setState('loading');
+    };
+    const timer = setTimeout(retry, 250 * 3 ** attempt);
+    return () => clearTimeout(timer);
+  }, [state, attempt]);
   return (
     <div
       style={{ backgroundColor: asset.dominant_color }}
@@ -326,43 +332,37 @@ export function Tile(props: {
           if (state !== 'error') props.onClick(event);
           else {
             setState('loading');
-            setAttempt((value) => value + 1);
+            setAttempt(0);
           }
         }}
       >
         <span className="pointer-events-none absolute inset-y-0 left-0 block w-full overflow-hidden pointer-coarse:left-[calc(0px-var(--hit-x))] pointer-coarse:w-[var(--media-w)]">
-          {asset.kind === 'image' ? (
+          {asset.kind !== 'audio' ? (
             <img
               key={attempt}
-              {...media}
+              data-kind={asset.kind}
+              onError={failed}
               {...{ elementtiming: 'library-thumbnail' }}
               data-decoded={state === 'ready'}
               src={source}
               alt=""
-              loading="eager"
               decoding="async"
               onLoad={(event) => {
-                void event.currentTarget.decode().then(ready, () => setState('error'));
+                const img = event.currentTarget;
+                const src = img.src;
+                const ready = () => setState('ready');
+                void img.decode().then(ready, () => {
+                  if (img.isConnected && img.src === src) failed();
+                });
               }}
-              className="size-full object-cover"
-            />
-          ) : asset.kind === 'video' ? (
-            <video
-              key={attempt}
-              {...media}
-              muted
-              playsInline
-              preload="metadata"
-              onLoadedData={ready}
               className="size-full object-cover"
             />
           ) : (
             <span className="grid size-full place-items-center bg-panel text-subtle">
-              <audio key={attempt} {...media} preload="metadata" onLoadedMetadata={ready} />
               <span className="scale-150">{icons.audio}</span>
             </span>
           )}
-          {state === 'loading' && !asset.dominant_color && (
+          {(state === 'loading' || state === 'retry') && !asset.dominant_color && (
             <span className="absolute inset-0 grid place-items-center text-subtle">
               <Spinner label={`Loading ${asset.kind}…`} />
             </span>
@@ -372,13 +372,13 @@ export function Tile(props: {
               Media unavailable. Click to retry.
             </span>
           )}
-          {asset.kind === 'video' && (asset.duration !== undefined || state === 'ready') && (
-            <span className="absolute bottom-1.5 right-1.5 grid min-w-6 px-1 place-items-center rounded bg-black/50 text-white [&_svg]:size-3">
-              {asset.duration === undefined
-                ? icons.play
-                : Math.floor(asset.duration / 60) +
+          {(asset.kind === 'video' || asset.duration !== undefined) && (
+            <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/60 px-1 text-xs font-medium text-white [&_svg]:size-3">
+              {asset.kind === 'video' && icons.play}
+              {asset.duration !== undefined &&
+                Math.floor(asset.duration / 60) +
                   ':' +
-                  String(Math.floor(asset.duration) % 60).padStart(2, '0')}
+                  String(Math.floor(asset.duration % 60)).padStart(2, '0')}
             </span>
           )}
           {props.pressed !== undefined && (

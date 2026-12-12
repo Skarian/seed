@@ -13,11 +13,11 @@ import {
 } from '../../shared/workflows.js';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest as digest } from '../core/runtime.js';
-import { probe, videoColor } from '../library/media.js';
+import { probe, type Media } from '../library/media.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import { OutputManifest, type WorkerReceipt } from '../worker/contracts.js';
 import { actionableTransfer, TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
-import { matches, type StudioPaths } from '../core/storage.js';
+import { matches } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { WorkerPool } from '../pool/pool.js';
 import { graphFor } from './graphs.js';
@@ -39,12 +39,12 @@ type Driver = ReturnType<WorkerPool['executionDriver']>;
 export class JobRunner {
   private readonly store: JobStore;
   private readonly pool: WorkerPool;
-  private readonly paths: StudioPaths;
   private readonly loras: Loras;
-  constructor(store: JobStore, paths: StudioPaths, loras: Loras) {
+  private readonly media: Media;
+  constructor(store: JobStore, media: Media, loras: Loras) {
     this.store = store;
     this.pool = store.pool;
-    this.paths = paths;
+    this.media = media;
     this.loras = loras;
   }
   async execute(job: Job, worker: ExecutionWorker) {
@@ -244,7 +244,7 @@ export class JobRunner {
   }
   private outputFile(job: Job) {
     const extension = isVideoWorkflow(job.request.workflow) ? '.mp4' : '.png';
-    return path.join(this.paths.data, 'media/outputs', job.id + '-0' + extension);
+    return path.join(this.media.paths.data, 'media/outputs', job.id + '-0' + extension);
   }
   private finishCancellation(job: Job) {
     if (!this.store.cancelled(job.id) || job.outputs.length) return false;
@@ -284,7 +284,8 @@ export class JobRunner {
     if (!(await intact())) throw new TransferIntegrityError('Saved output checksum failed.');
     const media = image ? await verifyImage(file) : await verifyVideo(file);
     if (this.store.get(job.id)?.worker?.quit_now || this.finishCancellation(job)) return;
-    this.publish(job, w, file, { ...media, ...outputMetadata(job, w, output) });
+    const relative = path.relative(this.media.paths.data, file).split(path.sep).join('/');
+    this.publish(job, w, relative, { ...media, ...outputMetadata(job, w, output) });
     try {
       this.loras.markVerified(assignment(job).loras, job.id, 'worker:' + w.worker_class);
     } catch {
@@ -292,11 +293,10 @@ export class JobRunner {
     }
   }
   /** Adds the saved output to the Library and completes the job, in one transaction. */
-  private publish(job: Job, w: ExecutionWorker, file: string, metadata: object) {
+  private publish(job: Job, w: ExecutionWorker, relative: string, metadata: object) {
     const id = job.id + '-0';
+    const kind = isVideoWorkflow(job.request.workflow) ? 'video' : 'image';
     this.store.db.transaction(() => {
-      const kind = isVideoWorkflow(job.request.workflow) ? 'video' : 'image',
-        relative = path.relative(this.paths.data, file).split(path.sep).join('/');
       this.store.db
         .prepare('INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?)')
         .run(id, kind, 'Generated ' + kind, relative, JSON.stringify(metadata), job.created_at);
@@ -311,6 +311,8 @@ export class JobRunner {
       }
       this.store.settle(job, 'completed', null);
     })();
+    // Cache work must not delay acknowledgement of the saved output.
+    void this.media.previews.warm(id, relative, kind);
   }
 }
 
@@ -326,7 +328,7 @@ async function verifyImage(file: string) {
 async function verifyVideo(file: string) {
   const m = await probe(file);
   if (!m.has_video || !m.duration) throw new TransferIntegrityError('Invalid video output.');
-  return { ...m, dominant_color: await videoColor(file) };
+  return m;
 }
 /** How an output was made, saved with it in the Library. */
 function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof WorkerOutput>) {

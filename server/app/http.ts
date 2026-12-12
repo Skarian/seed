@@ -20,7 +20,6 @@ import { Activity } from '../jobs/activity.js';
 import { Jobs } from '../jobs/jobs.js';
 import { registerJobs } from '../jobs/routes.js';
 import { sweepMediaCaches } from '../library/cache.js';
-import { Previews } from '../library/previews.js';
 import { registerLibrary } from '../library/routes.js';
 import { LocalSetup, type LocalSetupService } from '../local/setup.js';
 import { LocalWorker } from '../local/worker.js';
@@ -140,11 +139,6 @@ export async function createApp(options: {
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
     const activity = new Activity(paths);
     const chats = new Chats(db, paths, jobs, options.chatFetch);
-    const previews = new Previews(paths.data, paths.cache, (id, color) => {
-      db.prepare(
-        "UPDATE assets SET metadata_json=json_set(metadata_json,'$.dominant_color',?) WHERE id=?",
-      ).run(color, id);
-    });
     const sweepCaches = () =>
       sweepMediaCaches(db, paths, jobs, (failure) =>
         record('media.cache_cleanup', failure, 'warn'),
@@ -203,7 +197,7 @@ export async function createApp(options: {
         ? fail(reply, statusCode, 'invalid_request', 'Check the request and try again.')
         : fail(reply, 500, 'internal_error', 'seed could not complete this request.');
     });
-    registerLibrary(app, db, paths, jobs.media, previews, jobs, sweepCaches, (code) =>
+    registerLibrary(app, db, paths, jobs.media, jobs, sweepCaches, (code) =>
       record('media.delete_cleanup', { code }, 'warn'),
     );
     registerDiagnostics(app, diagnostics);

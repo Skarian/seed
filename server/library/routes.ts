@@ -130,7 +130,7 @@ function registerPreviews(app: FastifyInstance, db: Database.Database, previews:
     async ({ body }) => {
       const rows = db
         .prepare<[string], { id: string; relative_path: string }>(
-          `SELECT id,relative_path FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND kind='image' AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
+          `SELECT id,relative_path FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND kind IN ('image','video') AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
         )
         .all(JSON.stringify(body.ids));
       const images: Record<string, string> = {};
@@ -153,18 +153,18 @@ function registerPreviews(app: FastifyInstance, db: Database.Database, previews:
     async (request, reply) => {
       const id = request.params.id;
       const row = db
-        .prepare<[string], { relative_path: string; sha256: unknown }>(
-          `SELECT relative_path, json_extract(${metadataSql()},'$.sha256') AS sha256 FROM assets WHERE id=? AND kind='image' AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
+        .prepare<[string], { relative_path: string; kind: 'image' | 'video'; sha256: unknown }>(
+          `SELECT relative_path,kind, json_extract(${metadataSql()},'$.sha256') AS sha256 FROM assets WHERE id=? AND kind IN ('image','video') AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
         )
         .get(id);
-      if (!row) return fail(reply, 404, 'not_found', 'Image not found.');
+      if (!row) return fail(reply, 404, 'not_found', 'Preview not found.');
       // A ready original is never rewritten and ids are never reused, so a preview URL is content-stable.
-      const size = request.query.size === '1280' ? 1280 : 384,
+      const size = row.kind === 'image' && request.query.size === '1280' ? 1280 : 384,
         etag = `"${typeof row.sha256 === 'string' ? row.sha256 : id}-${size}"`;
       reply.header('Cache-Control', 'private, max-age=31536000, immutable').header('ETag', etag);
       if (request.headers['if-none-match'] === etag) return reply.code(304).send();
       try {
-        const file = await previews.get(id, row.relative_path, size);
+        const file = await previews.get(id, row.relative_path, size, row.kind);
         return reply.type('image/webp').send(createReadStream(file));
       } catch {
         reply.header('Cache-Control', 'no-store').removeHeader('ETag');
@@ -178,11 +178,11 @@ export function registerLibrary(
   db: Database.Database,
   paths: StudioPaths,
   media: Media,
-  previews: Previews,
   jobs: LibraryJobs,
   sweepCaches: () => Promise<unknown>,
   cleanupFailed: (code: string) => void,
 ) {
+  const { previews } = media;
   media.register(app);
   registerAssetLists(app, db, media, paths.data);
   registerSelections(
@@ -197,7 +197,7 @@ export function registerLibrary(
     (request, reply) =>
       jobs.serialize(() =>
         conflict(reply, 'frame_save_failed', () =>
-          pickFrame(db, paths, request.params.id, request.body.time_seconds),
+          pickFrame(db, media, request.params.id, request.body.time_seconds),
         ),
       ),
   );

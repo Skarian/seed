@@ -1,8 +1,26 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { ffmpegPath } from '../core/runtime.js';
 import sharp from 'sharp';
 import { mkdir, rename, readFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
+async function videoStill(file: string) {
+  if (!ffmpegPath) throw Error('FFmpeg is unavailable.');
+  const { stdout } = await promisify(execFile)(
+    ffmpegPath,
+    [
+      ...'-nostdin -loglevel error -threads 1 -i'.split(' '),
+      file,
+      ...'-map 0:v:0 -frames:v 1 -vf'.split(' '),
+      "scale='min(384,iw)':'min(384,ih)':force_original_aspect_ratio=decrease",
+      ...'-f image2pipe -vcodec png pipe:1'.split(' '),
+    ],
+    { encoding: 'buffer', timeout: 10000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
+  );
+  return stdout;
+}
 export class Previews {
   private pending = new Map<string, Promise<string>>();
   private blocked = new Set<string>();
@@ -17,6 +35,7 @@ export class Previews {
     this.root = realpathSync.native(data) + path.sep;
     this.cache = cache;
   }
+  drain = () => this.chain;
   async withDeletion<T>(assetIds: string[], operation: () => T | Promise<T>): Promise<T> {
     // Fence admission before waiting: another size must not join behind the drain.
     for (const id of assetIds) this.blocked.add(id);
@@ -40,14 +59,21 @@ export class Previews {
     if (!realpathSync.native(file).startsWith(root)) throw Error('Invalid preview source.');
     return target;
   }
-  get(id: string, relative: string, size: 384 | 1280) {
+  async warm(id: string, relative: string, kind: 'image' | 'video' | 'audio') {
+    if (kind === 'audio') return;
+    try {
+      await this.get(id, relative, 384, kind);
+    } catch {
+      // A failed derivative must never invalidate a save. GET can try again.
+    }
+  }
+  get(id: string, relative: string, size: 384 | 1280, kind: 'image' | 'video' = 'image') {
     const key = id + '-' + size,
       existing = this.pending.get(key);
-    if (this.blocked.has(id)) return Promise.reject(Error('This image is being deleted.'));
+    if (this.blocked.has(id)) return Promise.reject(Error('This asset is being deleted.'));
     if (existing) return existing;
     const cached = this.cached(id, relative, size);
     if (cached) return Promise.resolve(cached);
-    if (this.pending.size >= 128) return Promise.reject(Error('Preview queue is busy.'));
     const operation = this.chain.then(async () => {
       const file = path.resolve(this.data, relative),
         root = this.root;
@@ -56,7 +82,7 @@ export class Previews {
         target = path.join(directory, key + '.webp');
       if (existsSync(target)) return target;
       await mkdir(directory, { recursive: true });
-      await sharp(file)
+      await sharp(kind === 'video' ? await videoStill(file) : file)
         .rotate()
         .resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
         .webp({ quality: 92 })
