@@ -97,6 +97,7 @@ function fakeRuntime(paths: StudioPaths) {
       return Promise.resolve(connection);
     }),
     stop: vi.fn(stopped),
+    unloadModels: vi.fn(() => Promise.resolve(true)),
     close: vi.fn(stopped),
     connection: () => connection,
     get alive() {

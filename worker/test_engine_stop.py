@@ -88,7 +88,8 @@ async def worker_loop(queue, stop):
 async def test_stop_requires_the_engine_token(tmp_path, monkeypatch, headers):
     client, server, interrupts = await engine(tmp_path, monkeypatch)
     try:
-        assert (await client.post("/studio/stop", headers=headers)).status == 401
+        for action in ("stop", "unload"):
+            assert (await client.post("/studio/" + action, headers=headers)).status == 401
         assert server.seed_stopping is False and interrupts == []
     finally:
         await client.close()
@@ -117,6 +118,8 @@ async def test_stop_ends_the_job_then_unloads_then_exits_through_comfyui(tmp_pat
     done = asyncio.Event()
     pump = asyncio.create_task(worker_loop(queue, done))
     try:
+        assert (await client.post("/studio/unload", headers=HEADERS)).status == 409
+        assert not queue.flags and not interrupts
         response = await client.post("/studio/stop", headers=HEADERS)
         assert response.status == 200 and server.seed_stopping is True
         second = await client.post("/studio/stop", headers=HEADERS)
@@ -131,6 +134,23 @@ async def test_stop_ends_the_job_then_unloads_then_exits_through_comfyui(tmp_pat
         assert spool.job_directory(tmp_path, running).joinpath("cancel.json").exists()
         assert not spool.job_directory(tmp_path, running).joinpath("manifest.json").exists()
         assert spool.job_directory(tmp_path, pending).joinpath("manifest.json").exists()
+    finally:
+        done.set()
+        await pump
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_idle_unload_waits_for_the_prompt_worker_and_keeps_engine_alive(
+    tmp_path, monkeypatch
+):
+    client, server, interrupts = await engine(tmp_path, monkeypatch)
+    done = asyncio.Event()
+    pump = asyncio.create_task(worker_loop(server.prompt_queue, done))
+    try:
+        assert (await client.post("/studio/unload", headers=HEADERS)).status == 204
+        assert server.prompt_queue.passes == [["free_memory", "unload_models"], ["seed_stop"]]
+        assert not interrupts and not server.left and not server.seed_stopping
     finally:
         done.set()
         await pump

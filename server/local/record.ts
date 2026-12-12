@@ -120,7 +120,7 @@ export function mirror(record: LocalWorkerRecord, status: WorkerStatus, now: num
   else delete record.current_phase;
   if (record.ready) record.ready_at ??= new Date(now).toISOString();
 }
-/** Ends the job's reservation; a warm engine stays loaded until the idle deadline. */
+/** Ends the reservation and sets the idle engine's shutdown deadline. */
 export function release(record: LocalWorkerRecord, alive: boolean, now: number) {
   delete record.current_job_id;
   delete record.attempt_id;

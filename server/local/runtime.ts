@@ -36,6 +36,21 @@ type Session = {
   stop?: Promise<StopOutcome>;
 };
 
+async function engineAction(session: Session, action: 'stop' | 'unload', timeout: number) {
+  try {
+    const response = await fetch(session.comfyOrigin + '/studio/' + action, {
+      method: 'POST',
+      headers: { 'X-Studio-Engine-Token': session.engineToken },
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeout),
+    });
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 const execute = promisify(execFile);
 export const localRoot = (paths: StudioPaths, root?: string) =>
   path.resolve(root ?? process.env.SEED_LOCAL_ROOT ?? path.join(paths.data, 'local-worker'));
@@ -334,6 +349,12 @@ export class LocalRuntime {
     current.keepAwake = wanted;
     current.process.stdin.write('keep_awake ' + (wanted ? 'on' : 'off') + '\n');
   }
+  unloadModels() {
+    const session = this.current;
+    return session && !session.recoverOnly
+      ? engineAction(session, 'unload', 120000)
+      : Promise.resolve(true);
+  }
   /** Asks the engine to end any job, free the GPU and exit, then waits for that exit. */
   stop(timeout = 120000): Promise<StopOutcome> {
     const current = this.current;
@@ -347,15 +368,7 @@ export class LocalRuntime {
     if (current.recoverOnly) current.process.stdin.end();
     const deadline = Date.now() + timeout;
     while (!current.exited && Date.now() < deadline) {
-      if (!current.recoverOnly)
-        await fetch(current.comfyOrigin + '/studio/stop', {
-          method: 'POST',
-          headers: { 'X-Studio-Engine-Token': current.engineToken },
-          redirect: 'error',
-          signal: AbortSignal.timeout(1000),
-        })
-          .then((response) => response.body?.cancel())
-          .catch(() => {});
+      if (!current.recoverOnly) await engineAction(current, 'stop', 1000);
       await delay(250);
     }
     if (!current.exited) return { outcome: 'stop_pending' };

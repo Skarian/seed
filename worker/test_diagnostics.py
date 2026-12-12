@@ -70,6 +70,8 @@ def test_cloud_and_local_share_one_launch_with_one_flag_list(tmp_path, monkeypat
     file.write_text(json.dumps(config(tmp_path)))
     local = run.local_config(file)
     assert local["port"] == 9001
+    assert "--disable-partner-nodes" in run.launch_config(local)
+    assert "--disable-partner-nodes" not in command
     assert run.launch_config(local)[-3:] == command[-3:]
     paths = json.loads((tmp_path / "runtime/extra-model-paths.yaml").read_text())
     assert (

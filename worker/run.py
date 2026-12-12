@@ -42,11 +42,7 @@ def launch_config(config):
     spool = workspace / ".seed/spool"
     for directory in (spool / "inputs", spool / "outputs", runtime / "comfy-user"):
         directory.mkdir(parents=True, exist_ok=True)
-    folders = {
-        "diffusion_models": "diffusion_models",
-        "text_encoders": "text_encoders",
-        "vae": "vae",
-    }
+    folders = {name: name for name in ("diffusion_models", "text_encoders", "vae")}
     paths = {
         "seed": {"base_path": str(config["models"]), **folders, "loras": "loras"},
         "seed_adapters": {"base_path": str(workspace / "ComfyUI/models"), "loras": "loras"},
@@ -71,6 +67,7 @@ def launch_config(config):
         str(spool / "outputs"),
         "--user-directory",
         str(runtime / "comfy-user"),
+        *([] if config.get("prepare_models") else ["--disable-partner-nodes"]),
         "--disable-all-custom-nodes",
         "--whitelist-custom-nodes",
         "comfy_seed",

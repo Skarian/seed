@@ -39,6 +39,9 @@ editing does not support LoRAs.
 
 Windows stays awake while a job is assigned. The display can still turn off.
 
+After saving an output, Seed checks for queued work. If the local GPU is idle,
+ComfyUI unloads its models and clears the execution cache.
+The engine process and its CUDA context stay available for the next request.
 The engine stops 20 minutes after the last output is saved. **Unload now** on
 the This PC card does the same at once, whenever no job is running.
 **Pause after current** and **Turn off after current** let the running output
