@@ -69,6 +69,9 @@ test('read a reply, stop one, and keep a draft with a workflow badge across chat
       'or open [your Library](/library). [Run this](javascript:alert(1)) <b>not bold</b>',
   });
   await page.goto('/chat');
+  const reasoning = page.getByRole('button', { name: /^Reasoning (On|Off)$/ });
+  await expect(reasoning).toHaveAttribute('aria-pressed', 'false');
+  await reasoning.click();
   await send(page, 'Where do I find my images?');
   const reply = page.getByRole('main');
   await expect(reply.getByRole('link', { name: 'the guide' })).toHaveAttribute(
@@ -94,6 +97,7 @@ test('read a reply, stop one, and keep a draft with a workflow badge across chat
   // A reply that is still being written stops at once: there is nothing else to cancel.
   seed.chat.say('until stopped');
   await clickInSidebar(page, 'New chat');
+  await expect(reasoning).toHaveAttribute('aria-pressed', 'false');
   await send(page, 'A pine forest in fog');
   const stop = page.getByRole('button', { name: 'Stop', exact: true });
   await stop.click();
@@ -123,6 +127,7 @@ test('read a reply, stop one, and keep a draft with a workflow badge across chat
   }, welcome);
   await clickInSidebar(page, 'Open chat: Questions');
   await expect(page.getByRole('link', { name: 'the guide' })).toBeVisible();
+  await expect(reasoning).toHaveAttribute('aria-pressed', 'true');
   await clickInSidebar(page, 'Open chat: Mountain lake');
   await expect(composer(page)).toContainText('Make it a with snow');
   await expect(page.getByText('A pine forest in fog')).toBeVisible();

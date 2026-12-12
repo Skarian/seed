@@ -166,7 +166,7 @@ export function createChatAgent(options: {
       systemPrompt: options.systemPrompt,
       messages: [],
       tools: tools(),
-      thinkingLevel: options.reasoning === false ? 'off' : 'medium',
+      thinkingLevel: options.reasoning ? 'medium' : 'off',
     },
     toolExecution: 'sequential',
     // A tool such as use_workflow can change which tools the next call offers.
@@ -193,7 +193,7 @@ export function createChatAgent(options: {
           delete body.max_completion_tokens;
           delete body.store;
           body.provider = { order: ['parasail'], allow_fallbacks: true, require_parameters: true };
-          body.reasoning = { enabled: options.reasoning !== false };
+          body.reasoning = { enabled: options.reasoning ?? false };
           delete body.reasoning_effort;
           body.stream_options = { include_usage: true };
           return body;

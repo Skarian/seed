@@ -147,6 +147,7 @@ it('only skips images for unambiguous settings changes', () => {
 it('generates a title in a separate tool-free call from only the first message', () =>
   scripted(async ({ chats, titleRequests }) => {
     let chat = chats.create('sfw');
+    expect(chat.reasoning).toBe(false);
     chats.send(chat.id, {
       version: chat.version,
       text: 'Create a quiet mountain landscape',

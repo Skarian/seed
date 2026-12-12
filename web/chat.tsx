@@ -174,7 +174,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
   }, [attachment, chatId, inputs, composer]);
   const draftKey = `draft.${chatId ?? ''}`;
   const [text, setText] = useState(() => (chatId ? remembered.get(draftKey) : unsaved));
-  const [local, setLocal] = useState({ reasoning: true });
+  const [local, setLocal] = useState({ reasoning: false });
   const { body, requests } = requestAttachments(chat, text);
   const prefix = requests.map((item) => item.token + ' ').join('');
   const mentions = useMentions(chat, inputs, text, props.onOpen, requests, draft.branch);

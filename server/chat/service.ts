@@ -130,7 +130,7 @@ export class Chats {
       title: 'New chat',
       version: 0,
       epoch: 0,
-      reasoning: true,
+      reasoning: false,
       messages: [],
       groups: [],
       assets: [],
