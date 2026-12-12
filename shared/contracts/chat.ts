@@ -176,12 +176,6 @@ export const ChatMessageBody = Closed({
   workflow: Type.Optional(Workflow),
 });
 export type ChatMessageBody = Static<typeof ChatMessageBody>;
-export const QueueChange = Closed({
-  id: Type.String(),
-  text: Nullable(ChatMessageBody.properties.text),
-  workflow: Type.Optional(Workflow),
-});
-export type QueueChange = Static<typeof QueueChange>;
 export const CardParams = Type.Object({ ...IdParams.properties, card: Type.String() });
 export type CardParams = Static<typeof CardParams>;
 export const DecisionBody = Closed({

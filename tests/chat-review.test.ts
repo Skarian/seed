@@ -152,7 +152,7 @@ it('a request that fails to start admits no jobs until retried, and leaves start
     expect(jobs.all()).toHaveLength(2);
   }));
 
-it('keeps preparing an approval while the next turn is stopped and its queue drains', () =>
+it('keeps preparing an approval across Stop and manual queue delivery', () =>
   scripted(async (studio) => {
     const { chats, jobs, queue } = studio;
     const c = await drafted(studio),
@@ -177,9 +177,14 @@ it('keeps preparing an approval while the next turn is stopped and its queue dra
     chats.stop(c.id);
     try {
       await expect.poll(() => chats.view(c.id).activity).toBe('preparing');
-      expect(() => chats.changeQueued(c.id, { id: queued.id, text: null })).toThrow(
-        'no longer queued',
-      );
+      expect(chats.view(c.id).queued).toEqual([queued]);
+      const resumed = send('And keep the colors');
+      expect(resumed.messages.slice(-3, -1).map((m) => m.text)).toEqual([
+        queued.text,
+        'And keep the colors',
+      ]);
+      await expect.poll(() => chats.view(c.id).activity).toBe('preparing');
+      expect(() => chats.removePending(c.id, queued.id)).toThrow('no longer pending');
     } finally {
       prepared.open();
     }

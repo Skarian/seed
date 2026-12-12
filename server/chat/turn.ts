@@ -1,17 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
-import type {
-  ChatAccounting,
-  ChatCard,
-  ChatMessage,
-  ChatMessageBody,
-} from '../../shared/contracts/chat.js';
+import type { ChatAccounting, ChatMessage, ChatMessageBody } from '../../shared/contracts/chat.js';
 import { errorMessage } from '../core/http.js';
 import {
-  agentMentionContext,
+  conversationMessages,
   bindChatMentions,
   compactConversation,
-  settingsOnlyMessage,
   toolAssetsOf,
   turnContext,
   requestScope,
@@ -30,7 +24,6 @@ import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
 import { turnTools } from './request-tools.js';
 import {
   allCards,
-  latest,
   moveGroup,
   now,
   openGroup,
@@ -39,7 +32,7 @@ import {
   type ChatStore,
   type StoredChat,
 } from './store.js';
-import { createReadInputTool, visualContext, type VisualRange } from './visual-context.js';
+import { createReadInputTool, sampleInputs, selectedAssets } from './visual-context.js';
 
 type Turn = { id: string; epoch: number; runId: string };
 /** Closes a finished turn: its transcript, where its revisions sit, and its review. */
@@ -82,11 +75,7 @@ export class ChatTurns {
   abort(id: string) {
     this.agents.get(id)?.abort();
   }
-  message(
-    chat: StoredChat,
-    input: Omit<ChatMessageBody, 'version'>,
-    previous?: ChatMessage,
-  ): ChatMessage {
+  message(chat: StoredChat, input: ChatMessageBody): ChatMessage {
     if (!input.text.trim() || input.text.length > 16000)
       throw Error('Write a message of 1–16000 characters.');
     const requests = mentionedRequests(chat, input.text);
@@ -102,13 +91,13 @@ export class ChatTurns {
       mentionBindings.map((b) => b.asset_id),
     );
     return {
-      id: previous?.id ?? randomUUID(),
+      id: randomUUID(),
       role: 'user',
       text: input.text,
       workflow: input.workflow,
       mention_bindings: mentionBindings,
       assets: input.assets,
-      created_at: previous?.created_at ?? now(),
+      created_at: now(),
     };
   }
   start(chat: StoredChat, key: string) {
@@ -121,11 +110,12 @@ export class ChatTurns {
     const workflow =
       batch.filter((m) => m.workflow).at(-1)?.workflow ??
       (requests.at(-1) ?? recent.at(-1))?.workflow;
-    const assets = [...new Set(batch.flatMap((m) => m.assets))];
-    const mentioned = batch.flatMap((m) => m.mention_bindings?.map((b) => b.asset_id) ?? []);
-    const text = batch.map((m) => m.text).join('\n');
-    const inputs = requests.length ? requests : recent;
-    const selected = this.selectedAssets(chat, { text, assets }, mentioned, inputs);
+    const { text, assets, selected } = selectedAssets(
+      this.store,
+      chat,
+      batch,
+      requests.length ? requests : recent,
+    );
     const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, workflow ?? null);
     const needsTitle = !chat.messages.some((m) => m.role === 'user') && !chat.title_manual;
     chat.assets = [...new Set([...chat.assets, ...assets])];
@@ -163,8 +153,9 @@ export class ChatTurns {
       this.agents.delete(chat.id);
       if (this.closing) return;
       const next = this.store.get(chat.id);
+      if (next.epoch !== turn.epoch || !next.queued?.length) return;
       try {
-        if (next.queued?.length) this.store.collectOutputs(next);
+        this.store.collectOutputs(next);
         this.start(next, key);
       } catch (error) {
         next.error = errorMessage(error);
@@ -178,27 +169,6 @@ export class ChatTurns {
       } catch (error) {
         this.store.patch(chat.id, (current) => (current.title_error = errorMessage(error)));
       }
-  }
-  /** The attachments a turn shows the agent: new, mentioned and request inputs, or else the
-   * latest attachments, unless the message only changes settings. */
-  private selectedAssets(
-    chat: StoredChat,
-    input: Pick<ChatMessageBody, 'text' | 'assets'>,
-    mentioned: string[],
-    contextCards: ChatCard[],
-  ) {
-    const settingsOnly = settingsOnlyMessage(input.text);
-    const inherited = settingsOnly
-      ? []
-      : contextCards.flatMap((c) => latest(c).request.references?.map((r) => r.asset_id) ?? []);
-    const priorInputs =
-      !input.assets.length && !inherited.length && !settingsOnly
-        ? (chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [])
-        : [];
-    const selected = [...new Set([...input.assets, ...mentioned, ...inherited, ...priorInputs])];
-    if (selected.filter((asset) => this.store.jobs.media.get(asset)?.kind === 'image').length > 9)
-      throw Error('Choose at most nine images for this message.');
-    return selected;
   }
   private generateTitle(id: string, firstMessage: string, key: string) {
     const agent = createChatAgent({
@@ -276,29 +246,15 @@ export class ChatTurns {
       chat = store.get(turn.id);
     const { prompt: snapshot, workflow } = runOf(chat, turn.runId);
     const contextCards = allCards(chat).filter((c) => contextCardIds.includes(c.id));
-    // Sample the clips the context requests chose from each video.
-    const ranges = new Map<string, VisualRange[]>();
-    for (const ref of contextCards.flatMap((c) => latest(c).request.references ?? []))
-      if (ref.range)
-        ranges.set(ref.asset_id, [
-          ...(ranges.get(ref.asset_id) ?? []),
-          { ...ref.range, input_id: ref.id },
-        ]);
-    const visual = await visualContext(
-      store.paths.data,
-      selected.map((assetId) => store.jobs.media.get(assetId)).filter((asset) => asset !== null),
-      ranges,
-    );
+    const visual = await sampleInputs(store, selected, contextCards);
     if (store.get(turn.id).epoch !== turn.epoch) return undefined;
     const manifest = store.contextAssets(chat);
     const toolAssets = toolAssetsOf(manifest);
-    const scopes = contextCards.map(requestScope);
-    const history = chat.messages
-      .filter((m) => m.role !== 'event' && m.id !== turn.runId)
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        ...agentMentionContext(m.text, m.mention_bindings, toolAssets, scopes),
-      }));
+    const history = conversationMessages(
+      chat.messages.filter((m) => m.id !== turn.runId),
+      toolAssets,
+      contextCards,
+    );
     const compact = await compactConversation(history, chat.summary, async (input) => {
       const summarizer = createChatAgent({
         apiKey: key,
@@ -317,40 +273,80 @@ export class ChatTurns {
     afterSummary.summary = compact.summary;
     runOf(afterSummary, turn.runId).summary = compact.summary;
     store.save(afterSummary);
-    const context = JSON.stringify(
-      turnContext(chat, turn.runId, {
-        manifest,
-        toolAssets,
-        loras: workflow ? store.eligibleLoras(chat.mode, workflow) : [],
-        visual,
-        compact,
-        contextCardIds,
-        jobs: store.chatJobs(chat),
-      }),
-    );
-    if (context.length > 400000)
-      throw Error(
-        'Current requests and attachments exceed the context budget. Start another chat with fewer assets.',
-      );
+    const context = turnContext(chat, turn.runId, {
+      manifest,
+      toolAssets,
+      loras: workflow ? store.eligibleLoras(chat.mode, workflow) : [],
+      visual,
+      compact,
+      contextCardIds,
+      jobs: store.chatJobs(chat),
+    });
     const tools = turnTools(store, turn, toolAssets, {
       workflow: workflow ?? undefined,
-      readInput: toolAssets.some((a) => a.kind === 'video')
-        ? createReadInputTool({
-            data: store.paths.data,
-            assets: toolAssets,
-            getAsset: (assetId) => store.jobs.media.get(assetId) ?? undefined,
-          })
-        : undefined,
+      readInput: createReadInputTool({
+        data: store.paths.data,
+        assets: toolAssets,
+        getAsset: (assetId) => store.jobs.media.get(assetId) ?? undefined,
+      }),
     });
     const agent = createChatAgent({
       apiKey: key,
       systemPrompt: snapshot.system,
       tools,
+      beforeStep: (active) => this.steer(turn, active, toolAssets),
       reasoning: chat.reasoning,
       fetch: this.transport,
       onAccounting: account,
     });
+    if (afterSummary.queued?.length) {
+      await this.steer(turn, agent, toolAssets);
+      if (store.get(turn.id).epoch !== turn.epoch) return undefined;
+    }
     return { agent, context, images: visual.images };
+  }
+  private async steer(
+    turn: Turn,
+    agent: Agent,
+    tools: ReturnType<typeof toolAssetsOf>,
+  ): Promise<void> {
+    const { store } = this;
+    const chat = store.get(turn.id),
+      batch = chat.queued;
+    if (!batch?.length || chat.epoch !== turn.epoch) return;
+    const cards = batch.flatMap((m) => mentionedRequests(chat, m.text));
+    const { selected, assets } = selectedAssets(store, chat, batch, cards, false);
+    const visual = await sampleInputs(store, selected, cards);
+    const current = store.get(turn.id);
+    if (current.epoch !== turn.epoch) return;
+    if (batch.some((m, i) => current.queued?.[i]?.id !== m.id)) {
+      await this.steer(turn, agent, tools);
+      return;
+    }
+    current.assets = [...new Set([...current.assets, ...assets])];
+    const manifest = store.contextAssets(current);
+    // Existing tool closures share this array. Keep earlier handles in place.
+    tools.splice(0, tools.length, ...toolAssetsOf(manifest));
+    const recent = conversationMessages(batch, tools, cards);
+    const context = turnContext(current, turn.runId, {
+      manifest,
+      toolAssets: tools,
+      visual,
+      compact: { recent, summary: undefined },
+      contextCardIds: cards.map((c) => c.id),
+      jobs: store.chatJobs(current),
+    });
+    const text = 'New user messages (data):\n' + context;
+    agent.steer({
+      role: 'user',
+      timestamp: Date.now(),
+      content: [{ type: 'text', text }, ...visual.images],
+    });
+    current.queued?.splice(0, batch.length);
+    current.messages.splice(-1, 0, ...batch);
+    runOf(current, turn.runId).source_assets?.push(...assets);
+    current.version++;
+    store.save(current);
   }
   private record(agent: Agent, turn: Turn) {
     let lastUpdate = 0,

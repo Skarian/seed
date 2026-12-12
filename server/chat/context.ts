@@ -1,6 +1,7 @@
 import {
   requestMentionPattern,
   type ChatCard,
+  type ChatMessage,
   type MentionBinding,
   type TurnStep,
 } from '../../shared/contracts/chat.js';
@@ -77,6 +78,19 @@ export function mentionedRequests(chat: StoredChat, text: string) {
     if (!card) throw Error('A mentioned request is not in this chat.');
     return card;
   });
+}
+export function conversationMessages(
+  messages: ChatMessage[],
+  assets: ToolAsset[],
+  cards: ChatCard[],
+) {
+  const scopes = cards.map(requestScope);
+  return messages
+    .filter((m) => m.role !== 'event')
+    .map((m) => ({
+      role: m.role,
+      ...agentMentionContext(m.text, m.mention_bindings, assets, scopes),
+    }));
 }
 type Scope = ReturnType<typeof requestScope>;
 /** The request input a mention names: its explicit id, or the one input with its numbered label. */
@@ -312,7 +326,7 @@ export function turnContext(
   parts: {
     manifest: Manifest;
     toolAssets: ToolAsset[];
-    loras: ReturnType<ChatStore['eligibleLoras']>;
+    loras?: ReturnType<ChatStore['eligibleLoras']>;
     visual: Awaited<ReturnType<typeof visualContext>>;
     compact: Awaited<ReturnType<typeof compactConversation>>;
     contextCardIds: string[];
@@ -323,8 +337,8 @@ export function turnContext(
   const defaultLabels = inputLabels(
     toolAssets.map((a) => ({ ...a, id: a.handle, role: 'reference' })),
   );
-  return {
-    available_loras: loraCatalog(parts.loras),
+  const text = JSON.stringify({
+    available_loras: parts.loras && loraCatalog(parts.loras),
     worker_policy:
       'Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.',
     last_attempt: lastAttempt(chat, runId),
@@ -380,5 +394,10 @@ export function turnContext(
         ...(c.based_on ? { based_on: c.based_on.card_id } : {}),
         prompt_start: latest(c).request.prompt.slice(0, 120),
       })),
-  };
+  });
+  if (text.length > 400000)
+    throw Error(
+      'Current requests and attachments exceed the context budget. Start another chat with fewer assets.',
+    );
+  return text;
 }

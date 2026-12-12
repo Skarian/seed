@@ -276,7 +276,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           error={error}
           ready={!held && configured && !!text.trim() && !mentions.missing}
           onStop={
-            chat?.activity === 'thinking'
+            chat?.activity === 'thinking' && !text.trim()
               ? () =>
                   void actions
                     .stop(chat.id)
@@ -322,12 +322,11 @@ function Actions(props: {
         )}
       </span>
       {props.children}
-      {props.onStop && (
+      {props.onStop ? (
         <Button variant="danger-outline" onClick={props.onStop}>
           Stop
         </Button>
-      )}
-      {connection.state === 'offline' ? (
+      ) : connection.state === 'offline' ? (
         <Button onClick={connection.reconnect}>Reconnect</Button>
       ) : (
         <Button type="submit" variant="primary" disabled={!props.ready}>

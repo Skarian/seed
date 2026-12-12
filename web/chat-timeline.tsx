@@ -9,7 +9,7 @@ import { Transcript } from './chat-transcript.js';
 import { workflowNames } from './format.js';
 import { MediaThumb, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { Button, TextArea, Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
+import { Button, Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
@@ -221,62 +221,10 @@ function HistoryGroup({
   );
 }
 
-function QueuedMessage(props: TimelineProps & { message: ChatMessage }) {
-  const { message, chat } = props;
-  const actions = useChatActions();
-  const { run, error, busy } = useRun();
-  const [edit, setEdit] = useState<string>();
-  const change = (text?: string) =>
-    run(async () => {
-      await actions.changeQueued(chat.id, {
-        id: message.id,
-        text: text ?? null,
-        workflow: text ? workflowIn(text) : undefined,
-      });
-      setEdit(undefined);
-    });
-  return (
-    <div className="grid gap-1">
-      {edit === undefined ? (
-        <Message {...props} />
-      ) : (
-        <TextArea
-          className="ml-auto w-chat-lane"
-          aria-label="Queued message"
-          value={edit}
-          maxLength={16000}
-          onChange={(e) => setEdit(e.target.value)}
-        />
-      )}
-      <div className="flex items-center justify-end gap-1 text-sm text-muted">
-        <span>Queued</span>
-        {edit === undefined ? (
-          <>
-            <Button size="sm" variant="ghost" onClick={() => setEdit(message.text)}>
-              Edit
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => change()}>
-              Remove
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button size="sm" variant="ghost" onClick={() => setEdit(undefined)}>
-              Cancel
-            </Button>
-            <Button size="sm" disabled={busy || !edit.trim()} onClick={() => change(edit.trim())}>
-              Save
-            </Button>
-          </>
-        )}
-      </div>
-      {error && <Notice tone="danger">{error}</Notice>}
-    </div>
-  );
-}
-
 export function Timeline(props: TimelineProps) {
   const { chat } = props;
+  const actions = useChatActions();
+  const { run, busy, error } = useRun();
   const entries = timeline(chat);
   const last = chat.messages.at(-1)?.transcript;
   const streaming = chat.partial || chat.partial_reasoning || last?.state === 'running';
@@ -298,8 +246,31 @@ export function Timeline(props: TimelineProps) {
       {chat.partial && <Markdown text={chat.partial} streaming />}
       {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
       {chat.queued?.map((message) => (
-        <QueuedMessage key={message.id} {...props} message={message} />
+        <div key={message.id} className="grid gap-1">
+          <Message {...props} message={message} />
+          <div className="flex items-center justify-end gap-1 text-sm text-muted">
+            <span>Pending</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => run(() => actions.removePending(chat.id, message.id))}
+            >
+              Remove
+            </Button>
+          </div>
+        </div>
       ))}
+      {!!chat.queued?.length && chat.activity !== 'thinking' && (
+        <Button
+          className="justify-self-end"
+          disabled={busy}
+          onClick={() => run(() => actions.sendQueued(chat.id))}
+        >
+          Send now
+        </Button>
+      )}
+      {error && <Notice tone="danger">{error}</Notice>}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}
     </div>
   );

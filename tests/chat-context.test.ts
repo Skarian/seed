@@ -260,3 +260,35 @@ it('accepts UI mention bindings over HTTP, retains history and resolves source t
     },
   );
 });
+
+it('steers with a new attachment and its input handle before the next model call', async () => {
+  const calls: ProviderBody[] = [];
+  let follow = () => {};
+  await withChats(
+    async (studio) => {
+      const chat = await referenceChat(studio, ['lake']);
+      const { chats } = studio;
+      follow = () =>
+        chats.send(chat.id, {
+          version: chats.view(chat.id).version,
+          text: 'Use [Picture 1](asset:lake)',
+          assets: ['lake'],
+        });
+      chats.send(chat.id, { version: chat.version, text: 'Start', assets: [] });
+      const done = await idle(chats, chat.id);
+      expect(done.messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
+      const second = calls[1];
+      if (!second) throw Error('Missing second model call');
+      expect(images(second)).toHaveLength(1);
+      expect(partText(second)).toContain('Use [[input1]]');
+    },
+    (body) => {
+      calls.push(body);
+      if (calls.length > 1) return sse({ content: 'Done' });
+      follow();
+      return toolCalls([
+        { id: 'workflow', name: 'use_workflow', args: { workflow: 'image-to-image' } },
+      ]);
+    },
+  );
+});

@@ -6,7 +6,6 @@ import type {
   ChatMessageBody,
   ChatSettings,
   ChatView,
-  QueueChange,
 } from '../../shared/contracts/chat.js';
 import type { Mode } from '../../shared/contracts/common.js';
 import type { StudioPaths } from '../core/storage.js';
@@ -172,32 +171,26 @@ export class Chats {
     this.turns.abort(id);
     return this.commit(chat);
   }
-  changeQueued(id: string, change: QueueChange) {
+  removePending(id: string, message: string) {
     const chat = this.store.get(id);
-    const queue = chat.queued ?? [];
-    const index = queue.findIndex((m) => m.id === change.id);
-    const message = queue[index];
-    if (!message) throw Error('This message is no longer queued.');
-    if (change.text === null) queue.splice(index, 1);
-    else {
-      const { text, workflow } = change;
-      const mention_bindings = message.mention_bindings
-        ?.filter((b) => text.includes(b.token))
-        .map(({ token, asset_id, input_id, channel }) => ({ token, asset_id, input_id, channel }));
-      const input = { text, workflow, assets: message.assets, mention_bindings };
-      queue[index] = this.turns.message(chat, input, message);
-    }
+    const index = chat.queued?.findIndex((m) => m.id === message) ?? -1;
+    if (index < 0) throw Error('This message is no longer pending.');
+    chat.queued?.splice(index, 1);
     return this.commit(chat);
   }
-  send(id: string, input: ChatMessageBody) {
+  send(id: string, input?: ChatMessageBody) {
     const chat = this.store.get(id);
-    this.checkVersion(chat, input.version);
+    if (input) this.checkVersion(chat, input.version);
     const key = chatCredential(this.paths);
     if (!key) throw Error('Add your OpenRouter key in Admin → Credentials.');
     this.store.collectOutputs(chat);
-    this.store.assertAssets(chat, input.assets);
-    (chat.queued ??= []).push(this.turns.message(chat, input));
-    if (this.turns.running(id)) return this.commit(chat);
+    if (input) {
+      this.store.assertAssets(chat, input.assets);
+      (chat.queued ??= []).push(this.turns.message(chat, input));
+      if (this.turns.running(id)) return this.commit(chat);
+    } else if (this.turns.running(id) || !chat.queued?.length)
+      throw Error('No paused queue to send.');
+
     this.turns.start(chat, key);
     return this.view(id);
   }

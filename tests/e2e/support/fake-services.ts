@@ -10,7 +10,7 @@ type ChatBody = {
 export type ChatReply =
   | { text: string; reasoning?: string; wait?: Promise<void> }
   | { request: Record<string, unknown> }
-  | { workflow: string }
+  | { workflow: string; wait?: Promise<void> }
   | 'until stopped';
 
 /** A one-tensor LoRA file in the given family's key layout. */
@@ -170,10 +170,8 @@ export function fakeChat() {
         if (!signal) throw Error('The fake chat expected an abort signal.');
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
-    if ('text' in next) {
-      await next.wait;
-      return sse({ reasoning: next.reasoning, content: next.text });
-    }
+    if ('wait' in next) await next.wait;
+    if ('text' in next) return sse({ reasoning: next.reasoning, content: next.text });
     const [name, args] =
       'workflow' in next
         ? ['use_workflow', { workflow: next.workflow }]

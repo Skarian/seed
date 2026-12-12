@@ -6,7 +6,6 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
-  QueueChange,
   ChatConfig,
   ChatDetails,
   ChatMessage,
@@ -203,8 +202,9 @@ export function useChatActions() {
       const { version } = await latest(client, id);
       return post(client, `/chats/${encode(id)}/messages`, { version, ...body });
     },
-    changeQueued: (id: string, body: QueueChange) =>
-      post(client, `/chats/${encode(id)}/messages`, body, 'PATCH'),
+    sendQueued: (id: string) => post(client, `/chats/${encode(id)}/messages/send`, {}),
+    removePending: (id: string, message: string) =>
+      post(client, `/chats/${encode(id)}/messages/remove`, { id: message }),
     stop: (id: string) => post(client, `/chats/${encode(id)}/stop`, {}),
     remove: async (id: string) => {
       await api<object>(`/chats/${encode(id)}`, [], { method: 'DELETE' });
