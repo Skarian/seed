@@ -1,23 +1,23 @@
 {
   "web": {
-    "files": 54,
-    "lines": 13560
+    "files": 56,
+    "lines": 14488
   },
   "server": {
     "files": 79,
-    "lines": 15287
+    "lines": 15651
   },
   "shared": {
     "files": 26,
-    "lines": 1709
+    "lines": 1768
   },
   "worker": {
     "files": 48,
     "lines": 6461
   },
   "tests": {
-    "files": 83,
-    "lines": 19158
+    "files": 85,
+    "lines": 19904
   },
   "scripts": {
     "files": 9,

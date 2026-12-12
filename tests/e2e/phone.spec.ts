@@ -49,15 +49,14 @@ test('every page and dialog fits a phone and has 44 px touch targets @phone', as
   await activity.getByRole('button', { name: 'Close Activity' }).click();
 
   await page.goto('/library');
-  await page.getByRole('button', { name: 'Manage collections' }).click();
-  await expect(page.getByRole('dialog', { name: 'Collections' })).toBeVisible();
-  await expectPhoneLayout(page, 'Collections');
-  await page.getByRole('button', { name: 'Close Collections' }).click();
-  await page.getByRole('button', { name: 'Delete Generated image' }).first().click();
-  await expect(page.getByText('Delete this image?')).toBeVisible();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Generated image', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Delete 1 item?')).toBeVisible();
   await expectPhoneLayout(page, 'delete confirmation');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 
+  await page.getByRole('button', { name: 'Clear selection' }).click();
   const preview = await openPreview(page, 'Generated image');
   await preview.getByRole('button', { name: 'Details' }).click();
   await expect(preview.getByRole('textbox', { name: 'Asset note' })).toBeVisible();

@@ -6,7 +6,13 @@ import { resolveDimensions } from '../../shared/resolution.js';
 import type { Submission } from '../../shared/contracts/jobs.js';
 import type { Backend } from './support/backend.js';
 import { expect, test } from './support/seed.js';
-import { clickInSidebar, gesture, openPreview, viewerGeometry as geometry } from './support/ui.js';
+import {
+  expectLibrarySelectionLayout,
+  clickInSidebar,
+  gesture,
+  openPreview,
+  viewerGeometry as geometry,
+} from './support/ui.js';
 
 const orientations = ['16:9', '9:16'] as const;
 const images = [
@@ -329,37 +335,65 @@ for (const [width, height] of [
   });
 }
 
-test('Library reserves square tiles for film images, videos and edit sources', async ({
-  page,
-  seed,
-}) => {
-  const { ids, source } = await fixtures(seed);
-  const releases = await Promise.all(
-    [...ids, source].map((id, i) =>
-      hold(
-        page,
-        '**/assets/' + id + (i >= images.length && i < shapes.length ? '/content' : '/preview'),
-      ),
-    ),
-  );
-  await page.goto('/library', { waitUntil: 'domcontentloaded' });
-  const tiles = page.getByRole('button', { name: /^Saved \d+$/ });
-  await expect(tiles).toHaveCount(shapes.length + 1);
-  const measure = () =>
-    tiles.evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const { x, y, width, height } = button.getBoundingClientRect();
-        return { x, y, width, height };
-      }),
-    );
-  await expect(tiles.getByRole('status')).toHaveCount(shapes.length + 1);
-  const before = await measure();
-  for (const tile of before) {
-    expect(tile.width).toBeGreaterThan(100);
-    expect(tile.height).toBeCloseTo(tile.width, 1);
-  }
-  releases.forEach((release) => release());
-  await expect(tiles.getByRole('status')).toHaveCount(0);
-  await expect(tiles).toHaveCount(shapes.length + 1);
-  expect(await measure()).toEqual(before);
-});
+for (const viewportWidth of [390, 820, 1440])
+  test.describe(`Library at ${viewportWidth}`, () => {
+    test.use({ hasTouch: viewportWidth < 1440 });
+    test(`Library reserves aspect-correct tiles at ${viewportWidth} @desktop for film images, videos and edit sources`, async ({
+      page,
+      seed,
+    }) => {
+      await page.setViewportSize({ width: viewportWidth, height: 900 });
+      const { ids, source } = await fixtures(seed);
+      const releases = await Promise.all(
+        [...ids, source].map((id, i) =>
+          hold(
+            page,
+            '**/assets/' + id + (i >= images.length && i < shapes.length ? '/content' : '/preview'),
+          ),
+        ),
+      );
+      await page.goto('/library', { waitUntil: 'domcontentloaded' });
+      const tiles = page.getByRole('button', { name: /^Saved \d+$/ });
+      await expect(tiles).toHaveCount(shapes.length + 1);
+      const measure = () =>
+        tiles.evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const media = button.querySelector('img,video');
+            if (!media) throw Error('Missing tile media');
+            const { x, y, width, height } = media.getBoundingClientRect();
+            return { x, y, width, height, name: button.getAttribute('aria-label') };
+          }),
+        );
+      await expect(tiles.getByRole('status')).toHaveCount(shapes.length + 1);
+      const before = await measure();
+      for (const tile of before) {
+        const shape = shapes[Number(tile.name?.split(' ').at(-1)) - 1] ?? images[2];
+        if (!shape) throw Error('Missing fixture shape');
+        expect(Math.abs(tile.width - (tile.height * shape.width) / shape.height)).toBeLessThan(1);
+      }
+      const groups = await tiles.first().evaluate((button) => {
+        const grid = button.closest('[data-library-count]');
+        if (!grid) throw Error('Missing grid');
+        return Array.from(grid.children, (row) => {
+          const strip = row.lastElementChild;
+          if (!strip) throw Error('Missing row');
+          const children = Array.from(strip.children);
+          return {
+            width: strip.clientWidth,
+            span:
+              (children.at(-1)?.getBoundingClientRect().right ?? 0) -
+              (children[0]?.getBoundingClientRect().left ?? 0),
+          };
+        });
+      });
+      for (const row of groups.slice(0, -1)) expect(Math.abs(row.width - row.span)).toBeLessThan(1);
+      releases.forEach((release) => release());
+      await expect(tiles.getByRole('status')).toHaveCount(0);
+      await expect(tiles).toHaveCount(shapes.length + 1);
+      expect(await measure()).toEqual(before);
+      await page.getByRole('button', { name: 'Select', exact: true }).click();
+      await tiles.first().click();
+      await expect(page.getByText('1 selected')).toBeVisible();
+      await expectLibrarySelectionLayout(page, tiles, viewportWidth);
+    });
+  });

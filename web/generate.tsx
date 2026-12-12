@@ -98,7 +98,7 @@ function WorkflowPicker(props: { value: WorkflowId; onChange: (workflow: Workflo
     <div
       role="group"
       aria-label="Workflow"
-      className="grid w-full grid-cols-2 gap-1 rounded-lg bg-sunken p-1 ring-1 ring-line ring-inset sm:w-auto sm:grid-cols-4"
+      className="grid w-full grid-cols-2 gap-1 rounded-lg bg-sunken p-1 ring-1 ring-line ring-inset sm:w-auto sm:grid-cols-4 wide:hidden"
     >
       {workflowIds.map((id) => (
         <button
@@ -234,9 +234,16 @@ function CreateArea(props: {
 
 /** Generate: build one request directly. It stays mounted while other pages show, so drafts,
  *  uploads, branch loading and completion toasts carry on in the background. */
-export function Generate({ active }: { active: boolean }) {
+export function Generate({
+  active,
+  workflow,
+  setWorkflow,
+}: {
+  active: boolean;
+  workflow: WorkflowId;
+  setWorkflow: (id: WorkflowId) => void;
+}) {
   const mode = useMode();
-  const [workflow, setWorkflow] = useState<WorkflowId>('text-to-image');
   const [view, setView] = useState(0);
   const scope = `${mode}:${workflow}`;
   const draft = useStore((state) => state.drafts[workflow]);

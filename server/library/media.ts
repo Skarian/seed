@@ -1,6 +1,7 @@
+import { metadataSql } from '../core/db.js';
 import { optional, type IdParams } from '../../shared/contracts/common.js';
 import { StoredMetadata } from '../../shared/contracts/library.js';
-import { assetOrganization, metadataSql } from './organization.js';
+import { assetOrganization } from './organization.js';
 
 import type Database from 'better-sqlite3';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -83,6 +84,38 @@ export async function probe(file: string) {
     format: data.format.format_name || '',
   };
 }
+export async function videoColor(file: string) {
+  if (!ffmpeg) return undefined;
+  try {
+    const { stdout } = await exec(
+      ffmpeg,
+      [
+        '-nostdin',
+        '-loglevel',
+        'error',
+        '-i',
+        file,
+        '-frames:v',
+        '1',
+        '-vf',
+        'scale=64:64',
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'png',
+        'pipe:1',
+      ],
+      { encoding: 'buffer', timeout: 10000, windowsHide: true },
+    );
+    const {
+      dominant: { r, g, b },
+    } = await sharp(stdout).stats();
+    return `rgb(${r},${g},${b})`;
+  } catch {
+    // Optional thumbnail metadata must not prevent a verified video from being saved.
+    return undefined;
+  }
+}
 /** The resolved path of a stored asset, or null when it points outside the data folder. */
 export const assetFile = (data: string, relative: string) => {
   const file = path.resolve(data, relative);
@@ -133,6 +166,7 @@ async function verify(kind: string, file: string): Promise<AssetMetadata> {
     container = Object.keys(containerTypes).find((f) => formats.includes(f));
   return {
     ...probed,
+    ...(kind === 'video' && { dominant_color: await videoColor(file) }),
     mime_type: container ? (containerTypes[container]?.(kind) ?? '') : 'application/octet-stream',
   };
 }

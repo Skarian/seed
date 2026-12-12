@@ -1,10 +1,11 @@
+import { LoadMore } from './library.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import type { LibraryAsset } from '../shared/contracts/library.js';
 import { errorText } from './api.js';
 import { Filters } from './collections.js';
 import { Thumb, type InputItem, type Inputs } from './inputs.js';
-import { LibraryGrid, LoadMore, Tile } from './library.js';
+import { LibraryGrid, Tile } from './library-grid.js';
 import { noteQuery, useLibrary, useSaveNote, type LibraryFilter } from './library-api.js';
 import { Dialog } from './overlays.js';
 import { MediaPreview } from './preview.js';

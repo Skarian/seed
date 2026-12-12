@@ -1,5 +1,7 @@
+import { unlinkSync } from 'node:fs';
+import path from 'node:path';
 import { test, expect } from './support/seed.js';
-import { openPreview, stepPreview } from './support/ui.js';
+import { clickInSidebar, openPreview, stepPreview } from './support/ui.js';
 
 test('Retry requests the failed preview image again', async ({ page, seed }) => {
   await seed.create('text-to-image');
@@ -24,40 +26,42 @@ test('favorite, collect and delete saved media', async ({ page, seed }) => {
   const cards = page.getByRole('button', { name: 'Generated image', exact: true });
   await expect(cards).toHaveCount(2);
 
-  await page.getByRole('button', { name: 'Add Generated image to favorites' }).first().click();
-  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
+  const select = async () => {
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await cards.first().click();
+  };
+  const day = page.getByRole('heading').getByRole('button', { name: /^Select / });
+  await expect(day).toHaveCount(0);
+  await select();
+  await expect(day).toHaveAttribute('aria-pressed', 'mixed');
+  await day.click();
+  await expect(day).toHaveAttribute('aria-pressed', 'true');
+  await day.click();
+  await expect(day).toHaveAttribute('aria-pressed', 'false');
+  await cards.first().click();
+  await page.getByRole('button', { name: 'Favorite', exact: true }).click();
+  await clickInSidebar(page, /^Favorites/);
   await expect(cards).toHaveCount(1);
-  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
-
-  await page.getByRole('button', { name: 'Manage collections' }).click();
-  const manager = page.getByRole('dialog', { name: 'Collections' });
-  await manager.getByLabel('Collection name').fill('Lakes');
-  await manager.getByRole('button', { name: 'Create collection' }).click();
-  await expect(manager.getByText('Lakes')).toBeVisible();
-  await manager.getByRole('button', { name: 'Rename' }).click();
-  await manager.getByLabel('New collection name').fill('Still lakes');
-  await manager.getByRole('button', { name: 'Save name' }).click();
-  await expect(manager.getByText('Still lakes')).toBeVisible();
-  await manager.getByRole('button', { name: /Close/ }).click();
-
-  await page.getByRole('button', { name: 'Add Generated image to collection' }).last().click();
-  await page.getByRole('checkbox', { name: /Still lakes/ }).click();
-  await expect(page.getByRole('checkbox', { name: /Still lakes/ })).toBeChecked();
-  await page.getByRole('button', { name: /Close/ }).last().click();
-  await page
-    .getByRole('combobox', { name: 'Collection' })
-    .selectOption({ label: 'Still lakes (1)' });
-  await expect(cards).toHaveCount(1);
-  await page
-    .getByRole('combobox', { name: 'Collection' })
-    .selectOption({ label: 'All collections' });
-
-  await page.getByRole('button', { name: 'Delete Generated image' }).first().click();
-  await expect(page.getByText('Delete this image?')).toBeVisible();
+  await select();
+  await page.getByRole('button', { name: 'Unfavorite', exact: true }).click();
+  await expect(cards).toHaveCount(0);
+  await clickInSidebar(page, /^All media/);
+  await select();
+  const add = page.getByRole('button', { name: /^Add to( collection)?$/ });
+  await add.click();
+  await page.getByRole('button', { name: /New collection\./ }).click();
+  await page.getByRole('textbox', { name: 'Collection name' }).fill('Lakes');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(/Added 1 item to Lakes/)).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await clickInSidebar(page, /^Lakes/);
+  await expect(page.getByRole('heading', { name: 'No items in Lakes' })).toBeVisible();
+  await clickInSidebar(page, /^All media/);
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: /^Select all/ }).click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(cards).toHaveCount(1);
-  await page.reload();
-  await expect(cards).toHaveCount(1);
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 2 items' }).click();
+  await expect(cards).toHaveCount(0);
 });
 
 test('browse previews with the keyboard and keep a note @desktop', async ({ page, seed }) => {
@@ -129,7 +133,7 @@ test('filter by media type', async ({ page, seed }) => {
   await expect(page.getByRole('button', { name: 'Generated video', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Audio', exact: true }).click();
-  await expect(page.getByText('No saved files yet.')).toBeVisible();
+  await expect(page.getByText('No audio in Library')).toBeVisible();
 });
 
 test('the preview steps onto older pages, and Load more recovers from a failed page', async ({
@@ -137,12 +141,12 @@ test('the preview steps onto older pages, and Load more recovers from a failed p
   seed,
 }) => {
   await seed.saveImages(52); // A page holds 50.
-  await page.goto('/library');
   const cards = page.getByRole('button', { name: /^Saved \d+$/ });
-  await expect(cards).toHaveCount(50);
   const olderPages = '**/api/v1/assets?*cursor=*';
   await page.route(olderPages, (route) => route.fulfill({ status: 500, json: {} }));
 
+  await page.goto('/library');
+  await expect(cards).toHaveCount(50);
   await cards.nth(49).click();
   const preview = page.getByRole('dialog', { name: 'Saved image' });
   await expect(preview.getByText('50 of 50+')).toBeVisible();
@@ -176,10 +180,11 @@ test('unfavoriting the file on screen in Favorites moves to the next favorite', 
 }) => {
   await seed.create('text-to-image', 3);
   await page.goto('/library');
-  for (const index of [0, 1])
-    await page.getByRole('button', { name: 'Add Generated image to favorites' }).nth(index).click();
-  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
   const cards = page.getByRole('button', { name: 'Generated image', exact: true });
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  for (const index of [0, 1]) await cards.nth(index).click();
+  await page.getByRole('button', { name: 'Favorite', exact: true }).click();
+  await clickInSidebar(page, /^Favorites/);
   await expect(cards).toHaveCount(2);
 
   const preview = await openPreview(page, 'Generated image');
@@ -191,7 +196,7 @@ test('unfavoriting the file on screen in Favorites moves to the next favorite', 
   await preview.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Remove from favorites' }).click();
   await expect(preview).toBeHidden();
-  await expect(page.getByText('No favorites yet.', { exact: false })).toBeVisible();
+  await expect(page.getByText('No items in Favorites', { exact: false })).toBeVisible();
 });
 
 test('scrolling a large Library reaches the oldest file and returns to the newest', async ({
@@ -202,14 +207,75 @@ test('scrolling a large Library reaches the oldest file and returns to the newes
   await page.goto('/library');
   const oldest = page.getByRole('button', { name: 'Saved 1', exact: true });
   await expect(async () => {
-    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await page.evaluate(() =>
+      document.querySelector('[aria-label="Library media"]')?.scrollTo(0, 1e9),
+    );
     expect(await oldest.count()).toBe(1);
   }).toPass({ timeout: 10000 });
   await expect(oldest).toBeInViewport();
   await oldest.click();
   await expect(page.getByText('151 of 151')).toBeVisible();
   await page.getByRole('button', { name: 'Close preview' }).click();
-  await page.evaluate(() => scrollTo(0, 0));
+  await page.evaluate(() => document.querySelector('[aria-label="Library media"]')?.scrollTo(0, 0));
   await expect(page.getByRole('button', { name: 'Saved 151', exact: true })).toBeInViewport();
   await expect(oldest).toHaveCount(0);
+});
+
+test('range selection crosses unmounted rows @desktop', async ({ page, seed }) => {
+  await seed.saveImages(230);
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'Select Saved 230', exact: true }).click();
+  const oldest = page.getByRole('button', { name: 'Saved 1', exact: true });
+  await expect(async () => {
+    await page.evaluate(() =>
+      document.querySelector('[aria-label="Library media"]')?.scrollTo(0, 1e9),
+    );
+    expect(await oldest.count()).toBe(1);
+  }).toPass();
+  await expect(page.getByRole('button', { name: 'Saved 230', exact: true })).toHaveCount(0);
+  await oldest.click({ modifiers: ['Shift'] });
+  await expect(page.getByText('230 selected')).toBeVisible();
+});
+test('touch long press selects, then taps toggle @phone', async ({ page, seed }) => {
+  await seed.saveImages(151);
+  await page.goto('/library');
+  const tile = page.getByRole('button', { name: 'Saved 151', exact: true });
+  await expect(tile).toBeVisible();
+  const box = await tile.boundingBox();
+  if (!box) throw Error('Missing tile');
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  await expect(page.getByText('1 selected')).toBeVisible();
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await tile.tap();
+  await expect(page.getByText('0 selected')).toBeVisible();
+  await page.getByRole('button', { name: /^Select all/ }).tap();
+  await expect(page.getByText('151 selected')).toBeVisible();
+  await touch.detach();
+});
+
+test('legacy dimensions and a missing original in a preview batch @desktop', async ({
+  page,
+  seed,
+}) => {
+  const [good, missing] = await seed.saveImages(2);
+  if (!good || !missing) throw Error('Missing fixture');
+  await page.goto('/library');
+  await expect(page.locator('main img[data-decoded="true"]')).toHaveCount(2);
+  const list = await seed.api<{ items: { width: number; height: number }[] }>(
+    'GET',
+    '/api/v1/assets',
+  );
+  expect(list.items).toHaveLength(2);
+  for (const item of list.items) expect(item).toMatchObject({ width: 1344, height: 768 });
+  unlinkSync(path.join(seed.paths.data, 'media', 'originals', missing + '.png'));
+  const batch = await seed.api<{ images: Record<string, string> }>(
+    'POST',
+    '/api/v1/assets/previews',
+    { ids: [good, missing] },
+  );
+  expect(Object.keys(batch.images)).toEqual([good]);
 });

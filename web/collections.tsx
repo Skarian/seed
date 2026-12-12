@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import type { AssetCollection } from '../shared/contracts/library.js';
+import type { SelectionProps } from './library-selection.js';
 import { plural } from './format.js';
+import { thumbnail, content, MediaThumb } from './media-files.js';
+import { toast } from 'react-hot-toast/headless';
+import React, { useEffect, useState } from 'react';
+import { useStore } from './store.js';
 import {
   useAsset,
   useDeleteAsset,
@@ -15,8 +18,8 @@ import { useHistoryEntry } from './organize.js';
 import { Confirm, Dialog } from './overlays.js';
 import {
   Button,
+  CheckIcon,
   Checkbox,
-  ErrorText,
   Field,
   Loading,
   Notice,
@@ -98,7 +101,7 @@ export function AssetCollections({ id, onClose }: { id: string; onClose: () => v
       set.mutate({ collection: collection.id, included: true });
   };
   return (
-    <Dialog title="Add to collection" size="sm" onClose={() => close()}>
+    <Dialog sheet="bottom" title="Add to collection" size="sm" onClose={() => close()}>
       {failure ? (
         <Notice
           tone="danger"
@@ -194,147 +197,6 @@ function NewCollection(props: {
   );
 }
 
-function CollectionRow(props: {
-  collection: AssetCollection;
-  busy: boolean;
-  onDelete: () => void;
-}) {
-  const { collection } = props;
-  const change = useChangeCollection();
-  const [name, setName] = useState<string>();
-  if (name === undefined)
-    return (
-      <li className="flex items-center gap-3 py-2.5">
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{collection.name}</p>
-          <p className="text-sm text-muted">{plural(collection.count, 'file')}</p>
-        </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={`Rename ${collection.name}`}
-          disabled={props.busy}
-          onClick={() => setName(collection.name)}
-        >
-          Rename
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={`Delete ${collection.name}`}
-          disabled={props.busy}
-          onClick={props.onDelete}
-          className="text-danger"
-        >
-          Delete
-        </Button>
-      </li>
-    );
-  return (
-    <li className="py-2.5">
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          change.mutate(
-            { action: 'rename', id: collection.id, name: name.trim() },
-            { onSuccess: () => setName(undefined) },
-          );
-        }}
-      >
-        <TextInput
-          aria-label="New collection name"
-          autoFocus
-          value={name}
-          maxLength={80}
-          disabled={change.isPending}
-          onChange={(event) => setName(event.target.value)}
-          className="min-w-0 flex-1"
-        />
-        <Button
-          type="submit"
-          size="sm"
-          variant="primary"
-          disabled={change.isPending || !name.trim()}
-        >
-          Save name
-        </Button>
-        <Button
-          size="sm"
-          aria-label="Cancel rename"
-          disabled={change.isPending}
-          onClick={() => setName(undefined)}
-        >
-          Cancel
-        </Button>
-      </form>
-      <ErrorText className="mt-1.5">{change.error?.message}</ErrorText>
-    </li>
-  );
-}
-
-export function CollectionManager({ onClose }: { onClose: () => void }) {
-  const close = useHistoryEntry(onClose);
-  const collections = useCollections();
-  const change = useChangeCollection();
-  const [deleting, setDeleting] = useState<AssetCollection>();
-  const busy = change.isPending;
-  return (
-    <Dialog
-      title="Collections"
-      description="Keep related files together."
-      onClose={() => !busy && close()}
-    >
-      <NewCollection
-        placeholder="e.g. Summer portraits"
-        busy={busy}
-        primary
-        onCreate={(name) => change.mutateAsync({ action: 'create', name })}
-      >
-        Create collection
-      </NewCollection>
-      {change.error && (
-        <Notice tone="danger" className="mt-3">
-          {change.error.message}
-        </Notice>
-      )}
-      {collections.isError ? (
-        <Notice tone="danger" className="mt-5" onRetry={() => void collections.refetch()}>
-          {collections.error.message}
-        </Notice>
-      ) : !collections.data ? (
-        <p role="status" className="mt-5 text-muted">
-          Loading collections…
-        </p>
-      ) : collections.data.length ? (
-        <ul className="mt-4 divide-y divide-line border-t border-line">
-          {collections.data.map((collection) => (
-            <CollectionRow
-              key={collection.id}
-              collection={collection}
-              busy={busy}
-              onDelete={() => setDeleting(collection)}
-            />
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-5 text-muted">No collections yet. Create one to get started.</p>
-      )}
-      {deleting && (
-        <Confirm
-          title="Delete collection?"
-          description={`Delete “${deleting.name}”? The files in it will stay in your Library.`}
-          action="Delete collection"
-          onConfirm={() =>
-            change.mutateAsync({ action: 'delete', id: deleting.id }).then(() => undefined)
-          }
-          onClose={() => setDeleting(undefined)}
-        />
-      )}
-    </Dialog>
-  );
-}
-
 export function DeleteAsset({
   asset,
   onClose,
@@ -353,5 +215,158 @@ export function DeleteAsset({
       onConfirm={() => remove.mutateAsync(asset.id).then(() => onDeleted?.())}
       onClose={onClose}
     />
+  );
+}
+
+export function SelectionDialogs({ state }: SelectionProps) {
+  const {
+    change,
+    visit,
+    setLibrary,
+    mode,
+    collection,
+    dialog,
+    setDialog,
+    name,
+    setName,
+
+    count,
+    changeItems,
+  } = state;
+  const [sample, setSample] = useState<Array<{ id: string; kind: string }>>([]);
+  const { token, send } = state;
+  useEffect(() => {
+    if (dialog !== 'delete' || !token) return undefined;
+    let active = true;
+    void send('preview').then(
+      (r) => {
+        if (active) setSample(r.sample ?? []);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [dialog, token, send]);
+  return (
+    <>
+      {dialog === 'delete' && (
+        <Confirm
+          title={`Delete ${plural(count, 'item')}?`}
+          description="They'll be removed from this PC and from every collection. This can't be undone."
+          action={`Delete ${plural(count, 'item')}`}
+          onClose={() => setDialog('')}
+          onConfirm={async () => {
+            setDialog('');
+            await visit(true).catch(() => toast.error('Could not finish deleting items'));
+          }}
+        >
+          <div className="flex gap-1 overflow-hidden">
+            {sample.map((i) => (
+              <span
+                key={i.id}
+                className="grid h-12 w-14 shrink-0 place-items-center overflow-hidden rounded-sm"
+              >
+                <MediaThumb kind={i.kind} image={thumbnail(i.id)} video={content(i.id)} />
+              </span>
+            ))}
+          </div>
+        </Confirm>
+      )}
+      {dialog === 'add' && (
+        <Dialog sheet="bottom" title="Add to collection" onClose={() => setDialog('')}>
+          <CollectionChoices state={state} />
+        </Dialog>
+      )}
+      {['rename', 'new', 'drop'].includes(dialog) && (
+        <Confirm
+          title={
+            dialog === 'drop'
+              ? 'Delete collection?'
+              : dialog === 'new'
+                ? 'New collection'
+                : 'Rename collection'
+          }
+          action={dialog === 'drop' ? 'Delete collection' : 'Save'}
+          disabled={dialog !== 'drop' && !name.trim()}
+          onClose={() => setDialog('')}
+          onConfirm={async () => {
+            if (dialog === 'new') {
+              const c = await change.mutateAsync({ action: 'create', name });
+              if ('id' in c && typeof c.id === 'string') await changeItems('add', c.id, name);
+            } else if (collection) {
+              if (dialog === 'rename')
+                await change.mutateAsync({ action: 'rename', id: collection.id, name });
+              else {
+                await change.mutateAsync({ action: 'delete', id: collection.id });
+                setLibrary({
+                  collection: { ...useStore.getState().library.collection, [mode]: '' },
+                });
+              }
+            }
+          }}
+        >
+          {dialog !== 'drop' && (
+            <TextInput
+              aria-label="Collection name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
+        </Confirm>
+      )}
+    </>
+  );
+}
+
+export function CollectionChoices({ state }: { state: SelectionProps['state'] }) {
+  const { search, setSearch, collections, setName, setDialog, token, send, changeItems } = state;
+  const [included, setIncluded] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    if (token)
+      void send('inspect')
+        .then((r) => {
+          if (active) setIncluded(r.collections);
+        })
+        .catch(() => toast.error('Could not read collection membership'));
+    return () => {
+      active = false;
+    };
+  }, [token, send]);
+
+  return (
+    <>
+      {' '}
+      <TextInput
+        aria-label="Find a collection"
+        placeholder="Find a collection"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      {collections.data
+        ?.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()))
+        .map((c) => (
+          <Button
+            key={c.id}
+            className="flex w-full min-h-11 justify-between"
+            variant="ghost"
+            onClick={() => void changeItems('add', c.id, c.name)}
+          >
+            {icons.collect}
+            {c.name}
+            <span className="ml-auto">{included.includes(c.id) ? <CheckIcon /> : c.count}</span>
+          </Button>
+        ))}
+      <Button
+        variant="ghost"
+        onClick={() => {
+          setName('');
+          setDialog('new');
+        }}
+      >
+        {icons.plus}New collection...
+      </Button>
+    </>
   );
 }

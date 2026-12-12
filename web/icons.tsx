@@ -41,6 +41,9 @@ export const icons = {
   plus: svg(<path d="M10 4.5v11M4.5 10h11" />),
   star: svg(<path d={star} />),
   starred: svg(<path d={star} />, { fill: 'currentColor' }),
+  folder: svg(
+    <path d="M2.5 5.5v-1a1 1 0 0 1 1-1h4l1.5 2h7.5a1 1 0 0 1 1 1V15a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z" />,
+  ),
   collect: svg(
     <path d="M2.5 5.5v-1a1 1 0 0 1 1-1h4l1.5 2h7.5a1 1 0 0 1 1 1V15a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1zM10 8.5v5m-2.5-2.5h5" />,
   ),
