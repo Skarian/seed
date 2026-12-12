@@ -1,4 +1,4 @@
-import { separate } from './strain.ts';
+import { fairLap, separate } from './strain.ts';
 import type { Prepared, Evaluated, Rig, Pose, Shape, Pins } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { CHAINS, evaluatePose } from './character/posing.ts';
@@ -107,15 +107,12 @@ export function avoidTorso(
   return point;
 }
 
-// Estimate the pressure on each mobile lobe before moving any skin. A
-// compliant attachment lets the entire patch travel with the load. Only
-// the residual overlap indents it, with a wider rim as softness increases.
-export function tissueContact(v: Float32Array, rig: Rig, masks: Float32Array, s: Shape) {
+function armVolumes(rig: Rig) {
+  const s = rig.prepared.model.settings;
   const scale = s.height / 170;
-  const { chart } = rig.prepared.asset;
   const reach =
     scale * (0.032 + 0.013 * s.weight + 0.009 * s.adipose + 0.008 * Math.max(0, s.armMass));
-  const segments = ['L', 'R']
+  return ['L', 'R']
     .flatMap((side) => {
       const joint = (key: string) => rig.position(key + '.' + side);
 
@@ -132,6 +129,36 @@ export function tissueContact(v: Float32Array, rig: Rig, masks: Float32Array, s:
       const axis = b.clone().sub(a);
       return { a, axis, r, taper, inv: 1 / Math.max(1e-8, axis.lengthSq()) };
     });
+}
+// Broad phase for a stationary second figure. Include the full length of
+// the forearm so that a fast drag past the torso can release a contact.
+export function touching(rig: Rig, partner: Rig) {
+  const radius = (0.385 * partner.prepared.model.settings.height) / 170;
+  const centers = ['root', 'spine03', 'spine02'].map((key) => partner.position(key));
+  const delta = new Vector3();
+  return armVolumes(rig).some(({ a, axis, r, inv }) =>
+    centers.some((center) => {
+      delta.copy(center).sub(a);
+      delta.addScaledVector(axis, -Math.max(0, Math.min(1, delta.dot(axis) * inv)));
+      return delta.lengthSq() < (radius + r) ** 2;
+    }),
+  );
+}
+// Estimate the pressure on each mobile lobe before moving any skin. A
+// compliant attachment lets the entire patch travel with the load. Only
+// the residual overlap indents it, with a wider rim as softness increases.
+export function tissueContact(
+  v: Float32Array,
+  rig: Rig,
+  masks: Float32Array,
+  s: Shape,
+  respond?: (force: Vector3, k: number, soft: number) => void,
+  partner?: Rig,
+) {
+  const scale = s.height / 170;
+  const { chart } = rig.prepared.asset;
+  const segments = armVolumes(rig);
+  if (partner) segments.push(...armVolumes(partner));
   const clamp = (x: number) => Math.max(0, Math.min(1, x));
   const patches = [s.bellySoft, s.gluteSoft, s.bustSoft * (1 - 0.5 * s.firmness)].flatMap((soft) =>
     [-1, 1].map(() => ({ soft, force: new Vector3(), weight: 0 })),
@@ -208,8 +235,10 @@ export function tissueContact(v: Float32Array, rig: Rig, masks: Float32Array, s:
     }
     rows.push(i, w, id, depth, hit.x, hit.y, hit.z);
   }
-  for (const { force, weight, soft } of patches)
+  for (const [k, { force, weight, soft }] of patches.entries()) {
     force.multiplyScalar((0.12 + 0.88 * soft) / (weight + 0.009 * scale));
+    respond?.(force, k, soft);
+  }
   for (let j = 0; j < rows.length; j += 7) {
     const i = rows[j],
       w = rows[j + 1],
@@ -345,44 +374,5 @@ export function rollHip(v: Float32Array, rig: Rig, size: number) {
     v[i + 2] += n.z * move;
   }
 
-  // Smooth across the closely spaced navel loops by physical distance.
-  // A one-ring average alone leaves a narrow ridge above a deep fold.
-  const pressure = Math.max(legs[0].t, legs[1].t);
-  if (!pressure) return;
-  const frontWall: number[] = [];
-  for (let i = 0; i < v.length; i += 3) {
-    if (
-      chart[i + 1] > -0.055 &&
-      chart[i + 1] < 0.277 &&
-      chart[i + 2] > 0.025 &&
-      Math.abs(chart[i]) < 0.19
-    )
-      frontWall.push(i);
-  }
-  const copy = v.slice();
-  for (const i of frontWall) {
-    const w =
-      pressure *
-      ramp((0.155 - Math.abs(chart[i])) / 0.066) *
-      ramp((0.132 - Math.abs(chart[i + 1] - 0.112)) / 0.066);
-    if (!w) continue;
-    p.set(0, 0, 0);
-    let total = 0;
-    for (const j of frontWall) {
-      const sq =
-        (chart[i] - chart[j]) ** 2 +
-        (chart[i + 1] - chart[j + 1]) ** 2 +
-        (chart[i + 2] - chart[j + 2]) ** 2;
-      if (sq > 0.0049) continue;
-      const weight = (1 - sq / 0.0049) ** 3;
-      p.x += copy[j] * weight;
-      p.y += copy[j + 1] * weight;
-      p.z += copy[j + 2] * weight;
-      total += weight;
-    }
-    p.divideScalar(total);
-    v[i] += w * (p.x - v[i]);
-    v[i + 1] += w * (p.y - v[i + 1]);
-    v[i + 2] += w * (p.z - v[i + 2]);
-  }
+  fairLap(v, rig, size, front, up, Math.max(legs[0].t, legs[1].t));
 }

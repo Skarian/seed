@@ -3,7 +3,8 @@ import { actor } from './cast.ts';
 import { config, sanitize, unpack } from './character/kernel.ts';
 import { CHAINS, JOINTS, sanitizePose } from './character/posing.ts';
 import { defaults, regionValues, $ } from './panel.ts';
-import { library } from './poses.ts';
+import { library } from './library.ts';
+
 import { colors, sets, formats } from './scene.ts';
 import { Box3, ShaderMaterial, MeshBasicMaterial, Color } from 'three';
 

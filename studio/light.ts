@@ -1,5 +1,6 @@
-import type { Stencil } from './types.ts';
-import { BufferAttribute, ShaderChunk } from 'three';
+import * as T from 'three';
+import type { Stencil, Shape } from './types.ts';
+import { Box3, Sphere, BufferAttribute, ShaderChunk, Vector3 } from 'three';
 
 // Estimate diffuse visibility from oriented patches of the final posed surface.
 // Combine adjacent samples before integration and reuse the result on camera moves.
@@ -53,7 +54,12 @@ export function ambient(vertices: Float32Array, indices: ArrayLike<number>, scal
     start += 7;
   }
   const colors = new Float32Array(vertices.length);
+  // Cache only patches that can reach this block. Keep the original
+  // summation order and test the exact distance per vertex.
   const limit = 0.3 * scale * 0.3 * scale;
+  const block = 0.105 * scale;
+  const reach = (0.3 * scale + Math.sqrt(3) * block * 0.5) ** 2;
+  const neighborhoods = new Map<number, number[]>();
   for (let i = 0; i < vertices.length; i += 3) {
     const x = vertices[i],
       y = vertices[i + 1],
@@ -61,8 +67,24 @@ export function ambient(vertices: Float32Array, indices: ArrayLike<number>, scal
     const nx = normals[i],
       ny = normals[i + 1],
       nz = normals[i + 2];
+    const ix = Math.floor(x / block),
+      iy = Math.floor(y / block),
+      iz = Math.floor(z / block);
+    const key = ix + iy * 512 + iz * 262144;
+    let nearby = neighborhoods.get(key);
+    if (!nearby) {
+      nearby = [];
+      const cx = (ix + 0.5) * block,
+        cy = (iy + 0.5) * block,
+        cz = (iz + 0.5) * block;
+      for (let j = 0; j < data.length; j += 7) {
+        const dist = (data[j] - cx) ** 2 + (data[j + 1] - cy) ** 2 + (data[j + 2] - cz) ** 2;
+        if (dist <= reach) nearby.push(j);
+      }
+      neighborhoods.set(key, nearby);
+    }
     let amount = 0;
-    for (let j = 0; j < data.length; j += 7) {
+    for (const j of nearby) {
       const dy = data[j + 1] - y;
       if (dy * dy > limit) continue;
       const dx = data[j] - x,
@@ -129,4 +151,257 @@ export function applyAmbient(
     color.array.set(stencil.positions);
     color.needsUpdate = true;
   } else geometry.setAttribute('color', new BufferAttribute(stencil.positions.slice(), 3));
+}
+
+export function reliefScale(s: Shape) {
+  return (
+    (s.relief *
+      (0.29 + 0.95 * s.muscle) *
+      (1 - 0.77 * s.weight) *
+      (1 - 0.55 * s.adipose) *
+      s.height) /
+    170
+  );
+}
+export function kneeRelief(x: number, y: number, z: number) {
+  const bell = (t: number) => Math.exp(-t * t);
+  const ramp = (t: number) => Math.max(0, Math.min(1, t));
+  const knee = x - 0.143 + 0.09 * (y + 0.433);
+  const shin = ramp((z - 0.019) / 0.052) * bell(knee / 0.036);
+  const patella = shin * (0.009 * bell((y + 0.422) / 0.032) - 0.002 * bell((y + 0.461) / 0.019));
+  const tibia = shin * 0.003 * bell((y + 0.574) / 0.124) * bell(knee / 0.019);
+  const condyle =
+    0.0035 *
+    bell((Math.abs(knee) - 0.042) / 0.02) *
+    bell((y + 0.431) / 0.031) *
+    bell((z - 0.04) / 0.049);
+  return patella + tibia + condyle;
+}
+export function thighRelief(x: number, y: number, z: number) {
+  const bell = (t: number) => Math.exp(-t * t);
+  const ramp = (t: number) => Math.max(0, Math.min(1, t));
+  return (
+    ramp((z + 0.01) / 0.09) *
+    (0.011 * bell((x - 0.119 + 0.044 * (y + 0.29)) / 0.048) * bell((y + 0.235) / 0.122) +
+      0.008 * bell((x - 0.089) / 0.032) * bell((y + 0.349) / 0.055) -
+      0.004 * bell((x - 0.075 + 0.14 * (y + 0.245)) / 0.02) * bell((y + 0.247) / 0.088))
+  );
+}
+// Sculpt in material space at the subdivided resolution. Store the relief
+// once, then follow the actual surface normals under twist and flexion.
+export function reliefMap(chart: Float32Array, indices: Uint32Array) {
+  const bell = (t: number) => Math.exp(-t * t);
+  const ramp = (t: number) => Math.max(0, Math.min(1, t));
+  const marks: number[] = [];
+  const active = new Uint8Array(chart.length / 3);
+  for (let i = 0; i < chart.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < -0.883 || y > 0.622 || x > 0.474) continue;
+    const front = ramp((z - 0.018) / 0.083),
+      rear = ramp((-z - 0.008) / 0.072);
+    const line = x - 0.043;
+    // Paired rectus bellies, obliques and the inguinal transition.
+    const wall = bell((y - 0.194) / 0.16) * bell(x / 0.118);
+    const abs =
+      bell((line + 0.008 * bell((y - 0.09) / 0.066)) / 0.041) *
+      (bell((y - 0.264 + line * 0.23) / 0.03) +
+        bell((y - 0.204 + line * 0.12) / 0.031) +
+        0.93 * bell((y - 0.144 - line * 0.09) / 0.032) +
+        0.66 * bell((y - 0.075 - line * 0.19) / 0.052));
+    const oblique = bell((x - 0.112 - 0.19 * (y - 0.18)) / 0.034) * bell((y - 0.174) / 0.106);
+    const hip = bell((y - 0.025 - 0.68 * (x - 0.072)) / 0.021) * bell((x - 0.12) / 0.057);
+    const abdomen =
+      front * (0.011 * abs + 0.008 * oblique - 0.004 * hip - 0.0035 * wall * bell(x / 0.014));
+    // A curved inferior border and central groove separate the pectorals.
+    const edge = 0.315 + 0.041 * bell((x - 0.175) / 0.055);
+    const pec =
+      front *
+      bell((x - 0.076) / 0.106) *
+      (0.018 * bell((y - 0.407) / 0.078) -
+        0.005 * bell((y - edge) / 0.019) -
+        0.012 * bell(x / 0.016) * bell((y - 0.39) / 0.078));
+    // The medial clavicle turns forward and drops at the sternal notch.
+    const arch =
+      0.478 + 0.085 * x + 0.005 * bell((x - 0.053) / 0.04) - 0.003 * bell((x - 0.114) / 0.027);
+    const collar =
+      front *
+      bell((x - 0.085) / 0.079) *
+      (0.008 * bell((y - arch) / 0.013) - 0.004 * bell((y - arch - 0.023) / 0.021));
+    const neck =
+      ramp((z - 0.003) / 0.032) *
+      bell((x - 0.025 - 0.285 * (y - 0.49)) / 0.012) *
+      bell((y - 0.532) / 0.049) *
+      0.0035;
+    const blade =
+      rear *
+      bell((x - 0.1) / 0.062) *
+      (0.005 * bell((y - 0.431 - 0.43 * (x - 0.078)) / 0.023) + 0.004 * bell((y - 0.384) / 0.055));
+    const spine =
+      rear *
+      bell((y - 0.292) / 0.219) *
+      (0.003 * bell((x - 0.033) / 0.028) - 0.0028 * bell(x / 0.016));
+    const sacrum = -rear * 0.003 * bell((x - 0.048) / 0.018) * bell((y - 0.015) / 0.022);
+    const crest =
+      front * 0.0045 * bell((x - 0.124) / 0.026) * bell((y - 0.046 - 0.55 * (x - 0.124)) / 0.028);
+    const torso = collar + neck + blade + spine + sacrum + crest;
+
+    const back =
+      rear *
+      (0.011 * bell((x - 0.047) / 0.037) * bell((y - 0.169) / 0.24) -
+        0.007 * bell(x / 0.021) * bell((y - 0.246) / 0.227) +
+        0.012 * bell((x - 0.112) / 0.061) * bell((y - 0.338) / 0.109));
+    const thigh = thighRelief(x, y, z);
+    // Bony landmarks remain visible at low muscle tone. Coordinates follow
+    // the neutral material chart, so changing limb length carries them along.
+    const ankle =
+      0.004 *
+      bell((Math.abs(x - 0.175) - 0.031) / 0.018) *
+      bell((y + 0.846 + 0.3 * (x - 0.175)) / 0.026) *
+      bell((z + 0.014) / 0.029);
+    const elbow =
+      0.005 * bell((x - 0.356) / 0.036) * bell((y - 0.257) / 0.032) * ramp((0.01 - z) / 0.03);
+    const socket = 0.004 * bell((x - 0.171) / 0.031) * bell((y - 0.499) / 0.027) * bell(z / 0.048);
+    const notch = 0.004 * bell(x / 0.019) * bell((y - 0.481) / 0.022) * front;
+    const bone = kneeRelief(x, y, z) + ankle + elbow + socket + torso - notch;
+    const radial = x - 0.218 + 0.89 * (y - 0.41);
+    const delt =
+      0.008 * bell((radial - 0.048) / 0.052) * bell((y - 0.427) / 0.077) * bell(z / 0.066);
+    const forearm =
+      0.005 * bell((x - 0.395) / 0.054) * bell((y - 0.217) / 0.055) * bell((z - 0.081) / 0.053);
+    const tone = abdomen + back + thigh + delt + forearm;
+    if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) < 0.000045) continue;
+    marks.push(i, tone, pec, bone);
+    active[i / 3] = 1;
+  }
+  const faces: number[] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i],
+      b = indices[i + 1],
+      c = indices[i + 2];
+    if (active[a] + active[b] + active[c]) faces.push(a * 3, b * 3, c * 3);
+  }
+  const normals = new Float32Array(chart.length);
+  return (v: Float32Array, s: Shape) => {
+    const force = reliefScale(s);
+    const landmark = (s.height / 170) * (1 - 0.45 * s.weight - 0.28 * s.adipose);
+    normals.fill(0);
+    const a = new Vector3(),
+      b = new Vector3(),
+      c = new Vector3();
+    for (let i = 0; i < faces.length; i += 3) {
+      a.fromArray(v, faces[i]);
+      b.fromArray(v, faces[i + 1]);
+      c.fromArray(v, faces[i + 2]);
+      b.sub(a).cross(c.sub(a));
+      for (let k = 0; k < 3; k++) {
+        const j = faces[i + k];
+        normals[j] += b.x;
+        normals[j + 1] += b.y;
+        normals[j + 2] += b.z;
+      }
+    }
+    const flat = 1 - ramp((s.cupsize - 0.45) * 2 + s.gender * 0.76 + s.projection);
+    for (let i = 0; i < marks.length; i += 4) {
+      const j = marks[i];
+      const d = force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3];
+      a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
+    }
+  };
+}
+
+// The studio owns packed position and index buffers. Accumulate the same
+// area-weighted normals as Three and collect bounds during normalization.
+export function shadeSurface(geometry: import('three').BufferGeometry, stencil: Stencil) {
+  const { positions: v, triangles } = stencil;
+  let attribute = geometry.getAttribute('normal');
+  if (!attribute) {
+    attribute = new BufferAttribute(new Float32Array(v.length), 3);
+    geometry.setAttribute('normal', attribute);
+  }
+  const normals = attribute.array;
+  normals.fill(0);
+  const a = new Vector3(),
+    b = new Vector3(),
+    c = new Vector3();
+  for (let i = 0; i < triangles.length; i += 3) {
+    a.fromArray(v, 3 * triangles[i]);
+    b.fromArray(v, 3 * triangles[i + 1]);
+    c.fromArray(v, 3 * triangles[i + 2]);
+    c.sub(b).cross(a.sub(b));
+    for (let j = i; j < i + 3; j++) {
+      const k = 3 * triangles[j];
+      normals[k] += c.x;
+      normals[k + 1] += c.y;
+      normals[k + 2] += c.z;
+    }
+  }
+  const bounds = (geometry.boundingBox ??= new Box3());
+  bounds.makeEmpty();
+  for (let i = 0; i < v.length; i += 3) {
+    a.fromArray(normals, i).normalize().toArray(normals, i);
+    bounds.expandByPoint(b.fromArray(v, i));
+  }
+  bounds.getBoundingSphere((geometry.boundingSphere ??= new Sphere()));
+  attribute.needsUpdate = true;
+}
+
+export function groundShadow() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const context = canvas.getContext('2d');
+  if (!context) throw Error('Canvas unavailable');
+  const texture = new T.CanvasTexture(canvas);
+  const plane = new T.Mesh(
+    new T.PlaneGeometry(4, 4),
+    new T.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, opacity: 0.78 }),
+  );
+  plane.rotation.x = -Math.PI / 2;
+  plane.position.y = 0.001;
+  const field = document.createElement('canvas');
+  field.width = field.height = 512;
+  const brush = field.getContext('2d');
+  if (!brush) throw Error('Canvas unavailable');
+  return {
+    plane,
+    draw(
+      vertices: Float32Array,
+      seat: { x: number; z: number; width: number; depth: number } | null,
+    ) {
+      context.clearRect(0, 0, 512, 512);
+      for (const [blur, strength, depth] of [
+        [15, 0.23, 2.5],
+        [5, 0.34, 0.35],
+        [1.6, 0.56, 0.08],
+      ]) {
+        brush.clearRect(0, 0, 512, 512);
+        brush.fillStyle = '#392e27';
+        for (let i = 0; i < vertices.length; i += 9) {
+          const y = Math.max(0, vertices[i + 1]);
+          if (y > depth) continue;
+          brush.globalAlpha = 0.22 * (1 - y / depth);
+          brush.fillRect(
+            254 + 128 * (vertices[i] + y * 0.45),
+            254 + 128 * (vertices[i + 2] - y * 0.23),
+            4,
+            4,
+          );
+        }
+        if (seat) {
+          brush.globalAlpha = 0.7;
+          brush.fillRect(
+            256 + 128 * seat.x - seat.width * 64,
+            256 + 128 * seat.z - seat.depth * 64,
+            seat.width * 128,
+            seat.depth * 128,
+          );
+        }
+        context.globalAlpha = strength;
+        context.filter = 'blur(' + blur + 'px)';
+        context.drawImage(field, 0, 0);
+      }
+      texture.needsUpdate = true;
+    },
+  };
 }

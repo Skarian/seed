@@ -3,7 +3,7 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { subdivision } from './surface.ts';
-import { ambient, applyAmbient, studioShader } from './light.ts';
+import { groundShadow, ambient, applyAmbient, studioShader, shadeSurface } from './light.ts';
 
 export const colors: Record<string, string> = {
   Porcelain: '#ede2d3',
@@ -20,63 +20,65 @@ function lamp(color: number, intensity: number, x: number, y: number, z: number)
   return light;
 }
 
-function groundShadow() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 512;
-  const context = canvas.getContext('2d');
-  if (!context) throw Error('Canvas unavailable');
-  const texture = new T.CanvasTexture(canvas);
-  const plane = new T.Mesh(
-    new T.PlaneGeometry(4, 4),
-    new T.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, opacity: 0.78 }),
-  );
-  plane.rotation.x = -Math.PI / 2;
-  plane.position.y = 0.001;
-  const field = document.createElement('canvas');
-  field.width = field.height = 512;
-  const brush = field.getContext('2d');
-  if (!brush) throw Error('Canvas unavailable');
-  return {
-    plane,
-    draw(
-      vertices: Float32Array,
-      seat: { x: number; z: number; width: number; depth: number } | null,
-    ) {
-      context.clearRect(0, 0, 512, 512);
-      for (const [blur, strength, depth] of [
-        [15, 0.23, 2.5],
-        [5, 0.34, 0.35],
-        [1.6, 0.56, 0.08],
-      ]) {
-        brush.clearRect(0, 0, 512, 512);
-        brush.fillStyle = '#392e27';
-        for (let i = 0; i < vertices.length; i += 9) {
-          const y = Math.max(0, vertices[i + 1]);
-          if (y > depth) continue;
-          brush.globalAlpha = 0.22 * (1 - y / depth);
-          brush.fillRect(
-            254 + 128 * (vertices[i] + y * 0.45),
-            254 + 128 * (vertices[i + 2] - y * 0.23),
-            4,
-            4,
-          );
-        }
-        if (seat) {
-          brush.globalAlpha = 0.7;
-          brush.fillRect(
-            256 + 128 * seat.x - seat.width * 64,
-            256 + 128 * seat.z - seat.depth * 64,
-            seat.width * 128,
-            seat.depth * 128,
-          );
-        }
-        context.globalAlpha = strength;
-        context.filter = 'blur(' + blur + 'px)';
-        context.drawImage(field, 0, 0);
-      }
-      texture.needsUpdate = true;
-    },
+// A short-range occlusion field on the top of each support. Sample
+// distance to the posed skin so the contact follows individual fingers.
+function supportBlock() {
+  const data = new Uint8Array(256 * 128).fill(255);
+  const map = new T.DataTexture(data, 256, 128, T.RedFormat);
+  map.minFilter = map.magFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  const material = new T.MeshStandardMaterial({ color: '#878887', roughness: 0.95, map });
+  material.onBeforeCompile = (shader) => {
+    studioShader(shader);
+    shader.vertexShader =
+      'varying float benchTop;\n' +
+      shader.vertexShader.replace(
+        '#include <uv_vertex>',
+        '#include <uv_vertex>\n vMapUv = position.xz+.5; benchTop = smoothstep(.2,1.0,normal.y);',
+      );
+    shader.fragmentShader =
+      'varying float benchTop;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        'diffuseColor.rgb *= mix(1.0,texture2D(map,vMapUv).r,benchTop);',
+      );
   };
+  const geometry = new RoundedBoxGeometry(1, 1, 1, 4, 0.038);
+
+  const mesh = new T.Mesh(geometry, material);
+  mesh.receiveShadow = mesh.castShadow = true;
+  const kernel = new Float32Array(1024).map((_, i) => Math.exp(-i / 154));
+  return Object.assign(mesh, {
+    contact(v: Float32Array, root: T.Vector3, height: number, size: number) {
+      data.fill(255);
+      const pixels = 256 / (0.86 * size);
+      for (let i = 0; i < v.length; i += 3) {
+        const y = (v[i + 1] - height) * pixels;
+        if (y < -6 || y > 34) continue;
+        const x = 128 + (v[i] - root.x) * pixels,
+          z = 64 + (v[i + 2] - root.z) * pixels;
+        const radius = Math.ceil(15 + 0.42 * Math.max(0, y));
+        const power = 184 * Math.exp(-Math.max(0, y) / 15);
+        for (
+          let j = Math.max(1, Math.floor(z) - radius);
+          j <= Math.min(126, Math.ceil(z) + radius);
+          j++
+        ) {
+          const d = (j + 0.5 - z) ** 2;
+          for (
+            let k = Math.max(1, Math.floor(x) - radius);
+            k <= Math.min(254, Math.ceil(x) + radius);
+            k++
+          ) {
+            const index = j * 256 + k;
+            const r = Math.floor(((d + (k + 0.5 - x) ** 2) * 675) / (radius * radius));
+            if (r < 1024) data[index] = Math.min(data[index], 255 - power * kernel[r]);
+          }
+        }
+      }
+      map.needsUpdate = true;
+    },
+  });
 }
 
 export const formats: Record<string, number> = {
@@ -206,12 +208,7 @@ export class Stage {
       new T.BufferAttribute(new Float32Array(this.subdivision.positions.length).fill(1), 3),
     );
     this.figure.castShadow = this.figure.receiveShadow = true;
-    this.bench = new T.Mesh(
-      new RoundedBoxGeometry(1, 1, 1, 4, 0.038),
-      new T.MeshStandardMaterial({ color: '#878887', roughness: 0.95 }),
-    );
-    this.bench.receiveShadow = this.bench.castShadow = true;
-    this.bench.material.onBeforeCompile = studioShader;
+    this.bench = supportBlock();
     this.shadow = groundShadow();
     this.key = lamp(0xfff1e0, 2.42, -2.7, 4.3, 2.5);
     this.key.shadow.radius = 18;
@@ -253,7 +250,7 @@ export class Stage {
     );
     const other = Object.assign(new T.Group(), {
       figure: this.figure.clone(),
-      bench: this.bench.clone(),
+      bench: supportBlock(),
       shadow: groundShadow(),
     });
 
@@ -284,15 +281,14 @@ export class Stage {
     const geo = layer.figure.geometry;
     if (layer !== this) geo.attributes.position.array.set(this.subdivision.positions);
     geo.attributes.position.needsUpdate = true;
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-    geo.computeBoundingBox();
+    shadeSurface(geo, this.subdivision);
     layer.bench.visible = result.seat !== null;
     const seat =
       result.seat === null
         ? null
         : { x: root.x, z: root.z, width: 0.86 * size, depth: 0.43 * size };
     if (seat && result.seat !== null) {
+      if (quality) layer.bench.contact(this.subdivision.positions, root, result.seat, size);
       layer.bench.position.set(root.x, result.seat / 2, root.z);
       layer.bench.scale.set(seat.width, Math.max(0.01, result.seat), seat.depth);
     }

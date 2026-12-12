@@ -1,3 +1,4 @@
+import { Matrix, pseudoInverse } from 'ml-matrix';
 import { Vector3 } from 'three';
 import type { Asset, Shape } from './types.ts';
 
@@ -261,4 +262,111 @@ export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
   refineProfile(asset, v, s, 1);
   refineProfile(asset, v, s, -1);
   spacing(asset, v, s);
+}
+
+// The authored finger influences switch very sharply at the knuckles.
+// Use continuous sections along the digit, preserving the original
+// transition from palm to proximal phalanx and the total skin weight.
+export function fingerWeights(asset: Asset, v: Float64Array, heads: Float64Array) {
+  const { meta, arrays } = asset;
+  const weights = arrays.weights.slice(),
+    boneIndices = arrays.boneIndices.slice();
+  const chains = meta.boneLabels.map((name, first) => {
+    if (!/^finger.-1/.test(name)) return undefined;
+    const middle = meta.boneLabels.indexOf(name.replace('-1', '-2'));
+    const last = meta.boneLabels.indexOf(name.replace('-1', '-3'));
+    const joint = (index: number) => new Vector3().fromArray(heads, index * 3);
+    const base = joint(first),
+      hinge = joint(middle),
+      end = joint(last);
+    const axis = end.clone().sub(base).normalize();
+    const length = end.distanceTo(hinge);
+    return { first, middle, last, hinge, end, axis, length };
+  });
+  const point = new Vector3();
+  for (const [i, label] of asset.dominant.entries()) {
+    if (!label.startsWith('finger')) continue;
+    const chain = chains[meta.boneLabels.indexOf(label.replace(/-./, '-1'))];
+    if (!chain) continue;
+    const { first, middle, last, hinge, end, axis, length } = chain;
+    const u = point.fromArray(v, 3 * i).dot(axis);
+    const proximal = ease(0.5 + (u - hinge.dot(axis)) / (1.6 * length));
+    const distal = Math.min(proximal, ease(0.5 + (u - end.dot(axis)) / (1.36 * length)));
+    const start = i * meta.influences;
+    let total = 0,
+      next = start;
+    for (let j = start; j < start + meta.influences; j++) {
+      const bone = boneIndices[j];
+      if (bone === first || bone === middle || bone === last) total += weights[j];
+      else if (weights[j] > 0) {
+        boneIndices[next] = bone;
+        weights[next++] = weights[j];
+      }
+    }
+    if (next + 3 > start + meta.influences) throw Error('Finger influence budget exceeded');
+    weights.fill(0, next, start + meta.influences);
+    boneIndices.set([first, middle, last], next);
+    weights.set([total * (1 - proximal), total * (proximal - distal), total * distal], next);
+  }
+  return { boneIndices, weights };
+}
+
+// Fit a local quadratic to the surrounding abdominal wall. The central
+// loops are deliberately excluded from the fit, so a compressed fold
+// cannot flip the normal that defines the direction of the recess.
+const navelFits = new WeakMap<
+  Float32Array,
+  { support: number[]; basis: number[][]; patch: number[][] }
+>();
+export function fitNavel(v: Float32Array, chart: Float32Array, scale: number) {
+  let fit = navelFits.get(chart);
+  if (!fit) {
+    const support: number[] = [],
+      rows: number[][] = [],
+      patch: number[][] = [];
+    for (let i = 0; i < chart.length; i += 3) {
+      const x = chart[i] / 0.078,
+        y = (chart[i + 1] - 0.14) / 0.083;
+      const r = Math.hypot(x, y);
+      if (r > 1.18 || chart[i + 2] < 0.06) continue;
+      const row = [1, x, y, x * x, x * y, y * y];
+      if (r > 0.345) {
+        support.push(i);
+        rows.push(row);
+      }
+      if (r >= 1) continue;
+      const depth = Math.exp(-((x / 0.124) ** 2) - (y / 0.177) ** 2);
+      patch.push([i, ease((1 - r) / 0.55), depth, ...row]);
+    }
+    fit = { support, basis: pseudoInverse(new Matrix(rows)).to2DArray(), patch };
+    navelFits.set(chart, fit);
+  }
+  const { support, basis, patch } = fit;
+  const controls = basis.map((row) => {
+    const p = new Vector3();
+    for (const [j, i] of support.entries()) {
+      p.x += row[j] * v[i];
+      p.y += row[j] * v[i + 1];
+      p.z += row[j] * v[i + 2];
+    }
+    return p;
+  });
+  const normal = controls[1].clone().cross(controls[2]).normalize();
+  // Compensate for a convex wall bowing outward across the local rim.
+  const bow = Math.max(0, -0.024 * (controls[3].dot(normal) + controls[5].dot(normal)));
+  const depth = Math.min(
+    0.008 * scale + 0.9 * bow,
+    0.0115 * scale,
+    0.18 * controls[1].length(),
+    0.21 * controls[2].length(),
+  );
+  const p = new Vector3();
+  for (const row of patch) {
+    const [i, w, indent] = row;
+    p.copy(normal).multiplyScalar(-depth * indent);
+    for (let j = 0; j < 6; j++) p.addScaledVector(controls[j], row[3 + j]);
+    v[i] += w * (p.x - v[i]);
+    v[i + 1] += w * (p.y - v[i + 1]);
+    v[i + 2] += w * (p.z - v[i + 2]);
+  }
 }

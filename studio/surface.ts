@@ -1,10 +1,10 @@
-import { tissueMasks } from './tissue.ts';
+import { reliefMap } from './light.ts';
+import { tissueMasks, fitNavel } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
 import {
-  reliefMap,
   skinEdges,
   relaxSkin,
   smoothFolds,
@@ -19,7 +19,7 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 // Cache smooth anatomical masks in the unposed frame. No region splits the skin.
-export function weights(prepared: Prepared) {
+export function weights(prepared: Prepared, headSize: number) {
   const { model, index } = prepared;
   const standing = evaluatePose(prepared, presetPose());
   const { vertices, joints } = standing;
@@ -49,6 +49,9 @@ export function weights(prepared: Prepared) {
   const { boneIndices, weights: skin } = prepared.asset.arrays;
   const { influences, boneLabels } = prepared.asset.meta;
   const allowed = boneLabels.map((key) => /^(root|spine|pelvis|upperleg|neck|head|eye)/.test(key));
+  let crown = -Infinity,
+    chin = Infinity,
+    floor = Infinity;
   for (let i = 0; i < points.length / 4; i++) {
     let core = 0;
     for (let j = 0; j < influences; j++) {
@@ -58,7 +61,14 @@ export function weights(prepared: Prepared) {
     tissueMasks(points, i, prepared.asset.chart, core);
     points[i * 4 + 3] =
       core * smooth(-0.11, -0.025, (vertices[i * 3 + 1] - joints[index.head][1]) / size);
+    const h = vertices[i * 3 + 1];
+    const y = h + (h - joints[index.head][1]) * points[i * 4 + 3] * (headSize - 1);
+    crown = Math.max(crown, y);
+    floor = Math.min(floor, y);
+    if (prepared.asset.dominant[i] === 'head' && prepared.asset.chart[3 * i + 2] > 0.062)
+      chin = Math.min(chin, y);
   }
+  prepared.standingHeads = (crown - floor) / (crown - chin);
   // Only tissue patches need a second set of constraints. Use posed edge
   // lengths so that gravity cannot undo the bend at a hip or shoulder.
   const patch = [];
@@ -90,7 +100,7 @@ export function weights(prepared: Prepared) {
       }
       band.push(
         3 * i,
-        (0.5 - arm) * 0.085 * size,
+        (0.5 - arm) * 0.155 * size,
         smooth(0.32, 0.24, (center[1] - y) / size) *
           smooth(0.06, 0.149, Math.abs(prepared.asset.chart[i * 3])) *
           smooth(0.15, 0.078, prepared.asset.chart[i * 3 + 2]),
@@ -150,7 +160,8 @@ export function surface(
   masks: Float32Array,
   shape: Shape,
   seated: boolean | undefined,
-  inertia?: Vector3[],
+  motion?: { offsets: Vector3[]; respond: (force: Vector3, k: number, soft: number) => void },
+  partner?: Rig,
 ) {
   const result = evaluatePose(prepared, pose);
   const { vertices: v } = result;
@@ -160,22 +171,14 @@ export function surface(
   const head = rig.position('head');
   const root = rig.position('root');
   const factor = shape.height / 170;
+  const fullness =
+    shape.gender * shape.cupsize + 0.68 * shape.projection + Math.max(0, shape.cupsize - 0.5);
+  const travel =
+    (0.028 + 0.037 * Math.min(1, fullness)) * shape.bustSoft * (1.18 - 0.47 * shape.firmness);
   const layers = [
     gravity(rig, 'spine03').multiplyScalar(0.06 * shape.bellySoft * factor),
     gravity(rig, 'root').multiplyScalar(0.047 * shape.gluteSoft * factor),
-    gravity(rig, 'spine02').multiplyScalar(
-      (0.028 +
-        0.037 *
-          Math.min(
-            1,
-            shape.gender * shape.cupsize +
-              0.68 * shape.projection +
-              Math.max(0, shape.cupsize - 0.5),
-          )) *
-        shape.bustSoft *
-        (1.18 - 0.47 * shape.firmness) *
-        factor,
-    ),
+    gravity(rig, 'spine02').multiplyScalar(travel * factor),
   ];
   // In supine poses the ribcage bears the load. Only part of the
   // normal component compresses tissue and the remainder spreads outward.
@@ -184,7 +187,7 @@ export function surface(
   const load = Math.max(0, -layers[2].dot(chestNormal));
   layers[2].addScaledVector(chestNormal, 0.76 * load);
   const outward = new Vector3(1, 0, 0).applyQuaternion(thorax).multiplyScalar(load * 0.51);
-  inertia?.forEach((delta, k) => layers[k].add(delta));
+  motion?.offsets.forEach((delta, k) => layers[k].add(delta));
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
     const stretch = masks[j + 3] * (shape.headSize - 1);
@@ -243,7 +246,7 @@ export function surface(
     arm.sub(pivot).normalize();
     flexArm(v, rig, side, factor);
     const angle = arm.dot(down);
-    if (angle > 0.64) {
+    if (angle > 0.32) {
       const spread = inward.addScaledVector(down, -inward.dot(down)).normalize();
       const axis = arm.clone().add(down).normalize();
       const normal = down.clone().sub(arm);
@@ -255,6 +258,8 @@ export function surface(
         axis.clone().add(normal),
         axis.sub(normal),
         factor,
+        0,
+        smooth(0.32, 0.53, angle),
       );
     }
     const hip = 'upperleg01.' + side,
@@ -281,11 +286,12 @@ export function surface(
     );
   }
 
-  tissueContact(v, rig, masks, shape);
+  tissueContact(v, rig, masks, shape, motion?.respond, partner);
   rollHip(v, rig, factor);
   innerThighs(v, rig, factor);
   chestContact(v, rig, factor);
   smoothFolds(v, prepared.asset);
+  fitNavel(v, prepared.asset.chart, factor);
   relaxSkin(v, prepared);
   if (seat !== null) {
     let minimum = Infinity;

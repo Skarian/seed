@@ -1,4 +1,5 @@
 import { surface } from './surface.ts';
+import { reliefScale, thighRelief, kneeRelief } from './light.ts';
 import { smoothFolds, relaxSkin } from './strain.ts';
 import type { Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
@@ -219,19 +220,100 @@ export function palmOnThigh(rig: Rig, pose: Pose, v: Float32Array) {
   const flat = flattenHand(rig, placed, 'L', forward, new Vector3(-0.27, -1, 0).normalize());
   const { vertices } = evaluatePose(prepared, flat);
   const thigh: number[] = [];
+  const force = reliefScale(prepared.model.settings);
+  const c = prepared.asset.chart;
+  const shape = prepared.model.settings;
+  const bone = size * (1 - 0.45 * shape.weight - 0.28 * shape.adipose);
   for (const [i, n] of prepared.asset.dominant.entries()) {
-    if (n.endsWith('L') && n.startsWith('upperleg') && v[i * 3 + 2] > knee.z - 0.24 * size)
-      thigh.push(i * 3);
+    if (n.endsWith('L') && /^(upperleg|lowerleg)/.test(n) && v[i * 3 + 2] > knee.z - 0.24 * size) {
+      const j = i * 3;
+      thigh.push(
+        j,
+        v[j + 1] +
+          force * thighRelief(c[j], c[j + 1], c[j + 2]) +
+          bone * kneeRelief(c[j], c[j + 1], c[j + 2]),
+      );
+    }
   }
   let gap = 0.016 * size;
   for (const [i, n] of prepared.asset.dominant.entries()) {
     if (!n.endsWith('L') || !/^(metacarpal|wrist|finger)/.test(n)) continue;
-    for (const a of thigh) {
+    for (let j = 0; j < thigh.length; j += 2) {
+      const a = thigh[j];
       const dx = vertices[3 * i] - v[a],
         dz = vertices[3 * i + 2] - v[a + 2];
-      gap = Math.min(gap, vertices[3 * i + 1] - v[a + 1] + (dx * dx + dz * dz) / (0.051 * size));
+      gap = Math.min(
+        gap,
+        vertices[3 * i + 1] - thigh[j + 1] + (dx * dx + dz * dz) / (0.072 * size),
+      );
     }
   }
-  desired.y += 0.003 * size - Math.max(-0.017 * size, gap);
+  desired.y += 0.003 * size - Math.max(-0.055 * size, gap);
   return rig.reach(flat, key, desired, pole);
+}
+
+// Fit the inside of the hand to the posed abdominal wall. Use the torso
+// frame for depth, so a rotated spine also turns the palm and the fingers.
+export function palmOnBelly(rig: Rig, pose: Pose, mask: Float32Array, shape: Shape) {
+  const size = shape.height / 170;
+  const { prepared } = rig;
+  const { vertices } = surface(prepared, rig, pose, mask, shape, false);
+  const origin = rig.position('root');
+  const across = rig.position('upperarm01.L').sub(rig.position('upperarm01.R')).normalize();
+  const up = rig.position('spine02').sub(origin).normalize();
+  const front = across.clone().cross(up).normalize();
+  across.copy(up).cross(front).normalize();
+  const key = 'wrist.L';
+  const target = origin
+    .clone()
+    .addScaledVector(up, 0.123 * size)
+    .addScaledVector(across, 0.096 * size);
+  const p = new Vector3();
+  const wall: number[] = [];
+  let high = 0;
+  for (let i = 0; i < vertices.length; i += 3) {
+    const c = prepared.asset.chart;
+    if (c[i + 1] < -0.02 || c[i + 1] > 0.31 || c[i + 2] < 0.017 || Math.abs(c[i]) > 0.19) continue;
+    p.fromArray(vertices, i).sub(target);
+    wall.push(i);
+    high = Math.max(high, p.dot(front) - (p.dot(up) ** 2 + p.dot(across) ** 2) / (0.19 * size));
+  }
+  target.addScaledVector(front, high + 0.027 * size);
+  const pole = target
+    .clone()
+    .addScaledVector(across, 0.34 * size)
+    .addScaledVector(up, -0.1 * size)
+    .addScaledVector(front, (-0.08 + 0.19 * shape.adipose) * size);
+  const forward = across
+    .clone()
+    .negate()
+    .addScaledVector(up, -0.24)
+    .addScaledVector(front, 0.065)
+    .normalize();
+  const open = flattenHand(
+    rig,
+    rig.reach(handPose(rig, pose, 'L', 'open'), key, target, pole),
+    'L',
+    forward,
+    front.clone().negate(),
+  );
+  const flat = rig.setAngles(open, 'finger1-1.L', [-24, 29, -9], false);
+  const hand = evaluatePose(prepared, flat).vertices;
+  let gap = 0.045 * size;
+  for (const [j, label] of prepared.asset.dominant.entries()) {
+    if (!label.endsWith('L') || !/^(wrist|metacarpal|finger|lowerarm)/.test(label)) continue;
+    for (const i of wall) {
+      p.set(
+        hand[3 * j] - vertices[i],
+        hand[3 * j + 1] - vertices[i + 1],
+        hand[3 * j + 2] - vertices[i + 2],
+      );
+      gap = Math.min(gap, p.dot(front) + (p.dot(up) ** 2 + p.dot(across) ** 2) / (0.092 * size));
+    }
+  }
+  target.addScaledVector(
+    front,
+    Math.min(0.07 * size, -gap + (0.002 + 0.005 * reliefScale(shape)) * size),
+  );
+  return rig.reach(flat, key, target, pole);
 }

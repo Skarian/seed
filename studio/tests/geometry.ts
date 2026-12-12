@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Ray, Vector3 } from 'three';
-import { asset } from './model.ts';
+import { Vector3 } from 'three';
+import { asset, sub, assertClear, navelDepth } from './model.ts';
 import { config, createRestModel } from '../character/kernel.ts';
 import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
-import { library, compose, dragJoint, pinsFor } from '../poses.ts';
-import { surface, subdivision } from '../surface.ts';
+import { library } from '../library.ts';
+import { compose, dragJoint, pinsFor } from '../poses.ts';
+import { surface } from '../surface.ts';
 import { applyBuild, readStudy, initial } from '../study.ts';
 import { prepare } from '../cast.ts';
-import { tissueContact } from '../contacts.ts';
+import { tissueContact, touching } from '../contacts.ts';
 import { defaults } from '../panel.ts';
 
-const sub = subdivision(asset.arrays.triangles, asset.chart);
 for (const [label, indices, count] of [
   ['base', asset.arrays.triangles, asset.meta.vertexCount],
   ['smooth', sub.triangles, sub.positions.length / 3],
@@ -50,6 +50,7 @@ const builds = [
     [0, 1].map((gender) => applyBuild({ ...defaults, gender, height: gender ? 154 : 194 }, index)),
   ),
 ];
+const presetCount = builds.length;
 if (process.argv.includes('--stress')) {
   for (const [i, profile] of config.profiles.entries()) {
     if (!Object.keys(profile.values).length) continue;
@@ -106,6 +107,8 @@ for (const [index, shape] of builds.entries()) {
       const { vertices, seat } = surface(prep, rig, pose, m, shape, entry.seat);
       sub.update(vertices, shape);
       assert.ok(sub.positions.every(Number.isFinite), entry.name);
+      const depth = (navelDepth() * 170) / shape.height;
+      assert.ok(depth > 0.0005 && depth < 0.016, entry.name + ' navel depth ' + depth);
       if (entry.seat)
         assert.ok(seat !== null && seat > 0.15 && seat < 0.9, entry.name + ' seat ' + seat);
       else assert.equal(seat, null);
@@ -122,7 +125,7 @@ for (const [index, shape] of builds.entries()) {
           if (label === 'finger2-3.' + entry.support) tips = Math.min(tips, height);
           if (/^(root|pelvis|upperleg)/.test(label)) hip = Math.min(hip, height);
         }
-        if (index < 43)
+        if (index < presetCount)
           assert.ok(
             Math.max(heel, tips) < (0.01 * shape.height) / 170,
             'Hand contact ' + [heel, tips],
@@ -130,7 +133,7 @@ for (const [index, shape] of builds.entries()) {
         assert.ok(Math.abs(palm) < 0.005, entry.name + ' support gap ' + palm);
         assert.ok(Math.abs(hip) < 0.003, entry.name + ' seat gap ' + hip);
       }
-      if (entry.floor && index < 43) {
+      if (entry.floor && index < presetCount) {
         const contact = [Infinity, Infinity, Infinity, Infinity];
         for (const [i, n] of asset.dominant.entries()) {
           const zone = ['head', 'spine', 'foot.L', 'foot.R'].indexOf(
@@ -270,66 +273,6 @@ await test('sweeping chest controls preserves bone positions and continuous surf
   }
 });
 
-// Check the actual shaded surface, including subdivision and muscle relief.
-// Sweep the triangle bounds and test each candidate in both directions.
-const chart = (() => {
-  sub.update(asset.chart);
-  return sub.positions.slice();
-})();
-const faces: { region: boolean; indices: number[] }[] = [];
-for (let i = 0; i < sub.triangles.length; i += 3) {
-  const a = sub.triangles[i] * 3;
-  if (chart[a + 1] < -0.24 || chart[a + 1] > 0.625 || Math.abs(chart[a]) > 0.51) continue;
-  const region =
-    Math.abs(chart[a]) < 0.21 &&
-    chart[a + 1] > 0.16 &&
-    chart[a + 1] < 0.505 &&
-    chart[a + 2] > -0.07;
-  faces.push({ region, indices: [a, sub.triangles[i + 1] * 3, sub.triangles[i + 2] * 3] });
-}
-const ray = new Ray(),
-  point = new Vector3();
-function pierces(segment: Vector3[], triangle: Vector3[]) {
-  for (let k = 0; k < 3; k++) {
-    const start = segment[k],
-      end = segment[(k + 1) % 3];
-    ray.origin.copy(start);
-    ray.direction.subVectors(end, start).normalize();
-    if (!ray.intersectTriangle(triangle[0], triangle[1], triangle[2], false, point)) continue;
-    const along = start.distanceToSquared(point);
-    if (along > 1e-14 && along < start.distanceToSquared(end) - 1e-14) return true;
-  }
-  return false;
-}
-function assertClear(lap = false) {
-  const bounds = faces
-    .map(({ region, indices }) => {
-      const verts = indices.map((i) => new Vector3().fromArray(sub.positions, i));
-      const [a, b, c] = verts;
-      const lo = a.clone().min(b).min(c),
-        hi = a.clone().max(b).max(c);
-      const i = indices[0];
-      const hip =
-        Math.abs(chart[i]) < 0.196 &&
-        chart[i + 1] < 0.165 &&
-        chart[i + 1] > -0.16 &&
-        chart[i + 2] > 0.014;
-      return { region: lap ? hip : region, indices, lo, hi, verts };
-    })
-    .sort((a, b) => a.lo.y - b.lo.y);
-  for (let i = 0; i < bounds.length; i++) {
-    const a = bounds[i];
-    for (let j = i + 1; j < bounds.length; j++) {
-      const b = bounds[j];
-      if (a.hi.y < b.lo.y) break;
-      if (!a.region && !b.region) continue;
-      if (a.hi.x < b.lo.x || a.lo.x > b.hi.x || a.hi.z < b.lo.z || a.lo.z > b.hi.z) continue;
-      if (a.indices.some((k) => b.indices.includes(k))) continue;
-      if (pierces(a.verts, b.verts) || pierces(b.verts, a.verts))
-        assert.fail((lap ? 'Hip' : 'Chest') + ' crossing at ' + a.indices + ' and ' + b.indices);
-    }
-  }
-}
 const checks = [
   [0, 1, 0],
   [0, 0.75, 0.5],
@@ -372,7 +315,7 @@ for (const index of [0, 12, 15, 17]) {
     const pose = compose(prep, library[3], s, mask);
     const { vertices } = surface(prep, rig, pose, mask, s, true);
     sub.update(vertices, s);
-    assertClear(true);
+    assertClear('Hip');
   });
 }
 await test('soft contact moves adjacent abdominal tissue with the same fixed pose', () => {
@@ -392,4 +335,71 @@ await test('soft contact moves adjacent abdominal tissue with the same fixed pos
     if (Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) > 0.001) shifted++;
   }
   assert.ok(shifted > 10, 'affected vertices ' + shifted);
+});
+
+for (const [build, index, gender] of [
+  [9, 1, 1],
+  [9, 12, 1],
+  [10, 3, 1],
+  [13, 1, 0],
+  [15, 4, 0],
+  [15, 9, 0],
+  [15, 12, 0],
+  [19, 4, 1],
+  [19, 7, 1],
+  [19, 10, 1],
+  [0, 4],
+  [12, 0],
+  [15, 4],
+  [16, 3],
+  [18, 1],
+  [19, 7],
+  [8, 12],
+  [15, 12],
+  [19, 12],
+]) {
+  const entry = library[index];
+  await test(`Body clearance in ${entry.name} on build ${build}/${gender ?? 'base'}`, () => {
+    const shape = applyBuild(
+      { ...defaults, gender: gender ?? Number(build === 15 || build === 18) },
+      build,
+    );
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    const pose = compose(prepared, entry, shape, mask);
+    sub.update(surface(prepared, rig, pose, mask, shape, entry.seat).vertices, shape);
+    assertClear('Body');
+  });
+}
+
+await test('a second hand transfers local pressure without moving the receiving skeleton', () => {
+  const shape = { ...defaults, gender: 1, bellySoft: 1 };
+  const { prepared, rig, mask } = prepare(asset, { shape });
+  const pose = compose(prepared, library[8], shape, mask);
+  const other = prepare(asset, { shape }).rig;
+  const arm = structuredClone(pose);
+  const base = surface(prepared, rig, pose, mask, shape, false);
+  const target = rig.position('spine03').add(new Vector3(0.081, 0, 0.142));
+  other.apply(arm);
+  arm.position = target
+    .sub(other.position('wrist.R'))
+    .add(new Vector3(...arm.position))
+    .toArray();
+  other.apply(arm);
+  assert.ok(touching(other, rig));
+  const press = surface(prepared, rig, pose, mask, shape, false, undefined, other);
+  assert.deepEqual(press.joints, base.joints);
+  let depth = 0;
+  for (let i = 0; i < mask.length; i += 4) {
+    if (mask[i] < 0.2) continue;
+    const k = (i / 4) * 3;
+    depth = Math.max(depth, Math.abs(press.vertices[k + 2] - base.vertices[k + 2]));
+  }
+  assert.ok(depth > 0.003, 'displacement ' + depth);
+  arm.position[0] += 2;
+  other.apply(arm);
+  assert.ok(!touching(other, rig));
+  assert.deepEqual(
+    surface(prepared, rig, pose, mask, shape, false, undefined, other).vertices,
+    base.vertices,
+  );
 });

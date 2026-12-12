@@ -1,3 +1,4 @@
+import { library } from '../library.ts';
 import { readStudy } from '../study.ts';
 import { chromium, webkit } from '@playwright/test';
 import { createServer } from 'vite';
@@ -32,7 +33,7 @@ try {
       .evaluateAll(
         (imgs) => imgs.filter((i) => i instanceof HTMLImageElement && i.naturalWidth > 0).length,
       ),
-    12,
+    library.length,
   );
   await page.locator('[data-filter="Low"]').click();
   assert.equal(await page.locator('#cards button:visible').count(), 4);
@@ -121,6 +122,15 @@ try {
   await action('remove').click();
   await page.setViewportSize({ width: 390, height: 844 });
   await action('Body').tap();
+  for (const [label, min, max] of [
+    ['Tall', 8.2, 8.7],
+    ['Athletic', 7.2, 7.7],
+    ['Compact', 6.1, 6.5],
+  ] as const) {
+    await page.selectOption('#build', { label: 'Anime - ' + label });
+    const heads = Number(await page.textContent('#head-count'));
+    assert.ok(heads >= min && heads <= max, label + ' head count ' + heads);
+  }
   await page.selectOption('#build', '9');
   assert.equal(await page.inputValue('#build'), '9');
   const profile = page.getByLabel('Bust profile');

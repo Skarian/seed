@@ -879,6 +879,65 @@
         "shoulders": -0.18,
         "armLength": 0.36
       }
+    },
+    {
+      "label": "Anime - Tall",
+      "values": {
+        "headSize": 0.96,
+        "headWidth": 0.14,
+        "legLength": 0.8,
+        "shin": 0.55,
+        "torsoLength": -0.32,
+        "armLength": 0.39,
+        "neckLength": 0.23,
+        "neck": -0.26,
+        "shoulders": -0.23,
+        "cinch": 0.56,
+        "outerHip": 0.25,
+        "thighs": 0.14,
+        "hands": -0.12,
+        "weight": 0.2,
+        "muscle": 0.24
+      }
+    },
+    {
+      "label": "Anime - Athletic",
+      "values": {
+        "headSize": 1.06,
+        "legLength": 0.38,
+        "torsoLength": -0.22,
+        "armLength": 0.32,
+        "shoulders": 0.6,
+        "vShape": 0.48,
+        "cinch": 0.37,
+        "deltMass": 0.37,
+        "armMass": 0.26,
+        "hands": 0.3,
+        "feet": 0.22,
+        "weight": 0.23,
+        "muscle": 0.82,
+        "relief": 0.61
+      }
+    },
+    {
+      "label": "Anime - Compact",
+      "values": {
+        "headSize": 1.32,
+        "headWidth": 0.27,
+        "legLength": 0.18,
+        "torsoLength": -0.5,
+        "armLength": -0.14,
+        "shoulders": -0.25,
+        "neckLength": 0.17,
+        "neck": -0.15,
+        "cinch": 0.34,
+        "hips": 0.29,
+        "outerHip": 0.17,
+        "hands": -0.13,
+        "feet": 0.08,
+        "weight": 0.31,
+        "muscle": 0.28
+      }
     }
   ],
   "profiles": [

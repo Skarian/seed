@@ -1,4 +1,4 @@
-import { tissueChart, fitTissue } from '../tissue.ts';
+import { tissueChart, fitTissue, fingerWeights } from '../tissue.ts';
 import type { Asset, Model, Pose, Shape } from '../types.ts';
 // Browser/Node adapter for NAVER Anny, Apache-2.0. See THIRD_PARTY.md.
 // Portions Copyright (C) 2025 NAVER Corporation. Adapted for Still Lab in 2026.
@@ -46,7 +46,10 @@ export function unpack(meta: typeof import('./anny.json'), buffer: ArrayBuffer) 
   }
   const rows: number[] = [];
   for (const [i, list] of adjacent.entries()) {
-    if (!/^(upper|lower|pelvis|spine|root|shoulder|clavicle)/.test(dominant[i])) continue;
+    if (
+      !/^(upper|lower|pelvis|spine|root|shoulder|clavicle|finger.-1|metacarpal)/.test(dominant[i])
+    )
+      continue;
     rows.push(
       i * 3,
       list.length,
@@ -291,7 +294,15 @@ export function createRestModel(asset: Asset, input: Shape) {
     ]);
     refTransforms[i] = reference[i].clone().multiply(inverse[i]);
   }
-  return { settings: s, vertices, heads, rest, inverse, reference };
+  return {
+    settings: s,
+    vertices,
+    heads,
+    rest,
+    inverse,
+    reference,
+    skin: fingerWeights(asset, vertices, heads),
+  };
 }
 function forwardKinematics(asset: Asset, model: Model, poseName: Pose | string) {
   const pose: { rotations: Record<string, number[]> } =
@@ -324,7 +335,8 @@ function forwardKinematics(asset: Asset, model: Model, poseName: Pose | string) 
   return poses;
 }
 export function poseModel(asset: Asset, model: Model, poseName: Pose | string) {
-  const { meta, arrays: a } = asset,
+  const { meta } = asset;
+  const a = model.skin,
     poses = forwardKinematics(asset, model, poseName);
   const skinMatrices = poses.map((p, i) => p.clone().multiply(model.inverse[i]));
 

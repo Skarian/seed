@@ -10,7 +10,7 @@ import {
 import { config } from './character/kernel.ts';
 import { colors, sets, formats } from './scene.ts';
 import { icon, button } from './icons.ts';
-import { library } from './poses.ts';
+import { library } from './library.ts';
 
 export function $<T extends HTMLElement = HTMLElement>(selector: string, kind?: new () => T) {
   const node = document.querySelector<T>(selector);
@@ -139,7 +139,7 @@ export function regionValues(profile: (typeof config.profiles)[number]) {
     if (typeof value === 'number') result[key] = value;
   return result;
 }
-function bodyPanel(state: State) {
+function bodyPanel(state: State, heads: number) {
   const { shape: s } = state;
   const [lo, hi] = config.heightRange;
   const idx = config.builds.findIndex(
@@ -195,6 +195,7 @@ function bodyPanel(state: State) {
       .map((b, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${b.label}</option>`)
       .join('') +
     '</select></label>' +
+    `<div class="ends" title="Standing height divided by crown-to-chin length">Standing proportion<span><b id="head-count">${heads.toFixed(1)}</b> heads tall</span></div>` +
     range('Height', 'shape:height', s.height, lo, hi, 1, ' cm') +
     range('Muscle', 'shape:muscle', s.muscle, 0, 1, 0.01) +
     range('Body fat', 'shape:weight', s.weight, 0, 1, 0.01) +
@@ -366,7 +367,7 @@ export function panel(state: State, rig: Rig, stage: View) {
   const scroll = same ? area.scrollTop : 0;
   const content =
     state.mode === 'Body'
-      ? bodyPanel(state)
+      ? bodyPanel(state, rig.prepared.standingHeads)
       : state.mode === 'Pose'
         ? posePanel(state, rig)
         : stagePanel(state, stage);

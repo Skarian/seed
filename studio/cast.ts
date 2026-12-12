@@ -1,11 +1,12 @@
 import { Quaternion, Vector3 } from 'three';
-import type { Asset, Shape, State, App, View } from './types.ts';
+import type { Asset, Shape, State, App, View, Actor, Rig } from './types.ts';
 import { AnnyRig, prepareCharacter, groundPose, mirrorPose } from './character/posing.ts';
-import { compose, library } from './poses.ts';
+import { library } from './library.ts';
+import { compose } from './poses.ts';
 import { weights, surface } from './surface.ts';
 import { meetPalm } from './support.ts';
 import { $, defaults } from './panel.ts';
-import { fitPins } from './contacts.ts';
+import { fitPins, touching } from './contacts.ts';
 
 export function actor(state: State) {
   const { shape, pose, joint, pins, seated, edited, color } = state;
@@ -13,7 +14,7 @@ export function actor(state: State) {
 }
 export function prepare(asset: Asset, state: { shape: Shape }) {
   const prepared = prepareCharacter(asset, state.shape);
-  const mask = weights(prepared);
+  const mask = weights(prepared, state.shape.headSize);
   return { prepared, mask, rig: new AnnyRig(prepared) };
 }
 
@@ -31,6 +32,8 @@ export function reshape(app: App, asset: Asset, shape: Shape) {
   const s = app.state;
   s.shape = shape;
   Object.assign(app, prepare(asset, s));
+  const measure = document.getElementById('head-count');
+  if (measure) measure.textContent = app.prepared.standingHeads.toFixed(1);
   const pinned = Object.keys(s.pins).length;
   if (!s.edited && !pinned) preset(app, s.preset);
   else s.pose = pinned ? fitPins(app.rig, s.pose, s.pins) : groundPose(app.prepared, s.pose);
@@ -105,8 +108,7 @@ const movement = new WeakMap<
   App['rig'],
   { time: number; dragging: boolean; anchors: Vector3[]; offsets: Vector3[]; velocity: Vector3[] }
 >();
-function inertia(app: App, quality: boolean, stop: boolean) {
-  const { rig, state: s } = app;
+function inertia(rig: Rig, s: Actor, quality: boolean, stop: boolean) {
   const shape = s.shape;
   const scale = shape.height / 170;
   rig.apply(s.pose);
@@ -122,60 +124,101 @@ function inertia(app: App, quality: boolean, stop: boolean) {
   const now = performance.now();
   const previous = movement.get(rig);
   const moving = !stop && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const dragging = moving && !quality;
-  if (!previous || !moving || (quality && !previous.dragging) || now - previous.time > 500) {
-    movement.set(rig, {
-      time: now,
-      dragging,
-      anchors,
-      offsets: anchors.map(() => new Vector3()),
-      velocity: anchors.map(() => new Vector3()),
-    });
-    return undefined;
-  }
-  const { offsets, velocity } = previous;
-  const dt = Math.max(0.002, (now - previous.time) * 0.001);
-  const softness = [shape.bellySoft, shape.gluteSoft, shape.bustSoft * (1 - 0.6 * shape.firmness)];
-  let active = false;
-  for (const [k, point] of anchors.entries()) {
-    const soft = softness[k];
+  const running =
+    previous && moving && (!quality || previous.dragging) && now - previous.time < 500;
+  const dt = running ? Math.max(0.002, (now - previous.time) * 0.001) : 0;
+  const vectors = () => Array.from({ length: 9 }, () => new Vector3());
+  const offsets = running ? previous.offsets : vectors();
+  const velocity = running ? previous.velocity : vectors();
+  const next = { time: now, dragging: moving && !quality, anchors, offsets, velocity };
+  movement.set(rig, next);
+  const motion = { active: false, offsets: offsets.slice(0, 3), respond };
+  function step(k: number, soft: number) {
+    if (!running) return;
     const frequency = 42 - 23 * soft;
     const decay = Math.exp(-frequency * dt);
     const x = offsets[k],
       v = velocity[k];
-    const delta = previous.anchors[k].sub(point);
-    x.addScaledVector(delta, 0.37 * soft).clampLength(0, scale * soft * 0.024);
+    const delta = previous.anchors[k].sub(anchors[k]);
+    x.addScaledVector(delta, (k < 3 ? 0.37 : 0.68) * soft).clampLength(
+      0,
+      scale * soft * (k < 3 ? 0.024 : 0.014),
+    );
     const slope = v.clone().addScaledVector(x, frequency);
     x.addScaledVector(slope, dt).multiplyScalar(decay);
     v.addScaledVector(slope, -frequency * dt).multiplyScalar(decay);
-    if (x.length() + v.length() / frequency > 0.00032 * scale) active = true;
+    if (x.length() + v.length() / frequency > 0.00032 * scale) {
+      motion.active = true;
+      next.dragging = true;
+    } else {
+      x.setScalar(0);
+      v.setScalar(0);
+    }
   }
-  movement.set(rig, { time: now, dragging: dragging || active, anchors, offsets, velocity });
-  return active ? offsets : undefined;
+  // Let a released patch recover independently of its opposite side,
+  // even when a hand moves while the torso stays perfectly still.
+  function respond(force: Vector3, k: number, soft: number) {
+    const i = 3 + k;
+    anchors[i] = force.clone();
+    step(i, soft);
+    force.add(offsets[i]);
+  }
+  step(0, shape.bellySoft);
+  step(1, shape.gluteSoft);
+  step(2, shape.bustSoft * (1 - 0.6 * shape.firmness));
+  return motion;
 }
 
+const partners = new WeakMap<Actor, ReturnType<typeof prepare>>();
 export function drawCast(app: App, asset: Asset, stage: View, quality: boolean, stop = false) {
   cancelAnimationFrame(motionFrame);
   const { state: s, rig, mask, prepared } = app;
-  if (stage.cached !== s.partner) {
-    stage.cached = s.partner;
-    stage.other.visible = Boolean(s.partner);
-    if (s.partner) {
-      const other = prepare(asset, s.partner);
-      const { shape, pose, seated, color } = s.partner;
-      const result = surface(other.prepared, other.rig, pose, other.mask, shape, seated);
-      stage.update(result, other.rig.position('root'), shape.height / 170, true, stage.other);
-      stage.other.figure.material.color.set(stage.palette[color]);
+  const drift = inertia(rig, s, quality, stop);
+  let moving = false;
+  let partner: Rig | undefined;
+  stage.other.visible = Boolean(s.partner);
+  if (s.partner) {
+    let other = partners.get(s.partner);
+    if (!other) {
+      other = prepare(asset, s.partner);
+      partners.set(s.partner, other);
     }
-  }
-  const drift = inertia(app, quality, stop);
-  const result = surface(prepared, rig, s.pose, mask, s.shape, s.seated, drift);
-  if (drift)
+    const { shape, pose, seated, color } = s.partner;
+    const second = other.rig.apply(pose);
+    if (s.contact && touching(second, rig)) partner = second;
+    const pressure = s.contact && touching(rig, second);
+    if (stage.cached !== s.partner || pressure) {
+      const animation = inertia(second, s.partner, quality, stop);
+      const result = surface(
+        other.prepared,
+        second,
+        pose,
+        other.mask,
+        shape,
+        seated,
+        animation,
+        pressure ? rig : undefined,
+      );
+      moving = animation.active;
+      const redraw = stage.cached !== s.partner && !pressure;
+      stage.update(
+        result,
+        second.position('root'),
+        shape.height / 170,
+        (quality || redraw) && !moving,
+        stage.other,
+      );
+      stage.other.figure.material.color.set(stage.palette[color]);
+      stage.cached = pressure || moving ? undefined : s.partner;
+    }
+  } else stage.cached = null;
+  const result = surface(prepared, rig, s.pose, mask, s.shape, s.seated, drift, partner);
+  if (drift.active || moving)
     motionFrame = requestAnimationFrame(() => {
       drawCast(app, asset, stage, quality);
       stage.render();
     });
-  stage.update(result, rig.position('root'), s.shape.height / 170, quality && !drift);
+  stage.update(result, rig.position('root'), s.shape.height / 170, quality && !drift.active);
   stage.figure.material.color.set(stage.palette[s.color]);
 }
 

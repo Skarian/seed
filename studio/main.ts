@@ -3,7 +3,8 @@ import { mirrorPose, handPose, setFingerCurl, groundPose } from './character/pos
 import { thumbnails, castAction, prepare, preset, reshape, drawCast } from './cast.ts';
 import { Stage, sets } from './scene.ts';
 import { panel, $, setup, defaults, filter } from './panel.ts';
-import { library, pinsFor, dragJoint } from './poses.ts';
+import { library } from './library.ts';
+import { pinsFor, dragJoint } from './poses.ts';
 import { fitPins as constrain } from './contacts.ts';
 
 import {
@@ -19,7 +20,9 @@ import {
 import { markers } from './gestures.ts';
 
 const example = new URLSearchParams(location.search).get('study');
-const slot = example === 'duet' || example === 'anatomy' ? 'forma-' + example : 'forma-study';
+const anime = example === 'anime';
+const slot =
+  anime || example === 'duet' || example === 'anatomy' ? 'forma-' + example : 'forma-study';
 let app: App;
 const back: string[] = [],
   forward: string[] = [];
@@ -85,11 +88,8 @@ function update(quality: boolean) {
   }
   drawCast(app, asset, stage, quality);
   stage.renderer.toneMappingExposure = s.exposure;
-  stage.key.position.set(
-    4 * Math.sin((s.angle * Math.PI) / 180),
-    4.3,
-    4 * Math.cos((s.angle * Math.PI) / 180),
-  );
+  const azimuth = (s.angle * Math.PI) / 180;
+  stage.key.position.set(4 * Math.sin(azimuth), 4.3, 4 * Math.cos(azimuth));
   stage.grid.visible = s.grid;
   stage.set.visible = s.set !== sets[0];
   stage.set.rotation.y = (s.bearing * Math.PI) / 180;
@@ -315,10 +315,7 @@ function bind() {
   });
   $('#inspector').addEventListener('change', (e) => {
     if (!(e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement)) return;
-    if (e.target.id === 'joint') {
-      select(e.target.value);
-      return;
-    }
+    if (e.target.id === 'joint') return select(e.target.value);
     if (e.target.id === 'format') {
       remember();
       app.state.format = e.target.value;
@@ -376,11 +373,12 @@ async function start() {
   }
   if (saved) applyStudy(saved);
   else {
-    if (example === 'anatomy') {
-      title.value = 'Anatomy study';
+    if (anime || example === 'anatomy') {
+      title.value = anime ? 'Anime proportions' : 'Anatomy study';
       Object.assign(state, { mode: 'Body', grid: false, handles: false });
-      reshape(app, asset, applyBuild({ ...defaults, gender: 1, cupsize: 0.64 }, 17));
-      preset(app, 8);
+      const shape = { ...defaults, gender: 1, cupsize: anime ? 0.38 : 0.64 };
+      reshape(app, asset, applyBuild(shape, anime ? 21 : 17));
+      preset(app, anime ? 1 : 8);
     }
     if (example === 'duet') {
       title.value = 'Palm to palm';
@@ -389,7 +387,7 @@ async function start() {
       Object.assign(state, { set: 'Arcade', grid: false, mode: 'Stage', format: '4:5' });
     }
     refresh(true);
-    if (example === 'duet') stage.frame(0);
+    if (anime || example === 'duet') stage.frame(0);
   }
   bind();
   $('#loading').hidden = true;

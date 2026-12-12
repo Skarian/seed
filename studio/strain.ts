@@ -1,5 +1,5 @@
 import { Vector3, Quaternion } from 'three';
-import type { Prepared, Rig, Shape } from './types.ts';
+import type { Prepared, Rig } from './types.ts';
 // Precompute rest lengths for the skin around shoulders, hips and other folds.
 // Local projections limit a stretched triangle without splitting any edge.
 export function skinEdges(prepared: Prepared, standing: Float32Array) {
@@ -73,11 +73,65 @@ export function relaxSkin(v: Float32Array, { edges, asset }: Prepared) {
   }
 }
 
-// Remove narrow folds in skinning where the one-ring centroid has moved
-// an unusually long way from its vertex. Preserve the broader muscle forms.
+// Rest-chart weights and the shorter refinement list are shared across
+// builds. Extra iterations only revisit the shoulder and hip creases.
+const foldCache = new WeakMap<
+  Uint32Array,
+  { refine: Float32Array; limits: Float32Array; general: Uint32Array; deep: Uint32Array }
+>();
 export function smoothFolds(v: Float32Array, { folds: rows, chart }: Prepared['asset']) {
-  for (let pass = 0; pass < 6; pass++) {
+  let stencil = foldCache.get(rows);
+  if (!stencil) {
+    const limits = new Float32Array(chart.length / 3),
+      refine = new Float32Array(limits.length),
+      general = [],
+      deep = [];
     for (let i = 0; i < rows.length;) {
+      const a = rows[i],
+        n = rows[i + 1];
+      const axilla = Math.max(
+        0,
+        1 -
+          ((Math.abs(chart[a]) - 0.163) / 0.081) ** 2 -
+          ((chart[a + 1] - 0.394) / 0.096) ** 2 -
+          ((chart[a + 2] + 0.004) / 0.143) ** 2,
+      );
+      const lap =
+        Math.max(0, 1 - ((chart[a + 1] - 0.018) / 0.211) ** 2 - (chart[a] / 0.219) ** 2) *
+        Math.min(1, Math.max(0, chart[a + 2] / 0.049));
+      const cleft = Math.max(
+        0,
+        1 -
+          (chart[a] / 0.035) ** 2 -
+          ((chart[a + 1] + 0.109) / 0.052) ** 2 -
+          ((chart[a + 2] + 0.028) / 0.05) ** 2,
+      );
+      const inguinal = Math.max(
+        0,
+        1 -
+          ((Math.abs(chart[a]) - 0.025) / 0.062) ** 2 -
+          ((chart[a + 1] + 0.123) / 0.078) ** 2 -
+          ((chart[a + 2] - 0.051) / 0.064) ** 2,
+      );
+      refine[a / 3] = Math.min(1, axilla * 3 + inguinal ** 3);
+      general.push(i);
+      if (axilla || inguinal) deep.push(i);
+      i += n + 2;
+      limits[a / 3] =
+        (1 - inguinal) ** 5 *
+        (1 - cleft) ** 4 *
+        n *
+        (Math.abs(chart[a]) > 0.425 ? 0.003 : 0.016) *
+        (1 - axilla) ** 7 *
+        (1 - lap) ** 5;
+    }
+    stencil = { refine, limits, general: new Uint32Array(general), deep: new Uint32Array(deep) };
+    foldCache.set(rows, stencil);
+  }
+  for (let pass = 0; pass < 18; pass++) {
+    const list = pass < 6 ? stencil.general : stencil.deep;
+    for (let k = 0; k < list.length; k++) {
+      let i = list[k];
       const a = rows[i++],
         n = rows[i++];
       let dx = 0,
@@ -95,19 +149,10 @@ export function smoothFolds(v: Float32Array, { folds: rows, chart }: Prepared['a
         sq += x * x + y * y + z * z;
       }
       const delta = dx * dx + dy * dy + dz * dz;
-      const axilla = Math.max(
-        0,
-        1 -
-          ((Math.abs(chart[a]) - 0.163) / 0.065) ** 2 -
-          ((chart[a + 1] - 0.394) / 0.078) ** 2 -
-          (chart[a + 2] / 0.099) ** 2,
-      );
-      const lap =
-        Math.max(0, 1 - ((chart[a + 1] - 0.018) / 0.211) ** 2 - (chart[a] / 0.219) ** 2) *
-        Math.min(1, Math.max(0, chart[a + 2] / 0.049));
-      const limit = sq * n * 0.016 * (1 - axilla) ** 3 * (1 - lap) ** 5;
+      const limit = sq * stencil.limits[a / 3];
       if (delta <= limit) continue;
-      const w = (0.72 * (1 - Math.sqrt(limit / delta))) / n;
+      const w =
+        ((pass < 6 ? 1 : stencil.refine[a / 3]) * (0.72 * (1 - Math.sqrt(limit / delta)))) / n;
       v[a] += w * dx;
       v[a + 1] += w * dy;
       v[a + 2] += w * dz;
@@ -125,11 +170,12 @@ export function separate(
   down: Vector3,
   scale: number,
   support = 0,
+  blend = 1,
 ) {
   if (!band) return;
   up.normalize();
   down.normalize();
-  const amount = Math.min(1, Math.max(0, (up.dot(down) + 0.72) * 2.2));
+  const amount = blend * Math.min(1, Math.max(0, (up.dot(down) + 0.72) * 2.2));
   if (!amount) return;
   const along = up.clone().sub(down).normalize(),
     inside = up.add(down).normalize();
@@ -255,117 +301,99 @@ export function chestContact(v: Float32Array, rig: Rig, scale: number) {
   }
 }
 
-// Sculpt in material space at the subdivided resolution. Store the relief
-// once, then follow the actual surface normals under twist and flexion.
-export function reliefMap(chart: Float32Array, indices: Uint32Array) {
-  const bell = (x: number) => Math.exp(-x * x);
-  const ramp = (t: number) => Math.max(0, Math.min(1, t));
-  const marks: number[] = [];
-  const active = new Uint8Array(chart.length / 3);
-  for (let i = 0; i < chart.length; i += 3) {
-    const x = Math.abs(chart[i]),
-      y = chart[i + 1],
-      z = chart[i + 2];
-    if (y < -0.883 || y > 0.551 || x > 0.474) continue;
-    const front = ramp((z - 0.018) / 0.083),
-      rear = ramp((-z - 0.008) / 0.072);
-    const line = x - 0.043;
-    // Paired rectus bellies, obliques and the inguinal transition.
-    const wall = bell((y - 0.194) / 0.16) * bell(x / 0.118);
-    const abs =
-      bell((line + 0.008 * bell((y - 0.09) / 0.066)) / 0.041) *
-      (bell((y - 0.264 + line * 0.23) / 0.03) +
-        bell((y - 0.204 + line * 0.12) / 0.031) +
-        0.93 * bell((y - 0.144 - line * 0.09) / 0.032) +
-        0.66 * bell((y - 0.075 - line * 0.19) / 0.052));
-    const oblique = bell((x - 0.112 - 0.19 * (y - 0.18)) / 0.034) * bell((y - 0.174) / 0.106);
-    const hip = bell((y - 0.025 - 0.68 * (x - 0.072)) / 0.021) * bell((x - 0.12) / 0.057);
-    const abdomen =
-      front * (0.011 * abs + 0.008 * oblique - 0.004 * hip - 0.0035 * wall * bell(x / 0.014));
-    // A curved inferior border and central groove separate the pectorals.
-    const edge = 0.315 + 0.041 * bell((x - 0.175) / 0.055);
-    const pec =
-      front *
-      bell((x - 0.076) / 0.106) *
-      (0.018 * bell((y - 0.407) / 0.078) -
-        0.005 * bell((y - edge) / 0.019) -
-        0.012 * bell(x / 0.016) * bell((y - 0.39) / 0.078));
-    const collar = front * 0.005 * bell((y - 0.464 - 0.16 * x) / 0.015) * bell((x - 0.08) / 0.072);
-    const back =
-      rear *
-      (0.011 * bell((x - 0.047) / 0.037) * bell((y - 0.169) / 0.24) -
-        0.007 * bell(x / 0.021) * bell((y - 0.246) / 0.227) +
-        0.012 * bell((x - 0.112) / 0.061) * bell((y - 0.338) / 0.109));
-    const thigh =
-      ramp((z + 0.01) / 0.09) *
-      (0.011 * bell((x - 0.119 + 0.044 * (y + 0.29)) / 0.048) * bell((y + 0.235) / 0.122) +
-        0.008 * bell((x - 0.089) / 0.032) * bell((y + 0.349) / 0.055) -
-        0.004 * bell((x - 0.075 + 0.14 * (y + 0.245)) / 0.02) * bell((y + 0.247) / 0.088));
-
-    // Bony landmarks remain visible at low muscle tone. Coordinates follow
-    // the neutral material chart, so changing limb length carries them along.
-    const knee = x - 0.143 + 0.09 * (y + 0.433);
-    const shin = ramp((z - 0.019) / 0.052) * bell(knee / 0.036);
-    const patella = shin * (0.007 * bell((y + 0.422) / 0.038) - 0.002 * bell((y + 0.461) / 0.019));
-    const tibia = shin * 0.003 * bell((y + 0.574) / 0.124) * bell(knee / 0.019);
-    const ankle =
-      0.004 *
-      bell((Math.abs(x - 0.175) - 0.031) / 0.018) *
-      bell((y + 0.846 + 0.3 * (x - 0.175)) / 0.026) *
-      bell((z + 0.014) / 0.029);
-    const elbow =
-      0.005 * bell((x - 0.356) / 0.036) * bell((y - 0.257) / 0.032) * ramp((0.01 - z) / 0.03);
-    const socket = 0.004 * bell((x - 0.171) / 0.031) * bell((y - 0.499) / 0.027) * bell(z / 0.048);
-    const notch = 0.003 * bell(x / 0.021) * bell((y - 0.477) / 0.021) * front;
-    const bone = patella + tibia + ankle + elbow + socket + collar - notch;
-    const radial = x - 0.218 + 0.89 * (y - 0.41);
-    const delt =
-      0.008 * bell((radial - 0.048) / 0.052) * bell((y - 0.427) / 0.077) * bell(z / 0.066);
-    const forearm =
-      0.005 * bell((x - 0.395) / 0.054) * bell((y - 0.217) / 0.055) * bell((z - 0.081) / 0.053);
-    const tone = abdomen + back + thigh + delt + forearm;
-    if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) < 0.000045) continue;
-    marks.push(i, tone, pec, bone);
-    active[i / 3] = 1;
-  }
-  const faces: number[] = [];
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i],
-      b = indices[i + 1],
-      c = indices[i + 2];
-    if (active[a] + active[b] + active[c]) faces.push(a * 3, b * 3, c * 3);
-  }
-  const normals = new Float32Array(chart.length);
-  return (v: Float32Array, s: Shape) => {
-    const force =
-      (s.relief *
-        (0.29 + 0.95 * s.muscle) *
-        (1 - 0.77 * s.weight) *
-        (1 - 0.55 * s.adipose) *
-        s.height) /
-      170;
-    const landmark = (s.height / 170) * (1 - 0.45 * s.weight - 0.28 * s.adipose);
-    normals.fill(0);
-    const a = new Vector3(),
-      b = new Vector3(),
-      c = new Vector3();
-    for (let i = 0; i < faces.length; i += 3) {
-      a.fromArray(v, faces[i]);
-      b.fromArray(v, faces[i + 1]);
-      c.fromArray(v, faces[i + 2]);
-      b.sub(a).cross(c.sub(a));
-      for (let k = 0; k < 3; k++) {
-        const j = faces[i + k];
-        normals[j] += b.x;
-        normals[j + 1] += b.y;
-        normals[j + 2] += b.z;
-      }
-    }
-    const flat = 1 - ramp((s.cupsize - 0.45) * 2 + s.gender * 0.76 + s.projection);
-    for (let i = 0; i < marks.length; i += 4) {
-      const j = marks[i];
-      const d = force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3];
-      a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
-    }
+const lapStencils = new WeakMap<Float32Array, number[]>();
+export function fairLap(
+  v: Float32Array,
+  rig: Rig,
+  size: number,
+  front: Vector3,
+  up: Vector3,
+  pressure: number,
+) {
+  const { chart } = rig.prepared.asset;
+  const p = new Vector3();
+  const ramp = (x: number) => {
+    const t = Math.max(0, Math.min(x, 1));
+    return t * t * (3 - 2 * t);
   };
+  // Smooth across the closely spaced navel loops by physical distance.
+  // A one-ring average alone leaves a narrow ridge above a deep fold.
+
+  if (!pressure) return;
+  let rows = lapStencils.get(chart);
+  if (!rows) {
+    rows = [];
+    const frontWall: number[] = [];
+    for (let i = 0; i < v.length; i += 3) {
+      if (
+        chart[i + 1] > -0.055 &&
+        chart[i + 1] < 0.277 &&
+        chart[i + 2] > 0.025 &&
+        Math.abs(chart[i]) < 0.19
+      )
+        frontWall.push(i);
+    }
+    // The navel has much denser topology than the surrounding wall. Weight
+    // the kernel by surface area so the fold follows the whole patch.
+    const area = new Float32Array(chart.length / 3);
+    const { pairs, adjacent } = rig.prepared.asset;
+    for (const i of frontWall) {
+      const links = adjacent[i / 3];
+      let distance = 0;
+      for (const link of links) {
+        const j = pairs[link] + pairs[link + 1] - i;
+        distance +=
+          (chart[i] - chart[j]) ** 2 +
+          (chart[i + 1] - chart[j + 1]) ** 2 +
+          (chart[i + 2] - chart[j + 2]) ** 2;
+      }
+      area[i / 3] = distance / links.length;
+    }
+    for (const i of frontWall) {
+      const w =
+        ramp((0.155 - Math.abs(chart[i])) / 0.066) *
+        ramp((0.142 - Math.abs(chart[i + 1] - 0.112)) / 0.064);
+      if (!w) continue;
+      const start = rows.length;
+      rows.push(i, w, 0, 0);
+      let total = 0;
+      for (const j of frontWall) {
+        const sq =
+          (chart[i] - chart[j]) ** 2 +
+          (chart[i + 1] - chart[j + 1]) ** 2 +
+          (chart[i + 2] - chart[j + 2]) ** 2;
+        if (sq > 0.0081) continue;
+        const weight = area[j / 3] * (1 - sq / 0.0081) ** 3;
+        rows.push(j, weight);
+        total += weight;
+      }
+      rows[start + 2] = rows.length;
+      rows[start + 3] = 1 / total;
+    }
+    lapStencils.set(chart, rows);
+  }
+  const body = rig.prepared.model.settings;
+  const mass = Math.min(1, 0.48 * body.adipose + 0.6 * body.lowerFold + body.roundBelly);
+  const copy = v.slice();
+  for (let k = 0; k < rows.length;) {
+    const i = rows[k++],
+      w = pressure * rows[k++],
+      end = rows[k++],
+      inv = rows[k++];
+    p.set(0, 0, 0);
+    while (k < end) {
+      const j = rows[k++],
+        weight = rows[k++];
+      p.x += copy[j] * weight;
+      p.y += copy[j + 1] * weight;
+      p.z += copy[j + 2] * weight;
+    }
+    p.multiplyScalar(inv);
+    const roll =
+      mass * size * Math.exp(-((chart[i] / 0.129) ** 2) - ((chart[i + 1] - 0.18) / 0.117) ** 2);
+    p.addScaledVector(front, 0.034 * roll).addScaledVector(up, 0.021 * roll);
+    v[i] += w * (p.x - v[i]);
+    v[i + 1] += w * (p.y - v[i + 1]);
+    v[i + 2] += w * (p.z - v[i + 2]);
+  }
 }

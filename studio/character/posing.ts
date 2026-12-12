@@ -104,6 +104,7 @@ export function prepareCharacter(asset: Asset, settings: Shape) {
     model,
     scale,
     floor: lo,
+    standingHeads: 0,
     index,
     sections,
     crease: new Map<string, number[]>(),
@@ -372,6 +373,7 @@ export function handPose(rig: Rig, pose: Pose, side: string, preset: string) {
   let out = pose;
   const choices: Record<string, number[]> = {
     open: [0, 0, 0, 0, 0],
+    hanging: [0.1, 0.12, 0.17, 0.22, 0.26],
     relaxed: [0.15, 0.2, 0.28, 0.34, 0.4],
     fist: [0.38, 0.72, 0.74, 0.75, 0.76],
     point: [0.34, 0, 0.69, 0.73, 0.75],
