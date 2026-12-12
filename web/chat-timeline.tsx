@@ -9,7 +9,7 @@ import { Transcript } from './chat-transcript.js';
 import { workflowNames } from './format.js';
 import { MediaThumb, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { Button, Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
+import { IconButton, icons, Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
@@ -94,6 +94,7 @@ type Open = (assets: string[], initial: string) => void;
 function Message(props: {
   chat: ChatDetails;
   message: ChatMessage;
+  remove?: React.ReactNode;
   onOpen: Open;
   onReview: (card: string, revision?: number) => void;
 }) {
@@ -134,7 +135,15 @@ function Message(props: {
       )}
       {files}
       {user ? (
-        <div className="grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm bg-selected">
+        <div
+          className={cx(
+            'grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm',
+            props.remove
+              ? 'relative border border-dashed border-line-strong text-muted'
+              : 'bg-selected',
+          )}
+        >
+          {props.remove}
           {requests.map((item) => (
             <RequestHeader
               key={item.token}
@@ -245,30 +254,30 @@ export function Timeline(props: TimelineProps) {
       )}
       {chat.partial && <Markdown text={chat.partial} streaming />}
       {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
-      {chat.queued?.map((message) => (
-        <div key={message.id} className="grid gap-1">
-          <Message {...props} message={message} />
-          <div className="flex items-center justify-end gap-1 text-sm text-muted">
-            <span>Pending</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => run(() => actions.removePending(chat.id, message.id))}
-            >
-              Remove
-            </Button>
-          </div>
+      {!!chat.queued?.length && (
+        <div className="grid gap-2">
+          {chat.queued.map((message) => (
+            <Message
+              key={message.id}
+              {...props}
+              message={message}
+              remove={
+                <IconButton
+                  size="sm"
+                  label="Remove"
+                  className="absolute right-full top-1/2 mr-1 -translate-y-1/2 text-muted"
+                  disabled={busy}
+                  onClick={() => run(() => actions.removePending(chat.id, message.id))}
+                >
+                  {icons.close}
+                </IconButton>
+              }
+            />
+          ))}
+          <p className="text-right text-sm text-muted">
+            Pending · {chat.activity === 'thinking' ? "read at the agent's next step" : 'paused'}
+          </p>
         </div>
-      ))}
-      {!!chat.queued?.length && chat.activity !== 'thinking' && (
-        <Button
-          className="justify-self-end"
-          disabled={busy}
-          onClick={() => run(() => actions.sendQueued(chat.id))}
-        >
-          Send now
-        </Button>
       )}
       {error && <Notice tone="danger">{error}</Notice>}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}

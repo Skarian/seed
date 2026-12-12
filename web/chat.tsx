@@ -203,12 +203,8 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
   }
   const held =
     send.busy || inputs.busy || (draft.pending && !draft.branch) || connection.state !== 'online';
-  const ready = !held && configured && !!text.trim() && !mentions.missing;
-  const stop =
-    chat?.activity === 'thinking' && !text.trim()
-      ? () =>
-          void actions.stop(chat.id).catch((failure: unknown) => toast.error(errorText(failure)))
-      : undefined;
+  const empty = !text.trim();
+  const ready = !held && configured && (!empty || send.canResume) && !mentions.missing;
   function submit() {
     // A slash command names this message's workflow; otherwise the agent chooses.
     const workflow = workflowIn(text);
@@ -276,7 +272,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           onFiles={(files) => !send.busy && void inputs.add(files)}
           placeholder="Describe what you want to create… use / to name a workflow"
         />
-        <Actions connection={connection} send={send} error={error} ready={ready} onStop={stop}>
+        <Actions connection={connection} send={send} error={error} ready={ready} empty={empty}>
           <Button
             variant="ghost"
             aria-pressed={reasoning}
@@ -294,10 +290,10 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
 /** Where the message stands, and Stop, Reconnect or Send. */
 function Actions(props: {
   connection: BarProps['connection'];
-  send: { state: string; busy: boolean };
+  send: ReturnType<typeof useSend>;
   error?: string;
   ready: boolean;
-  onStop?: () => void;
+  empty: boolean;
   children: React.ReactNode;
 }) {
   const { connection, send } = props;
@@ -314,19 +310,19 @@ function Actions(props: {
         )}
       </span>
       {props.children}
-      {props.onStop ? (
-        <IconButton label="Stop" variant="danger" onClick={props.onStop}>
+      {props.empty && send.stop ? (
+        <IconButton label="Stop" className="rounded-full!" variant="danger" onClick={send.stop}>
           {icons.stop}
         </IconButton>
       ) : connection.state === 'offline' ? (
         <Button onClick={connection.reconnect}>Reconnect</Button>
       ) : (
         <IconButton
-          label="Send"
+          label={props.empty && send.canResume ? 'Send now' : 'Send'}
           type="submit"
           variant="primary"
           disabled={!props.ready}
-          className="disabled:bg-accent-soft! disabled:text-accent-ink!"
+          className="rounded-full! disabled:bg-accent-soft! disabled:text-accent-ink!"
         >
           {icons.send}
         </IconButton>

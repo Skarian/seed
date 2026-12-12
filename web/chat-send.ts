@@ -95,6 +95,12 @@ export function useSend(
   ) {
     let created: ChatDetails | undefined;
     try {
+      if (chat && !text.trim()) {
+        dispatch({ type: 'send' });
+        await actions.sendQueued(chat.id);
+        dispatch({ type: 'sent' });
+        return;
+      }
       dispatch({ type: 'upload' });
       let message = text.trim();
       const references = inputs.items.length ? await inputs.commit() : [];
@@ -136,5 +142,16 @@ export function useSend(
       navigate(`/chat?chat=${encodeURIComponent(created.id)}`, { replace: true });
     }
   }
-  return { ...send, busy: send.state === 'uploading' || send.state === 'sending', submit };
+  const stop =
+    chat?.activity === 'thinking'
+      ? () =>
+          void actions.stop(chat.id).catch((failure: unknown) => toast.error(errorText(failure)))
+      : undefined;
+  return {
+    ...send,
+    stop,
+    canResume: !stop && !!chat?.queued?.length,
+    busy: send.state === 'uploading' || send.state === 'sending',
+    submit,
+  };
 }

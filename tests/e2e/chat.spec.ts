@@ -140,15 +140,18 @@ test.describe('while a request is generating', () => {
           text: 'Batch reply',
         });
         const before = seed.chat.bodies.length;
-        const pending = page.getByText('Pending', { exact: true });
+        const pending = page.getByRole('button', { name: 'Remove', exact: true });
         try {
           await send(page, 'Think about the next scene');
           for (const text of ['Green trees', 'More mist', 'At sunset']) await send(page, text);
           await expect(pending).toHaveCount(3);
           await send(page, 'Discard this');
           await expect(pending).toHaveCount(4);
+          await expect(
+            page.getByText("Pending · read at the agent's next step", { exact: true }),
+          ).toBeVisible();
           await page.reload();
-          await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
+          await pending.last().click();
           await expect(pending).toHaveCount(3);
           expect(seed.chat.bodies.length).toBe(before + 1);
           expect(
@@ -189,16 +192,20 @@ test.describe('while a request is generating', () => {
     await expect(stop).toHaveCount(0);
     await submit.click();
     await send(page, 'Remove this one');
-    const pending = page.getByText('Pending', { exact: true });
+    const pending = page.getByRole('button', { name: 'Remove', exact: true });
     await expect(pending).toHaveCount(2);
     await stop.click();
     await expect(stop).toBeHidden();
     await page.reload();
     await expect(pending).toHaveCount(2);
-    await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
+    await pending.last().click();
     await expect(pending).toHaveCount(1);
     expect(seed.chat.bodies.length).toBe(before + 1);
-    await page.getByRole('button', { name: 'Send now' }).click();
+    await expect(page.getByText('Pending · paused', { exact: true })).toBeVisible();
+    await page
+      .getByRole('form', { name: 'Message' })
+      .getByRole('button', { name: 'Send now' })
+      .click();
     await expect(page.getByText('Resumed reply')).toBeVisible();
     await expect(pending).toHaveCount(0);
     const context = JSON.stringify(seed.chat.bodies.at(-1)?.messages);
