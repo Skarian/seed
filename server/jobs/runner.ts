@@ -13,7 +13,7 @@ import {
 } from '../../shared/workflows.js';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest as digest } from '../core/runtime.js';
-import { probe } from '../library/media.js';
+import { probe, videoColor } from '../library/media.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import { OutputManifest, type WorkerReceipt } from '../worker/contracts.js';
 import { actionableTransfer, TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
@@ -326,7 +326,7 @@ async function verifyImage(file: string) {
 async function verifyVideo(file: string) {
   const m = await probe(file);
   if (!m.has_video || !m.duration) throw new TransferIntegrityError('Invalid video output.');
-  return m;
+  return { ...m, dominant_color: await videoColor(file) };
 }
 /** How an output was made, saved with it in the Library. */
 function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof WorkerOutput>) {

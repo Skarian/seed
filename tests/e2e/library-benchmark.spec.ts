@@ -1,3 +1,4 @@
+import { videoColor } from '../../server/library/media.js';
 import { exerciseScroll } from './support/ui.js';
 import { encodeFixture } from './support/fixture-media.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ for (const size of [500, 10_000, 100_000])
     test.setTimeout(300_000);
     const media = new Map<
       number,
-      { file: string; width: number; height: number; video: boolean }
+      { file: string; width: number; height: number; video: boolean; color?: string }
     >();
     const directory = path.join(seed.paths.data, 'media', 'originals');
     for (let i = 0; i < 6; i++) {
@@ -64,7 +65,13 @@ for (const size of [500, 10_000, 100_000])
         )
           .jpeg({ quality: 94 })
           .toFile(path.join(directory, file));
-      media.set(i, { file, width, height, video });
+      media.set(i, {
+        file,
+        width,
+        height,
+        video,
+        color: video ? await videoColor(path.join(directory, file)) : undefined,
+      });
     }
     const db = new Database(path.join(seed.paths.data, 'studio.sqlite'));
     const insert = db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)');
@@ -83,6 +90,7 @@ for (const size of [500, 10_000, 100_000])
           file,
           JSON.stringify({
             mode: 'sfw',
+            dominant_color: item.color,
             mime_type: item.video ? 'video/mp4' : 'image/jpeg',
             width: item.width,
             height: item.height,
@@ -108,6 +116,17 @@ for (const size of [500, 10_000, 100_000])
     await page.addInitScript(() => {
       const paints = new WeakMap<Element, number>();
       window.libraryPaints = paints;
+      document.addEventListener(
+        'loadstart',
+        (event) => {
+          const video = event.target;
+          if (video instanceof HTMLVideoElement)
+            video.requestVideoFrameCallback((_, frame) =>
+              paints.set(video, frame.expectedDisplayTime),
+            );
+        },
+        true,
+      );
       new PerformanceObserver((list) => {
         for (const e of list.getEntries()) {
           if (
@@ -210,7 +229,8 @@ for (const size of [500, 10_000, 100_000])
           peak = 0;
         const times: number[] = [];
         const firstVisible = new Map<Element, number>(),
-          observedFrames: Array<{ time: number; images: HTMLImageElement[] }> = [];
+          observedFrames: Array<{ time: number; images: (HTMLImageElement | HTMLVideoElement)[] }> =
+            [];
         let maxOffset = 0;
         let empty = 0;
         let last = performance.now();
@@ -220,14 +240,18 @@ for (const size of [500, 10_000, 100_000])
           times.push(now - last);
           last = now;
           frames++;
-          const visible: HTMLImageElement[] = [];
+          const visible: (HTMLImageElement | HTMLVideoElement)[] = [];
           maxOffset = Math.max(
             maxOffset,
             document.querySelector('[aria-label="Library media"]')?.scrollTop ?? 0,
           );
           let bad = 0,
             visibleCount = 0;
-          const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('main button img'));
+          const imgs = Array.from(
+            document.querySelectorAll<HTMLImageElement | HTMLVideoElement>(
+              'main button :is(img,video)',
+            ),
+          );
           peak = Math.max(peak, imgs.length);
           const header =
             document
@@ -240,7 +264,11 @@ for (const size of [500, 10_000, 100_000])
               visibleCount++;
               tiles++;
               if (!firstVisible.has(img)) firstVisible.set(img, now);
-              if (!img.complete || !img.naturalWidth || img.dataset.decoded !== 'true') bad++;
+              if (
+                img instanceof HTMLImageElement &&
+                (!img.complete || !img.naturalWidth || img.dataset.decoded !== 'true')
+              )
+                bad++;
             }
           }
           observedFrames.push({ time: now, images: visible });
@@ -265,6 +293,7 @@ for (const size of [500, 10_000, 100_000])
           empty,
           late,
           absent,
+          videos: [...firstVisible.keys()].filter((el) => el instanceof HTMLVideoElement).length,
           maxOffset,
           missed,
           max,
@@ -284,7 +313,7 @@ for (const size of [500, 10_000, 100_000])
       if (!scroller) throw Error('Missing scroller');
       const jumpAt = performance.now(),
         ticks: number[] = [];
-      let finalImages: HTMLImageElement[] = [];
+      let finalImages: (HTMLImageElement | HTMLVideoElement)[] = [];
       scroller.scrollTo(0, scroller.scrollHeight - scroller.clientHeight - 350);
       let firstColors = true,
         images = 0,
@@ -292,7 +321,9 @@ for (const size of [500, 10_000, 100_000])
       for (; frames < 120; frames++) {
         await new Promise(requestAnimationFrame);
         const tiles = Array.from(
-          document.querySelectorAll<HTMLImageElement>('main button img'),
+          document.querySelectorAll<HTMLImageElement | HTMLVideoElement>(
+            'main button :is(img,video)',
+          ),
         ).filter((img) => {
           const r = img.getBoundingClientRect();
           return (
@@ -311,11 +342,11 @@ for (const size of [500, 10_000, 100_000])
             tiles.length > 0 &&
             tiles.every(
               (i) =>
-                i.dataset.decoded === 'true' ||
+                window.libraryPaints.has(i) ||
                 !!i.closest<HTMLElement>('.group')?.style.backgroundColor,
             );
         images = tiles.length;
-        if (images && tiles.every((i) => i.dataset.decoded === 'true')) break;
+        if (images && tiles.every((i) => window.libraryPaints.has(i))) break;
       }
       // Element Timing can arrive several frames after decode resolves.
       for (let i = 0; i < 10; i++) {
@@ -361,6 +392,7 @@ for (const size of [500, 10_000, 100_000])
       JSON.stringify(result, null, 2),
     );
     expect(runs.map((r) => r.missed + r.empty)).toEqual([0, 0, 0]);
+    expect(runs.every((r) => r.videos > 0)).toBe(true);
     expect(runs.map((r) => r.late)).toEqual([0, 0, 0]);
     expect(runs.every((r) => r.maxOffset > 4000)).toBe(true);
     expect(runs.flatMap((r) => r.speeds)).toHaveLength(2);
