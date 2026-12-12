@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { requestMentionPattern, type ChatDetails } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { api } from './api.js';
-import { workflowNames } from './format.js';
+import { plural, workflowNames } from './format.js';
 import { RequestSummary } from './jobs.js';
 import { useLoraNames } from './loras.js';
 import { MediaThumb, thumbnail } from './media-files.js';
@@ -42,7 +43,7 @@ export function LoraChips({ request }: { request: GenerationRequest }) {
   const names = useLoraNames(request.mode, picked);
   if (!picked.length) return null;
   return (
-    <ul aria-label="LoRAs" className="flex flex-wrap gap-1.5 px-4 pb-3">
+    <ul aria-label="LoRAs" className="flex flex-wrap gap-1.5">
       {picked.map((pick, index) => (
         <li key={pick.id} className="rounded-full bg-sunken px-2 py-0.5 text-xs text-muted">
           {names[index]}
@@ -97,56 +98,114 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
   };
 }
 
-/** The branch draft's row above the composer: open it, or remove it. It opens as it will be
- *  proposed: its request for as many outputs, and their seeds. */
+export function requestAttachments(chat: ChatDetails | undefined, text: string) {
+  const pattern = new RegExp(requestMentionPattern, 'g');
+  const cards = chat?.groups.flatMap((group) => group.cards);
+  const tokens = [...new Set(Array.from(text.matchAll(pattern), (match) => match[0]))];
+  const requests = tokens.map((token) => {
+    const id = requestMentionPattern.exec(token)?.[2] ?? '';
+    const revision = cards?.find((card) => card.id === id)?.revisions.at(-1);
+    const output = chat?.jobs.find(
+      (job) => revision?.job_ids.includes(job.id) && job.outputs.length,
+    )?.outputs[0];
+    return { token, id, request: revision?.request, output };
+  });
+  return { requests, body: text.replace(new RegExp(requestMentionPattern.source + ' ?', 'g'), '') };
+}
+
 export function AttachedRequest(props: {
+  request?: GenerationRequest;
+  output?: string;
+  onOpen: Open;
+  onReview: () => void;
+  onRemove?: () => void;
+  label?: string;
+  children?: React.ReactNode;
+}) {
+  const { request, output, onRemove } = props;
+  const count = request?.references?.length ?? 0;
+  return (
+    <div className="flex items-start gap-2 rounded-md border border-line bg-surface p-2 text-sm">
+      {request && count > 0 ? (
+        <FirstInput request={request} onOpen={props.onOpen} />
+      ) : (
+        output && <img alt="" src={thumbnail(output)} className="size-9 rounded-md object-cover" />
+      )}
+      <div className="min-w-0 flex-1">
+        <button
+          type="button"
+          aria-label={props.label}
+          className="font-semibold hover:underline"
+          onClick={props.onReview}
+        >
+          {request ? workflowNames[request.workflow] : 'Request unavailable'}
+        </button>
+        {count > 0 && <div className="text-xs text-muted">{plural(count, 'input')}</div>}
+        {request && <LoraChips request={request} />}
+        {props.children}
+      </div>
+      {onRemove && (
+        <IconButton
+          label={
+            props.label === 'View draft request'
+              ? 'Remove draft request'
+              : 'Remove feedback request'
+          }
+          size="sm"
+          onClick={onRemove}
+        >
+          {icons.close}
+        </IconButton>
+      )}
+    </div>
+  );
+}
+
+export function BranchAttachment(props: {
   branch?: Branch;
   error?: string;
   onOpen: Open;
   onRemove: () => void;
 }) {
-  const { branch } = props;
+  const { branch, error, onRemove } = props;
   const [details, setDetails] = useState(false);
   const first = branch?.jobs[0];
-  const request = first?.request;
-  if (!request && !props.error) return null;
-  const output = first?.outputs[0];
-  const name = request ? workflowNames[request.workflow] : '';
-  const label = `Draft · ${name} · ${branch?.fresh ? 'new seed' : 'same seed'} · not sent`;
+  if (error)
+    return (
+      <div className="flex items-center justify-between p-2">
+        <ErrorText>{error}</ErrorText>
+        <IconButton label="Remove draft request" onClick={onRemove}>
+          {icons.close}
+        </IconButton>
+      </div>
+    );
+  if (!branch || !first) return null;
+  const request = first.request;
   return (
-    <div className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-sm">
-      {request?.references?.length ? (
-        <FirstInput request={request} onOpen={props.onOpen} />
-      ) : output ? (
-        <img alt="" src={thumbnail(output)} className="size-9 rounded-md object-cover" />
-      ) : (
-        <span className="text-accent-ink">{icons.generate}</span>
-      )}
-      {props.error ? (
-        <ErrorText className="min-w-0 flex-1">{props.error}</ErrorText>
-      ) : (
-        <button
-          type="button"
-          aria-label="View draft request"
-          onClick={() => setDetails(true)}
-          className="min-w-0 flex-1 truncate text-left hover:underline"
+    <>
+      <AttachedRequest
+        request={request}
+        output={first.outputs[0]}
+        label="View draft request"
+        onReview={() => setDetails(true)}
+        onOpen={props.onOpen}
+        onRemove={onRemove}
+      >
+        <small>Draft · {branch.fresh ? 'new seed' : 'same seed'} · not sent</small>
+      </AttachedRequest>
+      {details && (
+        <Dialog
+          title={workflowNames[request.workflow]}
+          description="Draft · not sent"
+          onClose={() => setDetails(false)}
         >
-          {label}
-        </button>
-      )}
-      {request && <LoraChips request={request} />}
-      <IconButton label="Remove draft request" size="sm" onClick={props.onRemove}>
-        {icons.close}
-      </IconButton>
-      {details && branch && first && (
-        <Dialog title={name} description="Draft · not sent" onClose={() => setDetails(false)}>
           <RequestSummary
-            request={{ ...first.request, count: branch.jobs.length }}
+            request={{ ...request, count: branch.jobs.length }}
             seed={branch.fresh ? 'Random' : branch.jobs.map((job) => job.seed).join(', ')}
             inputs={first.input_snapshot}
           />
         </Dialog>
       )}
-    </div>
+    </>
   );
 }

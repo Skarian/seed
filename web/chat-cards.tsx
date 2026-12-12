@@ -300,7 +300,11 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
           </IconButton>
         )}
       </header>
-      <LoraChips request={revision.request} />
+      {revision.request.loras?.length ? (
+        <div className="px-4 pb-3">
+          <LoraChips request={revision.request} />
+        </div>
+      ) : null}
       {jobs.length > 0 && (
         <div className="flex flex-wrap gap-2 px-4 pb-3">
           {jobs.map((job) => (

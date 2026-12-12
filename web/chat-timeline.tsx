@@ -1,11 +1,7 @@
 import React, { useState } from 'react';
-import {
-  requestMentionPattern,
-  type ChatDetails,
-  type ChatMessage,
-  type ChatRevision,
-} from '../shared/contracts/chat.js';
+import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
+import { AttachedRequest, requestAttachments } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
 import { Reply, Transcript } from './chat-transcript.js';
 import { ApiError } from './api.js';
@@ -63,31 +59,13 @@ function timeline(chat: ChatDetails): Entry[] {
   ];
 }
 
-export function requestChip(chat: ChatDetails | undefined, id: string) {
-  const card = chat?.groups.flatMap((group) => group.cards).find((item) => item.id === id);
-  const revision = card?.revisions.at(-1);
-  const asset =
-    revision?.request.references?.[0]?.asset_id ??
-    chat?.jobs.find((job) => revision?.job_ids.includes(job.id) && job.outputs.length)?.outputs[0];
-  return {
-    label: card ? workflowNames[card.workflow] : 'Request',
-    image: asset && thumbnail(asset),
-  };
-}
-
 /** A user's text with commands as badges, and mentions as buttons that open their input or
  *  request. */
-function UserText(props: {
-  chat: ChatDetails;
-  text: string;
-  onOpen: (asset: string) => void;
-  onReview: (card: string) => void;
-}) {
+function UserText(props: { text: string; onOpen: (asset: string) => void }) {
   let at = 0;
   return props.text.split(tokens).map((part) => {
     const key = (at += part.length);
     const [, label, asset] = mentionPattern.exec(part) ?? [];
-    const [, , card] = requestMentionPattern.exec(part) ?? [];
     const command = commandName(part);
     if (command)
       return (
@@ -95,21 +73,16 @@ function UserText(props: {
           {command}
         </Badge>
       );
-    const id = card || asset;
-    if (!id) return part;
-    const request = card && requestChip(props.chat, card);
+    if (!asset) return part;
     return (
       <button
         key={key}
         type="button"
-        title={card ? 'Review request' : 'Preview input'}
-        onClick={() => (card ? props.onReview(card) : props.onOpen(id))}
+        title="Preview input"
+        onClick={() => props.onOpen(asset)}
         className={badgeClass()}
       >
-        {request && request.image && (
-          <img alt="" src={request.image} className="size-4 rounded-full object-cover" />
-        )}
-        {request ? request.label : label}
+        {label}
       </button>
     );
   });
@@ -128,6 +101,7 @@ function Message(props: {
     return /^Workflow( turned off\.$|: )/.test(message.text) ? null : (
       <p className="text-center text-sm text-subtle">{message.text}</p>
     );
+  const { requests, body } = requestAttachments(chat, user ? message.text : '');
   const files = message.assets.length > 0 && (
     <div className="flex flex-wrap justify-end gap-1.5">
       {message.assets.map((id) => (
@@ -157,14 +131,22 @@ function Message(props: {
       )}
       {files}
       {user ? (
-        <p className="whitespace-pre-wrap break-words rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
-          <UserText
-            chat={chat}
-            text={message.text}
-            onOpen={(id) => onOpen([id], id)}
-            onReview={props.onReview}
-          />
-        </p>
+        <div className="grid gap-2 rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
+          {requests.map((item) => (
+            <AttachedRequest
+              key={item.token}
+              {...item}
+              onOpen={onOpen}
+              label="View attached request"
+              onReview={() => props.onReview(item.id)}
+            />
+          ))}
+          {body && (
+            <p className="whitespace-pre-wrap break-words">
+              <UserText text={body} onOpen={(id) => onOpen([id], id)} />
+            </p>
+          )}
+        </div>
       ) : (
         message.text && <Reply text={message.text} />
       )}

@@ -180,7 +180,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   await page.getByRole('button', { name: 'Create another request' }).click();
   await page.getByRole('button', { name: 'Branch in Chat' }).click();
   await page.getByRole('button', { name: 'Same seed' }).click();
-  await expect(page.getByText('Draft · Image to image · same seed · not sent')).toBeVisible();
+  await expect(page.getByText('Draft · same seed · not sent')).toBeVisible();
   await composer(page).click();
   await composer(page).pressSequentially('Again, with ');
   await mention(page, composer(page), 'image1');
@@ -193,7 +193,9 @@ test('mention inputs in a message and in a request, then branch it with the same
     text: expect.stringMatching(/^\[Request 2\]\(request:[^)]+\) Again, with /),
     mention_bindings: [{ token: expect.stringContaining('[image1]'), input_id: 'input1' }],
   });
-  await expect(page.getByRole('button', { name: 'Image to image', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'View attached request', exact: true }),
+  ).toBeVisible();
 });
 
 test('branch a Generate output into a new chat, keeping the draft across a reload', async ({
@@ -207,7 +209,7 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await page.getByRole('button', { name: 'Create another request' }).click();
   await page.getByRole('menuitem', { name: 'Same seed in Chat' }).click();
   const draft = page.getByRole('button', { name: 'View draft request' });
-  await expect(draft).toHaveText('Draft · Text to image · same seed · not sent');
+  await expect(draft).toHaveText('Text to image');
   await page.reload();
   await draft.click();
   const details = page.getByRole('dialog', { name: 'Text to image' });
@@ -222,7 +224,9 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await composer(page).press('Enter');
   await expectChat(page, 'Mountain lake');
   await expect(page.getByRole('article', { name: 'Text to image request' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Text to image', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'View attached request', exact: true }),
+  ).toBeVisible();
   await expect(draft).toBeHidden();
 
   // A draft whose output is gone says so, and can be removed.
