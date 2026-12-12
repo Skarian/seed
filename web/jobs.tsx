@@ -119,11 +119,7 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
       <span className="request-shimmer">
         <TilePlaceholder job={job} state={state} />
         {progress?.phase === 'generating' && (
-          <SamplingBar
-            key={progress.since}
-            since={progress.since}
-            percent={progress.percent ?? 0}
-          />
+          <SamplingBar key={progress.since} percent={progress.percent ?? 0} />
         )}
       </span>
     );

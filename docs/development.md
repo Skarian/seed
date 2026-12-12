@@ -76,6 +76,15 @@ exercise failure paths. Passing journeys does not qualify GPU compatibility,
 generation speed, output quality or provider availability. See the
 [operations guide](operations.md) for live qualification.
 
+### Visual baselines
+
+Open the failed journey shard's artifact to compare the expected, actual and diff PNGs.
+To accept an intentional change, run this line from the repository root and commit the changed PNGs:
+
+```sh
+docker run --rm -v "${PWD}:/work" -v /work/node_modules -v /work/.local -v /work/dist -w /work node:26-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255 sh -c "npm ci && npx playwright install --with-deps chromium && npx vite build && npm run test:e2e -- visual.spec --update-snapshots"
+```
+
 ## Demo instance
 
 ```powershell

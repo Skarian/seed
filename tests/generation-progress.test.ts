@@ -6,6 +6,7 @@ import {
   enginePhase,
   projectedPercent,
   nextProgress,
+  nextSample,
   progressLabel,
   workerPhaseLabel,
 } from '../shared/generation-progress.js';
@@ -28,6 +29,14 @@ it('keeps only known engine phases and a bounded percent', () => {
   expect(enginePhase({ phase: 'loading', percent: 10 })).toEqual({ phase: 'loading' });
   for (const raw of [undefined, null, 'loading', { phase: 'sampling' }, { phase: 1 }])
     expect(enginePhase(raw)).toBeUndefined();
+});
+
+it('holds the first percentage until two client samples establish a pace', () => {
+  const first = nextSample(undefined, 42, 10);
+  expect(projectedPercent(first.percent, first.pace, 500, first.floor)).toBe(42);
+  const second = nextSample(first, 47, 510);
+  expect(projectedPercent(second.percent, second.pace, 500, second.floor)).toBe(52);
+  expect(nextSample(first, 47, 10).pace).toBe(0);
 });
 
 it('moves smoothly for one poll, holds an overestimate, and waits for confirmed completion', () => {
