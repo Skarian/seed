@@ -169,6 +169,7 @@ const mentionInput = Type.Pick(MentionBinding, ['token', 'asset_id', 'input_id',
 });
 export const ChatMessageBody = Closed({
   version,
+  edit_id: optional.string,
   text: Type.String({ minLength: 1, maxLength: 16000 }),
   assets: Type.Array(Type.String(), { maxItems: 24 }),
   mention_bindings: Type.Optional(Type.Array(mentionInput, { maxItems: 100 })),

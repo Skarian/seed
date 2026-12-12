@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { type ChatDetails } from '../shared/contracts/chat.js';
+import type { ChatDetails, ChatMessage } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
 import {
@@ -19,7 +19,7 @@ import {
 } from './chat-request.js';
 import { Attachments, useMentions } from './chat-inputs.js';
 import { useFollow, useSend } from './chat-send.js';
-import { AssetPreview, Timeline, workflowIn, commandName, tokens } from './chat-timeline.js';
+import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
 import { Composer, type Choice, type ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
 import { useInputs } from './input-panel.js';
@@ -78,8 +78,39 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
   const chat = chatId ? query.data : undefined;
   const [review, setReview] = useState<{ card: string; revision?: number }>();
   const draft = useBranchDraft(mode, chatId);
+  const [editing, setEditing] = useState<ChatMessage>();
+  const draftInputs = useInputs('reference-to-video', { defer: true });
+  const editInputs = useInputs('reference-to-video', { defer: true });
+  const edit = (message?: ChatMessage) => {
+    editInputs.reset();
+    setEditing(message);
+    if (!message) return;
+    const files = chat?.asset_manifest.filter(
+      (item) =>
+        message.assets.includes(item.id) &&
+        !message.mention_bindings?.some((binding) => binding.asset_id === item.id),
+    );
+    if (files?.length) void editInputs.add(files, false);
+    requestAnimationFrame(() =>
+      composer.current?.focus(requestAttachments(chat, message.text).body.length),
+    );
+  };
   const [preview, setPreview] = useState<{ ids: string[]; initial: string }>();
   const composer = useRef<ComposerHandle>(null);
+  const inputs = editing ? editInputs : draftInputs;
+  const attachment = useStore((state) => state.attachment);
+  useEffect(() => {
+    if (
+      inputs.busy ||
+      !attachment ||
+      attachment.chatId !== chatId ||
+      useStore.getState().attachment !== attachment
+    )
+      return;
+    useStore.setState({ attachment: null });
+    void inputs.add([attachment.source]);
+    composer.current?.focus();
+  }, [attachment, chatId, inputs, composer]);
   const gone = query.error instanceof ApiError && query.error.status === 404;
   useEffect(() => {
     if (!gone) return;
@@ -106,6 +137,8 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
       >
         <Conversation
           chat={chat}
+          editing={editing?.id}
+          onEdit={edit}
           loading={!!chatId && !chat}
           onReview={(card, revision) => setReview({ card, revision })}
           onMention={mention}
@@ -113,10 +146,14 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
         />
       </div>
       <ComposerBar
+        key={editing?.id}
+        editing={editing}
+        onCancel={() => edit()}
+        inputs={inputs}
         chat={chat}
         chatId={chatId}
         composer={composer}
-        draft={draft}
+        draft={editing ? { ...draft, pending: false, branch: undefined } : draft}
         onReview={(card) => setReview({ card })}
         onOpen={open}
         onSent={follow}
@@ -145,6 +182,9 @@ const commands: Choice[] = workflowIds.map((id) => ({
 }));
 
 type BarProps = {
+  inputs: ReturnType<typeof useInputs>;
+  editing?: ChatMessage;
+  onCancel: () => void;
   chat?: ChatDetails;
   chatId?: string;
   composer: React.RefObject<ComposerHandle | null>;
@@ -155,25 +195,14 @@ type BarProps = {
   connection: { state: Connection; reconnect: () => void };
 };
 /** The message being written: its attached request and files, the text, and Send or Stop. */
-function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: BarProps) {
+function ComposerBar(props: BarProps) {
+  const { chat, chatId, composer, draft, connection, inputs, editing } = props;
   const configured = useChatConfig().data?.configured !== false;
   const actions = useChatActions();
-  const inputs = useInputs('reference-to-video', { defer: true });
-  const attachment = useStore((state) => state.attachment);
-  useEffect(() => {
-    if (
-      inputs.busy ||
-      !attachment ||
-      attachment.chatId !== chatId ||
-      useStore.getState().attachment !== attachment
-    )
-      return;
-    useStore.setState({ attachment: null });
-    void inputs.add([attachment.source]);
-    composer.current?.focus();
-  }, [attachment, chatId, inputs, composer]);
   const draftKey = `draft.${chatId ?? ''}`;
-  const [text, setText] = useState(() => (chatId ? remembered.get(draftKey) : unsaved));
+  const [text, setText] = useState(
+    () => editing?.text ?? (chatId ? remembered.get(draftKey) : unsaved),
+  );
   const [local, setLocal] = useState({ reasoning: false });
   const { body, requests } = requestAttachments(chat, text);
   const prefix = requests.map((item) => item.token + ' ').join('');
@@ -183,6 +212,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
     chat,
     inputs,
     (id) => {
+      if (editing) return props.onCancel();
       write('');
       inputs.reset();
       props.onSent();
@@ -191,25 +221,28 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
       else composer.current?.focus();
     },
     connection.reconnect,
+    prefix + body,
+    editing,
   );
   const settings = (change: { reasoning: boolean }) => {
     if (!chat) return setLocal(change);
     actions.settings(chat.id, change).catch((error: unknown) => toast.error(errorText(error)));
   };
   function write(next: string) {
+    setText(next);
+    if (editing) return;
     if (chatId) remembered.set(draftKey, next);
     else unsaved = next;
-    setText(next);
   }
   const held =
-    send.busy || inputs.busy || (draft.pending && !draft.branch) || connection.state !== 'online';
-  const empty = !text.trim();
-  const ready = !held && configured && (!empty || send.canResume) && !mentions.missing;
+    send.busy ||
+    send.stopping ||
+    inputs.busy ||
+    (draft.pending && !draft.branch) ||
+    connection.state !== 'online';
+  const ready = !held && configured && send.hasContent && !mentions.missing;
   function submit() {
-    // A slash command names this message's workflow; otherwise the agent chooses.
-    const workflow = workflowIn(text);
-    if (!ready) return;
-    void send.submit(prefix + body, { workflow, reasoning }, draft.branch, mentions.binding);
+    if (ready) void send.submit(reasoning, draft.branch, mentions.binding);
   }
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;
   return (
@@ -240,6 +273,18 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
         }}
         className="relative mt-2 rounded-lg border border-line-strong bg-surface shadow-float focus-within:border-accent/60"
       >
+        {send.stale && (
+          <Notice
+            tone="neutral"
+            action={
+              <Button size="sm" onClick={props.onCancel}>
+                Cancel
+              </Button>
+            }
+          >
+            This message is no longer queued. Send your changes as a follow-up?
+          </Notice>
+        )}
         {requests.map((item) => (
           <RequestHeader
             key={item.token}
@@ -272,7 +317,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           onFiles={(files) => !send.busy && void inputs.add(files)}
           placeholder="What do you want to make?"
         />
-        <Actions connection={connection} send={send} error={error} ready={ready} empty={empty}>
+        <Actions connection={connection} send={send} error={error} ready={ready}>
           <Button
             variant="ghost"
             className="font-normal! text-fg! pointer-coarse:-my-1"
@@ -294,12 +339,13 @@ function Actions(props: {
   send: ReturnType<typeof useSend>;
   error?: string;
   ready: boolean;
-  empty: boolean;
   children: React.ReactNode;
 }) {
   const { connection, send } = props;
+  const { stopping, stop, label } = send;
+  const glyph = { Update: icons.check, Resume: icons.play, Steer: icons.steer, Send: icons.send };
   const circle =
-    'size-9! rounded-full! border-transparent bg-clip-padding pointer-coarse:-m-1 pointer-coarse:border-4 [&_svg]:size-5';
+    'size-9! rounded-full! transition-transform! enabled:hover:scale-105 border-transparent bg-clip-padding pointer-coarse:-m-1 pointer-coarse:border-4 [&_svg]:size-5';
   const lost = connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed';
   const progress = send.state === 'uploading' ? 'Uploading…' : 'Sending…';
   const note = connection.state !== 'online' ? lost : send.busy && progress;
@@ -313,21 +359,27 @@ function Actions(props: {
         )}
       </span>
       {props.children}
-      {props.empty && send.stop ? (
-        <IconButton label="Stop" className={circle} variant="danger" onClick={send.stop}>
-          {icons.stop}
+      {(stop || stopping) && !send.busy ? (
+        <IconButton
+          label={stopping ? 'Stopping…' : 'Stop'}
+          disabled={stopping}
+          className={circle}
+          variant="danger"
+          onClick={() => void stop?.()}
+        >
+          {stopping ? <Spinner /> : icons.stop}
         </IconButton>
       ) : connection.state === 'offline' ? (
         <Button onClick={connection.reconnect}>Reconnect</Button>
       ) : (
         <IconButton
-          label={props.empty && send.canResume ? 'Send now' : 'Send'}
+          label={send.busy ? progress : label}
           type="submit"
           variant="primary"
           disabled={!props.ready}
-          className={circle + ' disabled:bg-accent-soft! disabled:text-accent-ink!'}
+          className={circle + ' disabled:bg-fg/12! disabled:text-muted!'}
         >
-          {icons.send}
+          {send.busy ? <Spinner /> : glyph[label]}
         </IconButton>
       )}
     </div>

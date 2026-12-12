@@ -1,11 +1,10 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from 'react';
-import type { ChatDetails } from '../shared/contracts/chat.js';
-import type { WorkflowId } from '../shared/studio.js';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import type { ChatDetails, ChatMessage } from '../shared/contracts/chat.js';
 import { ApiError, errorText } from './api.js';
 import { remembered, useChatActions } from './chat-api.js';
 import { isOpen, requestToken } from './chat-cards.js';
 import type { Branch } from './chat-request.js';
-import { mentionPattern } from './chat-timeline.js';
+import { mentionPattern, workflowIn } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
 import { navigate } from './router.js';
 import { useMode } from './store.js';
@@ -15,13 +14,9 @@ import { toast } from './ui.js';
 // the newest content in view.
 
 type Send = { state: 'compose' | 'uploading' | 'sending' | 'failed'; error?: string };
-type SendEvent = { type: 'upload' | 'send' | 'sent' } | { type: 'fail'; error: string };
-const states = { upload: 'uploading', send: 'sending', sent: 'compose' } as const;
-const sendStep = (_: Send, event: SendEvent): Send =>
-  event.type === 'fail' ? { state: 'failed', error: event.error } : { state: states[event.type] };
 
 const toEnd = () => scrollTo({ top: document.documentElement.scrollHeight });
-const editing = (target: EventTarget | null) =>
+const isTextInput = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 /** Keeps the newest content in view as it changes or grows. Scrolling, wheeling, dragging or
@@ -48,7 +43,7 @@ export function useFollow(content: RefObject<HTMLElement | null>, signature: str
     };
     const key = (event: KeyboardEvent) => {
       const up = ['ArrowUp', 'PageUp', 'Home'].includes(event.key);
-      if ((up || (event.key === ' ' && event.shiftKey)) && !editing(event.target)) pause();
+      if ((up || (event.key === ' ' && event.shiftKey)) && !isTextInput(event.target)) pause();
     };
     const observer = new ResizeObserver(() => {
       if (following.current) toEnd();
@@ -83,30 +78,36 @@ export function useSend(
   inputs: Inputs,
   done: (id: string) => void,
   lost: () => void,
+  text: string,
+  editing?: ChatMessage,
 ) {
   const mode = useMode();
   const actions = useChatActions();
-  const [send, dispatch] = useReducer(sendStep, { state: 'compose' });
+  const [stopping, setStopping] = useState(false);
+  const [send, setSend] = useState<Send>({ state: 'compose' });
+  const empty = !text.trim();
+  const edit_id = chat?.queued?.find((item) => item.id === editing?.id)?.id;
+  const thinking = chat?.activity === 'thinking';
+  const resume = !editing && empty && !thinking && !!chat?.queued?.length;
   async function submit(
-    text: string,
-    settings: Pick<ChatDetails, 'reasoning'> & { workflow?: WorkflowId },
+    reasoning: boolean,
     branch: Branch | undefined,
     binding: (token: string) => { input_id?: string; channel?: 'audio' },
   ) {
     let created: ChatDetails | undefined;
     try {
-      if (chat && !text.trim()) {
-        dispatch({ type: 'send' });
+      if (chat && resume) {
+        setSend({ state: 'sending' });
         await actions.sendQueued(chat.id);
-        dispatch({ type: 'sent' });
+        setSend({ state: 'compose' });
         return;
       }
-      dispatch({ type: 'upload' });
+      setSend({ state: 'uploading' });
       let message = text.trim();
       const references = inputs.items.length ? await inputs.commit() : [];
       for (const { id, asset_id } of references)
         message = message.replaceAll(`(asset:${id})`, `(asset:${asset_id})`);
-      dispatch({ type: 'send' });
+      setSend({ state: 'sending' });
       let current = chat;
       if (branch) {
         current = created = await actions.branch(
@@ -117,24 +118,26 @@ export function useSend(
         if (card) message = `${requestToken(current, card.id)} ${message}`;
       }
       current ??= created = await actions.create(mode);
-      if (current.reasoning !== settings.reasoning)
-        current = await actions.settings(current.id, { reasoning: settings.reasoning });
+      if (current.reasoning !== reasoning)
+        current = await actions.settings(current.id, { reasoning });
       const found = [...message.matchAll(new RegExp(mentionPattern, 'g'))];
       const bindings = [
         ...new Map(
           found.map(([token, , id = '']) => [token, { token, asset_id: id, ...binding(token) }]),
         ).values(),
       ];
-      await actions.send(current.id, {
+      const result = await actions.send(current.id, {
+        edit_id,
         text: message,
         assets: [...new Set([...references, ...bindings].map((item) => item.asset_id))],
         mention_bindings: bindings,
-        ...(settings.workflow && { workflow: settings.workflow }),
+        workflow: workflowIn(message),
       });
-      dispatch({ type: 'sent' });
+      setSend({ state: 'compose' });
+      if (edit_id && result.messages.some((item) => item.id === edit_id)) return;
       done(current.id);
     } catch (error) {
-      dispatch({ type: 'fail', error: errorText(error) });
+      setSend({ state: 'failed', error: errorText(error) });
       if (error instanceof ApiError && error.status === 0) lost();
       if (!created) return;
       remembered.set(`draft.${created.id}`, text);
@@ -142,16 +145,25 @@ export function useSend(
       navigate(`/chat?chat=${encodeURIComponent(created.id)}`, { replace: true });
     }
   }
-  const stop =
-    chat?.activity === 'thinking'
-      ? () =>
-          void actions.stop(chat.id).catch((failure: unknown) => toast.error(errorText(failure)))
-      : undefined;
+  async function stop() {
+    if (!chat) return;
+    setStopping(true);
+    try {
+      await actions.stop(chat.id);
+    } catch (failure) {
+      toast.error(errorText(failure));
+    } finally {
+      setStopping(false);
+    }
+  }
   return {
     ...send,
-    stop,
-    canResume: !stop && !!chat?.queued?.length,
+    stop: thinking && empty && !editing ? stop : undefined,
+    stopping,
+    label: edit_id ? 'Update' : resume ? 'Resume' : thinking ? 'Steer' : 'Send',
+    stale: editing && !edit_id && send.state !== 'sending',
+    hasContent: !empty || resume,
     busy: send.state === 'uploading' || send.state === 'sending',
     submit,
-  };
+  } as const;
 }

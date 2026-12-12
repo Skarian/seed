@@ -9,7 +9,17 @@ import { Transcript } from './chat-transcript.js';
 import { workflowNames } from './format.js';
 import { MediaThumb, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { IconButton, icons, Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
+import {
+  Button,
+  IconButton,
+  icons,
+  Badge,
+  badgeClass,
+  cx,
+  Disclosure,
+  Loading,
+  Notice,
+} from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
@@ -94,7 +104,7 @@ type Open = (assets: string[], initial: string) => void;
 function Message(props: {
   chat: ChatDetails;
   message: ChatMessage;
-  remove?: React.ReactNode;
+  queued?: boolean;
   onOpen: Open;
   onReview: (card: string, revision?: number) => void;
 }) {
@@ -138,12 +148,9 @@ function Message(props: {
         <div
           className={cx(
             'grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm',
-            props.remove
-              ? 'relative border border-dashed border-line-strong text-muted'
-              : 'bg-selected',
+            props.queued ? 'border border-dashed border-line-strong text-muted' : 'bg-selected',
           )}
         >
-          {props.remove}
           {requests.map((item) => (
             <RequestHeader
               key={item.token}
@@ -230,7 +237,9 @@ function HistoryGroup({
   );
 }
 
-export function Timeline(props: TimelineProps) {
+export function Timeline(
+  props: TimelineProps & { editing?: string; onEdit: (message?: ChatMessage) => void },
+) {
   const { chat } = props;
   const actions = useChatActions();
   const { run, busy, error } = useRun();
@@ -257,25 +266,43 @@ export function Timeline(props: TimelineProps) {
       {thinking && !streaming && <Loading>Thinking…</Loading>}
       {!!chat.queued?.length && (
         <div className="grid gap-2">
-          {chat.queued.map((message) => (
-            <Message
+          {chat.queued.map((message, index, queue) => (
+            <div
               key={message.id}
-              {...props}
-              message={message}
-              remove={
-                <IconButton
-                  size="sm"
-                  label="Remove"
-                  className="absolute right-full top-1/2 mr-1 -translate-y-1/2 text-muted"
-                  disabled={busy}
-                  onClick={() => run(() => actions.removePending(chat.id, message.id))}
-                >
-                  {icons.close}
-                </IconButton>
-              }
-            />
+              role="group"
+              aria-label={`Queued message ${index + 1} of ${queue.length}, not sent`}
+              className="group/queued grid gap-1"
+            >
+              <Message {...props} message={message} queued />
+              {props.editing === message.id ? (
+                <div className="flex items-center justify-end gap-2 text-sm text-muted">
+                  Editing in the composer
+                  <Button size="sm" variant="ghost" onClick={() => props.onEdit()}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex justify-end pointer-fine:opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100">
+                  <IconButton
+                    label="Edit"
+                    size="sm"
+                    disabled={busy || !!props.editing}
+                    onClick={() => props.onEdit(message)}
+                  >
+                    {icons.edit}
+                  </IconButton>
+                  <IconButton
+                    label="Remove"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => run(() => actions.removePending(chat.id, message.id))}
+                  >
+                    {icons.close}
+                  </IconButton>
+                </div>
+              )}
+            </div>
           ))}
-          <p className="text-right text-sm text-muted">{thinking ? 'Queued' : 'Not sent'}</p>
         </div>
       )}
       {error && <Notice tone="danger">{error}</Notice>}

@@ -9,11 +9,11 @@ import type {
   ChatConfig,
   ChatDetails,
   ChatMessage,
+  ChatMessageBody,
   ChatSettings,
   ChatSummary,
 } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
-import type { WorkflowId } from '../shared/studio.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { api, jobsChanged, keys, outputPoll, read } from './api.js';
@@ -175,18 +175,6 @@ function offerWorkers(client: QueryClient, request: GenerationRequest) {
     useStore.getState().openWorkers(isVideoWorkflow(request.workflow) ? 'video' : 'image');
 }
 
-export type MessageBody = {
-  text: string;
-  assets: string[];
-  mention_bindings: Array<{
-    token: string;
-    asset_id: string;
-    input_id?: string;
-    channel?: 'audio';
-  }>;
-  workflow?: WorkflowId;
-};
-
 /** Every chat action. Each answers with the chat, which goes through the version floor. */
 export function useChatActions() {
   const client = useQueryClient();
@@ -198,7 +186,7 @@ export function useChatActions() {
       const { version } = await latest(client, id);
       return post(client, `/chats/${encode(id)}`, { version, ...change }, 'PATCH');
     },
-    send: async (id: string, body: MessageBody) => {
+    send: async (id: string, body: Omit<ChatMessageBody, 'version'>) => {
       const { version } = await latest(client, id);
       return post(client, `/chats/${encode(id)}/messages`, { version, ...body });
     },

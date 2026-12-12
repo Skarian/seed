@@ -180,6 +180,15 @@ export class Chats {
   }
   send(id: string, input?: ChatMessageBody) {
     const chat = this.store.get(id);
+    if (input?.edit_id !== undefined) {
+      const index = chat.queued?.findIndex((m) => m.id === input.edit_id) ?? -1;
+      if (!chat.queued || index < 0) return this.details(chat);
+      this.checkVersion(chat, input.version);
+      this.store.assertAssets(chat, input.assets);
+      // A fresh ID makes steering resample if the previous message was already being read.
+      chat.queued[index] = this.turns.message(chat, input);
+      return this.commit(chat);
+    }
     if (input) this.checkVersion(chat, input.version);
     else if (this.turns.running(id) || !chat.queued?.length) return this.details(chat);
     const key = chatCredential(this.paths);

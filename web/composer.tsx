@@ -26,7 +26,7 @@ export const missingChip: Chip = {
   missing: true,
   title: 'Remove or replace this missing input',
 };
-export type ComposerHandle = { focus: () => void; insert: (text: string) => void };
+export type ComposerHandle = { focus: (position?: number) => void; insert: (text: string) => void };
 type Props = {
   label: string;
   id?: string;
@@ -229,7 +229,7 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
     onChange(next);
   };
   useImperativeHandle(props.ref, () => ({
-    focus: () => place(caret.current),
+    focus: (position = caret.current) => place(position),
     insert: (text: string) => {
       const { start, end } = selection();
       root.current?.focus();

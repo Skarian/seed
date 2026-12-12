@@ -3,6 +3,7 @@ import { test, expect } from './support/seed.js';
 import { fixtureMedia } from './support/fixture-media.js';
 import {
   clickInSidebar,
+  gate,
   expectChat,
   expectWorkerStatus,
   resizePrompt,
@@ -45,6 +46,82 @@ async function mention(page: Page, editor: Locator, label: string) {
   await expect(picker.getByRole('option', { name: label })).toBeVisible();
   await picker.getByRole('option', { name: label }).click();
 }
+
+test('edit a queued mention in the composer and restore the previous draft', async ({
+  page,
+  seed,
+  isMobile,
+}) => {
+  if (isMobile) await page.setViewportSize({ width: 384, height: 832 });
+  seed.chat.say('until stopped', { text: 'Resumed' });
+  await page.goto('/chat');
+  await send(page, 'Think about the scene');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await attachImage(page);
+  const editor = composer(page);
+  await editor.click();
+  await mention(page, editor, 'Picture 1');
+  await editor.pressSequentially('in winter');
+  await page.getByRole('button', { name: 'Steer' }).click();
+  const queued = page.getByRole('group', { name: 'Queued message 1 of 1, not sent' });
+  const edit = queued.getByRole('button', { name: 'Edit' });
+  if (!isMobile) {
+    await page.mouse.move(0, 0);
+    await expect(edit.locator('..')).toHaveCSS('opacity', '0');
+    await queued.hover();
+  }
+  await expect(edit.locator('..')).toHaveCSS('opacity', '1');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await editor.pressSequentially('Unsent draft');
+  await edit.click();
+  await expect(queued).toContainText('Editing in the composer');
+  await expect(editor.getByRole('button', { name: 'Picture 1' })).toBeVisible();
+  await expect(editor).not.toContainText('asset:');
+  await queued.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editor).toHaveText('Unsent draft');
+  await edit.click();
+  await toEnd(editor);
+  await editor.pressSequentially(' at dusk');
+  await page.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(editor).toHaveText('Unsent draft');
+  await expect(queued).toContainText('in winter at dusk');
+  await editor.fill('');
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
+  await expect(page.getByText('Resumed', { exact: true })).toBeVisible();
+  await expect(queued).toHaveCount(0);
+});
+
+test('delivery during Update keeps the edit available without sending twice', async ({
+  page,
+  seed,
+}) => {
+  const turn = gate();
+  const update = gate();
+  seed.chat.say({ text: 'First reply', wait: turn.wait }, { text: 'Second reply' });
+  await page.goto('/chat');
+  await send(page, 'Think');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await send(page, 'A blue sky');
+  const queued = page.getByRole('group', { name: /Queued message/ });
+  await queued.getByRole('button', { name: 'Edit' }).click();
+  await composer(page).fill('A grey sky');
+  await page.route('**/chats/*/messages', async (route) => {
+    await update.wait;
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: 'Update' }).click();
+    await expect(page.getByRole('button', { name: 'Sending…' })).toBeDisabled();
+    turn.release();
+    await expect(page.getByText('Second reply')).toBeVisible();
+  } finally {
+    turn.release();
+    update.release();
+  }
+  await expect(page.getByText(/Send your changes as a follow-up/)).toBeVisible();
+  await expect(composer(page)).toHaveText('A grey sky');
+  expect(seed.chat.bodies).toHaveLength(2);
+});
 
 test('send a two-line chat message', async ({ page, seed, hasTouch }) => {
   seed.chat.say({ text: 'Received both lines.' });

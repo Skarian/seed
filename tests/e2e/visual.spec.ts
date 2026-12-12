@@ -75,10 +75,14 @@ test('pending messages after Stop', async ({ page, seed }) => {
   await send(page, 'Keep the water still.');
   await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(2);
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.getByText('Not sent', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send now' })).toBeEnabled();
+  await expect(page.getByRole('group', { name: 'Queued message 2 of 2, not sent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled();
   await page.mouse.move(0, 0);
   await captureChat(page, 'pending');
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
+  await page.mouse.move(0, 0);
+  await captureChat(page, 'editing');
 });
 
 test('request cards and batch viewer', async ({ page, seed }) => {
