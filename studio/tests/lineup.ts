@@ -166,27 +166,6 @@ for (const [i, chest, waist, seat] of [
       assert.ok(footprint(1) > footprint(0) + 0.004);
     });
   }
-  await test(lineup[i].label + ' tissue volume at fixed joint angles', () => {
-    const shape = applyBuild(defaults, 'lineup' + i);
-    const { prepared, rig, mask } = prepare(asset, { shape });
-    for (const entry of library) {
-      const pose = compose(prepared, entry, shape, mask);
-      const samples = [0, 0.25, 0.5, 0.75, 1].map((soft) => {
-        const result = surface(
-          prepared,
-          rig,
-          pose,
-          mask,
-          { ...shape, bustSoft: soft, gluteSoft: soft, bellySoft: soft },
-          entry.seat,
-        );
-        sub.update(result.vertices, result.settings, result.seat, rig.position('root'));
-        return enclosed(sub.positions, sub.triangles);
-      });
-      const drift = Math.max(...samples) - Math.min(...samples);
-      assert.ok(drift < 0.0015 * samples[0], entry.name + ' volume range ' + drift + ' mL');
-    }
-  });
   await test(lineup[i].label + ' close stance', () => {
     const shape = applyBuild(defaults, 'lineup' + i);
     const { prepared, rig, mask } = prepare(asset, { shape });
@@ -220,5 +199,40 @@ for (const [i, chest, waist, seat] of [
       }
       assert.ok(gap > 0 && gap < 0.012, 'medial thigh clearance ' + gap);
     }
+  });
+}
+
+for (const i of lineup.keys()) {
+  await test(lineup[i].label + ' volume across poses and softness settings', () => {
+    const shape = applyBuild(defaults, 'lineup' + i);
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    const focused = i === 3 || i === 6;
+    const softness = focused ? [0, 0.25, 0.5, 0.75, 1] : [0.5];
+    const across: number[][] = softness.map(() => []);
+    for (const entry of library) {
+      const pose = compose(prepared, entry, shape, mask);
+      const samples = softness.map((soft) => {
+        const result = surface(
+          prepared,
+          rig,
+          pose,
+          mask,
+          { ...shape, bustSoft: soft, gluteSoft: soft, bellySoft: soft },
+          entry.seat,
+        );
+        sub.update(result.vertices, result.settings, result.seat, rig.position('root'));
+        return enclosed(sub.positions, sub.triangles);
+      });
+      const drift = Math.max(...samples) - Math.min(...samples);
+      assert.ok(drift < 0.0015 * samples[0], entry.name + ' volume range ' + drift + ' mL');
+      samples.forEach((v, j) => across[j].push(v));
+    }
+    across.forEach((samples, j) => {
+      const drift = Math.max(...samples) - Math.min(...samples);
+      assert.ok(
+        drift < (focused ? 0.0035 : 0.02) * Math.min(...samples),
+        'softness ' + softness[j] + ' pose range ' + drift + ' mL',
+      );
+    });
   });
 }

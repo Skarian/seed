@@ -23,7 +23,7 @@ export function skinEdges(prepared: Prepared, standing: Float32Array) {
 }
 
 // Only revisit edges incident to vertices displaced in the preceding sweep.
-export function relaxSkin(v: Float32Array, { edges, asset }: Prepared) {
+export function relaxSkin(v: Float32Array, { edges, asset }: Prepared, tolerance = 1) {
   let active = new Uint32Array(edges.length / 3),
     next = active.slice();
   const stamp = new Uint8Array(edges.length);
@@ -34,7 +34,7 @@ export function relaxSkin(v: Float32Array, { edges, asset }: Prepared) {
       x = v[a] - v[b],
       y = v[a + 1] - v[b + 1],
       z = v[a + 2] - v[b + 2];
-    if (x * x + y * y + z * z > edges[j + 2]) active[count++] = j;
+    if (x * x + y * y + z * z > edges[j + 2] * tolerance * tolerance) active[count++] = j;
   }
   for (let pass = 1; pass <= 100 && count; pass++) {
     let moved = 0;
@@ -54,8 +54,8 @@ export function relaxSkin(v: Float32Array, { edges, asset }: Prepared) {
         y = v[a + 1] - v[b + 1],
         z = v[a + 2] - v[b + 2];
       const d = x * x + y * y + z * z;
-      if (d <= edges[j + 2]) continue;
-      const amount = 0.52 * (1 - Math.sqrt(edges[j + 2] / d));
+      if (d <= edges[j + 2] * tolerance * tolerance) continue;
+      const amount = 0.52 * (1 - tolerance * Math.sqrt(edges[j + 2] / d));
       v[a] -= x * amount;
       v[a + 1] -= y * amount;
       v[a + 2] -= z * amount;

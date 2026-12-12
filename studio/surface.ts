@@ -1,4 +1,10 @@
-import { conserveTissue, volumeConstraint, supportVolume } from './volume.ts';
+import {
+  bindVolume,
+  recoverVolume,
+  conserveTissue,
+  volumeConstraint,
+  supportVolume,
+} from './volume.ts';
 import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
 import { reliefMap } from './light.ts';
@@ -7,7 +13,14 @@ import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
-import { skinEdges, smoothFolds, separate, innerThighs, chestContact } from './strain.ts';
+import {
+  relaxSkin,
+  skinEdges,
+  smoothFolds,
+  separate,
+  innerThighs,
+  chestContact,
+} from './strain.ts';
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -59,8 +72,12 @@ export function weights(prepared: Prepared, headSize: number) {
     tissueMasks(points, i, prepared.asset.chart, core);
     points[i * 4 + 3] =
       core * smooth(-0.11, -0.025, (vertices[i * 3 + 1] - joints[index.head][1]) / size);
-    const h = vertices[i * 3 + 1];
-    const y = h + (h - joints[index.head][1]) * points[i * 4 + 3] * (headSize - 1);
+    const stretch = points[i * 4 + 3] * (headSize - 1);
+    const head = joints[index.head];
+    vertices[i * 3] += (vertices[i * 3] - head[0]) * stretch;
+    vertices[i * 3 + 1] += (vertices[i * 3 + 1] - head[1]) * stretch;
+    vertices[i * 3 + 2] += (vertices[i * 3 + 2] - head[2]) * stretch;
+    const y = vertices[i * 3 + 1];
     crown = Math.max(crown, y);
     floor = Math.min(floor, y);
     if (prepared.asset.dominant[i] === 'head' && prepared.asset.chart[3 * i + 2] > 0.062)
@@ -116,6 +133,9 @@ export function weights(prepared: Prepared, headSize: number) {
     }
     prepared.crease.set('lowerarm01.' + side, elbow);
   }
+  smoothFolds(vertices, prepared.asset);
+  relaxSkin(vertices, prepared);
+  bindVolume(prepared, vertices);
   return points;
 }
 
@@ -270,6 +290,8 @@ export function surface(
   unfold(prepared, v);
   fitNavel(v, prepared.asset.chart, factor);
   const settled = supportHand(v, rig, partner, masks, shape, seat);
+  recoverVolume(prepared, v, seat);
+  relaxSkin(v, prepared, 1.35);
   return {
     ...result,
     settings: { ...result.settings, gluteSoft: shape.gluteSoft },

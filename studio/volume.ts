@@ -1,5 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
-import type { Shape, Rig } from './types.ts';
+import type { Shape, Rig, Prepared } from './types.ts';
 
 // Integrate the signed volume swept by each moving triangle. Its oriented
 // area varies quadratically over a linear step. The end-point average minus
@@ -213,4 +213,150 @@ export function supportVolume(
     supports.set(chart, solver);
   }
   solver.seat(v, shape, plane, rig.position('root'), seat === null ? supine : 1);
+}
+
+// Close the waist cut with a fan about its moving centroid. Tetrahedra
+// sharing that origin have zero volume on the cap, and the two regions
+// add to the closed mesh volume even when the waist is twisted.
+function partition({ chart, arrays }: Prepared['asset']) {
+  const faces: number[][] = [[], []];
+  const waist: number[] = [];
+  const weights = new Float32Array(chart.length / 3);
+  const lower = new Uint8Array(weights.length);
+  const ramp = MathUtils.smoothstep;
+  for (let i = 0; i < chart.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (x < 0.26 && y < 0.17) {
+      lower[i / 3] = 1;
+      if (y > 0.155) waist.push(i);
+      const outer = ramp(x, 0.063, 0.137);
+      const rear = ramp(-z, 0, 0.07) * ramp(x, 0.014, 0.065);
+      const thigh = (1 - ramp(y, -0.28, -0.202)) * ramp(x, 0.042, 0.107);
+      const crease = ramp(z, 0, 0.045) * (1 - ramp(Math.abs(y + 0.054), 0.053, 0.126));
+      const lap = ramp(z, 0.045, 0.09) * (1 - ramp(x, 0.094, 0.137)) * ramp(y, -0.29, -0.215);
+      weights[i / 3] =
+        (1 - lap) *
+        (1 - crease) *
+        Math.max(outer, rear, thigh) *
+        ramp(y, -0.422, -0.31) *
+        (1 - ramp(y, 0.055, 0.15));
+    } else {
+      const back = (1 - ramp(x, 0.14, 0.196)) * (1 - ramp(z, -0.044, 0.011));
+      // Stop before the elbow crease, which can close completely in flexion.
+      const arm = ramp(x, 0.199, 0.24) * (1 - ramp(x, 0.26, 0.302)) * ramp(y, 0.31, 0.39);
+      const shoulder = ramp(y, 0.411, 0.47) * ramp(x, 0.062, 0.125) * (1 - ramp(x, 0.232, 0.284));
+      weights[i / 3] =
+        Math.max(back, arm, shoulder) * ramp(y, 0.19, 0.26) * (1 - ramp(y, 0.46, 0.54));
+    }
+  }
+  const t = arrays.triangles;
+  for (let j = 0; j < t.length; j += 3) {
+    const a = t[j],
+      b = t[j + 1],
+      c = t[j + 2];
+    faces[lower[a] * lower[b] * lower[c]].push(3 * a, 3 * b, 3 * c);
+  }
+  const regions = faces.map((f) => Uint32Array.from(f));
+  const area = new Float32Array(chart.length);
+  const origin = new Vector3(),
+    a = new Vector3(),
+    b = new Vector3(),
+    c = new Vector3(),
+    n = new Vector3();
+  function measure(v: Float32Array) {
+    origin.set(0, 0, 0);
+    for (const i of waist) origin.add(a.fromArray(v, i));
+    origin.divideScalar(waist.length);
+    area.fill(0);
+    return regions.map((list) => {
+      let volume = 0;
+      for (let j = 0; j < list.length; j += 3) {
+        a.fromArray(v, list[j]).sub(origin);
+        b.fromArray(v, list[j + 1]).sub(origin);
+        c.fromArray(v, list[j + 2]).sub(origin);
+        n.crossVectors(b.sub(a), c.sub(a));
+        volume += a.dot(n);
+        for (let k = j; k < j + 3; k++) {
+          const i = list[k];
+          area[i] += n.x;
+          area[i + 1] += n.y;
+          area[i + 2] += n.z;
+        }
+      }
+      return volume / 6;
+    });
+  }
+  const direction = area.slice(),
+    scratch = area.slice();
+  const movable = weights.reduce<number[]>((list, w, i) => {
+    if (w > 0) list.push(i * 3);
+    return list;
+  }, []);
+  return { measure, weights, area, lower, direction, scratch, movable };
+}
+const layouts = new WeakMap<Float32Array, ReturnType<typeof partition>>();
+const standing = new WeakMap<Prepared, number[]>();
+export function bindVolume(prepared: Prepared, v: Float32Array) {
+  const { chart } = prepared.asset;
+  let layout = layouts.get(chart);
+  if (!layout) {
+    layout = partition(prepared.asset);
+    layouts.set(chart, layout);
+  }
+  standing.set(prepared, layout.measure(v));
+}
+export function recoverVolume(prepared: Prepared, v: Float32Array, seat: number | null) {
+  const layout = layouts.get(prepared.asset.chart),
+    target = standing.get(prepared);
+  if (!layout || !target) return;
+  const scale = prepared.model.settings.height / 170;
+  const { weights, lower, area, measure, direction, scratch, movable } = layout;
+  const volume = measure(v),
+    slope = [0, 0];
+  // Average normals across neighbouring rings so adjacent triangles move
+  // together even at tightly compressed folds.
+  const { adjacent, pairs } = prepared.asset;
+  for (const i of movable) {
+    const length = Math.max(1e-9, Math.hypot(area[i], area[i + 1], area[i + 2]));
+    for (let k = i; k < i + 3; k++) direction[k] = area[k] / length;
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    const src = pass % 2 ? scratch : direction,
+      dst = pass % 2 ? direction : scratch;
+    for (const i of movable) {
+      const edges = adjacent[i / 3];
+      let x = src[i],
+        y = src[i + 1],
+        z = src[i + 2];
+      for (const j of edges) {
+        const n = pairs[j] + pairs[j + 1] - i;
+        x += src[n];
+        y += src[n + 1];
+        z += src[n + 2];
+      }
+      dst[i] = x / (1 + edges.length);
+      dst[i + 1] = y / (1 + edges.length);
+      dst[i + 2] = z / (1 + edges.length);
+    }
+  }
+  for (const i of movable) {
+    const floor = lower[i / 3] && seat !== null ? seat : 0;
+    const magnitude = Math.max(0.65, Math.hypot(direction[i], direction[i + 1], direction[i + 2]));
+    const w =
+      (weights[i / 3] * MathUtils.smoothstep((v[i + 1] - floor) / scale, 0.013, 0.077)) / magnitude;
+    for (let k = i; k < i + 3; k++) {
+      direction[k] *= w;
+      slope[lower[i / 3]] += (area[k] * direction[k]) / 6;
+    }
+  }
+  const limit = 0.018 * scale;
+  const shift = volume.map((n, k) =>
+    MathUtils.clamp((target[k] - n) / Math.max(1e-6, slope[k]), -limit, limit),
+  );
+  for (const i of movable) {
+    const amount = shift[lower[i / 3]];
+    for (let k = i; k < i + 3; k++) v[k] += amount * direction[k];
+  }
 }
