@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Composer, missingChip, type Choice, type Chip, type ComposerHandle } from './composer.js';
 import { InputPreview } from './input-dialogs.js';
+import { Resizable } from './ui.js';
 import type { Inputs } from './inputs.js';
 
 // The prompt of a request with inputs, in Generate and in Review: type @ to mention an input,
@@ -53,19 +54,21 @@ export function PromptComposer(props: {
   };
   return (
     <div className="grid gap-1">
-      <Composer
-        ref={props.ref}
-        label="Prompt"
-        value={props.value}
-        onChange={props.onChange}
-        tokens={tokens}
-        chip={chip}
-        mentions={mentions}
-        disabled={props.disabled}
-        pickerBelow
-        placeholder={props.placeholder ?? 'Describe what you want to create…'}
-        className={props.className}
-      />
+      <Resizable>
+        <Composer
+          ref={props.ref}
+          label="Prompt"
+          value={props.value}
+          onChange={props.onChange}
+          tokens={tokens}
+          chip={chip}
+          mentions={mentions}
+          disabled={props.disabled}
+          pickerBelow
+          placeholder={props.placeholder ?? 'Describe what you want to create…'}
+          className={props.className}
+        />
+      </Resizable>
       <p className="text-xs text-subtle">Type @ to reference an input</p>
       {preview && (
         <InputPreview inputs={inputs} id={preview} onClose={() => setPreview(undefined)} />

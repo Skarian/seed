@@ -1,5 +1,5 @@
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, openPreview, prompt } from './support/ui.js';
+import { expectWorkerStatus, openPreview, prompt, resizePrompt } from './support/ui.js';
 
 test('create images: the request waits for a worker, then lands in the Library', async ({
   page,
@@ -188,30 +188,7 @@ test('a resolution that could not be remembered can be saved again', async ({ pa
 
 test('the prompt field grows with its resize grip', async ({ page }) => {
   const field = page.getByRole('textbox', { name: 'Prompt' });
-  const grip = page.getByRole('button', { name: 'Resize field' });
-  const height = async () => (await field.boundingBox())?.height ?? 0;
-  const before = await height();
-  await grip.scrollIntoViewIfNeeded();
-  const box = await grip.boundingBox();
-  if (!box) throw new Error('The grip is not on screen');
-  const { x, y } = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  if (test.info().project.name === 'phone') {
-    // One finger, as the touch screen sends it.
-    const touch = await page.context().newCDPSession(page);
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-    for (const by of [30, 60, 80])
-      await touch.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x, y: y + by }],
-      });
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  } else {
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x, y + 80, { steps: 4 });
-    await page.mouse.up();
-  }
-  await expect.poll(height).toBeCloseTo(before + 80, 0);
-  await grip.press('ArrowUp');
-  await expect.poll(height).toBeCloseTo(before + 56, 0);
+  await resizePrompt(field);
+  await page.getByRole('button', { name: 'Image to image' }).click();
+  await resizePrompt(page.getByRole('combobox', { name: 'Prompt' }));
 });
