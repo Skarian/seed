@@ -1,3 +1,4 @@
+import { SamplingBar } from './sampling-bar.js';
 import { MediaThumb, thumbnail, content } from './media-files.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
@@ -33,6 +34,7 @@ export type PreviewNav = {
     kind?: string;
     status?: string;
     percent?: number;
+    since?: string;
   }[];
   more?: boolean;
   loading?: boolean;
@@ -285,6 +287,9 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
           onClick={() => nav.go(i)}
         >
           <FilmstripThumb slot={slot} />
+          {slot.since && slot.percent !== undefined && (
+            <SamplingBar key={slot.since} percent={slot.percent} since={slot.since} />
+          )}
           {!slot.id && (
             <span aria-hidden="true" className="absolute rounded bg-surface px-0.5 text-xs">
               {slot.percent !== undefined

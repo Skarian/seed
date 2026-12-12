@@ -1,5 +1,5 @@
 import { test, expect } from './support/seed.js';
-import { fixtureMedia } from './support/fake-gpu.js';
+import { fixtureMedia } from './support/fixture-media.js';
 import { expectWorkerStatus, openPreview, prompt, send } from './support/ui.js';
 
 test('pick up to 10 images for editing across filters, then replace the draft', async ({
@@ -105,6 +105,14 @@ test('guide a video with an uploaded reference image', async ({ page, seed }) =>
   await page.getByRole('button', { name: '<Picture 1>' }).click();
   await prompt(page).pressSequentially(' slowly fills with morning fog');
   await expect(prompt(page)).toContainText('slowly fills with morning fog');
+  const extraWidth = await prompt(page)
+    .getByRole('button')
+    .evaluate((chip) => {
+      const label = document.createRange();
+      label.selectNodeContents(chip);
+      return chip.getBoundingClientRect().width - label.getBoundingClientRect().width;
+    });
+  expect(extraWidth).toBeLessThanOrEqual(18);
   await page.getByRole('button', { name: 'Create video ↗' }).click();
   await expect(page.getByText('1 video saved to Library').first()).toBeVisible();
 });

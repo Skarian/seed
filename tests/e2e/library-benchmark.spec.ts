@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { encodeFixture } from './support/fixture-media.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -64,8 +63,6 @@ for (const size of [500, 10_000, 100_000])
       { file: string; width: number; height: number; video: boolean }
     >();
     const directory = path.join(seed.paths.data, 'media', 'originals');
-    const ffmpeg: unknown = createRequire(import.meta.url)('ffmpeg-static');
-    if (typeof ffmpeg !== 'string') throw Error('Missing encoder');
     for (let i = 0; i < 6; i++) {
       const video = i === 4 || i === 5;
       const { width, height } =
@@ -83,30 +80,23 @@ for (const size of [500, 10_000, 100_000])
             );
       const file = `texture-${i}.${video ? 'mp4' : 'jpg'}`;
       if (video)
-        execFileSync(
-          ffmpeg,
-          [
-            '-hide_banner',
-            '-loglevel',
-            'error',
-            '-f',
-            'lavfi',
-            '-i',
-            `testsrc2=size=${width}x${height}:rate=24`,
-            '-vf',
-            'noise=alls=9:allf=t',
-            '-t',
-            '8',
-            '-preset',
-            'ultrafast',
-            '-c:v',
-            'libx264',
-            '-movflags',
-            '+faststart',
-            path.join(directory, file),
-          ],
-          { windowsHide: true },
-        );
+        await encodeFixture([
+          '-f',
+          'lavfi',
+          '-i',
+          `testsrc2=size=${width}x${height}:rate=24`,
+          '-vf',
+          'noise=alls=9:allf=t',
+          '-t',
+          '8',
+          '-preset',
+          'ultrafast',
+          '-c:v',
+          'libx264',
+          '-movflags',
+          '+faststart',
+          path.join(directory, file),
+        ]);
       else
         await sharp(
           Buffer.from(

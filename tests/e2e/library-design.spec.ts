@@ -3,7 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import sharp from 'sharp';
 import { test, expect } from './support/seed.js';
-import { fixtureMedia } from './support/fake-gpu.js';
+import { fixtureMedia } from './support/fixture-media.js';
 
 for (const [device, width, height] of [
   ['phone', 390, 844],

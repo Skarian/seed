@@ -1,3 +1,4 @@
+import { SamplingBar } from './sampling-bar.js';
 import React, { useState } from 'react';
 import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
@@ -235,6 +236,45 @@ function cardState(states: Set<string>, proposal: State): State {
   return proposal;
 }
 const outputColumns: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 9: 3 };
+function requestBadge(
+  jobs: JobRecord[],
+  outcomes: string[],
+  states: Set<string>,
+  state: State,
+  chip: Presentation,
+) {
+  const phases = new Set(
+    jobs
+      .filter((_, i) => outcomes[i] === state)
+      .map((job) =>
+        job.progress ? progressParts(job.progress, job.request.workflow).name : chip.label,
+      ),
+  );
+  const phase = phases.size === 1 ? [...phases][0] : chip.label;
+  const sampling = jobs.find(
+    (job, i) => job.progress?.phase === 'generating' && outcomes[i] === state,
+  )?.progress;
+  const problems = ['failed', 'missing'].flatMap((key) => {
+    return states.has(key) ? [outcomes.filter((value) => value === key).length + ' ' + key] : [];
+  });
+  return (
+    <Badge tone={chip.tone}>
+      {sampling && (phase === 'Generating' || phase === 'Editing') ? (
+        <span className="relative tabular-nums">
+          {phase} ·{' '}
+          <span className="inline-block w-[4ch] text-right">{sampling.percent ?? 0}%</span>
+          <SamplingBar
+            key={sampling.since}
+            since={sampling.since}
+            percent={sampling.percent ?? 0}
+          />
+        </span>
+      ) : (
+        (state === 'mixed' && problems.join(', ')) || phase
+      )}
+    </Badge>
+  );
+}
 export function RequestCard(props: CardProps) {
   const { chat, card, onOpen, onReview, onMention } = props;
   const { shown: revision, stepper } = useShownRevision(card, props.revision);
@@ -254,17 +294,7 @@ export function RequestCard(props: CardProps) {
   const states = new Set(outcomes);
   const state = cardState(states, proposal);
   const chip: Presentation = presentation[state];
-  const phases = new Set(
-    jobs
-      .filter((_, i) => outcomes[i] === state)
-      .map((job) =>
-        job.progress ? progressParts(job.progress, job.request.workflow).name : chip.label,
-      ),
-  );
-  const phase = phases.size === 1 ? [...phases][0] : chip.label;
-  const problems = ['failed', 'missing'].flatMap((key) => {
-    return states.has(key) ? [outcomes.filter((value) => value === key).length + ' ' + key] : [];
-  });
+  const badge = requestBadge(jobs, outcomes, states, state, chip);
   return (
     <ContextMenu items={[{ label: 'Provide feedback', onSelect: () => onMention(card.id) }]}>
       <article
@@ -282,7 +312,7 @@ export function RequestCard(props: CardProps) {
           onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
         >
           {stepper}
-          <Badge tone={chip.tone}>{(state === 'mixed' && problems.join(', ')) || phase}</Badge>
+          {badge}
         </RequestHeader>
         {(states.size > 1 || jobs.some((job) => job.state === 'completed' || jobActive(job))) && (
           <div className="grid gap-2 px-3 pb-3" style={{ gridTemplateColumns }}>

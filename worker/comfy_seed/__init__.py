@@ -79,7 +79,11 @@ def observe_progress(event, data):
                     _RUNNING.update(prompt_id=prompt_id, classes=node_classes(prompt_id))
                 name = node_class(data)
                 if name in SAMPLERS:
-                    SAMPLING_PROGRESS = None
+                    SAMPLING_PROGRESS = {
+                        "prompt_id": prompt_id,
+                        "node": str(data.get("node")),
+                        "percent": 0,
+                    }
                     phase = "generating"
                 elif finishing_class(name):
                     phase = "finishing"

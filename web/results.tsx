@@ -47,9 +47,12 @@ function notify(records: JobRecord[], workflow: WorkflowId, id: string) {
 /** Follows only submissions made in this page session, so loading history never replays a
  *  toast. Each finished state toasts once, in the mode the request was made in; Generate stays
  *  mounted, so these appear on every page. */
-export function useFeedback(mode: Mode) {
-  const jobs = useJobs().data;
+export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boolean) {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const latest = submissions
+    .filter((item) => item.workflow === visibleWorkflow && item.mode === mode)
+    .at(-1);
+  const jobs = useJobs(active ? (latest?.ids ?? []) : []).data;
   useEffect(() => {
     for (const { ids, workflow, mode: made } of submissions) {
       const records = (jobs ?? []).filter((job) => ids.includes(job.id));
@@ -70,12 +73,7 @@ export function useFeedback(mode: Mode) {
       shown.add(id);
       toast.success(`Request submitted · ${media(workflow, ids.length)}`, { id, duration: 3500 });
     },
-    latest: (workflow: WorkflowId) => {
-      const latest = submissions
-        .filter((item) => item.workflow === workflow && item.mode === mode)
-        .at(-1);
-      return latest ? latest.ids.flatMap((id) => jobs?.find((job) => job.id === id) ?? []) : [];
-    },
+    latest: latest?.ids.flatMap((id) => jobs?.find((job) => job.id === id) ?? []) ?? [],
   };
 }
 

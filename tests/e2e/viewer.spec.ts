@@ -1,6 +1,5 @@
 ﻿import type { Locator, Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { encodeFixture } from './support/fixture-media.js';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { resolveDimensions } from '../../shared/resolution.js';
@@ -28,8 +27,6 @@ async function fixtures(seed: Backend) {
   const ids = files.slice(0, -1);
   const source = files.at(-1);
   if (!source) throw Error('Missing edit source');
-  const ffmpeg: unknown = createRequire(import.meta.url)('ffmpeg-static');
-  if (typeof ffmpeg !== 'string') throw Error('Missing fixture encoder');
   const db = new Database(path.join(seed.paths.data, 'studio.sqlite'));
   try {
     for (const [i, id] of files.entries()) {
@@ -39,17 +36,9 @@ async function fixtures(seed: Backend) {
       const video = id !== source && i >= images.length;
       const file = 'media/originals/' + id + (video ? '.mp4' : '.png');
       const target = path.join(seed.paths.data, file);
-      const inputArgs = [
-        '-loglevel',
-        'error',
-        '-y',
-        '-f',
-        'lavfi',
-        '-i',
-        `color=s=${width}x${height}:d=1`,
-      ];
+      const inputArgs = ['-f', 'lavfi', '-i', `color=s=${width}x${height}:d=1`];
       const codec = video ? ['-c:v', 'libx264'] : ['-frames:v', '1'];
-      execFileSync(ffmpeg, [...inputArgs, ...codec, target], { windowsHide: true });
+      await encodeFixture([...inputArgs, ...codec, target]);
       db.prepare('UPDATE assets SET kind=?, relative_path=?, metadata_json=? WHERE id=?').run(
         video ? 'video' : 'image',
         file,
