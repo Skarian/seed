@@ -102,7 +102,9 @@ test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
   await page.getByRole('button', { name: 'Stop' }).click();
   await expect(page.getByText('Stop this chat?')).toBeVisible();
   await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
-  await expect(page.getByRole('button', { name: 'Cancelled' })).toBeVisible();
+  const card = page.getByRole('article', { name: 'Text to image request' });
+  await expect(card.locator('header').getByText('Cancelled', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Cancelled' })).toHaveCount(0);
 });
 
 test('edit an output in Chat or branch its request into Generate', async ({ page, seed }) => {

@@ -94,59 +94,54 @@ function TileBody({ job, state, large }: { job: JobRecord; state: string; large?
         className="size-full object-cover"
       />
     );
-  const active = jobActive(job);
-  const icon = large ? (
-    !active && icons.info
-  ) : active && state !== 'queued' ? (
-    <Spinner />
-  ) : (
-    <span aria-hidden="true">{state === 'queued' ? '◷' : 'ⓘ'}</span>
-  );
+  if (large && jobActive(job)) {
+    const percent = job.progress?.percent;
+    return (
+      <span className="request-shimmer text-2xl font-semibold tabular-nums">
+        {percent !== undefined && (
+          <>
+            {percent}%
+            <span
+              className="absolute bottom-0 left-0 h-0.5 bg-accent"
+              style={{ width: percent + '%' }}
+            />
+          </>
+        )}
+      </span>
+    );
+  }
+  return <TilePlaceholder job={job} state={state} large={large} />;
+}
+type Placeholder = { job: JobRecord; state: string; large?: boolean };
+function TilePlaceholder({ job, state, large }: Placeholder) {
   const label =
     state === 'completed' ? (large ? 'Missing' : 'No longer available') : jobStateLabels[state];
-  return <TilePlaceholder job={job} large={large} label={label} icon={icon} />;
-}
-type Placeholder = {
-  job: JobRecord;
-  large?: boolean;
-  label: string | undefined;
-  icon: React.ReactNode;
-};
-function TilePlaceholder({ job, large, label, icon }: Placeholder) {
   const now = useProgressClock(job);
-  const active = jobActive(job);
-  const progress = active && job.progress;
-  const stage = progress ? progressParts(progress, job.request.workflow, now) : undefined;
-  const percent = progress ? progress.percent : undefined;
+  const stage =
+    jobActive(job) && job.progress
+      ? progressParts(job.progress, job.request.workflow, now)
+      : undefined;
   return (
     <span
       className={cx(
         'grid justify-items-center gap-1 px-1 text-center text-xs',
-        large && label === 'Failed' ? 'text-danger' : 'text-muted',
-        large && active && 'request-shimmer',
+        large && state === 'failed' ? 'text-danger' : 'text-muted',
       )}
     >
-      {icon}
+      {large ? (
+        icons.info
+      ) : jobActive(job) && state !== 'queued' ? (
+        <Spinner />
+      ) : (
+        <span aria-hidden="true">{state === 'queued' ? '◷' : 'ⓘ'}</span>
+      )}
       <span role={stage ? 'status' : undefined}>{stage?.name ?? label}</span>
-      {stage?.detail && (
-        <span
-          className={cx(
-            'tabular-nums',
-            large && percent !== undefined && 'text-2xl font-semibold text-fg',
-          )}
-        >
-          {stage.detail}
-        </span>
-      )}
-      {large && percent !== undefined && (
-        <span
-          className="absolute bottom-0 left-0 h-0.5 bg-accent"
-          style={{ width: percent + '%' }}
-        />
-      )}
+      {stage?.detail && <span className="tabular-nums">{stage.detail}</span>}
     </span>
   );
 }
+export const requestJobState = (job: JobRecord) =>
+  job.recovery_blocked ? 'blocked' : jobState(job);
 /** One output: its media when saved, otherwise its state and progress. */
 export function OutputTile(props: {
   job: JobRecord;
@@ -156,7 +151,7 @@ export function OutputTile(props: {
   label?: string;
   className?: string;
 }) {
-  const state = jobState(props.job);
+  const state = props.requestCard ? requestJobState(props.job) : jobState(props.job);
   const d = props.job.output_dimensions;
   const ratio = d ? d.width + '/' + d.height : props.job.request.output.aspect.replace(':', '/');
   const label = jobStateLabels[state] ?? state;

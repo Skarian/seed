@@ -7,7 +7,7 @@ import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
 import { RequestHeader, requestWidth } from './chat-request.js';
 import { JobDetails } from './job-details.js';
-import { OutputTile, branchJobs } from './jobs.js';
+import { OutputTile, branchJobs, requestJobState } from './jobs.js';
 import { ContextMenu, Popover, PopoverClose } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
@@ -226,22 +226,19 @@ function Revisions({ revision, revisions }: { revision: ChatRevision; revisions:
   ) : null;
 }
 
-function cardLabel(jobs: JobRecord[], status: Status | undefined, pending: boolean) {
-  const states = jobs.map((job) => (job.recovery_blocked ? 'blocked' : jobState(job)));
-  const state =
-    'blocked unknown failed cancelling running saving starting queued cancelled completed'
-      .split(' ')
-      .find((s) => states.includes(s));
-  return (
-    status?.label ??
-    (state === 'completed' ? 'Done' : state && jobStateLabels[state]) ??
-    (pending ? 'Review' : 'Preparing')
-  );
+function cardLabel(states: Set<string>, status: Status | undefined, pending: boolean) {
+  for (const key of ['cancelling', 'running', 'saving', 'starting', 'queued'])
+    if (states.has(key)) return jobStateLabels[key] ?? key;
+  if (states.has('completed')) return 'Done';
+  if (states.size > 1) return 'Mixed results';
+  for (const key of states) return jobStateLabels[key] ?? key;
+  return status?.label ?? (pending ? 'Review' : 'Preparing');
 }
 function chipTone(label: string) {
   if (['Review', 'Starting', 'Preparing', 'Revising', 'Saving', 'Generating'].includes(label))
     return 'accent';
-  if (['Cancelling', 'Needs action', 'Status unknown'].includes(label)) return 'warn';
+  if (['Cancelling', 'Needs action', 'Status unknown', 'Mixed results'].includes(label))
+    return 'warn';
   if (['Denied', 'Failed', 'Couldn’t start'].includes(label)) return 'danger';
   return label === 'Done' ? 'success' : 'neutral';
 }
@@ -261,7 +258,8 @@ export function RequestCard(props: CardProps) {
     jobs,
     setDetails,
   );
-  const label = cardLabel(jobs, status, pending);
+  const states = new Set(jobs.map(requestJobState));
+  const label = cardLabel(states, status, pending);
   return (
     <ContextMenu items={[{ label: 'Mention in chat', onSelect: () => onMention(card.id) }]}>
       <article
@@ -282,7 +280,7 @@ export function RequestCard(props: CardProps) {
           <Revisions revision={revision} revisions={revisions} />
           <Badge tone={chipTone(label)}>{label}</Badge>
         </RequestHeader>
-        {jobs.length > 0 && (
+        {(states.size > 1 || states.has('completed') || jobs.some(jobActive)) && (
           <div
             className={cx(
               'grid grid-cols-6 gap-2 px-3 pb-3 [&>button]:col-span-3 [&>button:only-child]:col-span-6',
