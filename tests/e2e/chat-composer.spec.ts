@@ -143,7 +143,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   await sendButton.click();
 
   // The request's prompt takes mentions too; a removed input leaves one missing.
-  await page.getByRole('button', { name: 'Edit request' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Image to image' });
   const prompt = review.getByRole('combobox', { name: 'Prompt' });
   await expect(prompt.getByRole('button', { name: 'image1' })).toBeVisible();

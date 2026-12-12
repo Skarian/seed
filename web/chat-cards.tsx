@@ -7,10 +7,10 @@ import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
 import { RequestHeader, requestWidth } from './chat-request.js';
 import { JobDetails } from './job-details.js';
-import { OutputTile, branchJobs } from './jobs.js';
+import { OutputTile, branchJobs, requestJobState } from './jobs.js';
 import { ContextMenu, Popover, PopoverClose } from './overlays.js';
 import { OutputPreview } from './preview.js';
-import { Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
+import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
 
 // A request the assistant prepared, in the chat's timeline: its state, decision and outputs.
 
@@ -37,7 +37,32 @@ const requestNumber = (chat: ChatDetails, cardId: string) =>
 export const requestToken = (chat: ChatDetails, cardId: string) =>
   `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
 
-type Status = { label: string; error?: string; retry?: string };
+type Presentation = {
+  label: string;
+  tone: React.ComponentProps<typeof Badge>['tone'];
+  dimmed?: boolean;
+};
+const presentation = {
+  review: { label: 'Review', tone: 'accent' },
+  preparing: { label: 'Preparing', tone: 'accent' },
+  revising: { label: 'Revising', tone: 'accent' },
+  refused: { label: 'Couldn’t start', tone: 'danger' },
+  replaced: { label: 'Replaced', tone: 'neutral', dimmed: true },
+  denied: { label: 'Denied', tone: 'danger', dimmed: true },
+  stopped: { label: 'Stopped', tone: 'neutral' },
+  queued: { label: 'Queued', tone: 'neutral' },
+  starting: { label: 'Starting', tone: 'accent' },
+  running: { label: 'Generating', tone: 'accent' },
+  saving: { label: 'Saving', tone: 'accent' },
+  cancelling: { label: 'Cancelling', tone: 'warn' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  failed: { label: 'Failed', tone: 'danger' },
+  blocked: { label: 'Needs action', tone: 'warn' },
+  unknown: { label: 'Status unknown', tone: 'warn' },
+  completed: { label: 'Done', tone: 'success' },
+  mixed: { label: 'Mixed results', tone: 'warn' },
+} satisfies Record<string, Presentation>;
+type State = keyof typeof presentation;
 /** Whether the assistant is changing this revision in the turn it is running. */
 const revising = (chat: ChatDetails, revision: ChatRevision) =>
   chat.activity === 'thinking' && revision.run_id === chat.messages.at(-1)?.id;
@@ -47,15 +72,14 @@ export function requestStatus(
   group: ChatGroup,
   card: ChatCard,
   revision: ChatRevision,
-): Status | undefined {
+): State | undefined {
   if (revision.job_ids.length) return undefined;
-  if (revision.number !== card.revisions.at(-1)?.number) return { label: 'Replaced' };
-  if (revision.decision === 'denied') return { label: 'Denied' };
-  if (group.state === 'stopped') return { label: 'Stopped' };
-  if (revising(chat, revision)) return { label: 'Revising…' };
+  if (revision.number !== card.revisions.at(-1)?.number) return 'replaced';
+  if (revision.decision === 'denied') return 'denied';
+  if (group.state === 'stopped') return 'stopped';
+  if (revising(chat, revision)) return 'revising';
   if (!reviewable(group) || revision.decision === 'undecided') return undefined;
-  if (!revision.start_error) return { label: 'Preparing…' };
-  return { label: 'Couldn’t start', error: revision.start_error, retry: 'Retry start' };
+  return revision.start_error ? 'refused' : 'preparing';
 }
 /** A review whose requests can be decided: one the assistant may still be adding to too. */
 const reviewable = (group: ChatGroup) => group.state === 'reviewing' || group.state === 'revising';
@@ -100,25 +124,20 @@ function approveAll(
   group: ChatGroup,
   card: ChatCard,
   decide: ReturnType<typeof useChatActions>['decide'],
-): Action[] {
+): Action {
   const waiting = undecided(chat, group);
-  if (waiting.length < 2 || waiting.at(-1)?.id !== card.id) return [];
+  const targets = waiting.at(-1)?.id === card.id ? waiting : [card];
   const run = async () => {
-    for (const item of waiting) {
+    for (const item of targets) {
       const latest = item.revisions.at(-1);
       if (latest) await decide(chat.id, item.id, latest.number, true);
     }
   };
-  return [{ label: `Approve all ${waiting.length}`, tone: 'primary', run }];
+  const label = targets.length > 1 ? `Approve all ${targets.length}` : 'Approve';
+  return { label, run, tone: 'primary' };
 }
 
-type Action = {
-  label: string;
-  run: () => unknown;
-  tone?: 'primary' | 'danger-outline';
-  /** Usable while another action on this card is still running. */
-  anytime?: boolean;
-};
+type Action = { label: string; run: () => unknown; tone?: 'primary'; anytime?: boolean };
 type CardProps = {
   chat: ChatDetails;
   group: ChatGroup;
@@ -131,7 +150,7 @@ type CardProps = {
 };
 /** The buttons a request offers in its state. */
 function useCardActions(
-  { chat, group, card, revision, onReview, onStop }: Omit<CardProps, 'onOpen' | 'onMention'>,
+  { chat, group, card, revision, onStop }: Omit<CardProps, 'onOpen' | 'onMention'>,
   jobs: JobRecord[],
   show: (job: string) => void,
 ) {
@@ -140,38 +159,36 @@ function useCardActions(
   const status = requestStatus(chat, group, card, revision);
   const decide = (approved: boolean) => actions.decide(chat.id, card.id, revision.number, approved);
   const running = jobs.filter((job) => jobActive(job) && jobState(job) !== 'cancelling');
-  const attention = jobs.find(
-    (job) => job.recovery_blocked || ['unknown', 'blocked'].includes(jobState(job)),
-  );
+  const attention = jobs.find((job) => ['unknown', 'blocked'].includes(requestJobState(job)));
   const list: Action[] = [];
   const pending = reviewable(group) && revision.decision === 'undecided' && !status;
   if (pending)
     list.push(
-      { label: 'Deny', run: () => decide(false), tone: 'danger-outline' },
-      { label: 'Approve', run: () => decide(true), tone: 'primary' },
-      ...approveAll(chat, group, card, actions.decide),
+      { label: 'Deny', run: () => decide(false) },
+      approveAll(chat, group, card, actions.decide),
     );
-  if (status?.label === 'Preparing…' && onStop)
-    // Approve is still waiting for the start it asked for, and Stop is how to end that wait.
-    list.push({ label: 'Stop', run: onStop, tone: 'danger-outline', anytime: true });
-  if (status?.retry)
-    list.push(
-      { label: 'Edit request', run: () => onReview(card.id) },
-      { label: status.retry, run: () => decide(true), tone: 'primary' },
-    );
+  if (status === 'preparing' && onStop)
+    // Allow cancellation while approval is still awaiting a start.
+    list.push({ label: 'Cancel', run: onStop, anytime: true });
+  if (status === 'refused') list.push({ label: 'Retry', run: () => decide(true), tone: 'primary' });
   if (running.length)
     list.push({
       label: 'Cancel',
-      tone: 'danger-outline',
       run: () =>
         Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
     });
   if (jobs.length && !attention && jobs.every((job) => jobState(job) === 'failed'))
-    list.push({ label: 'Retry', run: () => actions.retry(chat.id, card.id, revision.number) });
-  if (attention) list.push({ label: 'Resolve issue', run: () => show(attention.id) });
-  const branch =
-    jobs.length > 0 && !running.length && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
-  return { list, status, pending, editable: pending || running.length > 0, branch };
+    list.push({
+      label: 'Retry',
+      run: () => actions.retry(chat.id, card.id, revision.number),
+      tone: 'primary',
+    });
+  if (attention)
+    list.push({ label: 'Resolve issue', run: () => show(attention.id), tone: 'primary' });
+  const branch = jobs.length > 0 && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
+  const editable = pending || running.length > 0 || status === 'refused';
+  const proposal: State = status ?? (pending ? 'review' : 'preparing');
+  return { list, proposal, pending, branch, editable };
 }
 
 /** The latest entry of a revised request steps through its revisions in place, and returns
@@ -179,11 +196,24 @@ function useCardActions(
 function useShownRevision(card: ChatCard, revision: ChatRevision) {
   const latest = card.revisions.at(-1)?.number ?? revision.number;
   const [view, setView] = useState({ latest, number: latest });
-  const browsing = revision.number === latest && card.revisions.length > 1;
+  const total = card.revisions.length;
+  const browsing = revision.number === latest && total > 1;
   const number = browsing && view.latest === latest ? view.number : revision.number;
   const shown = card.revisions.find((item) => item.number === number) ?? revision;
   const show = (next: number) => setView({ latest, number: next });
-  return { shown, browsing, total: card.revisions.length, show };
+  const stepper = browsing ? (
+    <Stepper
+      label="Request revision history"
+      noun="request revision"
+      number={shown.number}
+      total={total}
+      onShow={show}
+      className="text-subtle"
+    />
+  ) : (
+    total > 1 && <span className="text-sm text-subtle">{`revision ${shown.number}/${total}`}</span>
+  );
+  return { shown, stepper };
 }
 
 /** Arrows to step through numbered revisions. */
@@ -222,142 +252,131 @@ export function Stepper(props: {
   );
 }
 
-/** "· revision 2/3" on earlier entries; arrows to step through them on the latest one. */
-function Revisions({ revision, revisions }: { revision: ChatRevision; revisions: Shown }) {
-  const { total } = revisions;
-  if (revisions.browsing)
-    return (
-      <Stepper
-        label="Request revision history"
-        noun="request revision"
-        number={revision.number}
-        total={total}
-        onShow={revisions.show}
-        className="text-subtle"
-      />
-    );
-  return total > 1 ? (
-    <span className="text-sm text-subtle">{`revision ${revision.number}/${total}`}</span>
-  ) : null;
+function cardState(states: Set<string>, proposal: State): State {
+  if (states.has('blocked') || (states.has('unknown') && states.size > 1)) return 'blocked';
+  for (const key of ['cancelling', 'running', 'saving', 'starting', 'queued'] as const)
+    if (states.has(key)) return key;
+  if (states.size > 1 || states.has('missing')) return 'mixed';
+  for (const key of ['completed', 'failed', 'unknown', 'cancelled'] as const)
+    if (states.has(key)) return key;
+  return proposal;
 }
-
-export function RequestCard({ onMention, ...props }: CardProps) {
-  const revisions = useShownRevision(props.card, props.revision);
-  return (
-    <ContextMenu
-      items={[
-        { label: 'Edit request', onSelect: () => props.onReview(props.card.id) },
-        { label: 'Mention in chat', onSelect: () => onMention(props.card.id) },
-      ]}
-    >
-      <CardBody {...props} revision={revisions.shown} revisions={revisions} />
-    </ContextMenu>
-  );
-}
-
-type Shown = ReturnType<typeof useShownRevision>;
-type BodyProps = Omit<CardProps, 'onMention'> & { revisions: Shown };
-/** The card itself. Extra props come from the long-press menu's trigger. */
-function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof BodyProps>) {
-  const { chat, group, card, revision, onReview, onOpen, onStop, revisions, className, ...rest } =
-    props;
+const outputColumns: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 9: 3 };
+export function RequestCard(props: CardProps) {
+  const { chat, card, onOpen, onReview, onMention } = props;
+  const { shown: revision, stepper } = useShownRevision(card, props.revision);
   const { busy, error, run } = useRun();
   const [preview, setPreview] = useState<string>();
   const [details, setDetails] = useState<string>();
   const jobs = chat.jobs
     .filter((job) => revision.job_ids.includes(job.id))
     .sort((a, b) => a.submission_index - b.submission_index);
-  const { list, status, pending, editable, branch } = useCardActions(
-    { chat, group, card, revision, onReview, onStop },
+  const { list, proposal, pending, branch, editable } = useCardActions(
+    { ...props, revision },
     jobs,
     setDetails,
   );
+  const gridTemplateColumns = `repeat(${outputColumns[jobs.length] ?? 4}, minmax(0, 1fr))`;
+  const outcomes = jobs.map(requestJobState);
+  const states = new Set(outcomes);
+  const state = cardState(states, proposal);
+  const chip: Presentation = presentation[state];
+  const problems = ['failed', 'missing'].flatMap((key) => {
+    return states.has(key) ? [outcomes.filter((value) => value === key).length + ' ' + key] : [];
+  });
   return (
-    <article
-      {...rest}
-      aria-label={`${workflowNames[card.workflow]} request`}
-      className={cx(
-        className,
-        requestWidth,
-        'overflow-hidden rounded-lg border bg-surface',
-        pending ? 'border-accent/40 shadow-float' : 'border-line',
-      )}
-    >
-      <RequestHeader
-        request={revision.request}
-        output={jobs.find((job) => job.outputs.length)?.outputs[0]}
-        onOpen={onOpen}
-        cardLabel={jobs.length ? 'View job details' : 'Review request'}
-        onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
+    <ContextMenu items={[{ label: 'Mention in chat', onSelect: () => onMention(card.id) }]}>
+      <article
+        aria-label={`${workflowNames[card.workflow]} request`}
+        className={cx(
+          requestWidth,
+          'overflow-hidden rounded-lg border bg-surface',
+          chip.dimmed && 'opacity-70',
+          pending ? 'border-accent/40 shadow-float' : 'border-line',
+        )}
       >
-        <Revisions revision={revision} revisions={revisions} />
-        {editable && (
-          <IconButton label="Edit request" size="sm" onClick={() => onReview(card.id)}>
-            {icons.edit}
-          </IconButton>
+        <RequestHeader
+          request={revision.request}
+          onOpen={onOpen}
+          cardLabel={jobs.length ? 'View job details' : 'Review request'}
+          onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
+        >
+          {stepper}
+          <Badge tone={chip.tone}>{(state === 'mixed' && problems.join(', ')) || chip.label}</Badge>
+        </RequestHeader>
+        {(states.size > 1 || jobs.some((job) => job.state === 'completed' || jobActive(job))) && (
+          <div className="grid gap-2 px-3 pb-3" style={{ gridTemplateColumns }}>
+            {jobs.map((job) => (
+              <OutputTile
+                key={job.id}
+                job={job}
+                requestCard={state}
+                onSelect={() =>
+                  job.state === 'completed' && job.outputs[0]
+                    ? setPreview(job.outputs[0])
+                    : setDetails(job.id)
+                }
+              />
+            ))}
+          </div>
         )}
-      </RequestHeader>
-      {jobs.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-4 pb-3">
-          {jobs.map((job) => (
-            <OutputTile
-              key={job.id}
-              job={job}
-              className="size-24"
-              onSelect={() =>
-                job.state === 'completed' && job.outputs[0]
-                  ? setPreview(job.outputs[0])
-                  : setDetails(job.id)
-              }
-            />
-          ))}
-        </div>
-      )}
-      <ErrorText className="px-4 pb-3">{error || status?.error}</ErrorText>
-      <footer className="flex min-h-11 flex-wrap items-center justify-end gap-2 border-t border-line bg-sunken/60 px-4 py-2">
-        <span className="mr-auto text-sm font-medium text-muted">{status?.label}</span>
-        {list.map((action) => (
-          <Button
-            key={action.label}
-            size="sm"
-            variant={action.tone}
-            disabled={busy && !action.anytime}
-            onClick={() => run(action.run)}
-          >
-            {action.label}
-          </Button>
-        ))}
-        {branch && (
-          <Popover
-            label="Edit request"
-            align="end"
-            trigger={
-              <Button size="sm" variant="ghost" disabled={chat.groups.some(isOpen)}>
-                {icons.plus} Edit request
+        <ErrorText className="px-4 pb-3">
+          {error || (state === 'refused' && revision.start_error)}
+        </ErrorText>
+        {(list.length > 0 || editable || branch) && (
+          <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
+            {editable && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onReview(card.id)}>
+                {icons.edit}
+                {state === 'refused' ? 'Edit request' : 'Edit'}
               </Button>
-            }
-          >
-            <BranchChoices jobs={jobs} />
-          </Popover>
+            )}
+            {branch && (
+              <Popover
+                label="Edit request"
+                align="start"
+                trigger={
+                  <Button size="sm" variant="ghost" disabled={chat.groups.some(isOpen)}>
+                    {icons.edit} Edit request
+                  </Button>
+                }
+              >
+                <BranchChoices jobs={jobs} />
+              </Popover>
+            )}
+            {list.map(({ label, run: perform, tone, anytime }, index) => (
+              <Button
+                key={label}
+                className={index === 0 ? 'ml-auto' : undefined}
+                size="sm"
+                variant={tone}
+                disabled={busy && !anytime}
+                onClick={() => run(perform)}
+              >
+                {label}
+              </Button>
+            ))}
+          </footer>
         )}
-      </footer>
-      {preview && (
-        <OutputPreview
-          jobs={jobs}
-          initial={preview}
-          onClose={() => setPreview(undefined)}
-          onEdit={(id) =>
-            branchJobs(
-              jobs.filter((job) => job.outputs.includes(id)),
-              false,
-              'chat',
-            )
-          }
-        />
-      )}
-      {details && (
-        <JobDetails jobs={jobs} initial={details} onClose={() => setDetails(undefined)} />
-      )}
-    </article>
+
+        {preview && (
+          <OutputPreview
+            jobs={jobs}
+            initial={preview}
+            onClose={() => setPreview(undefined)}
+            onEdit={(id) =>
+              branchJobs(
+                jobs.filter((job) => job.outputs.includes(id)),
+                false,
+                'chat',
+              )
+            }
+          />
+        )}
+        {details && (
+          <JobDetails jobs={jobs} initial={details} onClose={() => setDetails(undefined)} />
+        )}
+      </article>
+    </ContextMenu>
   );
 }

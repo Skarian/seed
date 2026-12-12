@@ -11,6 +11,7 @@ type DialogProps = {
   description?: React.ReactNode;
   /** Escape and the close button. Outside clicks never close a dialog. */
   onClose: () => void;
+  afterClose?: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
   /** Full-screen sheet on phones (default), or a small centred card everywhere. */
@@ -79,6 +80,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (opener?.isConnected) opener.focus();
+            options.afterClose?.();
           }}
           className={cx(
             'fixed z-50 flex animate-pop flex-col bg-surface text-fg outline-none',

@@ -19,6 +19,9 @@ const svg = (paths: React.ReactNode, extra: React.SVGProps<SVGSVGElement> = {}) 
 );
 const star = 'm10 2.8 2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 8.1l5-.7z';
 export const icons = {
+  layers: svg(<path d="m2 7 8-4 8 4-8 4zM2 11l8 4 8-4m-16 4 8 4 8-4" />, {
+    className: 'size-3 shrink-0',
+  }),
   chat: svg(
     <path d="M4 4.5h12a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z" />,
   ),
