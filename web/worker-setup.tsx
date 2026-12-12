@@ -29,9 +29,7 @@ function preparationTitle(worker: PoolWorker, failed: boolean) {
 function downloadTime(seconds: number) {
   if (seconds < 60) return 'Less than a minute';
   const minutes = Math.ceil(seconds / 60);
-  return minutes < 60
-    ? `About ${minutes} min`
-    : `About ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return minutes < 60 ? `About ${minutes}m` : `About ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 function preparationHint(worker: PoolWorker, failed: boolean, eta: number | null | undefined) {
   const prep = worker.preparation;

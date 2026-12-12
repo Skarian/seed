@@ -1,8 +1,6 @@
-import { SamplingBar } from './sampling-bar.js';
 import React, { useState } from 'react';
 import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { progressParts } from '../shared/generation-progress.js';
 import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
@@ -39,32 +37,14 @@ const requestNumber = (chat: ChatDetails, cardId: string) =>
 export const requestToken = (chat: ChatDetails, cardId: string) =>
   `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
 
-type Presentation = {
-  label: string;
-  tone: React.ComponentProps<typeof Badge>['tone'];
-  dimmed?: boolean;
+const statusLabels = {
+  preparing: 'Preparing',
+  revising: 'Revising',
+  replaced: 'Replaced',
+  denied: 'Denied',
+  stopped: 'Stopped',
 };
-const presentation = {
-  review: { label: 'Review', tone: 'accent' },
-  preparing: { label: 'Preparing', tone: 'accent' },
-  revising: { label: 'Revising', tone: 'accent' },
-  refused: { label: 'Couldn’t start', tone: 'danger' },
-  replaced: { label: 'Replaced', tone: 'neutral', dimmed: true },
-  denied: { label: 'Denied', tone: 'danger', dimmed: true },
-  stopped: { label: 'Stopped', tone: 'neutral' },
-  queued: { label: 'Queued', tone: 'neutral' },
-  starting: { label: 'Starting', tone: 'accent' },
-  running: { label: 'Running', tone: 'accent' },
-  saving: { label: 'Saving', tone: 'accent' },
-  cancelling: { label: 'Cancelling', tone: 'warn' },
-  cancelled: { label: 'Cancelled', tone: 'neutral' },
-  failed: { label: 'Failed', tone: 'danger' },
-  blocked: { label: 'Needs action', tone: 'warn' },
-  unknown: { label: 'Status unknown', tone: 'warn' },
-  completed: { label: 'Done', tone: 'success' },
-  mixed: { label: 'Mixed results', tone: 'warn' },
-} satisfies Record<string, Presentation>;
-type State = keyof typeof presentation;
+type State = keyof typeof statusLabels | 'refused';
 /** Whether the assistant is changing this revision in the turn it is running. */
 const revising = (chat: ChatDetails, revision: ChatRevision) =>
   chat.activity === 'thinking' && revision.run_id === chat.messages.at(-1)?.id;
@@ -151,7 +131,9 @@ function useCardActions(
       run: () =>
         Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
     });
-  if (jobs.length && !attention && jobs.every((job) => jobState(job) === 'failed'))
+  const failed = jobs.filter((job) => requestJobState(job) === 'failed').length;
+  const allFailed = failed > 0 && failed === jobs.length;
+  if (allFailed)
     list.push({
       label: 'Retry',
       run: () => actions.retry(chat.id, card.id, revision.number),
@@ -161,8 +143,15 @@ function useCardActions(
     list.push({ label: 'Resolve issue', run: () => show(attention.id), tone: 'primary' });
   const branch = jobs.length > 0 && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
   const editable = pending || running.length > 0 || status === 'refused';
-  const proposal: State = status ?? (pending ? 'review' : 'preparing');
-  return { list, proposal, pending, branch, editable };
+  const failure =
+    status === 'refused'
+      ? 'Couldn’t start'
+      : allFailed
+        ? 'Failed'
+        : failed
+          ? `${failed} of ${jobs.length} failed`
+          : undefined;
+  return { list, status, pending, branch, editable, failure, failed };
 }
 
 /** The latest entry of a revised request steps through its revisions in place, and returns
@@ -226,51 +215,7 @@ export function Stepper(props: {
   );
 }
 
-function cardState(states: Set<string>, proposal: State): State {
-  if (states.has('blocked') || (states.has('unknown') && states.size > 1)) return 'blocked';
-  for (const key of ['cancelling', 'running', 'saving', 'starting', 'queued'] as const)
-    if (states.has(key)) return key;
-  if (states.size > 1 || states.has('missing')) return 'mixed';
-  for (const key of ['completed', 'failed', 'unknown', 'cancelled'] as const)
-    if (states.has(key)) return key;
-  return proposal;
-}
 const outputColumns: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 9: 3 };
-function requestBadge(
-  jobs: JobRecord[],
-  outcomes: string[],
-  states: Set<string>,
-  state: State,
-  chip: Presentation,
-) {
-  const phases = new Set(
-    jobs
-      .filter((_, i) => outcomes[i] === state)
-      .map((job) =>
-        job.progress ? progressParts(job.progress, job.request.workflow).name : chip.label,
-      ),
-  );
-  const phase = phases.size === 1 ? [...phases][0] : chip.label;
-  const sampling = jobs.find(
-    (job, i) => job.progress?.phase === 'generating' && outcomes[i] === state,
-  )?.progress;
-  const problems = ['failed', 'missing'].flatMap((key) => {
-    return states.has(key) ? [outcomes.filter((value) => value === key).length + ' ' + key] : [];
-  });
-  return (
-    <Badge tone={chip.tone}>
-      {sampling && (phase === 'Generating' || phase === 'Editing') ? (
-        <span className="relative tabular-nums">
-          {phase} ·{' '}
-          <span className="inline-block w-[4ch] text-right">{sampling.percent ?? 0}%</span>
-          <SamplingBar key={sampling.since} percent={sampling.percent ?? 0} />
-        </span>
-      ) : (
-        (state === 'mixed' && problems.join(', ')) || phase
-      )}
-    </Badge>
-  );
-}
 export function RequestCard(props: CardProps) {
   const { chat, card, onOpen, onReview, onMention } = props;
   const { shown: revision, stepper } = useShownRevision(card, props.revision);
@@ -280,24 +225,20 @@ export function RequestCard(props: CardProps) {
   const jobs = chat.jobs
     .filter((job) => revision.job_ids.includes(job.id))
     .sort((a, b) => a.submission_index - b.submission_index);
-  const { list, proposal, pending, branch, editable } = useCardActions(
+  const { list, status, pending, branch, editable, failure, failed } = useCardActions(
     { ...props, revision },
     jobs,
     setDetails,
   );
   const gridTemplateColumns = `repeat(${outputColumns[jobs.length] ?? 4}, minmax(0, 1fr))`;
-  const outcomes = jobs.map(requestJobState);
-  const states = new Set(outcomes);
-  const state = cardState(states, proposal);
-  const chip: Presentation = presentation[state];
-  const badge = requestBadge(jobs, outcomes, states, state, chip);
+
   return (
     <ContextMenu items={[{ label: 'Provide feedback', onSelect: () => onMention(card.id) }]}>
       <article
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
           'w-chat-lane overflow-hidden rounded-lg border bg-surface',
-          chip.dimmed && 'opacity-70',
+          (status === 'denied' || status === 'replaced') && 'opacity-70',
           pending ? 'border-accent/40 shadow-float' : 'border-line',
         )}
       >
@@ -308,15 +249,21 @@ export function RequestCard(props: CardProps) {
           onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
         >
           {stepper}
-          {badge}
+          {pending && <Badge tone="accent">Review</Badge>}
+          {failure && <Badge tone="danger">{failure}</Badge>}
         </RequestHeader>
-        {(states.size > 1 || jobs.some((job) => job.state === 'completed' || jobActive(job))) && (
+        {status && status !== 'refused' && (
+          <p role="status" className="px-4 pb-3 text-sm text-muted">
+            {statusLabels[status]}
+          </p>
+        )}
+        {failed < jobs.length && (
           <div className="grid gap-2 px-3 pb-3" style={{ gridTemplateColumns }}>
             {jobs.map((job) => (
               <OutputTile
                 key={job.id}
                 job={job}
-                requestCard={state}
+                requestCard
                 onSelect={() =>
                   job.state === 'completed' && job.outputs[0]
                     ? setPreview(job.outputs[0])
@@ -327,13 +274,13 @@ export function RequestCard(props: CardProps) {
           </div>
         )}
         <ErrorText className="px-4 pb-3">
-          {error || (state === 'refused' && revision.start_error)}
+          {error || (status === 'refused' && revision.start_error)}
         </ErrorText>
-        {(list.length > 0 || editable || branch) && (
+        {(list.length > 0 || branch) && (
           <footer className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-2 sm:gap-2 sm:px-3">
             {editable && (
               <IconButton
-                label={state === 'refused' ? 'Edit request' : 'Edit'}
+                label={status === 'refused' ? 'Edit request' : 'Edit'}
                 className="min-h-11 min-w-11"
                 disabled={busy}
                 onClick={() => onReview(card.id)}

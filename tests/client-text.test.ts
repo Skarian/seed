@@ -95,7 +95,7 @@ describe('worker setup progress', () => {
       'Downloading models 25%',
       '512 MB of 2 GB 50 MB/s',
       'Last transfer update just now',
-      'About 2 min of downloads left. Engine startup follows.',
+      'About 2m of downloads left. Engine startup follows.',
     ])
       expect(shown).toContain(text);
     expect(setup({ preparation: prep({ eta_seconds: 30 }) })).toContain(

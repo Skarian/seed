@@ -106,14 +106,9 @@ test('request cards and batch viewer', async ({ page, seed }) => {
       outputs: state === 'completed' ? ids.slice(i, i + 1) : [],
     }));
     await page.reload();
-    const labels = {
-      queued: 'Queued',
-      loading: 'Loading models',
-      generating: 'Generating · 42%',
-      completed: 'Done',
-      failed: 'Failed',
-    };
-    await expect(card.locator('header')).toContainText(labels[state]);
+    const name = state === 'completed' ? 'Open details' : state === 'queued' ? 'Queued' : 'Running';
+    if (state === 'failed') await expect(card.locator('header')).toContainText('Failed');
+    else await expect(card.getByRole('button', { name, exact: true })).toHaveCount(2);
     await captureChat(state);
     if (state !== 'generating' && state !== 'completed') continue;
     if (state === 'generating') {
@@ -147,4 +142,26 @@ test('request cards and batch viewer', async ({ page, seed }) => {
       await expect(page).toHaveScreenshot('viewer-' + state + '-' + orientation + '.png');
     }
   }
+  const [first, second] = jobs;
+  if (!first || !second) throw Error('Missing batch fixture');
+  const revision = chat.groups[0]?.cards[0]?.revisions[0];
+  if (!revision) throw Error('Missing revision');
+  revision.job_ids.push('third');
+  jobs = [
+    { ...first, state: 'running', progress: { phase: 'starting', since: '2026-06-10T11:59:48Z' } },
+    { ...second, state: 'queued' },
+    { ...first, id: 'third', state: 'queued' },
+  ];
+  await page.reload();
+  await expect(card.getByText('Starting engine')).toHaveCount(1);
+  await expect(card.getByText('12s')).toBeVisible();
+  await expect(card.getByText('Queued')).toHaveCount(2);
+  const active = card.getByRole('button', { name: 'Running' });
+  expect(await active.evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
+  revision.job_ids.pop();
+  jobs = [first, { ...second, state: 'cancelled' }];
+  await page.reload();
+  await expect(card.locator('header')).toContainText('1 of 2 failed');
+  await expect(card.getByRole('button', { name: 'Failed' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Cancelled' })).toBeVisible();
 });

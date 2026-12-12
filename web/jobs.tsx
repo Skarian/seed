@@ -23,7 +23,7 @@ import { Button, Disclosure, Spinner, cx, icons, useNow } from './ui.js';
 
 const useProgressClock = (job: JobRecord) =>
   useNow(1000, !!job.progress && job.progress.phase !== 'generating');
-/** "Generating · 42%" or "Loading models · 18 s". */
+/** "Generating · 42%" or "Loading models · 18s". */
 export function ProgressText({ job }: { job: JobRecord }) {
   const now = useProgressClock(job);
   return job.progress ? <>{progressLabel(job.progress, job.request.workflow, now)}</> : null;
@@ -84,7 +84,7 @@ const dots: Record<string, string> = {
   blocked: 'bg-warn',
   cancelled: 'bg-line-strong',
 };
-function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: string }) {
+function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: boolean }) {
   const asset = job.outputs[0];
   const [missing, setMissing] = useState('');
   const failed = () => setMissing(asset ?? '');
@@ -133,9 +133,7 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
         )}
       >
         {icons.info}
-        {state === 'completed' || state === 'missing'
-          ? 'Missing'
-          : state !== card && jobStateLabels[state]}
+        {state === 'completed' || state === 'missing' ? 'Missing' : jobStateLabels[state]}
       </span>
     );
   return <TilePlaceholder job={job} state={state} />;
@@ -148,12 +146,8 @@ function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
       ? progressParts(job.progress, job.request.workflow, now)
       : undefined;
   return (
-    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted">
-      {jobActive(job) && state !== 'queued' ? (
-        <Spinner />
-      ) : (
-        <span aria-hidden="true">{state === 'queued' ? '◷' : 'ⓘ'}</span>
-      )}
+    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted @max-[70px]:px-0 @max-[70px]:text-[11px]/3">
+      {state === 'queued' ? icons.clock : jobActive(job) ? <Spinner /> : icons.info}
       <span role={stage ? 'status' : undefined}>{stage?.name ?? label}</span>
       {stage?.detail && <span className="tabular-nums">{stage.detail}</span>}
     </span>
@@ -167,7 +161,7 @@ export function requestJobState(job: JobRecord) {
 export function OutputTile(props: {
   job: JobRecord;
   onSelect: () => void;
-  requestCard?: string;
+  requestCard?: boolean;
   selected?: boolean;
   label?: string;
   className?: string;
@@ -190,6 +184,7 @@ export function OutputTile(props: {
       className={cx(
         'relative grid shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
         props.requestCard ? '@container w-full rounded-lg' : (props.className ?? 'size-20'),
+        props.requestCard && state !== 'completed' && 'min-h-[4.625rem] wrap-anywhere',
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
@@ -264,7 +259,7 @@ function settings(summary: Summary, loras: string[], size: string) {
       'Orientation',
       { source: 'Source image', '9:16': 'Portrait', '16:9': 'Landscape' }[output.aspect],
     ],
-    ['Length', output.duration_seconds ? `${output.duration_seconds} seconds` : undefined],
+    ['Length', output.duration_seconds ? `${output.duration_seconds}s` : undefined],
     ['Steps', video ? videoSteps(request) : undefined],
     ['Detail', video ? VIDEO_DETAIL_LABELS[videoDetail(request)] : undefined],
     ['LoRAs', loras.join(', ') || undefined],
@@ -326,7 +321,7 @@ function SummaryInputs(props: Summary & { assets: ReturnType<typeof useAssets> }
                 <span className="text-muted">
                   {input.role.replaceAll('_', ' ')}
                   {input.framing && ` · ${input.framing}`}
-                  {input.range && ` · ${range(input)} s`}
+                  {input.range && ` · ${range(input)}s`}
                   {input.include_audio && ' · Audio on'}
                 </span>
                 {note && <span className="block text-muted">{note}</span>}
@@ -345,7 +340,7 @@ function SummaryInputs(props: Summary & { assets: ReturnType<typeof useAssets> }
           controls={
             shown.range && (
               <p className="text-sm text-muted">
-                Selected clip: {range(shown)} seconds · Preview plays the full source
+                Selected clip: {range(shown)}s · Preview plays the full source
               </p>
             )
           }

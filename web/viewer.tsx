@@ -73,7 +73,7 @@ function Info({ media, video }: { media: PreviewMedia; video: HTMLVideoElement |
   const rows = [
     media.mime_type ?? media.kind,
     width && height && `${width} × ${height}`,
-    duration && `${duration.toFixed(1)} seconds`,
+    duration && `${duration.toFixed(1)}s`,
     media.size && bytes(media.size),
     media.executor && `Generated on ${media.executor === 'local' ? 'This PC' : 'Cloud'}`,
     media.execution_profile,

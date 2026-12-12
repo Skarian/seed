@@ -1,3 +1,4 @@
+import { formatElapsed } from '../shared/generation-progress.js';
 import { DayCheck, type SelectionProps } from './library-selection.js';
 import { api } from './api.js';
 import { flushSync } from 'react-dom';
@@ -381,9 +382,7 @@ export function Tile(props: {
             <span className="absolute bottom-1.5 right-1.5 grid min-w-6 px-1 place-items-center rounded bg-black/50 text-white [&_svg]:size-3">
               {asset.duration === undefined
                 ? icons.play
-                : Math.floor(asset.duration / 60) +
-                  ':' +
-                  String(Math.floor(asset.duration) % 60).padStart(2, '0')}
+                : formatElapsed(Math.floor(asset.duration))}
             </span>
           )}
           {props.pressed !== undefined && (

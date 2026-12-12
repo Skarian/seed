@@ -62,8 +62,8 @@ it('shows four plain steps, with a percent while generating and elapsed time oth
       'text-to-video',
       at(18),
     ),
-  ).toBe('Loading models · 18 s');
-  expect(progressLabel(loading, 'text-to-video', at(75))).toBe('Loading models · 1 min 15 s');
+  ).toBe('Loading models · 18s');
+  expect(progressLabel(loading, 'text-to-video', at(75))).toBe('Loading models · 1m 15s');
   expect(
     progressLabel(nextProgress(loading, 'generating', 42, new Date(at(80))), 'text-to-video'),
   ).toBe('Generating · 42%');
@@ -72,14 +72,14 @@ it('shows four plain steps, with a percent while generating and elapsed time oth
   );
   expect(
     progressLabel(nextProgress(undefined, 'finishing', undefined, start), 'text-to-image', at(3)),
-  ).toBe('Finishing · 3 s');
+  ).toBe('Finishing · 3s');
   expect(
     progressLabel(
       { ...nextProgress(undefined, 'starting', undefined, start), preparing_loras: true },
       'text-to-video',
       at(5),
     ),
-  ).toBe('Preparing LoRAs · 5 s');
+  ).toBe('Preparing LoRAs · 5s');
   expect(workerPhaseLabel({ phase: 'generating', percent: 5 })).toBe('Generating · 5%');
   expect(workerPhaseLabel({ phase: 'finishing' })).toBe('Finishing');
 });

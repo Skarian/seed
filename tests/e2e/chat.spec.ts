@@ -62,7 +62,7 @@ test('revise a request before deciding on it', async ({ page }) => {
   const card = page.getByRole('article', { name: 'Text to image request' });
   await card.getByRole('button', { name: 'Previous request revision' }).click();
   await expect(card.getByText('1/2')).toBeVisible();
-  await expect(card.locator('header').getByText('Replaced')).toBeVisible();
+  await expect(card.getByText('Replaced')).toBeVisible();
   await expect(card.locator('footer')).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Deny' })).toBeHidden();
   await card.getByRole('button', { name: 'Next request revision' }).click();
@@ -125,8 +125,7 @@ test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
   await expect(page.getByText('Stop this chat?')).toBeVisible();
   await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
   const card = page.getByRole('article', { name: 'Text to image request' });
-  await expect(card.locator('header').getByText('Cancelled', { exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Cancelled' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Cancelled' })).toBeVisible();
 });
 
 test('branch from a chat output or its request card', async ({ page, seed }) => {
