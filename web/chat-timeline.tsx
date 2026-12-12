@@ -123,7 +123,7 @@ function Message(props: {
   );
   const fitContent = user && !requests.length && 'justify-items-end';
   return (
-    <div className={cx('grid w-chat-lane grid-cols-1 gap-2', user && 'ml-auto', fitContent)}>
+    <div className={cx('grid grid-cols-1 gap-2', user && 'ml-auto w-chat-lane', fitContent)}>
       {user && <span className="sr-only">You</span>}
       {message.transcript && <Transcript transcript={message.transcript} />}
       {!message.transcript && message.reasoning_text && (
@@ -247,15 +247,11 @@ export function Timeline(props: TimelineProps) {
         />
       ))}
       {chat.partial_reasoning && (
-        <Disclosure summary="Thinking…" open className="w-chat-lane">
+        <Disclosure summary="Thinking…" open>
           <p className="whitespace-pre-wrap text-sm text-muted">{chat.partial_reasoning}</p>
         </Disclosure>
       )}
-      {chat.partial && (
-        <div className="w-chat-lane">
-          <Markdown text={chat.partial} streaming />
-        </div>
-      )}
+      {chat.partial && <Markdown text={chat.partial} streaming />}
       {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}
     </div>
