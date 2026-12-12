@@ -15,11 +15,19 @@ type Route<Body = unknown, Query = unknown> = {
 const cardSchema = <T>(body: T) => ({ schema: { params: api.CardParams, body } });
 const compress = promisify(gzip);
 const cardRequest = { bodyLimit: 64 * 1024, ...cardSchema(api.CardRequestBody) };
+function writeFrame(stream: ServerResponse, frame: string) {
+  // end() can precede close while writable is still true.
+  if (!stream.writable || stream.writableEnded || stream.destroyed) return;
+  try {
+    stream.write(frame);
+  } catch {
+    stream.destroy();
+  }
+}
 export function registerChats(app: FastifyInstance, chats: Chats, configured: () => boolean) {
   const streams = new Set<ServerResponse>();
   app.addHook('preClose', (done) => {
     for (const stream of streams) stream.end();
-    streams.clear();
     done();
   });
   const perform =
@@ -57,29 +65,31 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     perform<ModeBody>((r) => chats.create(r.body.mode)),
   );
   app.get<{ Params: IdParams }>('/api/v1/chats/:id/events', (request, reply) => {
+    const stream = reply.raw;
     let unsubscribe: () => void;
     try {
       unsubscribe = chats.subscribe(request.params.id, (value) => {
-        if (reply.raw.writable) reply.raw.write('data: ' + JSON.stringify(value) + '\n\n');
+        writeFrame(stream, 'data: ' + JSON.stringify(value) + '\n\n');
       });
     } catch {
       reply.code(404).send({ error: { message: 'Chat not found.' } });
       return;
     }
-    streams.add(reply.raw);
+    streams.add(stream);
     reply.hijack();
-    reply.raw.writeHead(200, {
+    const timer = setInterval(() => writeFrame(stream, ': heartbeat\n\n'), 25000);
+    stream.on('error', () => stream.destroy());
+    stream.once('close', () => {
+      streams.delete(stream);
+      clearInterval(timer);
+      unsubscribe();
+    });
+    stream.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
-    reply.raw.write(': connected\n\n');
-    const timer = setInterval(() => reply.raw.write(': heartbeat\n\n'), 25000);
-    reply.raw.on('close', () => {
-      clearInterval(timer);
-      unsubscribe();
-      streams.delete(reply.raw);
-    });
+    writeFrame(stream, ': connected\n\n');
   });
   app.get<Route>(
     '/api/v1/chats/:id',

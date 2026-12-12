@@ -1,6 +1,6 @@
 // What a chat turn sends the provider: images, prior attempts and mention bindings.
 import Fastify from 'fastify';
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { registerChats } from '../server/chat/routes.js';
 import {
   addImage,
@@ -217,6 +217,40 @@ it('does not resurrect an old failed request after a new attachment conversation
     rejectedFirst(requests, old),
   );
 });
+
+it('skips chat updates between response end and close and releases the subscription', () =>
+  withChats(async ({ chats }) => {
+    const chat = chats.create('sfw');
+    const app = Fastify();
+    const subscribe = chats.subscribe.bind(chats);
+    const released = vi.fn<() => void>();
+    vi.spyOn(chats, 'subscribe').mockImplementation((id, listener) =>
+      released.mockImplementation(subscribe(id, listener)),
+    );
+    registerChats(app, chats, () => true);
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const response = new Promise<import('node:http').ServerResponse>((resolve) =>
+        app.server.once('request', (_, res) => resolve(res)),
+      );
+      const client = await fetch(address + '/api/v1/chats/' + chat.id + '/events');
+      const stream = await response;
+      const error = vi.fn();
+      stream.on('error', error);
+      const write = vi.spyOn(stream, 'write');
+      const updated = chats.settings(chat.id, chat.version, { title: 'Updated' });
+      expect(write).toHaveBeenCalledOnce();
+      stream.end();
+      chats.settings(chat.id, updated.version, { title: 'Saved after end' });
+      await client.text();
+
+      expect(error).not.toHaveBeenCalled();
+      expect(write).toHaveBeenCalledOnce();
+      expect(released).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
+  }));
 
 it('accepts UI mention bindings over HTTP, retains history and resolves source tokens in the real provider context', () => {
   const requests: ProviderBody[] = [];
