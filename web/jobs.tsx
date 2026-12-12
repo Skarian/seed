@@ -4,7 +4,7 @@ import type { GenerationRequest, InputReference } from '../shared/contracts/gene
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { progressLabel, progressParts } from '../shared/generation-progress.js';
-import { jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
+import { outputRatio, jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
 import { inputLabels } from '../shared/reference-labels.js';
 import { dimensionLabel, resolveDimensions, type Dimensions } from '../shared/resolution.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../shared/video-settings.js';
@@ -177,8 +177,6 @@ export function OutputTile(props: {
   className?: string;
 }) {
   const state = props.requestCard ? requestJobState(props.job) : jobState(props.job);
-  const d = props.job.output_dimensions;
-  const ratio = d ? d.width + '/' + d.height : props.job.request.output.aspect.replace(':', '/');
   const label = state === 'missing' ? 'Missing' : (jobStateLabels[state] ?? state);
   const name =
     props.selected !== undefined
@@ -189,7 +187,7 @@ export function OutputTile(props: {
   return (
     <button
       type="button"
-      style={props.requestCard ? { aspectRatio: ratio === 'source' ? 1 : ratio } : undefined}
+      style={props.requestCard ? { aspectRatio: outputRatio(props.job) } : undefined}
       aria-pressed={props.selected}
       aria-label={props.label ?? name}
       onClick={props.onSelect}

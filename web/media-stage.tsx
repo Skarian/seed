@@ -4,21 +4,22 @@ import type { useAsset } from './library-api.js';
 import { Pill, type PreviewMedia } from './viewer.js';
 import { cx, Spinner, icons } from './ui.js';
 
-// The viewer's image: pinch or double-click to zoom 1–6×, drag to pan, a pill to reset.
-
 type Point = { x: number; y: number };
 type View = Point & { scale: number };
 const fitted: View = { scale: 1, x: 0, y: 0 };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-function useZoom(onZoom: (zoomed: boolean) => void) {
+/** Click to toggle fit and 2x, wheel or pinch to zoom at the pointer, and drag to pan. Touch also supports double-tap. */
+function useZoom(onZoom: (zoomed: boolean) => void, failed: boolean) {
   const surface = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, Point>());
   /** Set once a gesture used two fingers or panned, so the swipe below never sees it. */
   const gesture = useRef(false);
   const [view, setView] = useState(fitted);
+  const touch = useRef(false);
+  const mouseDown = useRef<Point>(undefined);
   const current = useRef(fitted);
   const show = (next: View) => {
     if (next.scale > 1 !== current.current.scale > 1) onZoom(next.scale > 1);
@@ -43,44 +44,78 @@ function useZoom(onZoom: (zoomed: boolean) => void) {
     pointers.current.clear();
     show(fitted);
   };
-  const resized = useEffectEvent(reset);
-  useEffect(() => {
-    const observer = new ResizeObserver(() => resized());
-    if (surface.current) observer.observe(surface.current);
-    return () => observer.disconnect();
-  }, []);
-  const point = (event: React.MouseEvent): Point => {
-    const rect = event.currentTarget.getBoundingClientRect();
+  const anchor = (start: Point, end: Point, requested: number) => {
+    const value = current.current;
+    const scale = Math.max(1, Math.min(6, requested));
+    const ratio = scale / value.scale;
+    update({
+      scale,
+      x: end.x - (start.x - value.x) * ratio,
+      y: end.y - (start.y - value.y) * ratio,
+    });
+  };
+  const point = (event: MouseEvent | React.MouseEvent): Point => {
+    const rect = surface.current?.getBoundingClientRect();
     return {
-      x: event.clientX - rect.left - rect.width / 2,
-      y: event.clientY - rect.top - rect.height / 2,
+      x: event.clientX - (rect ? rect.left + rect.width / 2 : 0),
+      y: event.clientY - (rect ? rect.top + rect.height / 2 : 0),
     };
   };
+  const wheel = useEffectEvent((event: WheelEvent) => {
+    event.preventDefault();
+    const unit =
+      event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? (surface.current?.clientHeight ?? 1) : 1;
+    const at = point(event);
+    anchor(at, at, current.current.scale * Math.exp(-event.deltaY * unit * 0.008));
+  });
+  const resized = useEffectEvent(reset);
+  useEffect(() => {
+    const box = surface.current;
+    if (failed || !box) return undefined;
+    const observer = new ResizeObserver(() => resized());
+    const handleWheel = (event: WheelEvent) => wheel(event);
+    observer.observe(box);
+    box.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      box.removeEventListener('wheel', handleWheel);
+    };
+  }, [failed]);
   const move = (event: React.PointerEvent<HTMLDivElement>) => {
     const previous = pointers.current.get(event.pointerId);
     if (!previous) return;
     const before = [...pointers.current.values()];
     const next = point(event);
+    if (mouseDown.current) {
+      if (distance(mouseDown.current, next) <= 4) return;
+      mouseDown.current = undefined;
+    }
     const value = current.current;
     pointers.current.set(event.pointerId, next);
     const [a, b] = before;
     const [c, d] = [...pointers.current.values()];
     if (a && b && c && d) {
-      const scale = Math.max(1, Math.min(6, (value.scale * distance(c, d)) / distance(a, b) || 1));
-      const start = midpoint(a, b);
-      const end = midpoint(c, d);
-      const ratio = scale / value.scale;
-      update({
-        scale,
-        x: end.x - (start.x - value.x) * ratio,
-        y: end.y - (start.y - value.y) * ratio,
-      });
+      anchor(
+        midpoint(a, b),
+        midpoint(c, d),
+        (value.scale * distance(c, d)) / (distance(a, b) || 1),
+      );
     } else if (value.scale > 1) {
       gesture.current = true;
       update({ ...value, x: value.x + next.x - previous.x, y: value.y + next.y - previous.y });
     }
   };
   const end = (event: React.PointerEvent) => {
+    if (
+      event.type === 'pointerup' &&
+      event.pointerType === 'mouse' &&
+      mouseDown.current &&
+      distance(mouseDown.current, point(event)) <= 4
+    ) {
+      const at = point(event);
+      anchor(at, at, current.current.scale > 1 ? 1 : 2);
+    }
+    mouseDown.current = undefined;
     pointers.current.delete(event.pointerId);
     if (gesture.current || current.current.scale > 1) event.stopPropagation();
     if (!pointers.current.size) gesture.current = false;
@@ -88,28 +123,30 @@ function useZoom(onZoom: (zoomed: boolean) => void) {
   const handlers = {
     onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || pointers.current.size >= 2) return;
+      touch.current = event.pointerType === 'touch';
+      mouseDown.current = event.pointerType === 'mouse' ? point(event) : undefined;
       pointers.current.set(event.pointerId, point(event));
       if (pointers.current.size === 2) gesture.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onDoubleClick: (event: React.MouseEvent) => {
+      if (!touch.current) return;
+      const at = point(event);
+      anchor(at, at, current.current.scale > 1 ? 1 : 2.5);
     },
     onPointerMove: move,
     onPointerUp: end,
     onPointerCancel: end,
     onLostPointerCapture: (event: React.PointerEvent) =>
       void pointers.current.delete(event.pointerId),
-    onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => {
-      if (current.current.scale > 1) return reset();
-      const at = point(event);
-      update({ scale: 2.5, x: -at.x * 1.5, y: -at.y * 1.5 });
-    },
   };
   return { surface, image, view, reset, handlers };
 }
 
 /** The image fitted to the stage. A failed load offers Retry. */
 function ZoomImage(props: { url: string; name: string; onZoom: (zoomed: boolean) => void }) {
-  const zoom = useZoom(props.onZoom);
   const [failed, setFailed] = useState(false);
+  const zoom = useZoom(props.onZoom, failed);
   const zoomed = zoom.view.scale > 1;
   if (failed)
     return (
