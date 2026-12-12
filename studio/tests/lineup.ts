@@ -11,6 +11,21 @@ import { lineup } from '../lineup.ts';
 import { applyBuild } from '../study.ts';
 import type { Shape } from '../types.ts';
 
+// Independent check in millilitres via signed tetrahedra on the closed mesh.
+function enclosed(v: Float32Array, indices: ArrayLike<number>) {
+  let sum = 0;
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = 3 * indices[t],
+      b = 3 * indices[t + 1],
+      c = 3 * indices[t + 2];
+    sum +=
+      v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) +
+      v[a + 1] * (v[b + 2] * v[c] - v[b] * v[c + 2]) +
+      v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c]);
+  }
+  return (sum * 1e6) / 6;
+}
+
 // Fixed orthographic landmarks, relative to chin-to-crown height.
 // Slice edges rather than picking a vertex at a convenient height.
 function profile(shape: Shape) {
@@ -130,7 +145,11 @@ for (const [i, chest, waist, seat] of [
         const result = surface(prepared, rig, pose, mask, { ...shape, gluteSoft }, true);
         assert.ok(result.seat !== null);
         const root = rig.position('root');
+        sub.update(result.vertices, result.settings);
+        const free = enclosed(sub.positions, sub.triangles);
         sub.update(result.vertices, result.settings, result.seat, root);
+        const drift = Math.abs(enclosed(sub.positions, sub.triangles) - free);
+        assert.ok(drift < 1, 'contact changed volume by ' + drift + ' mL');
         assertClear('Body');
         let low = Infinity,
           span = 0;
@@ -147,6 +166,27 @@ for (const [i, chest, waist, seat] of [
       assert.ok(footprint(1) > footprint(0) + 0.004);
     });
   }
+  await test(lineup[i].label + ' tissue volume at fixed joint angles', () => {
+    const shape = applyBuild(defaults, 'lineup' + i);
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    for (const entry of library) {
+      const pose = compose(prepared, entry, shape, mask);
+      const samples = [0, 0.25, 0.5, 0.75, 1].map((soft) => {
+        const result = surface(
+          prepared,
+          rig,
+          pose,
+          mask,
+          { ...shape, bustSoft: soft, gluteSoft: soft, bellySoft: soft },
+          entry.seat,
+        );
+        sub.update(result.vertices, result.settings, result.seat, rig.position('root'));
+        return enclosed(sub.positions, sub.triangles);
+      });
+      const drift = Math.max(...samples) - Math.min(...samples);
+      assert.ok(drift < 0.0015 * samples[0], entry.name + ' volume range ' + drift + ' mL');
+    }
+  });
   await test(lineup[i].label + ' close stance', () => {
     const shape = applyBuild(defaults, 'lineup' + i);
     const { prepared, rig, mask } = prepare(asset, { shape });

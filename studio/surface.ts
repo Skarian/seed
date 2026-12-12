@@ -1,3 +1,4 @@
+import { conserveTissue, volumeConstraint, supportVolume } from './volume.ts';
 import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
 import { reliefMap } from './light.ts';
@@ -120,7 +121,12 @@ export function weights(prepared: Prepared, headSize: number) {
 
 function gravity(rig: Rig, key: string) {
   const rotation = rig.nodes[key].getWorldQuaternion(new Quaternion());
-  return new Vector3(0, 0.68, 0).applyQuaternion(rotation).sub(new Vector3(0, 1, 0));
+  const motion = new Vector3(0, 0.68, 0).applyQuaternion(rotation).sub(new Vector3(0, 1, 0));
+  if (key !== 'spine02') {
+    const normal = new Vector3(0, 0, 1).applyQuaternion(rotation);
+    motion.addScaledVector(normal, -0.88 * normal.dot(motion));
+  }
+  return motion;
 }
 
 export function surface(
@@ -185,27 +191,18 @@ export function surface(
     v[i] += outward.x * flow;
     v[i + 1] += outward.y * flow;
     v[i + 2] += outward.z * flow;
-    if (masks[j + 1] > 0.18) bottom = Math.min(bottom, v[i + 1]);
   }
   settle(v, anchor, prepared.patch);
+  conserveTissue(rig, anchor, v, masks, factor);
+  for (let i = 0, j = 1; i < v.length; i += 3, j += 4)
+    if (masks[j] > 0.18) bottom = Math.min(bottom, v[i + 1]);
   inspect?.('gravity', v);
   const supine = smooth(0.7, 0.98, chestNormal.y);
   const seat =
     seated && Number.isFinite(bottom)
       ? bottom + factor * (0.006 + 0.026 * shape.gluteSoft) + supportOffset
       : null;
-  if (seat !== null) compress(seat, 1, 0.03, v, root, prepared, masks, shape);
-  else if (supine > 0)
-    compress(
-      bottom + factor * supine * (0.006 + 0.03 * shape.gluteSoft),
-      supine,
-      0,
-      v,
-      root,
-      prepared,
-      masks,
-      shape,
-    );
+  supportVolume(rig, v, shape, seat, bottom, supine);
   inspect?.('support', v);
   for (const side of ['L', 'R']) {
     const humerus = 'upperarm01.' + side;
@@ -258,13 +255,17 @@ export function surface(
   }
 
   inspect?.('joints', v);
+  anchor.set(v);
   tissueContact(v, rig, masks, shape, motion?.respond, partner);
+  conserveTissue(rig, anchor, v, masks, factor, 'contact');
   inspect?.('pressure', v);
   rollHip(v, rig, factor);
   innerThighs(v, rig, factor);
   chestContact(v, rig, factor);
   inspect?.('folds', v);
+  anchor.set(v);
   smoothFolds(v, prepared.asset);
+  conserveTissue(rig, anchor, v, masks, factor, 'folds');
   inspect?.('cleanup', v);
   unfold(prepared, v);
   fitNavel(v, prepared.asset.chart, factor);
@@ -276,40 +277,6 @@ export function surface(
     settled,
     seat: supportHeight(v, prepared, root.z, factor, seat),
   };
-}
-function compress(
-  plane: number,
-  pressure: number,
-  offset: number,
-  v: Float32Array,
-  root: Vector3,
-  prepared: Prepared,
-  masks: Float32Array,
-  shape: Shape,
-) {
-  const factor = shape.height / 170;
-  for (let i = 0; i < v.length; i += 3) {
-    const dx = v[i] - root.x,
-      dz = v[i + 2] - root.z;
-    if (Math.abs(dx) > 0.43 * factor || Math.abs(dz) > 0.305 * factor) continue;
-    const depth = (v[i + 1] - plane) / factor;
-    if (depth < -0.11 || depth > 0.09) continue;
-    if (!/^(spine|pelvis|root|upperleg)/.test(prepared.asset.dominant[i / 3])) continue;
-    const lift = (Math.sqrt(depth * depth + 0.000004) - depth) * 0.5;
-    v[i + 1] += lift * factor * smooth(0.305, 0.215, Math.abs(dz) / factor);
-    // The compressed pad spreads along the contact surface around
-    // each ischial support, including skin just outside the footprint.
-    const softness = shape.gluteSoft;
-    const radius = 0.049 + 0.04 * softness;
-    const spread = smooth(radius, -0.025, depth) * (0.006 + 0.026 * softness) * pressure;
-    const side = Math.tanh(prepared.asset.chart[i] / 0.04);
-    const radial = dx / factor - side * 0.069;
-    const rear = dz / factor + offset;
-    const pad = masks[4 * (i / 3) + 1];
-    const amount = spread * factor * (0.25 + 0.59 * softness) * Math.sqrt(pad);
-    v[i] += Math.tanh(radial / 0.072) * amount;
-    v[i + 2] += Math.tanh(rear / 0.09) * amount;
-  }
 }
 function supportHeight(
   v: Float32Array,
@@ -380,13 +347,7 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   }
   refine(chart);
   const displace = reliefMap(positions, triangles);
-  // Capture material coordinates before refine reuses the position buffer.
-  const pads: number[] = [];
-  for (let i = 0; i < positions.length; i += 3) {
-    const x = positions[i],
-      y = positions[i + 1];
-    if (Math.abs(x) < 0.26 && y > -0.34 && y < 0.16) pads.push(i, Math.tanh(x / 0.055));
-  }
+  const contact = volumeConstraint(positions, triangles, true);
   return {
     triangles,
     positions,
@@ -395,24 +356,7 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
       if (!shape) return;
       displace(positions, shape);
       if (seat === null || !root) return;
-      // Sculpting after subdivision can push the contact patch back into
-      // the support. Spread the displaced pad locally along the seat.
-      const scale = shape.height / 170;
-      for (let j = 0; j < pads.length; j += 2) {
-        const i = pads[j],
-          h = (positions[i + 1] - seat) / scale;
-        if (h > 0.1) continue;
-        const x = (positions[i] - root.x) / scale,
-          z = (positions[i + 2] - root.z) / scale;
-        const edge = smooth(0.43, 0.41, Math.abs(x)) * smooth(0.215, 0.195, Math.abs(z));
-        const lift = 0.5 * (Math.hypot(h, 0.002) - h) * scale * edge;
-        const load = edge * shape.gluteSoft * smooth(0.1, 0, h);
-        const flatten = 0.62 * load * (h * scale + lift);
-        const travel = lift * (0.15 + 0.47 * shape.gluteSoft) + 0.8 * flatten;
-        positions[i + 1] += lift - flatten;
-        positions[i] += travel * Math.tanh((x - 0.068 * pads[j + 1]) / 0.067);
-        positions[i + 2] += travel * Math.tanh((z + 0.03) / 0.08);
-      }
+      contact.seat(positions, shape, seat, root);
     },
   };
 }

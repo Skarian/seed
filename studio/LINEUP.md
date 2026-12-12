@@ -26,4 +26,10 @@ The test divides standing height, shoulder span, waist, hips, thigh, calf, rib c
 
 Lucia and Mandy also have separate chest, abdomen and pelvic depth checks. Each spans the frontmost to rearmost points in a neutral material band within 16 cm of the centerline in the template, normalized by head length. The 7% tolerance guards the chosen shapes against regressions. These are design ranges. Perspective, hair and pose limit direct comparison with the reference views.
 
+## Volume and contact
+
+For each of Lucia and Mandy's 13 poses, the test freezes the joint angles and samples bust, abdomen and glute softness together from 0 to 1 in quarter steps. It sums signed tetrahedra over the final closed mesh. The range must stay below 0.15% of the firm sample. For both seated poses it also checks that the last contact pass changes enclosed volume by less than 1 mL at either extreme, that the pad reaches the bench and that the footprint widens.
+
+The deformation code integrates the volume swept by moving triangles separately on each side. Corrections are bounded to protect folds, so residual error is possible. Skinning, smoothing, joint clearance and subdivision can still change volume across poses. The tests do not establish conservation inside individual organs or validate tissue mechanics against scans.
+
 Run `npm test --prefix studio` to repeat the fit checks and exercise all 13 poses per study. The mesh crossing test samples the subdivided surface within the body region defined in `tests/model.ts`. These are development cases and do not enter the sealed pilot.
