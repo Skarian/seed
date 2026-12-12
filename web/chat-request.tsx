@@ -37,14 +37,13 @@ function RequestThumbnail({ request, output, onOpen }: RequestMedia) {
 }
 
 function LoraNames({ request }: { request: GenerationRequest }) {
-  const names = useLoraNames(request.mode, request.loras, false).join(', ');
-  return (
-    names && (
-      <p className="truncate text-xs text-muted" title={names}>
-        {names}
-      </p>
-    )
-  );
+  const names = useLoraNames(request.mode, request.loras, false);
+  return names.length ? (
+    <p className="flex gap-1 text-xs text-muted" title={names.join(', ')}>
+      <span className="truncate">{names[0]}</span>
+      {names.length > 1 && <span className="shrink-0">+{names.length - 1}</span>}
+    </p>
+  ) : null;
 }
 
 export type Branch = { jobs: JobRecord[]; fresh: boolean };

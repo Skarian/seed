@@ -123,7 +123,8 @@ function Message(props: {
     <div
       className={cx(
         'grid grid-cols-1 gap-2',
-        requests.length ? requestWidth : user && 'ml-auto w-[85%] justify-items-end',
+        user && 'ml-auto',
+        requests.length ? requestWidth : user && 'w-[85%] justify-items-end',
       )}
     >
       {user && <span className="sr-only">You</span>}
