@@ -59,8 +59,7 @@ function timeline(chat: ChatDetails): Entry[] {
   ];
 }
 
-/** A user's text with commands as badges, and mentions as buttons that open their input or
- *  request. */
+/** Render workflow badges and input mentions within the message text. */
 function UserText(props: { text: string; onOpen: (asset: string) => void }) {
   let at = 0;
   return props.text.split(tokens).map((part) => {
@@ -121,7 +120,9 @@ function Message(props: {
     </div>
   );
   return (
-    <div className={user ? 'ml-auto grid max-w-[85%] justify-items-end gap-2' : 'grid gap-2'}>
+    <div
+      className={user ? 'ml-auto grid w-[85%] grid-cols-1 justify-items-end gap-2' : 'grid gap-2'}
+    >
       {user && <span className="sr-only">You</span>}
       {message.transcript && <Transcript transcript={message.transcript} />}
       {!message.transcript && message.reasoning_text && (
@@ -131,7 +132,7 @@ function Message(props: {
       )}
       {files}
       {user ? (
-        <div className="grid gap-2 rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
+        <div className="grid min-w-0 grid-cols-1 gap-2 has-[header]:w-full rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
           {requests.map((item) => (
             <RequestHeader
               key={item.token}

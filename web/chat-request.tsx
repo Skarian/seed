@@ -41,14 +41,14 @@ function LoraChips({ request }: { request: GenerationRequest }) {
   const names = useLoraNames(request.mode, picked, false);
   if (!picked.length) return null;
   return (
-    <ul aria-label="LoRAs" className="mt-1 flex flex-wrap gap-1.5">
+    <ul aria-label="LoRAs" className="flex w-full min-w-0 flex-wrap gap-1.5">
       {picked.map((pick, index) => (
         <li
           key={pick.id}
           title={names[index]}
-          className="max-w-full rounded-md border border-line-strong px-2 py-0.5 wrap-anywhere text-xs text-muted"
+          className="max-w-[calc(50%-0.1875rem)] truncate rounded-full border border-line-strong px-2 py-0.5 text-xs text-muted"
         >
-          <span className="line-clamp-2">{names[index]}</span>
+          {names[index]}
         </li>
       ))}
     </ul>
@@ -144,10 +144,9 @@ export function RequestHeader(
   return (
     <header
       className={cx(
-        'flex items-start gap-2 p-2 text-sm',
-        !cardLabel && 'w-fit rounded-md border border-line',
-        !cardLabel &&
-          (onRemove ? 'm-2 max-w-[calc(100%-1rem)] bg-canvas' : 'max-w-full bg-surface'),
+        'flex flex-wrap items-start gap-x-2 gap-y-1.5 p-2 text-sm',
+        !cardLabel && 'rounded-md border border-line',
+        !cardLabel && (onRemove ? 'm-2 bg-canvas' : 'bg-surface'),
       )}
     >
       <RequestThumbnail {...props} />
@@ -166,7 +165,6 @@ export function RequestHeader(
             </span>
           )}
         </button>
-        {request && <LoraChips request={request} />}
         {caption && <small>{caption}</small>}
       </div>
       {props.children}
@@ -175,6 +173,7 @@ export function RequestHeader(
           {icons.close}
         </IconButton>
       )}
+      {request && <LoraChips request={request} />}
     </header>
   );
 }
