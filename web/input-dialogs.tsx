@@ -1,4 +1,4 @@
-import { LoadMore } from './library.js';
+import { LoadMore } from './library-selection.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import type { LibraryAsset } from '../shared/contracts/library.js';

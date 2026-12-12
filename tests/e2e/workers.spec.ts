@@ -16,8 +16,8 @@ test('rent an image worker, use it, then finish and quit', async ({ page }) => {
   await expect(dialog.getByText('$1.24/hr added')).toBeVisible();
   await dialog.getByRole('button', { name: /Start 1 worker/ }).click();
 
-  await expect(page.getByText('Image worker ready')).toBeVisible();
   await expect(dialog.getByText('Ready for your next request')).toBeVisible();
+  await expect(page.getByText('Image worker ready')).toBeHidden();
   await expectWorkerStatus(page, '1 ready');
 
   await openWorkers(page);
@@ -188,7 +188,7 @@ test('Activity opens a released worker at its startup logs, which outlast a fail
   await clickInSidebar(page, /^Activity/);
   await page
     .getByRole('dialog', { name: 'Activity' })
-    .getByRole('button', { name: 'View worker' })
+    .getByRole('button', { name: /Image worker/ })
     .click();
   const dialog = page.getByRole('dialog', { name: 'GPU workers' });
   const log = dialog.getByRole('region', { name: 'Worker setup' });

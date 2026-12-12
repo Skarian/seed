@@ -3,12 +3,12 @@ import type { JobRecord } from '../shared/contracts/jobs.js';
 import { jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobAction, useRecoverJob } from './api.js';
-import { dateTime, workflowNames } from './format.js';
+import { elapsed, workflowNames } from './format.js';
 import { Dialog } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
-import { Button, Disclosure, ErrorText, Notice } from './ui.js';
+import { Button, Disclosure, ErrorText, Notice, useNow } from './ui.js';
 import {
   requestJobState,
   jobText,
@@ -73,15 +73,25 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
       title={workflowNames[job.request.workflow]}
       description={
         <>
-          {dateTime(job.created_at)}
-          <ChatLink chat={job.source?.chat_id} />
+          <RelativeTime iso={job.created_at} />
+          {job.source?.chat_id && (
+            <>
+              {' · '}
+              <a
+                href={'/chat?chat=' + encodeURIComponent(job.source.chat_id)}
+                className="font-medium hover:underline"
+              >
+                View chat ↗
+              </a>
+            </>
+          )}
         </>
       }
       size="lg"
       onClose={props.onClose}
     >
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-        <div className="grid content-start gap-4">
+        <div className="min-w-0 grid content-start gap-2 pointer-coarse:gap-0">
           <RequestSummary
             request={job.request}
             seed={job.seed}
@@ -90,16 +100,8 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
           />
           <Technical job={job} />
         </div>
-        <section aria-label="Outputs" className="grid content-start gap-3">
-          <div className="flex items-baseline justify-between gap-3">
-            <h3 className="font-semibold">Outputs</h3>
-            {job.worker?.executor && (
-              <span className="text-sm text-muted">
-                Executor: {job.worker.executor === 'local' ? 'This PC' : 'Cloud'}
-                {job.worker.profile && ` · ${job.worker.profile}`}
-              </span>
-            )}
-          </div>
+        <section aria-label="Outputs" className="min-w-0 grid content-start gap-3">
+          <h3 className="font-semibold">Outputs</h3>
           {props.jobs.length > 1 && (
             <div className="flex flex-wrap gap-2">
               {props.jobs.map((item) => (
@@ -132,9 +134,12 @@ function Technical({ job }: { job: JobRecord }) {
   };
   return (
     <Disclosure summary="Technical details">
-      <p className="text-sm text-muted">
-        Saved request, worker receipt, selected adapters, and timing.
-      </p>
+      {job.worker?.executor && (
+        <span className="text-sm text-muted wrap-anywhere">
+          Executor: {job.worker.executor === 'local' ? 'This PC' : 'Cloud'}
+          {job.worker.profile && ` · ${job.worker.profile}`}
+        </span>
+      )}
       <div className="my-2 flex gap-2">
         <Button
           size="sm"
@@ -161,7 +166,7 @@ function Technical({ job }: { job: JobRecord }) {
   );
 }
 
-type OutputButton = { label: string; onClick: () => void; tone?: 'primary' | 'danger' };
+type OutputButton = { label: string; onClick: () => void; tone?: 'primary' | 'ghost' };
 type Handlers = {
   run: (action: 'cancel' | 'continue' | 'retry-save') => void;
   recover: () => void;
@@ -193,8 +198,8 @@ export function outputButtons(job: JobRecord, state: string, checking: boolean, 
   if (recovering && workerId)
     buttons.push({ label: 'View worker', onClick: () => on.viewWorker(workerId) });
   if (state === 'queued') buttons.push({ label: 'Open workers', onClick: on.openWorkers });
-  if (jobActive(job) || state === 'blocked')
-    buttons.push({ label: 'Cancel', tone: 'danger', onClick: () => on.run('cancel') });
+  if (canCancelJob(job))
+    buttons.push({ label: 'Cancel', tone: 'ghost', onClick: () => on.run('cancel') });
   return buttons;
 }
 
@@ -307,13 +312,14 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
       {(buttons.length > 0 || checking) && (
         <div className="flex flex-wrap gap-2">
           {checking && job.recovery && (
-            <Button variant="primary" disabled>
+            <Button size="sm" variant="primary" disabled>
               Checking worker…
             </Button>
           )}
           {buttons.map((button) => (
             <Button
               key={button.label}
+              size="sm"
               variant={button.tone ?? 'secondary'}
               disabled={pending && button.label !== 'View worker'}
               onClick={button.onClick}
@@ -324,9 +330,10 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
         </div>
       )}
       {error && <Notice tone="danger">{error.message}</Notice>}
-      <div className="flex items-center justify-between gap-3 border-t border-line pt-3 text-sm text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3 text-sm text-muted">
         <span className="tabular-nums">
-          Seed {job.seed} · {dateTime(job.metrics?.terminal_at ?? job.updated_at)}
+          <span className="whitespace-nowrap">Seed {job.seed}</span> ·{' '}
+          <RelativeTime iso={job.metrics?.terminal_at ?? job.updated_at} />
         </span>
         {['completed', 'cancelled'].includes(state) && (
           <BranchMenu align="end" jobs={[job]} disabled={pending} />
@@ -336,18 +343,14 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
   );
 }
 
-/** " · View chat ↗" after a date, for a request made in Chat. */
-export function ChatLink({ chat }: { chat?: string }) {
-  if (!chat) return null;
+export function RelativeTime({ iso }: { iso: string }) {
+  const seconds = (useNow(30000) - Date.parse(iso)) / 1000;
+  const age = seconds >= 86400 ? Math.floor(seconds / 86400) + 'd' : elapsed(seconds);
   return (
-    <>
-      {' · '}
-      <a
-        href={`/chat?chat=${encodeURIComponent(chat)}`}
-        className="font-medium text-accent-ink hover:underline"
-      >
-        View chat ↗
-      </a>
-    </>
+    <time dateTime={iso} title={new Date(iso).toLocaleString()} className="whitespace-nowrap">
+      {seconds < 60 ? 'Just now' : age + ' ago'}
+    </time>
   );
 }
+export const canCancelJob = (job: JobRecord) =>
+  job.state !== 'cancel_requested' && (jobActive(job) || job.state === 'blocked');

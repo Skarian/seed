@@ -13,6 +13,7 @@ type DialogProps = {
   onClose: () => void;
   afterClose?: () => void;
   children: React.ReactNode;
+  headerAction?: React.ReactNode;
   footer?: React.ReactNode;
   /** Full-screen sheet on phones (default), or a small centred card everywhere. */
   sheet?: boolean | 'bottom';
@@ -104,6 +105,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
                 </Primitive.Description>
               )}
             </div>
+            {options.headerAction}
             {sheet && (
               <IconButton label={closeLabel} className="-mr-2 -mt-1" onClick={onClose}>
                 <CloseIcon />

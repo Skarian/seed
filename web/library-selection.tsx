@@ -1,9 +1,10 @@
-import { CheckIcon, cx } from './ui.js';
+import { Button, ErrorText, CheckIcon, cx } from './ui.js';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast/headless';
 import { api } from './api.js';
 import {
+  type useLibrary,
   useDeleteSelection,
   useLibraryCount,
   useCollections,
@@ -341,5 +342,32 @@ export function DayCheck({
         )}
       </span>
     </button>
+  );
+}
+
+type Library = ReturnType<typeof useLibrary>;
+/** Loads the next page when it scrolls into view; a button for keyboards and failures. */
+export function LoadMore({ query, disabled }: { query: Library; disabled?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  const idle = hasNextPage && !isFetchingNextPage && !isFetchNextPageError && !disabled;
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !idle) return undefined;
+    const observer = new IntersectionObserver(
+      (seen) => seen.some((entry) => entry.isIntersecting) && void fetchNextPage(),
+      { root: element.closest('.overflow-y-auto'), rootMargin: '1400px 0px' },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [idle, fetchNextPage]);
+  if (!hasNextPage) return null;
+  return (
+    <div ref={ref} className="mt-6 grid justify-items-center gap-2">
+      <ErrorText>{isFetchNextPageError && 'Could not load older media. Try again.'}</ErrorText>
+      <Button disabled={isFetchingNextPage || disabled} onClick={() => void fetchNextPage()}>
+        {isFetchingNextPage ? 'Loading…' : 'Load more'}
+      </Button>
+    </div>
   );
 }

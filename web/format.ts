@@ -36,8 +36,6 @@ export function elapsed(seconds: number) {
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
-export const dateTime = (iso: string) => new Date(iso).toLocaleString();
-
 export const providers: ReadonlyArray<Provider> = ['vast', 'runpod'];
 export const providerName = (provider: Provider) => (provider === 'runpod' ? 'RunPod' : 'Vast');
 

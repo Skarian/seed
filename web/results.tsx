@@ -69,9 +69,11 @@ export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boo
       const signature = records.map((job) => `${jobState(job)}:${job.outputs.length}`).join();
       if (notified.get(id) === signature) continue;
       notified.set(id, signature);
-      if (made === mode) notify(records, workflow, id);
+      if (made !== mode) continue;
+      if ((active && latest?.ids === ids) || useStore.getState().activityOpen) toast.dismiss(id);
+      else notify(records, workflow, id);
     }
-  }, [jobs, submissions, mode]);
+  }, [jobs, submissions, mode, active, latest]);
   return {
     jobs: jobs ?? [],
     submitted: (records: JobRecord[], workflow: WorkflowId, made: Mode) => {

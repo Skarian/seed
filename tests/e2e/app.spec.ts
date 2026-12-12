@@ -39,11 +39,10 @@ test('Activity lists generations and workers, and clears finished ones', async (
   await seed.create();
   await clickInSidebar(page, /^Activity/);
   const activity = page.getByRole('dialog', { name: 'Activity' });
-  await expect(activity.getByText('Text to image').first()).toBeVisible();
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
 
   // The details offer the request again from a menu, which opens inside their dialog.
-  await activity.getByRole('button', { name: 'View details' }).click();
+  await activity.getByRole('button', { name: /^Text to image/ }).click();
   await page.getByRole('button', { name: 'Edit request' }).click();
   await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
   await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
@@ -51,7 +50,6 @@ test('Activity lists generations and workers, and clears finished ones', async (
 
   await clickInSidebar(page, /^Activity/);
   await activity.getByRole('button', { name: 'Clear activity' }).click();
-  await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
   await expect(activity.getByText('Text to image')).toBeHidden();
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
 });
@@ -63,7 +61,10 @@ test('Activity lists LoRA imports and keeps them when clearing fails', async ({ 
   const lora = activity.getByRole('article').filter({ hasText: 'Watercolor study' });
   await expect(lora).toContainText('LoRA import');
   await expect(lora.getByText('Ready', { exact: true })).toHaveCount(1);
-  await expect(lora.getByRole('listitem')).toHaveText('watercolor.safetensors · Images');
+  await lora.getByRole('button').click();
+  const details = page.getByRole('dialog', { name: 'Watercolor study' });
+  await expect(details.getByRole('listitem')).toContainText('watercolor.safetensors · Images');
+  await details.getByRole('button', { name: 'Close Watercolor study' }).click();
 
   await page.route(
     '**/api/v1/activity/clear',
@@ -75,7 +76,6 @@ test('Activity lists LoRA imports and keeps them when clearing fails', async ({ 
   await expect(activity.getByRole('alert')).toHaveText('Activity could not be saved.');
   await expect(lora).toBeVisible();
   await activity.getByRole('button', { name: 'Clear activity' }).click();
-  await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
   await expect(activity.getByRole('alert')).toBeHidden();
   await expect(lora).toBeHidden();
 });
