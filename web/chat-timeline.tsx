@@ -1,11 +1,7 @@
 import React, { useState } from 'react';
-import {
-  requestMentionPattern,
-  type ChatDetails,
-  type ChatMessage,
-  type ChatRevision,
-} from '../shared/contracts/chat.js';
+import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
+import { RequestHeader, requestAttachments, requestWidth } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
 import { Reply, Transcript } from './chat-transcript.js';
 import { ApiError } from './api.js';
@@ -13,16 +9,16 @@ import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
 import { MediaThumb, content, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { Disclosure, Loading, Notice } from './ui.js';
+import { Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
 
 export const mentionPattern = /\[([^\]]+)\]\(asset:([^)]+)\)/;
-const command = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
+const commandPattern = `(?<!\\S)/(?:${workflowIds.join('|')})(?=\\s|$)`;
 /** Every chip token, as one capture group for `split`. */
 export const tokens = new RegExp(
-  `(${command}|\\[[^\\]]+\\]\\((?:asset|request):[^)]+\\)|\\[removed reference\\])`,
+  `(${commandPattern}|\\[[^\\]]+\\]\\(asset:[^)]+\\)|\\[removed reference\\])`,
 );
 export const commandName = (token: string) => {
   const id = workflowIds.find((item) => `/${item}` === token);
@@ -63,38 +59,18 @@ function timeline(chat: ChatDetails): Entry[] {
   ];
 }
 
-/** A user's text with commands as badges, and mentions as buttons that open their input or
- *  request. */
-function UserText(props: {
-  text: string;
-  onOpen: (asset: string) => void;
-  onReview: (card: string) => void;
-}) {
+/** Render workflow badges and input mentions within the message text. */
+function UserText(props: { text: string; onOpen: (asset: string) => void }) {
   let at = 0;
   return props.text.split(tokens).map((part) => {
     const key = (at += part.length);
     const [, label, asset] = mentionPattern.exec(part) ?? [];
-    const [, name, card] = requestMentionPattern.exec(part) ?? [];
-    if (commandName(part))
+    const command = commandName(part);
+    if (command)
       return (
-        <span
-          key={key}
-          className="mr-1 rounded bg-accent-soft px-1.5 text-sm font-medium text-accent-ink"
-        >
-          {commandName(part)}
-        </span>
-      );
-    if (card)
-      return (
-        <button
-          key={key}
-          type="button"
-          title="Review request"
-          onClick={() => props.onReview(card)}
-          className="rounded bg-surface px-1.5 text-sm font-medium"
-        >
-          {name}
-        </button>
+        <Badge key={key} tone="accent">
+          {command}
+        </Badge>
       );
     if (!asset) return part;
     return (
@@ -103,7 +79,7 @@ function UserText(props: {
         type="button"
         title="Preview input"
         onClick={() => props.onOpen(asset)}
-        className="rounded bg-surface px-1.5 text-sm font-medium"
+        className={badgeClass()}
       >
         {label}
       </button>
@@ -116,7 +92,7 @@ function Message(props: {
   chat: ChatDetails;
   message: ChatMessage;
   onOpen: Open;
-  onReview: (card: string) => void;
+  onReview: (card: string, revision?: number) => void;
 }) {
   const { chat, message, onOpen } = props;
   const user = message.role === 'user';
@@ -124,6 +100,7 @@ function Message(props: {
     return /^Workflow( turned off\.$|: )/.test(message.text) ? null : (
       <p className="text-center text-sm text-subtle">{message.text}</p>
     );
+  const { requests, body } = requestAttachments(chat, user ? message.text : '', message.id);
   const files = message.assets.length > 0 && (
     <div className="flex flex-wrap justify-end gap-1.5">
       {message.assets.map((id) => (
@@ -143,7 +120,13 @@ function Message(props: {
     </div>
   );
   return (
-    <div className={user ? 'ml-auto grid max-w-[85%] justify-items-end gap-2' : 'grid gap-2'}>
+    <div
+      className={cx(
+        'grid grid-cols-1 gap-2',
+        user && 'ml-auto',
+        requests.length ? requestWidth : user && 'w-[85%] justify-items-end',
+      )}
+    >
       {user && <span className="sr-only">You</span>}
       {message.transcript && <Transcript transcript={message.transcript} />}
       {!message.transcript && message.reasoning_text && (
@@ -153,13 +136,21 @@ function Message(props: {
       )}
       {files}
       {user ? (
-        <p className="whitespace-pre-wrap break-words rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
-          <UserText
-            text={message.text}
-            onOpen={(id) => onOpen([id], id)}
-            onReview={props.onReview}
-          />
-        </p>
+        <div className="grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm bg-selected">
+          {requests.map((item) => (
+            <RequestHeader
+              key={item.token}
+              {...item}
+              onOpen={onOpen}
+              onReview={() => props.onReview(item.id, item.revision)}
+            />
+          ))}
+          {body && (
+            <p className="whitespace-pre-wrap break-words px-3 py-2.5">
+              <UserText text={body} onOpen={(id) => onOpen([id], id)} />
+            </p>
+          )}
+        </div>
       ) : (
         message.text && <Reply text={message.text} />
       )}

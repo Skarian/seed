@@ -1,4 +1,5 @@
 import type { ChatDetails } from '../shared/contracts/chat.js';
+import type { Branch } from './chat-request.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { inputLabels } from '../shared/reference-labels.js';
 import { mentionPattern } from './chat-timeline.js';
@@ -50,9 +51,11 @@ export function useMentions(
   inputs: Inputs,
   text: string,
   open: (ids: string[], initial: string) => void,
-  request?: GenerationRequest,
+  requests: { request?: GenerationRequest }[],
+  branch?: Branch,
 ) {
-  const instances = requestInputs(chat, request);
+  const reference = requests.length === 1 ? requests[0]?.request : undefined;
+  const instances = requestInputs(chat, reference ?? branch?.jobs[0]?.request);
   const sources: Source[] = [
     ...instances.map((item) => ({
       id: item.asset,

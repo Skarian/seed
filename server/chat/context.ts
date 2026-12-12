@@ -347,7 +347,7 @@ export function turnContext(
       revision: latest(c).number,
       decision: latest(c).decision,
     })),
-    // Every request in the chat, numbered as the user sees them: "Request 3" is number 3.
+    // Internal request numbers follow card order across groups.
     requests: chat.groups
       .flatMap((g) => g.cards.map((c) => ({ g, c })))
       .map(({ g, c }, index) => ({

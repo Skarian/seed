@@ -115,7 +115,7 @@ test('edit an output in Chat or branch its request into Generate', async ({ page
   // Edit on an output stays in Chat and attaches a draft of its request to the next message.
   await page.getByRole('img', { name: 'Generated output' }).click();
   await page.getByRole('button', { name: 'Edit image' }).click();
-  await expect(page.getByText('Draft · Text to image · same seed · not sent')).toBeVisible();
+  await expect(page.getByText('Draft · same seed · not sent')).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit request' }).click();
   const choices = page.getByRole('dialog', { name: 'Edit request' });
@@ -147,13 +147,19 @@ test('read what the assistant did and mention the request in a message', async (
   await expect(page.getByRole('button', { name: 'Copy input' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy result' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Edit request' }).click();
-  await page.getByRole('button', { name: 'Mention in chat' }).click();
+  for (let mention = 0; mention < 2; mention++) {
+    await page.getByRole('button', { name: 'Edit request' }).click();
+    await page.getByRole('button', { name: 'Mention in chat' }).click();
+  }
   const composer = page.getByRole('combobox', { name: 'Chat message' });
-  await expect(composer.getByText('Request 1')).toBeVisible();
+  const tile = page.getByRole('button', { name: 'View feedback request' });
+  await expect(tile).toHaveText(/Text to image\s*1 output/);
   await composer.pressSequentially('Make it warmer');
+  await page.reload();
+  await expect(tile).toBeVisible();
+  await expect(composer).toHaveText('Make it warmer');
   await composer.press('Enter');
-  await page.getByRole('button', { name: 'Request 1', exact: true }).click();
+  await page.getByRole('button', { name: 'View attached request', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Text to image' })).toBeVisible();
 });
 

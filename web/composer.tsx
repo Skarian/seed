@@ -1,6 +1,6 @@
 import React, { useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { MediaThumb } from './media-files.js';
-import { cx } from './ui.js';
+import { badgeClass, cx } from './ui.js';
 
 // A contenteditable where slash commands and input mentions are atomic chips: the chat
 // composer, and the prompt of requests with inputs. Its value is plain text with the raw
@@ -85,9 +85,8 @@ function chipNode(token: string, chip: Chip) {
   node.dataset.token = token;
   node.title = chip.title ?? '';
   node.className = cx(
-    'mx-0.5 inline-flex items-center gap-1 rounded px-1.5 text-sm font-medium',
-    command ? 'bg-accent-soft text-accent-ink' : 'cursor-pointer bg-selected',
-    chip.missing && 'bg-danger-soft text-danger',
+    badgeClass(chip.missing ? 'danger' : command ? 'accent' : 'neutral'),
+    !command && 'cursor-pointer',
   );
   node.append(chip.label);
   if (!command) {
@@ -96,6 +95,7 @@ function chipNode(token: string, chip: Chip) {
     return node;
   }
   const remove = document.createElement('button');
+  remove.className = 'min-h-0 min-w-0';
   remove.type = 'button';
   remove.textContent = '×';
   remove.dataset.remove = '';

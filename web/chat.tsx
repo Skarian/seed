@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { requestMentionPattern, type ChatDetails } from '../shared/contracts/chat.js';
+import { type ChatDetails } from '../shared/contracts/chat.js';
 import { jobActive } from '../shared/jobs.js';
 import { workflowIds } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
@@ -12,7 +12,12 @@ import {
   type Connection,
 } from './chat-api.js';
 import { requestToken } from './chat-cards.js';
-import { AttachedRequest, useBranchDraft } from './chat-request.js';
+import {
+  RequestHeader,
+  BranchAttachment,
+  requestAttachments,
+  useBranchDraft,
+} from './chat-request.js';
 import { Attachments, useMentions } from './chat-inputs.js';
 import { useFollow, useSend } from './chat-send.js';
 import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
@@ -158,16 +163,6 @@ function ChatView({ chatId }: { chatId?: string }) {
   );
 }
 
-/** The request whose inputs the message can mention by their labels: the one request it
- *  mentions, or the branch draft. */
-function mentionedRequest(chat: ChatDetails | undefined, text: string, draft: BarProps['draft']) {
-  const ids = new Set([...text.matchAll(new RegExp(requestMentionPattern, 'g'))].map((m) => m[2]));
-  const [id] = ids;
-  const card =
-    ids.size === 1 ? chat?.groups.flatMap((g) => g.cards).find((c) => c.id === id) : undefined;
-  return card?.revisions.at(-1)?.request ?? draft.branch?.jobs[0]?.request;
-}
-
 /** The slash commands: one per workflow, naming it for one message. */
 const commands: Choice[] = workflowIds.map((id) => ({
   id,
@@ -195,13 +190,9 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
   const draftKey = `draft.${chatId ?? ''}`;
   const [text, setText] = useState(() => (chatId ? remembered.get(draftKey) : unsaved));
   const [local, setLocal] = useState({ reasoning: true });
-  const mentions = useMentions(
-    chat,
-    inputs,
-    text,
-    props.onOpen,
-    mentionedRequest(chat, text, draft),
-  );
+  const { body, requests } = requestAttachments(chat, text);
+  const prefix = requests.map((item) => item.token + ' ').join('');
+  const mentions = useMentions(chat, inputs, text, props.onOpen, requests, draft.branch);
   const reasoning = chat?.reasoning ?? local.reasoning;
   const send = useSend(
     chat,
@@ -236,7 +227,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
     // A slash command names this message's workflow; otherwise the agent chooses.
     const workflow = workflowIn(text);
     if (held || !configured || mentions.missing || !text.trim()) return;
-    void send.submit(text, { workflow, reasoning }, draft.branch, mentions.binding);
+    void send.submit(prefix + body, { workflow, reasoning }, draft.branch, mentions.binding);
   }
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;
   return (
@@ -267,7 +258,16 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
         }}
         className="relative mt-2 rounded-lg border border-line-strong bg-surface shadow-float focus-within:border-accent/60"
       >
-        <AttachedRequest branch={draft.branch} error={draft.error} onRemove={draft.clear} />
+        {requests.map((item) => (
+          <RequestHeader
+            key={item.token}
+            {...item}
+            onOpen={props.onOpen}
+            onReview={() => props.onReview(item.id)}
+            onRemove={() => write(prefix.replace(item.token + ' ', '') + body)}
+          />
+        ))}
+        <BranchAttachment {...draft} onOpen={props.onOpen} />
         <Attachments
           inputs={inputs}
           disabled={send.busy}
@@ -277,14 +277,11 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           ref={composer}
           id="chat-message"
           label="Chat message"
-          value={text}
-          onChange={write}
+          value={body}
+          onChange={(next) => write(prefix + next)}
           tokens={tokens}
           chip={(token) => {
             const command = commandName(token);
-            const [, label, card] = requestMentionPattern.exec(token) ?? [];
-            if (label && card)
-              return { label, title: 'Review request', onOpen: () => props.onReview(card) };
             return command ? { label: command } : mentions.chip(token);
           }}
           commands={commands}

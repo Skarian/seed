@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { Mode } from '../shared/contracts/common.js';
-import type { LoraSelection } from '../shared/contracts/generation.js';
+import type { GenerationRequest, LoraSelection } from '../shared/contracts/generation.js';
 import type { LoraEntry as Lora, LoraRoute } from '../shared/contracts/loras.js';
 import { keys, read, usePool } from './api.js';
 import { navigate } from './router.js';
@@ -18,13 +18,12 @@ const useLoras = (mode: Mode, enabled = true) =>
     select: (data) => data.items,
     enabled,
   });
-/** "Name v2 · 0.8" for each selected LoRA. */
-export function useLoraNames(mode: Mode, picks: LoraSelection[] = []) {
+export function useLoraNames({ mode, loras: picks = [] }: GenerationRequest) {
   const entries = useLoras(mode, picks.length > 0).data;
   return picks.map((pick) => {
     const entry = entries?.find((lora) => lora.id === pick.id);
     const name = entry ? [entry.name, entry.version].filter(Boolean).join(' ') : 'LoRA';
-    return `${name} · ${pick.scale}`;
+    return { name, scale: pick.scale };
   });
 }
 

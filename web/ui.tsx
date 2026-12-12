@@ -254,15 +254,13 @@ const tones = {
   warn: 'bg-warn-soft text-warn',
   danger: 'bg-danger-soft text-danger',
 };
+export const badgeClass = (tone: keyof typeof tones = 'neutral') =>
+  cx(
+    'inline-flex h-5 min-h-0 min-w-5 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-xs font-medium tabular-nums',
+    tones[tone],
+  );
 export const Badge = (props: { tone?: keyof typeof tones; children: React.ReactNode }) => (
-  <span
-    className={cx(
-      'inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-medium tabular-nums',
-      tones[props.tone ?? 'neutral'],
-    )}
-  >
-    {props.children}
-  </span>
+  <span className={badgeClass(props.tone)}>{props.children}</span>
 );
 
 /** `value` from 0 to 1; leave it out while the amount is unknown. */
