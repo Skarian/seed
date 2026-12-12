@@ -43,6 +43,11 @@ def install(server, workspace, workspace_id, engine_id):
     token = os.environ.get("SEED_ENGINE_TOKEN", "")
     server.seed_stopping = False
     tasks = []
+    release_lock = asyncio.Lock()
+
+    async def release_models():
+        async with release_lock:
+            await free_memory(server.prompt_queue)
 
     def mark_cancelled(item, finished):
         job_id = item[3].get("seed_job_id")
@@ -73,15 +78,20 @@ def install(server, workspace, workspace_id, engine_id):
         for item in running:
             mark_cancelled(item, False)
         await settle(queue, nodes.interrupt_processing)
-        await free_memory(queue)
+        await release_models()
         leave()
 
-    @server.routes.post("/studio/stop")
-    async def stop(request):
+    @server.routes.post("/studio/{action:stop|unload}")
+    async def action(request):
         if not token or not hmac.compare_digest(
             request.headers.get("X-Studio-Engine-Token", ""), token
         ):
             raise web.HTTPUnauthorized()
+        if request.match_info["action"] == "unload":
+            if server.seed_stopping or any(server.prompt_queue.get_current_queue_volatile()):
+                raise web.HTTPConflict()
+            await release_models()
+            return web.Response(status=204)
         if not server.seed_stopping:
             server.seed_stopping = True
             tasks.append(asyncio.create_task(finish()))

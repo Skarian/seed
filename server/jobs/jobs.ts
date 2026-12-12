@@ -38,6 +38,7 @@ export class Jobs {
     this.store = new JobStore(db, pool);
     this.runner = new JobRunner(this.store, paths, this.loras);
     this.recovery = new JobRecovery(this.store, this.runner);
+    if (pool.local) pool.local.onReady = () => void this.tick();
     pool.bindJobs({
       pending: (w) =>
         this.all().some(
@@ -242,6 +243,7 @@ export class Jobs {
       if (task && !background) await task;
     }
     if (!background) await this.store.tasks();
+    await this.pool.local?.releaseIdleModels();
   }
   /** Moves one job forward. Work that waits on its worker starts as a tracked task. */
   private step(job: Job) {

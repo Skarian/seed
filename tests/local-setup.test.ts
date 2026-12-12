@@ -19,7 +19,7 @@ import { localLease, modelFiles } from '../server/local/installation.js';
 import { engineSpec, type HardwareProfile } from '../shared/hardware.js';
 import { LocalWorker } from '../server/local/worker.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
-import { fixture as workerFixture, installation } from './local-fixture.js';
+import { deferred, fixture as workerFixture, installation } from './local-fixture.js';
 
 vi.mock('../server/local/installation.js', async (original) => {
   const actual = await original<typeof import('../server/local/installation.js')>();
@@ -352,3 +352,32 @@ it('runs setup when the script is started directly, on every supported Node rele
     'Use runtime or models.',
   );
 });
+
+it('releases idle models after queued work has a chance to claim the GPU', () =>
+  workerFixture(async ({ local, runtime, request, job }) => {
+    await local.enable(true);
+    const first = job(),
+      next = job();
+    const ready = vi.fn();
+    local.onReady = ready;
+    local.claim(first, request);
+    await local.tick();
+    await local.tick();
+    expect(ready).toHaveBeenCalledOnce();
+    local.complete(first);
+    expect(local.claim(next, request)?.current_job_id).toBe(next);
+    await local.releaseIdleModels();
+    expect(runtime.unloadModels).not.toHaveBeenCalled();
+    local.complete(next);
+    const release = deferred<boolean>();
+    runtime.unloadModels.mockImplementationOnce(() => release.promise);
+    const releasing = local.releaseIdleModels();
+    expect(local.claim(job(), request)).toBeNull();
+    release.resolve(false);
+    await releasing;
+    await local.releaseIdleModels();
+    await local.releaseIdleModels();
+    expect(runtime.unloadModels).toHaveBeenCalledTimes(2);
+    expect(runtime.stop).not.toHaveBeenCalled();
+    expect(local.get()?.state).toBe('ready');
+  }));

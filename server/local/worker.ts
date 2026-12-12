@@ -24,9 +24,11 @@ const STOP_PENDING =
 /** One durable GPU reservation, held through output acknowledgement. */
 export class LocalWorker {
   readonly runtime: Runtime;
+  onReady?: () => void;
   private changing?: Promise<void>;
   private timer?: ReturnType<typeof setInterval>;
   private closing = false;
+  private modelsPendingRelease = false;
   private now: () => number;
   private preparingSince?: number;
   private unreachableSince?: number;
@@ -157,7 +159,12 @@ export class LocalWorker {
     await this.runtime.cancelPreparation();
     await this.changing;
   }
-  async tick() {
+  /** Give queued outputs their reservation before releasing an idle engine's models. */
+  async releaseIdleModels() {
+    if (!this.closing && this.modelsPendingRelease && !this.get()?.current_job_id)
+      await this.tick(true);
+  }
+  async tick(releaseModels = false) {
     if (this.closing || this.changing) return;
     const record = this.get();
     if (!record) return;
@@ -178,7 +185,7 @@ export class LocalWorker {
       },
     };
     const job = record.current_job_id;
-    const task = (job ? this.serve(record, job, assignment) : this.idle(record))
+    const task = (job ? this.serve(record, job, assignment) : this.idle(record, releaseModels))
       .catch((error: unknown) => {
         assignment.update((value) => {
           const kept = value.issue?.code === 'local_stop_pending' ? value.issue : undefined;
@@ -193,10 +200,11 @@ export class LocalWorker {
     await task;
   }
   /** An engine nobody wants any more sleeps; so does a ready worker whose engine died. */
-  private async idle(record: Reservation) {
+  private async idle(record: Reservation, releaseModels: boolean) {
     const idle = record.idle_deadline && Date.parse(record.idle_deadline) <= this.now();
     const unwanted = !record.enabled || record.paused || idle;
     if (this.runtime.alive ? unwanted : record.state === 'ready') await this.sleep();
+    else if (releaseModels) this.modelsPendingRelease = !(await this.runtime.unloadModels());
   }
   /** Prepares adapters and the engine for the assigned job, then mirrors the engine's status. */
   private async serve(record: Reservation, job: string, assignment: Assignment) {
@@ -217,6 +225,7 @@ export class LocalWorker {
       this.preparingSince = this.now();
     }
     await this.observe(assignment);
+    if (!record.ready && assignment.held() && this.get()?.ready) this.onReady?.();
   }
   /** Mirrors the engine's status onto the reservation, failing it when the engine is stuck. */
   private async observe(assignment: Assignment) {
@@ -321,6 +330,7 @@ export class LocalWorker {
         .prepare("UPDATE job_attempts SET state='finished' WHERE job_id=? AND state='active'")
         .run(job);
       local.release(record, this.runtime.alive, this.now());
+      this.modelsPendingRelease = this.runtime.alive;
       local.save(this.db, record);
     })();
   }
