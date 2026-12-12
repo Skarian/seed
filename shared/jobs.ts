@@ -34,3 +34,22 @@ export function groupJobs(jobs: JobRecord[]) {
   }
   return [...groups.values()].map((g) => g.sort((a, b) => a.submission_index - b.submission_index));
 }
+
+export function outputRatio(job: JobRecord) {
+  if (job.output_dimensions) return job.output_dimensions.width / job.output_dimensions.height;
+  const aspect = job.request.output.aspect;
+  if (aspect !== 'source') {
+    const [width, height] = aspect.split(':');
+    return Number(width) / Number(height);
+  }
+  const source = job.request.references?.find((ref) => ref.role === 'source');
+  const { width, height } =
+    job.input_snapshot?.find((input) => input.id === source?.asset_id)?.metadata ?? {};
+  return typeof width === 'number' &&
+    typeof height === 'number' &&
+    width > 0 &&
+    height > 0 &&
+    Number.isFinite(width / height)
+    ? width / height
+    : 1;
+}
