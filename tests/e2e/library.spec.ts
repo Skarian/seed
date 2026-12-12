@@ -279,3 +279,32 @@ test('legacy dimensions and a missing original in a preview batch @desktop', asy
   );
   expect(Object.keys(batch.images)).toEqual([good]);
 });
+
+test('a checked collection removes the selection and Undo restores it @phone', async ({
+  page,
+  seed,
+}) => {
+  const ids = await seed.saveImages(2);
+  const collection = await seed.api<{ id: string }>('POST', '/api/v1/collections', {
+    name: 'Coast',
+    mode: 'sfw',
+  });
+  for (const id of ids)
+    await seed.api('PUT', `/api/v1/assets/${id}/collections/${collection.id}`, { included: true });
+  await page.goto('/library');
+  await clickInSidebar(page, /^Coast/);
+  await page.getByRole('button', { name: 'Select', exact: true }).tap();
+  await page.getByRole('button', { name: 'Saved 2', exact: true }).tap();
+  await page.getByRole('button', { name: 'Add to', exact: true }).tap();
+  const choice = page
+    .getByRole('dialog', { name: 'Add to collection' })
+    .getByRole('button', { name: /^Coast/ });
+  await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await choice.tap();
+  await expect(page.getByText(/Removed 1 item from Coast/)).toBeVisible();
+  await expect(page.getByText('1 item', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Saved 2', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).tap();
+  await expect(page.getByText('2 items', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Saved 2', exact: true })).toBeVisible();
+});

@@ -36,6 +36,7 @@ export const icons = {
   ),
   activity: svg(<path d="M2.5 10h3l2-5 4 10 2-5h4" />),
   admin: svg(<path d="M4 5.5h7m3 0h2M4 14.5h2m3 0h7M11 3.5v4m-2 5v4" />),
+  more: svg(<path d="M4 10h.01M10 10h.01M16 10h.01" strokeWidth="3" />),
   menu: svg(<path d="M3.5 6h13M3.5 10h13M3.5 14h13" />),
   close: svg(<path d="m5.5 5.5 9 9m0-9-9 9" />),
   plus: svg(<path d="M10 4.5v11M4.5 10h11" />),

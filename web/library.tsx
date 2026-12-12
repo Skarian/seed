@@ -10,6 +10,7 @@ import {
   type LibraryFilter,
   type LibraryKind,
 } from './library-api.js';
+import { plural } from './format.js';
 import { content } from './media-files.js';
 import { useLibrarySelection, type SelectionProps } from './library-selection.js';
 import { SelectionDialogs, CollectionChoices } from './collections.js';
@@ -317,7 +318,7 @@ function LibraryHeader({
               act(
                 'Remove from ' + title,
                 icons.collect,
-                () => void changeItems('remove', collection.id),
+                () => void changeItems('remove', collection.id, title),
               )}
             {act(
               'Download',
@@ -331,13 +332,13 @@ function LibraryHeader({
         <div className="flex items-center gap-3">
           {drawerButton}
           <h1 className="text-2xl font-semibold">{title}</h1>
-          <span className="text-muted">{total} items</span>
+          {total !== undefined && <span className="text-muted">{plural(total, 'item')}</span>}
           {phone && selectButton}
           {collection && (
             <Menu
               trigger={
                 <Button className="ml-auto" aria-label="Collection options">
-                  ...
+                  {icons.more}
                 </Button>
               }
               items={[

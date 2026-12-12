@@ -80,7 +80,6 @@ export function useLibraryCount(filter: LibraryFilter) {
       ['count'],
     ),
     select: (data) => data.count,
-    refetchInterval: 3000,
   });
 }
 const readPage = (path: string, signal: AbortSignal) =>
@@ -90,6 +89,11 @@ const readPage = (path: string, signal: AbortSignal) =>
 function mergeFirst(data: Pages, fresh: LibraryPage): Pages {
   const [first, ...rest] = data.pages;
   if (first && replaceEqualDeep(first, fresh) === first) return data;
+  // After an insertion, the merged page also holds older rows up to the original cursor.
+  if (first && rest.length && fresh.next_cursor) {
+    const head = first.items.slice(0, fresh.items.length);
+    if (replaceEqualDeep(head, fresh.items) === head) return data;
+  }
   if (!first || !rest.length) return { ...data, pages: [fresh] };
   const ids = new Set(fresh.items.map((item) => item.id));
   const kept = first.items.filter((item) => !ids.has(item.id));
@@ -115,7 +119,12 @@ export async function refreshFirstPage(
   const state = client.getQueryState(queryKey);
   if (!fresh || signal.aborted || state?.dataUpdatedAt !== readAt) return;
   if (client.isFetching({ queryKey })) return;
-  client.setQueryData<Pages>(queryKey, (data) => data && mergeFirst(data, fresh));
+  const previous = client.getQueryData<Pages>(queryKey);
+  if (!previous) return;
+  const merged = mergeFirst(previous, fresh);
+  if (merged === previous) return;
+  client.setQueryData<Pages>(queryKey, merged);
+  void client.invalidateQueries({ queryKey: ['library-count'] });
 }
 /** Newest first, 50 a page. Every 3 s only the first page is read again and merged, so a long
  *  scrolled list costs one request a poll. */
@@ -179,6 +188,7 @@ async function editLibrary(
         })),
       });
   void client.invalidateQueries({ queryKey: keys.library });
+  void client.invalidateQueries({ queryKey: ['library-count'] });
 }
 /** Writes a confirmed change into the file's details, cancelling a read that would undo it. */
 async function writeAsset(client: QueryClient, id: string, change: Partial<AssetDetails>) {
@@ -316,7 +326,10 @@ export function useSaveFrame(id: string) {
       api<SavedFrame>(asset(id, '/frames'), ['id', 'url'], {
         body: { time_seconds: seconds },
       }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: keys.library }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.library });
+      void client.invalidateQueries({ queryKey: ['library-count'] });
+    },
   });
 }
 

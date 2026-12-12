@@ -174,17 +174,40 @@ function editSelection(db: Database.Database, q: SelectionRequest, token: string
 }
 export function registerSelections(app: FastifyInstance, db: Database.Database) {
   db.exec(
-    'CREATE TEMP TABLE library_selections(token TEXT PRIMARY KEY,mode TEXT,used INTEGER); CREATE TEMP TABLE library_selected(token TEXT,asset_id TEXT,PRIMARY KEY(token,asset_id)) WITHOUT ROWID;',
+    'CREATE TEMP TABLE library_selections(token TEXT PRIMARY KEY,mode TEXT,used INTEGER,restore INTEGER); CREATE TEMP TABLE library_selected(token TEXT,asset_id TEXT,PRIMARY KEY(token,asset_id)) WITHOUT ROWID;',
   );
   const drop = (token: string) => {
     db.prepare('DELETE FROM library_selected WHERE token=?').run(token);
     db.prepare('DELETE FROM library_selections WHERE token=?').run(token);
   };
-  const create = (mode: Mode) => {
+  const create = (mode: Mode, restore = false) => {
     const token = randomUUID();
-    db.prepare('INSERT INTO library_selections VALUES (?,?,?)').run(token, mode, Date.now());
+    db.prepare('INSERT INTO library_selections VALUES (?,?,?,?)').run(
+      token,
+      mode,
+      Date.now(),
+      Number(restore),
+    );
     return token;
   };
+  const membership = db.transaction((q: SelectionRequest, token: string, target: string) => {
+    const undoing = q.action === 'undo';
+    const add = undoing
+      ? !!db.prepare('SELECT 1 FROM library_selections WHERE token=? AND restore=1').get(token)
+      : q.action === 'add';
+    const change = undoing ? token : create(q.mode, !add);
+    if (!undoing)
+      db.prepare(
+        `INSERT INTO library_selected SELECT @change,id FROM assets WHERE id IN (${members}) AND id ${add ? 'NOT IN' : 'IN'} (SELECT asset_id FROM collection_assets WHERE collection_id=@target)`,
+      ).run({ change, token, target });
+    db.prepare(
+      add
+        ? `INSERT OR IGNORE INTO collection_assets SELECT @target,id FROM assets WHERE id IN (${members})`
+        : `DELETE FROM collection_assets WHERE collection_id=@target AND asset_id IN (${members})`,
+    ).run({ target, token: change });
+    if (undoing) drop(token);
+    return undoing ? undefined : change;
+  });
   const favorites = (q: SelectionRequest, token: string) => {
     if (q.days || q.action === 'inspect' || q.action === 'preview') return undefined;
     const allFavorite = !db
@@ -262,20 +285,7 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
           !db.prepare('SELECT id FROM collections WHERE id=? AND mode=?').get(target, q.mode)
         )
           return reply.code(409).send({ error: { message: 'Collection is no longer available.' } });
-        db.transaction(() => {
-          if (q.action === 'add') {
-            result.undo = create(q.mode);
-            db.prepare(
-              `INSERT INTO library_selected SELECT @undo,id FROM assets WHERE id IN (${members}) AND id NOT IN (SELECT asset_id FROM collection_assets WHERE collection_id=@target)`,
-            ).run({ undo: result.undo, token, target });
-            db.prepare(
-              `INSERT OR IGNORE INTO collection_assets SELECT @target,asset_id FROM library_selected WHERE token=@undo`,
-            ).run({ target, undo: result.undo });
-          } else
-            db.prepare(
-              `DELETE FROM collection_assets WHERE collection_id=@target AND asset_id IN (${members})`,
-            ).run({ target, token });
-        })();
+        result.undo = membership(q, token, target);
       }
       result.count =
         db
@@ -295,7 +305,6 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
             `SELECT a.id,a.kind FROM library_selected s JOIN assets a ON a.id=s.asset_id WHERE s.token=@token ORDER BY s.asset_id LIMIT 7`,
           )
           .all({ token });
-      if (q.action === 'undo') drop(token);
       if (result.count && q.action === 'inspect')
         result.collections = db
           .prepare<[string, Mode, number], { collection_id: string }>(

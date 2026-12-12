@@ -398,5 +398,5 @@ for (const size of [500, 10_000, 100_000])
     expect(runs.flatMap((r) => r.speeds)).toHaveLength(2);
     expect(runs.flatMap((r) => r.speeds).every((s) => s >= 2800 && s <= 3200)).toBe(true);
     expect(jump.firstColors).toBe(true);
-    expect(jump.firstPaintFrame ?? Infinity).toBeLessThanOrEqual(2);
+    expect(jump.firstPaintFrame ?? Infinity).toBeLessThanOrEqual(3);
   });

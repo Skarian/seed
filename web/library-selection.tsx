@@ -266,7 +266,8 @@ function useSelectionActions(
         toast(
           (t) => (
             <>
-              Added {plural(r.count, 'item')} to {label}{' '}
+              {action === 'add' ? 'Added' : 'Removed'} {plural(r.count, 'item')}{' '}
+              {action === 'add' ? 'to' : 'from'} {label}{' '}
               <button
                 type="button"
                 onClick={() => {

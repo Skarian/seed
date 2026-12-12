@@ -321,7 +321,7 @@ export function SelectionDialogs({ state }: SelectionProps) {
 
 export function CollectionChoices({ state }: { state: SelectionProps['state'] }) {
   const { search, setSearch, collections, setName, setDialog, token, send, changeItems } = state;
-  const [included, setIncluded] = useState<string[]>([]);
+  const [included, setIncluded] = useState<string[]>();
   useEffect(() => {
     let active = true;
     if (token)
@@ -337,7 +337,6 @@ export function CollectionChoices({ state }: { state: SelectionProps['state'] })
 
   return (
     <>
-      {' '}
       <TextInput
         aria-label="Find a collection"
         placeholder="Find a collection"
@@ -351,11 +350,15 @@ export function CollectionChoices({ state }: { state: SelectionProps['state'] })
             key={c.id}
             className="flex w-full min-h-11 justify-between"
             variant="ghost"
-            onClick={() => void changeItems('add', c.id, c.name)}
+            disabled={!included || state.busy}
+            aria-pressed={included?.includes(c.id) ?? false}
+            onClick={() =>
+              void changeItems(included?.includes(c.id) ? 'remove' : 'add', c.id, c.name)
+            }
           >
-            {icons.collect}
+            {icons.folder}
             {c.name}
-            <span className="ml-auto">{included.includes(c.id) ? <CheckIcon /> : c.count}</span>
+            <span className="ml-auto">{included?.includes(c.id) ? <CheckIcon /> : c.count}</span>
           </Button>
         ))}
       <Button
