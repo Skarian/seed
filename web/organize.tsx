@@ -229,11 +229,11 @@ export function ViewerDetails(props: {
               Copy
             </Pill>
           </div>
-          <p
-            className={`rounded-lg border border-line bg-sunken px-3 py-2 whitespace-pre-wrap ${expanded ? '' : 'line-clamp-10'}`}
-          >
-            {prompt}
-          </p>
+          <div className="rounded-lg border border-line bg-sunken px-3 py-2">
+            <p className={expanded ? 'whitespace-pre-wrap' : 'line-clamp-10 whitespace-pre-wrap'}>
+              {prompt}
+            </p>
+          </div>
           <button
             type="button"
             className="min-h-11 text-sm font-medium text-accent-ink"

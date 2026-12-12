@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
-import { RequestHeader, requestAttachments, requestWidth } from './chat-request.js';
+import { RequestHeader, requestAttachments } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
 import { Markdown } from './markdown.js';
 import { Transcript } from './chat-transcript.js';
@@ -121,14 +121,9 @@ function Message(props: {
       ))}
     </div>
   );
+  const fitContent = user && !requests.length && 'justify-items-end';
   return (
-    <div
-      className={cx(
-        'grid grid-cols-1 gap-2',
-        user && 'ml-auto',
-        requests.length ? requestWidth : user && 'w-[85%] justify-items-end',
-      )}
-    >
+    <div className={cx('grid grid-cols-1 gap-2', user && 'ml-auto w-chat-lane', fitContent)}>
       {user && <span className="sr-only">You</span>}
       {message.transcript && <Transcript transcript={message.transcript} />}
       {!message.transcript && message.reasoning_text && (
