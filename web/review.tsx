@@ -116,7 +116,6 @@ type Props = {
   revision?: number;
   onClose: () => void;
   onMention: (card: string) => void;
-  onStop?: () => void;
 };
 export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Props) {
   const actions = useChatActions();
@@ -165,7 +164,6 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
   );
   const notice =
     error || (!historical && ((status === 'refused' && revision.start_error) || issues[0]));
-  const stop = props.onStop;
   return (
     <Dialog
       title={workflowNames[card.workflow]}
@@ -189,14 +187,13 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
             {historical && <span className="ml-2">Earlier revision · read-only</span>}
           </Stepper>
         )}
-        {stop && working && (
+        {status === 'preparing' && (
           <Button
             size="sm"
             variant="secondary"
             className="ml-auto"
             onClick={() => {
-              stop();
-              onClose();
+              run(() => actions.decide(chat.id, card.id, revision.number, false).then(onClose));
             }}
           >
             Cancel

@@ -61,7 +61,7 @@ export function ChatDialogs() {
   return (
     <Confirm
       title="Delete chat?"
-      description="Uploaded and generated media stays in Library. Stop active generation before deleting a chat."
+      description="Generations already running or queued will finish, and everything they make stays in Library."
       action="Delete chat"
       onClose={close}
       onConfirm={async () => {

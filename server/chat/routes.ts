@@ -3,7 +3,7 @@ import { gzip } from 'node:zlib';
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import * as api from '../../shared/contracts/chat.js';
-import { EmptyBody, ModeBody, type Deleted, type IdParams } from '../../shared/contracts/common.js';
+import { EmptyBody, ModeBody, type Deleted, IdParams } from '../../shared/contracts/common.js';
 import type { Chats } from './service.js';
 import { conflict, errorMessage } from '../core/http.js';
 /** Chat routes take the chat id, and card routes the card, from the path. */
@@ -60,7 +60,7 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     let unsubscribe: () => void;
     try {
       unsubscribe = chats.subscribe(request.params.id, (value) => {
-        if (!reply.raw.destroyed) reply.raw.write('data: ' + JSON.stringify(value) + '\n\n');
+        if (reply.raw.writable) reply.raw.write('data: ' + JSON.stringify(value) + '\n\n');
       });
     } catch {
       reply.code(404).send({ error: { message: 'Chat not found.' } });
@@ -108,8 +108,8 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   );
   app.delete(
     '/api/v1/chats/:id',
-    perform((_, id): Deleted => {
-      chats.delete(id);
+    perform(async (_, id): Promise<Deleted> => {
+      await chats.delete(id);
       return { deleted: true };
     }),
   );
@@ -123,6 +123,22 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     { bodyLimit: 256 * 1024, schema: { body: api.ChatMessageBody } },
     perform<api.ChatMessageBody>((r, id) => chats.send(id, r.body)),
   );
+  app.post(
+    '/api/v1/chats/:id/messages/send',
+    { schema: { body: EmptyBody } },
+    perform((_, id) => chats.send(id)),
+  );
+  for (const action of ['hold', 'unhold'] as const)
+    app.post(
+      '/api/v1/chats/:id/messages/' + action,
+      { schema: { body: api.QueueEdit } },
+      perform<api.QueueEdit>((r, id) => chats.queue[action](id, r.body)),
+    );
+  app.post(
+    '/api/v1/chats/:id/messages/remove',
+    { schema: { body: IdParams } },
+    perform<IdParams>((r, id) => chats.removePending(id, r.body.id)),
+  );
   const cards = '/api/v1/chats/:id/cards/:card/';
   app.post(
     cards + 'decision',
@@ -131,20 +147,14 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
       chats.decide(id, card, r.body.revision, r.body.decision),
     ),
   );
-  app.post(
-    cards + 'revise',
-    cardRequest,
-    perform<api.CardRequestBody>((r, id, card) =>
-      chats.revise(id, card, r.body.revision, r.body.request),
-    ),
-  );
-  app.post(
-    cards + 'restore',
-    cardRequest,
-    perform<api.CardRequestBody>((r, id, card) =>
-      chats.restore(id, card, r.body.revision, r.body.request),
-    ),
-  );
+  for (const action of ['revise', 'restore'] as const)
+    app.post(
+      cards + action,
+      cardRequest,
+      perform<api.CardRequestBody>((r, id, card) =>
+        chats[action](id, card, r.body.revision, r.body.request),
+      ),
+    );
   app.post(
     cards + 'repeat',
     cardSchema(api.CardRepeatBody),

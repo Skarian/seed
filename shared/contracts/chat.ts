@@ -60,7 +60,7 @@ export const ChatGroup = Type.Object({
 export type ChatGroup = Static<typeof ChatGroup>;
 export const TurnStep = Type.Object({
   id: Type.String(),
-  kind: Type.Enum(['reasoning', 'text', 'tool']),
+  kind: Type.Enum(['reasoning', 'text', 'tool', 'user']),
   text: optional.string,
   name: optional.string,
   input: Type.Optional(Type.Unknown()),
@@ -80,6 +80,7 @@ export const TurnTranscript = Type.Object({
 export type TurnTranscript = Static<typeof TurnTranscript>;
 export const ChatMessage = Type.Object({
   id: Type.String(),
+  workflow: Type.Optional(Workflow),
   role: Type.Enum(['user', 'assistant', 'event']),
   text: Type.String(),
   mention_bindings: Type.Optional(Type.Array(MentionBinding)),
@@ -98,6 +99,7 @@ export const ChatView = Type.Object({
   epoch: Type.Number(),
   reasoning: Type.Boolean(),
   messages: Type.Array(ChatMessage),
+  queued: Type.Optional(Type.Array(ChatMessage)),
   groups: Type.Array(ChatGroup),
   assets: strings,
   partial: optional.string,
@@ -165,8 +167,14 @@ export type ChatSettings = Static<typeof ChatSettings>;
 const mentionInput = Type.Pick(MentionBinding, ['token', 'asset_id', 'input_id', 'channel'], {
   additionalProperties: false,
 });
+export const QueueEdit = Closed({
+  id: Type.String(),
+  token: Type.String({ minLength: 1, maxLength: 64 }),
+});
+export type QueueEdit = Static<typeof QueueEdit>;
 export const ChatMessageBody = Closed({
   version,
+  edit: Type.Optional(QueueEdit),
   text: Type.String({ minLength: 1, maxLength: 16000 }),
   assets: Type.Array(Type.String(), { maxItems: 24 }),
   mention_bindings: Type.Optional(Type.Array(mentionInput, { maxItems: 100 })),

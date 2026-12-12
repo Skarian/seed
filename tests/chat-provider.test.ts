@@ -32,13 +32,12 @@ const done = {
 };
 
 describe('Seed Pi/OpenRouter integration', () => {
-  it('sends zero tools before activation and explicitly disables reasoning', async () => {
+  it('sends zero tools before activation and defaults reasoning to off', async () => {
     const requests: ProviderBody[] = [];
     const accounting: ChatAccounting[] = [];
     const agent = createChatAgent({
       apiKey: 'fake',
       systemPrompt: 'Chat',
-      reasoning: false,
       onAccounting: (value) => accounting.push(value),
       fetch: (_url, init) => {
         requests.push(providerBody(init));
@@ -76,6 +75,7 @@ describe('Seed Pi/OpenRouter integration', () => {
     const agent = createChatAgent({
       apiKey: 'fake',
       systemPrompt: 'Workflow guide',
+      reasoning: true,
       tools: () => [
         {
           name: 'prepare_video',

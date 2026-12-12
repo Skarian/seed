@@ -268,9 +268,10 @@ export function requestTools(
         throw Error(
           `This request is ${named.workflow}. Call use_workflow with ${named.workflow} to edit it, or create a new request in ${workflow}.`,
         );
-      if (!group?.cards.includes(named) || latest(named).job_ids.length)
-        return { group, base: named };
-      if (snapshots.get(named.id) !== latest(named).number)
+      const revision = latest(named);
+      const starting = revision.decision === 'approved' && !revision.start_error;
+      if (!group?.cards.includes(named) || starting) return { group, base: named };
+      if (snapshots.get(named.id) !== revision.number)
         throw Error(
           'Request changed after this agent started. Read the current request before editing; no changes were saved.',
         );
@@ -380,15 +381,13 @@ export function turnTools(
   store: ChatStore,
   turn: { id: string; epoch: number; runId: string },
   assets: ToolAsset[],
-  options: { workflow?: WorkflowId; readInput?: AgentTool<TSchema, object> },
+  options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object> },
 ) {
   let active = options.workflow;
+  const video = (a: ToolAsset) => a.kind === 'video';
   const forWorkflow = requestTools(store, turn, assets);
   const { mode } = store.get(turn.id);
-  // use_workflow makes a workflow active: its guide and LoRAs go to the agent. A model often
-  // calls it together with create_request, and a reply's calls run with the tools it was sent,
-  // so the request tools are always offered and save in the workflow active when they run. Their
-  // schema is the active workflow's; before one is active, any arguments reach that check.
+  // Calls can share a reply with use_workflow. Offer both tools and check the active workflow at execution.
   const use = {
     name: 'use_workflow',
     label: 'Use workflow',
@@ -406,20 +405,20 @@ export function turnTools(
     },
   };
   const request = (name: string): AgentTool<TSchema, object> => {
-    const of = (workflow?: WorkflowId) =>
-      workflow && forWorkflow(workflow).find((t) => t.name === name);
+    const tool = () => active && forWorkflow(active).find((t) => t.name === name);
     const idle = { name, label: name, description: 'Call use_workflow first.' };
     return {
-      ...(of(active) || { ...idle, parameters: Type.Object({}) }),
+      ...(tool() || { ...idle, parameters: Type.Object({}) }),
       execute: (call: string, raw: unknown) =>
-        of(active)?.execute(call, raw) ??
+        tool()?.execute(call, raw) ??
         Promise.reject(new Error('No workflow is active. Call use_workflow first.')),
     };
   };
+
   return (): AgentTool<TSchema, object>[] => [
     use,
     request('create_request'),
     request('edit_request'),
-    ...(active === 'reference-to-video' && options.readInput ? [options.readInput] : []),
+    ...(active === 'reference-to-video' && assets.some(video) ? [options.readInput] : []),
   ];
 }

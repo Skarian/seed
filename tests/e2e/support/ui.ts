@@ -147,6 +147,12 @@ export async function stepPreview(preview: Locator, noun: string, by: -1 | 1) {
   await preview.getByRole('button', { name: `${by < 0 ? 'Previous' : 'Next'} ${noun}` }).click();
 }
 
+export function gate() {
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  return { wait, release };
+}
+
 /** Sends a chat message. The assistant picks the workflow unless a slash command names one. */
 export async function send(page: Page, text = '', workflow?: string) {
   const composer = page.getByRole('combobox', { name: 'Chat message' });
@@ -157,7 +163,7 @@ export async function send(page: Page, text = '', workflow?: string) {
     await composer.press('Enter');
   }
   if (text) await composer.pressSequentially(text);
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('button', { name: /^(Send|Steer)$/ }).click();
 }
 
 // The strip may scroll internally. Its selected slot and the viewer chrome must fit on screen.

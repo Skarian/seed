@@ -2,6 +2,7 @@ import type { ChatDetails } from '../../shared/contracts/chat.js';
 import { test, expect } from './support/seed.js';
 import {
   clickInSidebar,
+  gate,
   expectChat,
   expectWorkerStatus,
   openContextMenu,
@@ -114,19 +115,149 @@ test('a chat has its own address that opens it in a new tab', async ({ page, see
   await tab.close();
 });
 
-test('stopping a chat cancels its running jobs', async ({ page, seed }) => {
-  await seed.rent('image');
-  await expectWorkerStatus(page, '1 ready');
-  seed.gpu.scenario.generation = 'hold';
-  await page.goto('/chat');
-  await send(page, 'A mountain lake at dawn please');
-  await page.getByRole('button', { name: 'Approve' }).click();
-  await page.getByRole('button', { name: 'Stop' }).click();
-  await expect(page.getByText('Stop this chat?')).toBeVisible();
-  await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
-  const card = page.getByRole('article', { name: 'Text to image request' });
-  await expect(card.locator('header').getByText('Cancelled', { exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Cancelled' })).toHaveCount(0);
+test.describe('while a request is generating', () => {
+  test.beforeEach(async ({ page, seed, isMobile }) => {
+    if (isMobile) await page.setViewportSize({ width: 384, height: 824 });
+    await seed.rent('image');
+    await expectWorkerStatus(page, '1 ready');
+    seed.gpu.scenario.generation = 'hold';
+    await page.goto('/chat');
+    await send(page, 'A mountain lake at dawn please');
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(
+      page.locator('article header').getByText('Running', { exact: true }),
+    ).toBeVisible();
+  });
+
+  for (const steer of [true, false])
+    test(
+      steer
+        ? 'steer between tool and model calls'
+        : 'deliver pending messages together after the turn ends',
+      async ({ page, seed }) => {
+        const { wait, release } = gate();
+        seed.chat.say(steer ? { workflow: 'text-to-image', wait } : { text: 'First reply', wait }, {
+          text: 'Batch reply',
+        });
+        const before = seed.chat.bodies.length;
+        const pending = page.getByRole('button', { name: 'Remove', exact: true });
+        try {
+          await send(page, 'Think about the next scene');
+          for (const text of ['Green trees', 'More mist', 'At sunset']) await send(page, text);
+          await expect(pending).toHaveCount(3);
+          await send(page, 'Discard this');
+          await expect(pending).toHaveCount(4);
+          await expect(
+            page.getByRole('group', { name: 'Queued message 4 of 4, not sent' }),
+          ).toBeVisible();
+          await page.reload();
+          await pending.last().click();
+          const second = page.getByRole('group', { name: 'Queued message 2 of 3, not sent' });
+          await second.getByRole('button', { name: 'Edit' }).click();
+          const editor = page.getByRole('combobox', { name: 'Chat message' });
+          await expect(editor).toHaveText('More mist');
+          await editor.press('End');
+          await editor.pressSequentially(' at dawn');
+          await page.getByRole('button', { name: 'Update', exact: true }).click();
+          await expect(second).toContainText('More mist at dawn');
+          await expect(pending).toHaveCount(3);
+          expect(seed.chat.bodies.length).toBe(before + 1);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+        } finally {
+          release();
+        }
+        await expect(page.getByText('Batch reply')).toBeVisible();
+        await expect(pending).toHaveCount(0);
+        expect(seed.chat.bodies.length).toBe(before + 2);
+        const messages = seed.chat.bodies.at(-1)?.messages ?? [];
+        const context = JSON.stringify(messages.at(-1));
+        expect(context).toMatch(/Green trees.*More mist at dawn.*At sunset/);
+        expect(context).not.toContain('Discard this');
+        expect(messages.at(-2)?.role === 'tool').toBe(steer);
+        await expect(page.getByRole('button', { name: /^Worked for/ })).toHaveCount(steer ? 2 : 3);
+        await page
+          .getByRole('article')
+          .getByRole('button', { name: 'Cancel', exact: true })
+          .click();
+        await expect(page.locator('article header')).toContainText('Cancelled');
+      },
+    );
+
+  test('Stop leaves messages pending until Resume and the job completes', async ({
+    page,
+    seed,
+  }) => {
+    const before = seed.chat.bodies.length;
+    seed.chat.say('until stopped', { text: 'Resumed reply' });
+    await send(page, 'Consider another scene');
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    const submit = page.getByRole('button', { name: 'Steer', exact: true });
+    await expect(stop).toBeVisible();
+    await expect(submit).toHaveCount(0);
+    await page.getByRole('combobox', { name: 'Chat message' }).pressSequentially('Keep the water');
+    await expect(stop).toHaveCount(0);
+    await submit.click();
+    await send(page, 'Remove this one');
+    const pending = page.getByRole('button', { name: 'Remove', exact: true });
+    await expect(pending).toHaveCount(2);
+    const stopRequest = gate();
+    await page.route('**/chats/*/stop', async (route) => {
+      await stopRequest.wait;
+      await route.continue();
+    });
+    await stop.click();
+    try {
+      await expect(page.getByRole('button', { name: 'Stopping…' })).toBeDisabled();
+    } finally {
+      stopRequest.release();
+    }
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled();
+    await page.reload();
+    await expect(pending).toHaveCount(2);
+    await pending.last().click();
+    await expect(pending).toHaveCount(1);
+    expect(seed.chat.bodies.length).toBe(before + 1);
+    await expect(
+      page.getByRole('group', { name: 'Queued message 1 of 1, not sent' }),
+    ).toBeVisible();
+    await page
+      .getByRole('form', { name: 'Message' })
+      .getByRole('button', { name: 'Resume' })
+      .click();
+    await expect(page.getByText('Resumed reply')).toBeVisible();
+    await expect(pending).toHaveCount(0);
+    const context = JSON.stringify(seed.chat.bodies.at(-1)?.messages);
+    expect(context).toContain('Keep the water');
+    expect(context).not.toContain('Remove this one');
+    await expect(page.locator('article header')).toContainText('Running');
+    seed.gpu.scenario.generation = 'ok';
+    await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
+  });
+
+  test('delete while thinking and receive the running output in Library', async ({
+    page,
+    seed,
+  }) => {
+    seed.chat.say('until stopped');
+    await send(page, 'Consider another angle');
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await send(page, 'Keep the lake');
+    await expect(page.getByRole('group', { name: /Queued message/ })).toBeVisible();
+    const calls = seed.chat.bodies.length;
+    await openContextMenu(
+      page,
+      (await sidebar(page)).getByRole('button', { name: /Open chat: Mountain lake/ }),
+    );
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'Delete chat' }).click();
+    await expectChat(page, 'Mountain lake', false);
+    seed.gpu.scenario.generation = 'ok';
+    await page.goto('/library');
+    await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeVisible();
+    expect(seed.chat.bodies).toHaveLength(calls);
+  });
 });
 
 test('branch from a chat output or its request card', async ({ page, seed }) => {

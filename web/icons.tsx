@@ -40,6 +40,10 @@ export const icons = {
   menu: svg(<path d="M3.5 6h13M3.5 10h13M3.5 14h13" />),
   close: svg(<path d="m5.5 5.5 9 9m0-9-9 9" />),
   plus: svg(<path d="M10 4.5v11M4.5 10h11" />),
+  send: svg(<path d="M10 16V4m-5.5 5.5L10 4l5.5 5.5" strokeWidth="1.8" />),
+  steer: svg(<path d="M3.5 16v-4a5 5 0 0 1 5-5H17m-5-5 5 5-5 5" strokeWidth="1.8" />),
+  check: svg(<path d="m3.5 10 4.5 4.5L16.5 6" strokeWidth="1.8" />),
+  stop: svg(<rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />),
   star: svg(<path d={star} />),
   starred: svg(<path d={star} />, { fill: 'currentColor' }),
   folder: svg(

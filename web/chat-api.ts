@@ -9,11 +9,12 @@ import type {
   ChatConfig,
   ChatDetails,
   ChatMessage,
+  ChatMessageBody,
   ChatSettings,
   ChatSummary,
+  QueueEdit,
 } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
-import type { WorkflowId } from '../shared/studio.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { api, jobsChanged, keys, outputPoll, read } from './api.js';
@@ -83,8 +84,8 @@ export function useChat(id: string | undefined) {
       const next = current && patch(current, event.data);
       if (!current || !next) return;
       client.setQueryData(cached, next);
-      // The stream carries the reply, not the cards and jobs: read those once a turn settles.
-      if (next.activity === 'idle' || next.activity === 'preparing') refresh();
+      // Read queued messages and cards when the version changes or the turn settles.
+      if (next.version > current.version || next.activity !== 'thinking') refresh();
     };
     return () => source.close();
   }, [client, id]);
@@ -175,17 +176,14 @@ function offerWorkers(client: QueryClient, request: GenerationRequest) {
     useStore.getState().openWorkers(isVideoWorkflow(request.workflow) ? 'video' : 'image');
 }
 
-export type MessageBody = {
-  text: string;
-  assets: string[];
-  mention_bindings: Array<{
-    token: string;
-    asset_id: string;
-    input_id?: string;
-    channel?: 'audio';
-  }>;
-  workflow?: WorkflowId;
-};
+export const hold = (
+  id: string,
+  { id: message, token }: QueueEdit,
+  action: 'hold' | 'unhold' = 'hold',
+) =>
+  api<{ held: boolean }>(`/chats/${encode(id)}/messages/${action}`, ['held'], {
+    body: { id: message, token },
+  });
 
 /** Every chat action. Each answers with the chat, which goes through the version floor. */
 export function useChatActions() {
@@ -198,15 +196,15 @@ export function useChatActions() {
       const { version } = await latest(client, id);
       return post(client, `/chats/${encode(id)}`, { version, ...change }, 'PATCH');
     },
-    send: async (id: string, body: MessageBody) => {
+    send: async (id: string, body: Omit<ChatMessageBody, 'version'>) => {
       const { version } = await latest(client, id);
-      return post(client, `/chats/${encode(id)}/messages`, { version, ...body });
+      const result = await post(client, `/chats/${encode(id)}/messages`, { version, ...body });
+      return field(result, 'updated') !== false;
     },
-    stop: async (id: string) => {
-      const chat = await post(client, `/chats/${encode(id)}/stop`, {});
-      jobsChanged(client);
-      return chat;
-    },
+    sendQueued: (id: string) => post(client, `/chats/${encode(id)}/messages/send`, {}),
+    removePending: (id: string, message: string) =>
+      post(client, `/chats/${encode(id)}/messages/remove`, { id: message }),
+    stop: (id: string) => post(client, `/chats/${encode(id)}/stop`, {}),
     remove: async (id: string) => {
       await api<object>(`/chats/${encode(id)}`, [], { method: 'DELETE' });
       client.removeQueries({ queryKey: chatKeys.chat(id) });
@@ -217,8 +215,7 @@ export function useChatActions() {
       const chat = await post(client, card(id, cardId, 'decision'), { revision, decision });
       const group = chat.groups.find((item) => item.cards.some((entry) => entry.id === cardId));
       const latestRevision = group?.cards.find((item) => item.id === cardId)?.revisions.at(-1);
-      // A request stopped while it was starting will not run, so it needs no workers.
-      if (approved && group?.state !== 'stopped' && latestRevision)
+      if (approved && latestRevision?.decision === 'approved')
         offerWorkers(client, latestRevision.request);
       jobsChanged(client);
       return chat;

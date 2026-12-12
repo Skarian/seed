@@ -6,11 +6,14 @@ import { Type } from 'typebox';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { ffmpegPath as ffmpeg } from '../core/runtime.js';
+import type { ChatCard, ChatMessage } from '../../shared/contracts/chat.js';
+import { latest, type ChatStore, type StoredChat } from './store.js';
+import { settingsOnlyMessage } from './context.js';
 import type { ToolAsset } from './tool-inputs.js';
 const exec = promisify(execFile);
 const maxImages = 12;
 type Asset = { id: string; kind: string; relative_path: string; metadata?: { duration?: number } };
-export type VisualRange = { start_seconds: number; duration_seconds: number; input_id?: string };
+type VisualRange = { start_seconds: number; duration_seconds: number; input_id?: string };
 type Evidence = {
   asset_id: string;
   input_id?: string;
@@ -248,4 +251,46 @@ export function createReadInputTool(options: {
       return { content: [{ type: 'text', text: JSON.stringify(details) }, ...images], details };
     },
   };
+}
+
+/** The attachments a turn shows the agent: new, mentioned and request inputs, or else the
+ * latest attachments, unless the message only changes settings. */
+export function selectedAssets(
+  store: ChatStore,
+  chat: StoredChat,
+  batch: ChatMessage[],
+  contextCards: ChatCard[],
+  inherit = true,
+) {
+  const assets = [...new Set(batch.flatMap((m) => m.assets))];
+  const mentioned = batch.flatMap((m) => m.mention_bindings?.map((b) => b.asset_id) ?? []);
+  const text = batch.map((m) => m.text).join('\n');
+  const settingsOnly = settingsOnlyMessage(text);
+  const inherited = settingsOnly
+    ? []
+    : contextCards.flatMap((c) => latest(c).request.references?.map((r) => r.asset_id) ?? []);
+  const priorInputs =
+    inherit && !assets.length && !inherited.length && !settingsOnly
+      ? (chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [])
+      : [];
+  const selected = [...new Set([...assets, ...mentioned, ...inherited, ...priorInputs])];
+  if (selected.filter((asset) => store.jobs.media.get(asset)?.kind === 'image').length > 9)
+    throw Error('Choose at most nine images for this message.');
+  return { selected, assets, text };
+}
+
+export function sampleInputs(store: ChatStore, selected: string[], contextCards: ChatCard[]) {
+  // Sample the clips the context requests chose from each video.
+  const ranges = new Map<string, VisualRange[]>();
+  for (const ref of contextCards.flatMap((c) => latest(c).request.references ?? []))
+    if (ref.range)
+      ranges.set(ref.asset_id, [
+        ...(ranges.get(ref.asset_id) ?? []),
+        { ...ref.range, input_id: ref.id },
+      ]);
+  return visualContext(
+    store.paths.data,
+    selected.map((assetId) => store.jobs.media.get(assetId)).filter((asset) => asset !== null),
+    ranges,
+  );
 }
