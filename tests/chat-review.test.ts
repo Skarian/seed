@@ -152,6 +152,21 @@ it('a request that fails to start admits no jobs until retried, and leaves start
     expect(jobs.all()).toHaveLength(2);
   }));
 
+it('finishes an approved submission before deleting its chat and keeps the job', () =>
+  scripted(async (studio) => {
+    const { chats, jobs } = studio;
+    const chat = await drafted(studio);
+    const card = chat.groups[0]?.cards[0];
+    if (!card) throw Error('Missing request');
+    const approval = chats.decide(chat.id, card.id, 1, 'approved');
+    const deletion = chats.delete(chat.id);
+    expect(chats.view(chat.id).activity).toBe('preparing');
+    const [submitted] = await Promise.all([approval, deletion]);
+    expect(submitted.jobs).toHaveLength(1);
+    expect(jobs.all().map((job) => job.id)).toEqual(submitted.jobs.map((job) => job.id));
+    expect(() => chats.view(chat.id)).toThrow('Chat not found.');
+  }));
+
 it('keeps preparing an approval across Stop and manual queue delivery', () =>
   scripted(async (studio) => {
     const { chats, jobs, queue } = studio;
@@ -365,6 +380,6 @@ it('reports current job states each turn and leaves jobs alone on Stop and delet
     chats.send(c.id, { version: c.version, text: 'Follow up', assets: [] });
     chats.stop(c.id);
     await idle(chats, c.id);
-    chats.delete(c.id);
+    await chats.delete(c.id);
     expect(jobs.get(job.id)?.state).toBe('running');
   }));

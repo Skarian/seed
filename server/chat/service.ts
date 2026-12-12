@@ -37,7 +37,7 @@ export class Chats {
   private db: Database.Database;
   private paths: StudioPaths;
   private jobs: Jobs;
-  private preparing = new Set<string>();
+  private preparing = new Map<string, Promise<void>>();
   private turns: ChatTurns;
   constructor(db: Database.Database, paths: StudioPaths, jobs: Jobs, transport?: typeof fetch) {
     this.store = new ChatStore(db, paths, jobs);
@@ -154,10 +154,14 @@ export class Chats {
     if (values.reasoning !== undefined) chat.reasoning = values.reasoning;
     return this.commit(chat);
   }
-  delete(id: string) {
+  async delete(id: string) {
     this.store.get(id);
-    if (this.working(id)) throw Error('Wait for the assistant or request preparation to finish.');
     this.turns.abortTitle(id);
+    // Both the turn and an approved submission read the chat again before they finish.
+    while (this.working(id)) {
+      this.stop(id);
+      await Promise.all([this.turns.settled(id), this.preparing.get(id)]);
+    }
     this.db.prepare('DELETE FROM chats WHERE id=?').run(id);
   }
   stop(id: string) {
@@ -252,7 +256,15 @@ export class Chats {
     // Persist the decision before any async work.
     chat.version++;
     this.store.save(chat);
-    if (prepare) await this.release(id, group.id, card.id);
+    if (prepare) {
+      const task = this.release(id, group.id, card.id);
+      this.preparing.set(id, task);
+      try {
+        await task;
+      } finally {
+        this.preparing.delete(id);
+      }
+    }
     return this.view(id);
   }
   /** Starts one approved request's jobs. The chat is read again before they commit, since the
@@ -262,7 +274,6 @@ export class Chats {
       const group = chat.groups.find((g) => g.id === groupId);
       return { group, card: group?.cards.find((c) => c.id === cardId) };
     };
-    this.preparing.add(id);
     try {
       await this.jobs.serialize(async () => {
         const chat = this.store.get(id),
@@ -316,9 +327,6 @@ export class Chats {
         chat.version++;
         this.store.save(chat);
       }
-    } finally {
-      // Keep the guard until stopped preparation drains; its finally must not clear a newer attempt.
-      this.preparing.delete(id);
     }
   }
   /** Opens a review group holding one new card. */
@@ -347,7 +355,7 @@ export class Chats {
         ? this.store.get(original.source.chat_id)
         : this.store.get(this.create(original.request.mode).id);
       if (this.working(chat.id) || openGroup(chat))
-        throw Error('Resolve current proposals in the original chat first.');
+        throw Error('Approve or cancel the open request in that chat first.');
       const request = {
         ...original.request,
         count: originals.length,
@@ -364,7 +372,8 @@ export class Chats {
   }
   private pastRevision(id: string, cardId: string, number: number) {
     const chat = this.store.get(id);
-    if (this.working(id) || openGroup(chat)) throw Error('Resolve current proposals first.');
+    if (this.working(id) || openGroup(chat))
+      throw Error('Approve or cancel the open request first.');
     const card = allCards(chat).find((c) => c.id === cardId),
       revision = card?.revisions.find((r) => r.number === number);
     if (!card || !revision) throw Error('Revision not found.');

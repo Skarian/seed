@@ -108,8 +108,8 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   );
   app.delete(
     '/api/v1/chats/:id',
-    perform((_, id): Deleted => {
-      chats.delete(id);
+    perform(async (_, id): Promise<Deleted> => {
+      await chats.delete(id);
       return { deleted: true };
     }),
   );

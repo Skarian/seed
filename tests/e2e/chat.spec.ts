@@ -236,7 +236,16 @@ test.describe('while a request is generating', () => {
     await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
   });
 
-  test('delete the chat and receive the output in Library', async ({ page, seed }) => {
+  test('delete while thinking and receive the running output in Library', async ({
+    page,
+    seed,
+  }) => {
+    seed.chat.say('until stopped');
+    await send(page, 'Consider another angle');
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await send(page, 'Keep the lake');
+    await expect(page.getByRole('group', { name: /Queued message/ })).toBeVisible();
+    const calls = seed.chat.bodies.length;
     await openContextMenu(
       page,
       (await sidebar(page)).getByRole('button', { name: /Open chat: Mountain lake/ }),
@@ -247,6 +256,7 @@ test.describe('while a request is generating', () => {
     seed.gpu.scenario.generation = 'ok';
     await page.goto('/library');
     await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeVisible();
+    expect(seed.chat.bodies).toHaveLength(calls);
   });
 });
 

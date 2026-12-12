@@ -101,13 +101,7 @@ function UserText(props: { text: string; onOpen: (asset: string) => void }) {
 }
 
 type Open = (assets: string[], initial: string) => void;
-function Message(props: {
-  chat: ChatDetails;
-  message: ChatMessage;
-  queued?: boolean;
-  onOpen: Open;
-  onReview: (card: string, revision?: number) => void;
-}) {
+function Message(props: TimelineProps & { message: ChatMessage; queued?: boolean }) {
   const { chat, message, onOpen } = props;
   const user = message.role === 'user';
   if (message.role === 'event')
@@ -148,7 +142,8 @@ function Message(props: {
         <div
           className={cx(
             'grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm',
-            props.queued ? 'border border-dashed border-line-strong text-muted' : 'bg-selected',
+            props.queued ? 'border border-dashed text-muted' : 'bg-selected',
+            props.editing === message.id ? 'border-accent/60' : 'border-line-strong',
           )}
         >
           {requests.map((item) => (
@@ -188,6 +183,8 @@ export function AssetPreview(props: { ids: string[]; initial: string; onClose: (
 }
 
 type TimelineProps = {
+  editing?: string;
+  onEdit: (message?: ChatMessage) => void;
   chat: ChatDetails;
   onReview: (card: string, revision?: number) => void;
   onMention: (card: string) => void;
@@ -237,9 +234,7 @@ function HistoryGroup({
   );
 }
 
-export function Timeline(
-  props: TimelineProps & { editing?: string; onEdit: (message?: ChatMessage) => void },
-) {
+export function Timeline(props: TimelineProps) {
   const { chat } = props;
   const actions = useChatActions();
   const { run, busy, error } = useRun();
@@ -276,13 +271,13 @@ export function Timeline(
               <Message {...props} message={message} queued />
               {props.editing === message.id ? (
                 <div className="flex items-center justify-end gap-2 text-sm text-muted">
-                  Editing in the composer
+                  <span>Editing</span>
                   <Button size="sm" variant="ghost" onClick={() => props.onEdit()}>
                     Cancel
                   </Button>
                 </div>
               ) : (
-                <div className="flex justify-end pointer-fine:opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100">
+                <div className="flex justify-end pointer-fine:opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [&_svg]:size-[18px] [&_svg]:shrink-0">
                   <IconButton
                     label="Edit"
                     size="sm"

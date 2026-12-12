@@ -40,7 +40,7 @@ it('shipped prompt copies are editable, preserved and loaded next run', () =>
   }));
 
 it('filters exact modes before pagination and preserves media when deleting chat', () =>
-  withChats(({ db, chats }) => {
+  withChats(async ({ db, chats }) => {
     for (let i = 0; i < 70; i++)
       db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
         'asset-' + String(i),
@@ -52,7 +52,7 @@ it('filters exact modes before pagination and preserves media when deleting chat
       );
     expect(listAssets(db, '', 50, 'sfw')).toHaveLength(10);
     expect(listAssets(db, '', 50, 'nsfw')).toHaveLength(50);
-    chats.delete(chats.create('sfw').id);
+    await chats.delete(chats.create('sfw').id);
     expect(listAssets(db, '', 100)).toHaveLength(70);
   }));
 

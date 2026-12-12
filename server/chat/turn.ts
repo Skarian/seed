@@ -397,7 +397,7 @@ export class ChatTurns {
   active() {
     return [...this.tasks.keys()];
   }
-  settled() {
-    return Promise.allSettled(this.tasks.values());
+  settled(id?: string) {
+    return id === undefined ? Promise.allSettled(this.tasks.values()) : this.tasks.get(id);
   }
 }

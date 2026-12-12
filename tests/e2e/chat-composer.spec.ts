@@ -74,7 +74,7 @@ test('edit a queued mention in the composer and restore the previous draft', asy
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await editor.pressSequentially('Unsent draft');
   await edit.click();
-  await expect(queued).toContainText('Editing in the composer');
+  await expect(queued.getByText('Editing', { exact: true })).toBeVisible();
   await expect(editor.getByRole('button', { name: 'Picture 1' })).toBeVisible();
   await expect(editor).not.toContainText('asset:');
   await queued.getByRole('button', { name: 'Cancel' }).click();
@@ -118,7 +118,7 @@ test('delivery during Update keeps the edit available without sending twice', as
     turn.release();
     update.release();
   }
-  await expect(page.getByText(/Send your changes as a follow-up/)).toBeVisible();
+  await expect(page.getByText('Original sent', { exact: true })).toBeVisible();
   await expect(composer(page)).toHaveText('A grey sky');
   expect(seed.chat.bodies).toHaveLength(2);
 });

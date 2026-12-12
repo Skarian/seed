@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatDetails, ChatMessage } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
 import { ApiError, errorText } from './api.js';
@@ -91,9 +91,6 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
         !message.mention_bindings?.some((binding) => binding.asset_id === item.id),
     );
     if (files?.length) void editInputs.add(files, false);
-    requestAnimationFrame(() =>
-      composer.current?.focus(requestAttachments(chat, message.text).body.length),
-    );
   };
   const [preview, setPreview] = useState<{ ids: string[]; initial: string }>();
   const composer = useRef<ComposerHandle>(null);
@@ -205,6 +202,9 @@ function ComposerBar(props: BarProps) {
   );
   const [local, setLocal] = useState({ reasoning: false });
   const { body, requests } = requestAttachments(chat, text);
+  useLayoutEffect(() => {
+    if (editing) composer.current?.focus(requestAttachments(undefined, editing.text).body.length);
+  }, [editing, composer]);
   const prefix = requests.map((item) => item.token + ' ').join('');
   const mentions = useMentions(chat, inputs, text, props.onOpen, requests, draft.branch);
   const reasoning = chat?.reasoning ?? local.reasoning;
@@ -282,7 +282,9 @@ function ComposerBar(props: BarProps) {
               </Button>
             }
           >
-            This message is no longer queued. Send your changes as a follow-up?
+            {chat?.messages.some((item) => item.id === editing?.id)
+              ? 'Original sent'
+              : 'No longer queued'}
           </Notice>
         )}
         {requests.map((item) => (

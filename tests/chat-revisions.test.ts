@@ -43,7 +43,7 @@ it('retries only the selected output as an unsubmitted chat review', () =>
     expect(jobs.all()).toHaveLength(2);
     expect(() =>
       chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id }),
-    ).toThrow('Resolve current');
+    ).toThrow('Approve or cancel the open request first.');
     await chats.decide(c.id, c.groups.at(-1)!.cards[0]!.id, 1, 'denied');
     c = chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id });
     expect(c.groups.at(-1)!.cards[0]!.revisions[0]!.request.seed).toBe('random');
@@ -71,7 +71,9 @@ it('branches Generate into a new chat and Chat back into its original conversati
     const branched = chats.branch([fromChat.id], true);
     expect(branched.id).toBe(c.id);
     expect(branched.groups.at(-1)!.cards[0]!.revisions[0]!.request.seed).toBe('random');
-    expect(() => chats.branch([fromChat.id], true)).toThrow('Resolve current');
+    expect(() => chats.branch([fromChat.id], true)).toThrow(
+      'Approve or cancel the open request in that chat first.',
+    );
     expect(jobs.all()).toHaveLength(2);
   }));
 
