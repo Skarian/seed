@@ -1,0 +1,25 @@
+{
+  "name": "forma-posing-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "vite --host 127.0.0.1 --port 4338 --strictPort",
+    "build": "vite build --base ./",
+    "test:e2e": "node tests/browser.ts",
+    "test": "node --test tests/geometry.ts",
+    "stress": "node tests/geometry.ts --stress",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ml-matrix": "6.12.1",
+    "three": "0.180.0",
+    "typebox": "1.4.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "26.6.12",
+    "@types/three": "0.180.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}
