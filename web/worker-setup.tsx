@@ -43,8 +43,10 @@ function preparationHint(worker: PoolWorker) {
     return `${downloadTime(prep.eta_seconds)} of downloads left. Engine startup follows.`;
   if (prep.bytes_total && prep.bytes_done >= prep.bytes_total)
     return 'Downloads finished. Checking files before engine startup.';
-  return prep.bytes_per_second == null
-    ? 'Files download directly to this worker. Transfer speed is not reported.'
+  if (prep.bytes_per_second == null)
+    return 'Files download directly to this worker. Transfer speed is not reported.';
+  return prep.bytes_per_second > 0
+    ? 'Files download directly to this worker.'
     : 'Measuring download speed. Files download directly to this worker.';
 }
 function freshness(prep: Preparation, serverTime?: string) {

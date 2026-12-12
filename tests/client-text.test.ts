@@ -117,6 +117,9 @@ describe('worker setup progress', () => {
     const resumed = setup({ preparation: prep({ bytes_per_second: 0, eta_seconds: null }) });
     expect(resumed).toContain('Measuring rate');
     expect(resumed).toContain('Measuring download speed. Files download directly to this worker.');
+    const noEta = setup({ preparation: prep({ eta_seconds: null }) });
+    expect(noEta).not.toContain('Measuring download speed');
+    expect(noEta).toContain('Files download directly to this worker.');
     const unreported = setup({ preparation: prep({ bytes_per_second: undefined }) });
     expect(unreported).toContain('Rate unavailable');
     expect(unreported).toContain('Transfer speed is not reported.');
