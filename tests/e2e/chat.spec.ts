@@ -39,11 +39,11 @@ test('revise a request before deciding on it', async ({ page }) => {
   // The card steps back to the revision it replaced, which can no longer be decided.
   const card = page.getByRole('article', { name: 'Text to image request' });
   await card.getByRole('button', { name: 'Previous request revision' }).click();
-  await expect(card.getByText('A quiet mountain lake at dawn')).toBeVisible();
+  await expect(card.getByText('1/2')).toBeVisible();
   await expect(card.getByText('Replaced')).toBeVisible();
   await expect(card.getByRole('button', { name: 'Deny' })).toBeHidden();
   await card.getByRole('button', { name: 'Next request revision' }).click();
-  await expect(card.getByText('A mountain lake at night')).toBeVisible();
+  await expect(card.getByText('2/2')).toBeVisible();
 
   await card.getByRole('button', { name: 'Deny' }).click();
   await expect(card.getByText('Denied')).toBeVisible();

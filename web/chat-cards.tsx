@@ -277,22 +277,24 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
         pending ? 'border-accent/40 shadow-float' : 'border-line',
       )}
     >
-      <header className="flex items-center gap-2 px-4 pt-3">
+      <header className="flex items-start gap-2 px-4 py-3">
         <FirstInput request={revision.request} onOpen={onOpen} />
-        <button
-          type="button"
-          onClick={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
-          aria-label={jobs.length ? 'View job details' : 'Review request'}
-          className="font-medium hover:underline"
-        >
-          {workflowNames[card.workflow]}
-        </button>
-        <span className="flex-1 text-sm text-subtle">
-          {`Request ${requestNumber(chat, card.id)}`}
-          {card.based_on && ` · based on Request ${requestNumber(chat, card.based_on.card_id)}`}
-          {' · '}
-          {count ? plural(count, 'input') : plural(revision.request.count, 'output')}
-        </span>
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
+            aria-label={jobs.length ? 'View job details' : 'Review request'}
+            className="font-medium hover:underline"
+          >
+            {workflowNames[card.workflow]}
+          </button>
+          <p className="text-sm text-subtle">
+            {`Request ${requestNumber(chat, card.id)}`}
+            {card.based_on && ` · based on Request ${requestNumber(chat, card.based_on.card_id)}`}
+            {count ? ` · ${plural(count, 'input')}` : ''}
+            {` · Quantity: ${revision.request.count}`}
+          </p>
+        </div>
         <Revisions revision={revision} revisions={revisions} />
         {editable && (
           <IconButton label="Edit request" size="sm" onClick={() => onReview(card.id)}>
@@ -300,9 +302,6 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
           </IconButton>
         )}
       </header>
-      <p className="line-clamp-3 whitespace-pre-wrap px-4 pb-3 pt-1 text-muted">
-        {revision.request.prompt}
-      </p>
       <LoraChips request={revision.request} />
       {jobs.length > 0 && (
         <div className="flex flex-wrap gap-2 px-4 pb-3">
@@ -322,9 +321,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
       )}
       <ErrorText className="px-4 pb-3">{error || status?.error}</ErrorText>
       <footer className="flex min-h-11 flex-wrap items-center justify-end gap-2 border-t border-line bg-sunken/60 px-4 py-2">
-        <span className="mr-auto text-sm font-medium text-muted">
-          {status?.label ?? (pending && 'Nothing runs until you approve.')}
-        </span>
+        <span className="mr-auto text-sm font-medium text-muted">{status?.label}</span>
         {list.map((action) => (
           <Button
             key={action.label}
