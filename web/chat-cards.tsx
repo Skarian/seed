@@ -367,13 +367,7 @@ export function RequestCard(props: CardProps) {
             jobs={jobs}
             initial={preview}
             onClose={() => setPreview(undefined)}
-            onEdit={(id) =>
-              branchJobs(
-                jobs.filter((job) => job.outputs.includes(id)),
-                false,
-                'chat',
-              )
-            }
+            chatName={chat.title}
           />
         )}
         {details && (

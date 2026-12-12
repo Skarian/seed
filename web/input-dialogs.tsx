@@ -132,8 +132,29 @@ export function InputPreview(props: { inputs: Inputs; id: string; onClose: () =>
     <MediaPreview
       label="Input preview"
       badge={inputs.labels.get(item.id)?.slice(1, -1) ?? frames[item.role]}
-      media={{ name, url, kind, width, height, duration, mime_type: item.type }}
-      noteId={item.asset_id}
+      media={{
+        id: item.asset_id,
+        file: item.file,
+        name,
+        url,
+        kind,
+        width,
+        height,
+        duration,
+        mime_type: item.type,
+      }}
+      localNote={
+        !item.asset_id && (
+          <Field label="Note">
+            <TextArea
+              aria-label="Asset note"
+              value={item.note ?? ''}
+              maxLength={4000}
+              onChange={(e) => inputs.update(item.id, { note: e.target.value })}
+            />
+          </Field>
+        )
+      }
       nav={{
         noun: 'input',
         index,
@@ -172,7 +193,11 @@ function NotesDialog({ inputs }: { inputs: Inputs }) {
         const note = (drafts[item.id] ?? before?.note ?? item.note ?? '').trim();
         if (!item.asset_id) inputs.update(item.id, { note });
         else if (before && note && note !== before.note)
-          await save.mutateAsync({ id: item.asset_id, note, revision: before.revision });
+          await save.mutateAsync({
+            id: item.asset_id,
+            note,
+            revision: before.revision,
+          });
       }
       inputs.dismissNotes();
     } catch (failure) {

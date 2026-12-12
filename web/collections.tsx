@@ -3,6 +3,7 @@ import type { AssetCollection } from '../shared/contracts/library.js';
 import { plural } from './format.js';
 import {
   useAsset,
+  useDeleteAsset,
   useChangeCollection,
   useCollections,
   useOrganizing,
@@ -331,5 +332,26 @@ export function CollectionManager({ onClose }: { onClose: () => void }) {
         />
       )}
     </Dialog>
+  );
+}
+
+export function DeleteAsset({
+  asset,
+  onClose,
+  onDeleted,
+}: {
+  asset: { id: string; kind: string };
+  onClose: () => void;
+  onDeleted?: () => void;
+}) {
+  const remove = useDeleteAsset();
+  return (
+    <Confirm
+      title={`Delete this ${asset.kind}?`}
+      description="This permanently removes the saved file from your PC. This cannot be undone."
+      action="Delete"
+      onConfirm={() => remove.mutateAsync(asset.id).then(() => onDeleted?.())}
+      onClose={onClose}
+    />
   );
 }

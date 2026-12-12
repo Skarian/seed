@@ -294,11 +294,12 @@ export class ChatStore {
     );
     return chat.assets.map((id) => {
       const asset = this.jobs.media.get(id);
+      const { prompt: _prompt, ...metadata } = asset?.metadata ?? {};
       return {
         id,
         name: asset?.name ?? 'Missing media',
         kind: asset?.kind,
-        metadata: asset?.metadata,
+        metadata: asset ? metadata : undefined,
         note: note.get(id)?.note ?? '',
       };
     });

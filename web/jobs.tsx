@@ -356,7 +356,6 @@ const useAssets = (references: InputReference[] = []) =>
  *  its output size; a job shows the size it recorded. */
 export function RequestSummary(props: Summary) {
   const { request } = props;
-  const loras = useLoraNames(request).map(({ name, scale }) => `${name} · ${scale}`);
   const assets = useAssets(request.references);
   const size = resolution(
     props,
@@ -375,24 +374,32 @@ export function RequestSummary(props: Summary) {
         section('Inputs', <SummaryInputs {...props} assets={assets} />)}
       {request.note && section('Note', <Clamped text={request.note} label="note" />)}
       <Disclosure summary="Settings">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-          {settings(props, loras, size).map(([label, value]) => (
-            <React.Fragment key={label}>
-              <dt
-                className="text-muted"
-                title={
-                  label === 'Seed'
-                    ? 'The seed used to reproduce this request.'
-                    : `${label} saved with this request.`
-                }
-              >
-                {label}
-              </dt>
-              <dd className="tabular-nums">{value}</dd>
-            </React.Fragment>
-          ))}
-        </dl>
+        <RequestSettings {...props} size={size} />
       </Disclosure>
     </div>
+  );
+}
+
+export function RequestSettings(props: Summary & { size: string }) {
+  const { request, size } = props;
+  const loras = useLoraNames(request).map(({ name, scale }) => `${name} · ${scale}`);
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      {settings(props, loras, size).map(([label, value]) => (
+        <React.Fragment key={label}>
+          <dt
+            className="text-muted"
+            title={
+              label === 'Seed'
+                ? 'The seed used to reproduce this request.'
+                : `${label} saved with this request.`
+            }
+          >
+            {label}
+          </dt>
+          <dd className="tabular-nums">{value}</dd>
+        </React.Fragment>
+      ))}
+    </dl>
   );
 }

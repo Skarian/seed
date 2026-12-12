@@ -223,6 +223,7 @@ function menuItems(entries: MenuEntry[], Item: MenuItem) {
 }
 
 export function Menu(props: {
+  dark?: boolean;
   trigger: React.ReactElement;
   items: MenuEntry[];
   open?: boolean;
@@ -233,7 +234,12 @@ export function Menu(props: {
     <Dropdown.Root modal={false} open={props.open} onOpenChange={props.onOpenChange}>
       <Dropdown.Trigger asChild>{props.trigger}</Dropdown.Trigger>
       <Dropdown.Portal>
-        <Dropdown.Content align={props.align ?? 'start'} sideOffset={6} className={floating}>
+        <Dropdown.Content
+          style={props.dark ? { colorScheme: 'dark' } : undefined}
+          align={props.align ?? 'start'}
+          sideOffset={6}
+          className={cx(floating, props.dark && 'viewer-menu')}
+        >
           {menuItems(props.items, Dropdown.Item)}
         </Dropdown.Content>
       </Dropdown.Portal>

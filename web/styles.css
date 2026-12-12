@@ -174,3 +174,30 @@
     }
   }
 }
+
+body:has(.media-preview) #root {
+  contain: strict;
+  max-height: 100dvh;
+  overflow: clip;
+}
+.media-preview,
+.viewer-menu {
+  --color-canvas: #0d0e0d;
+  --color-panel: #121412;
+  --color-accent: #3f8a5c;
+  --color-on-accent: white;
+  --color-surface: #171917;
+  --color-sunken: #111311;
+  --color-fg: #ecefe9;
+  --color-muted: #a4ada1;
+  --color-subtle: #939c90;
+  --color-line: #303630;
+  --color-line-strong: #424942;
+  --color-hover: #282d28;
+  --color-accent-ink: #8fd0a6;
+}
+html:has(.media-preview),
+body:has(.media-preview) {
+  height: 100%;
+  overflow: hidden;
+}

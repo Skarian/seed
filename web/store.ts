@@ -73,6 +73,7 @@ type State = {
   library: LibraryView;
   setLibrary: (patch: Partial<LibraryView>) => void;
   /** An image to edit: Generate opens Image to image with it and then clears it. */
+  attachment: { source: Asset | File; chatId?: string } | null;
   editing: Asset | null;
   editImage: (asset: Asset | null) => void;
   /** A sidebar chat being renamed or deleted. Its dialog renders outside the phone drawer. */
@@ -138,6 +139,7 @@ export const useStore = create<State>()((set, get) => {
     replaceDraft,
     library: { kind: 'all', favorites: false, collection: {} },
     setLibrary: (patch) => set((state) => ({ library: { ...state.library, ...patch } })),
+    attachment: null,
     editing: null,
     editImage: (editing) => {
       set({ editing, activityOpen: false });

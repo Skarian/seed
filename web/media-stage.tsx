@@ -1,5 +1,8 @@
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { cx } from './ui.js';
+import { ApiError } from './api.js';
+import type { useAsset } from './library-api.js';
+import { Pill, type PreviewMedia } from './viewer.js';
+import { cx, Spinner, icons } from './ui.js';
 
 // The viewer's image: pinch or double-click to zoom 1–6×, drag to pan, a pill to reset.
 
@@ -104,25 +107,15 @@ function useZoom(onZoom: (zoomed: boolean) => void) {
 }
 
 /** The image fitted to the stage. A failed load offers Retry. */
-export function ZoomImage(props: { url: string; name: string; onZoom: (zoomed: boolean) => void }) {
+function ZoomImage(props: { url: string; name: string; onZoom: (zoomed: boolean) => void }) {
   const zoom = useZoom(props.onZoom);
-  const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const zoomed = zoom.view.scale > 1;
   if (failed)
     return (
       <div className="grid justify-items-center gap-3 text-white/70">
         <p role="alert">Could not load this image.</p>
-        <button
-          type="button"
-          onClick={() => {
-            setFailed(false);
-            setAttempt((value) => value + 1);
-          }}
-          className="h-9 rounded-md bg-white/10 px-3 text-sm font-medium text-white hover:bg-white/15"
-        >
-          Retry
-        </button>
+        <Pill onClick={() => setFailed(false)}>Retry</Pill>
       </div>
     );
   return (
@@ -136,7 +129,6 @@ export function ZoomImage(props: { url: string; name: string; onZoom: (zoomed: b
         )}
       >
         <img
-          key={attempt}
           ref={zoom.image}
           src={props.url}
           alt={props.name}
@@ -159,5 +151,98 @@ export function ZoomImage(props: { url: string; name: string; onZoom: (zoomed: b
         </button>
       )}
     </div>
+  );
+}
+
+/** A deliberate one-finger horizontal swipe. Screen edges stay free for the system Back
+ *  gesture and the bottom of a video for its scrubber; the click ending a swipe is dropped. */
+export function useSwipe(onSwipe?: (by: -1 | 1) => void) {
+  const start = useRef<{ id: number; x: number; y: number }>(undefined);
+  const swiped = useRef(false);
+  const begin = (event: React.PointerEvent) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const { clientX: x, clientY: y, pointerType, isPrimary } = event;
+    if (!onSwipe || !target || pointerType !== 'touch' || !isPrimary) return;
+    if (x < 24 || x > innerWidth - 24 || target.closest('button,a,input,select,audio')) return;
+    const video = target.closest('video');
+    if (!video || y < video.getBoundingClientRect().bottom - 64)
+      start.current = { id: event.pointerId, x, y };
+  };
+  return {
+    onPointerDown: (event: React.PointerEvent) => {
+      swiped.current = false;
+      start.current = undefined;
+      begin(event);
+    },
+    onPointerMove: (event: React.PointerEvent) => {
+      const from = start.current;
+      const dy = Math.abs(event.clientY - (from?.y ?? 0));
+      if (from && dy > 48 && dy > Math.abs(event.clientX - from.x)) start.current = undefined;
+    },
+    onPointerUp: (event: React.PointerEvent) => {
+      const from = start.current;
+      start.current = undefined;
+      const dx = event.clientX - (from?.x ?? event.clientX);
+      if (from?.id !== event.pointerId || Math.abs(dx) < 64) return;
+      if (Math.abs(dx) <= 1.5 * Math.abs(event.clientY - from.y)) return;
+      swiped.current = true;
+      onSwipe?.(dx < 0 ? 1 : -1);
+    },
+    onPointerCancel: () => void (start.current = undefined),
+    onClickCapture: (event: React.MouseEvent) => {
+      if (!swiped.current) return;
+      swiped.current = false;
+      event.stopPropagation();
+    },
+  };
+}
+
+type StageProps = {
+  media?: PreviewMedia;
+  error?: string;
+  asset?: ReturnType<typeof useAsset>;
+  noun?: string;
+  onZoom: (zoomed: boolean) => void;
+  video: React.RefCallback<HTMLVideoElement>;
+  onPlay: () => void;
+};
+/** The file itself, or why it is not here yet. */
+export function Stage({ media, error, asset, noun = 'file', ...props }: StageProps) {
+  if (!media) {
+    const gone = asset?.error instanceof ApiError && asset.error.status === 404;
+    const message =
+      error ??
+      (asset?.error
+        ? gone
+          ? `This ${noun} is no longer available.`
+          : `Could not load this ${noun}. Please try again.`
+        : undefined);
+    return (
+      <div className="grid justify-items-center gap-3 text-white/70">
+        {message ? <p role="alert">{message}</p> : <Spinner label="Loading preview…" />}
+        {asset?.error && !gone && <Pill onClick={() => void asset.refetch()}>Retry</Pill>}
+      </div>
+    );
+  }
+  if (media.kind === 'image')
+    return <ZoomImage key={media.url} url={media.url} name={media.name} onZoom={props.onZoom} />;
+  if (media.kind === 'audio')
+    return (
+      <div className="grid w-full max-w-md justify-items-center gap-6 text-white/60">
+        <span className="scale-[2.5]">{icons.audio}</span>
+        <audio key={media.url} src={media.url} controls preload="metadata" className="w-full" />
+      </div>
+    );
+  return (
+    <video
+      key={media.url}
+      ref={props.video}
+      src={media.url}
+      controls
+      playsInline
+      preload="metadata"
+      className="max-h-full max-w-full"
+      onPlay={props.onPlay}
+    />
   );
 }

@@ -344,6 +344,7 @@ function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof Work
       : {};
   return {
     ...edit,
+    prompt: job.request.prompt,
     job_id: job.id,
     mode: job.request.mode,
     mime_type: output.mime_type,

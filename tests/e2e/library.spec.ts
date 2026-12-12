@@ -1,6 +1,23 @@
 import { test, expect } from './support/seed.js';
 import { openPreview, stepPreview } from './support/ui.js';
 
+test('Retry requests the failed preview image again', async ({ page, seed }) => {
+  await seed.create('text-to-image');
+  await page.goto('/library');
+  await page.route('**/assets/*/content', (route) => route.abort(), { times: 1 });
+  const preview = await openPreview(page, 'Generated image');
+  await expect(preview.getByRole('alert')).toHaveText('Could not load this image.');
+  const url = await preview
+    .getByRole('link', { name: 'Download file' })
+    .evaluate((a: HTMLAnchorElement) => a.href);
+  const response = page.waitForResponse(url);
+  await preview.getByRole('button', { name: 'Retry' }).click();
+  expect((await response).ok()).toBe(true);
+  await preview
+    .getByRole('img', { name: 'Generated image', exact: true })
+    .evaluate((img: HTMLImageElement) => img.decode());
+});
+
 test('favorite, collect and delete saved media', async ({ page, seed }) => {
   await seed.create('text-to-image', 2);
   await page.goto('/library');
@@ -52,16 +69,16 @@ test('browse previews with the keyboard and keep a note @desktop', async ({ page
   await expect(preview.getByText('2 of 3')).toBeVisible();
 
   const note = preview.getByRole('textbox', { name: 'Asset note' });
-  await preview.getByRole('button', { name: 'Edit note' }).click();
+  await preview.getByRole('button', { name: 'Details' }).click();
   await note.fill('Use this one for the cover');
   await preview.getByRole('button', { name: 'Save note' }).click();
   await expect(note).toBeHidden();
   await preview.getByRole('button', { name: 'Previous file' }).click();
   await expect(preview.getByText('1 of 3')).toBeVisible();
-  await preview.getByRole('button', { name: 'Edit note' }).click();
+  await preview.getByRole('button', { name: 'Details' }).click();
   await expect(note).toHaveValue('');
   await preview.getByRole('button', { name: 'Next file' }).click();
-  await preview.getByRole('button', { name: 'Edit note' }).click();
+  await preview.getByRole('button', { name: 'Details' }).click();
   await expect(note).toHaveValue('Use this one for the cover');
 
   await expect(preview.getByRole('link', { name: 'Download file' })).toHaveAttribute(
@@ -76,25 +93,27 @@ test('browse previews with the keyboard and keep a note @desktop', async ({ page
   ).toBeFocused();
 });
 
-test('file information takes focus, and Back closes the preview', async ({ page, seed }) => {
+test('Details shows file dimensions, and Back closes the preview', async ({ page, seed }) => {
   await seed.create('text-to-image');
   await Promise.all([page.waitForRequest(/\/preview$/), page.goto('/library')]); // Small tiles.
   const preview = await openPreview(page, 'Generated image');
 
-  // The information opens outside the preview's dialog, yet keyboard focus follows it.
-  // A click pins what hovering already showed, and still moves focus into it.
-  const button = preview.getByRole('button', { name: 'File information' });
-  const information = page.getByRole('dialog', { name: 'File information' });
-  await button.hover();
-  await expect(information).toBeVisible();
-  await button.click();
+  await preview.getByRole('button', { name: 'Details' }).click();
+  const information = preview.getByRole('complementary', { name: 'File details' });
   await expect(information).toContainText('1344 × 768');
-  await expect(information).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(information).toBeHidden();
-  await expect(preview).toBeVisible();
-  await expect(button).toBeFocused();
 
+  const close = information.getByRole('button', { name: 'Close details' });
+  if (await close.isVisible()) {
+    await close.click();
+    await expect(information).toBeHidden();
+    await preview.getByRole('button', { name: 'Details', exact: true }).click();
+    await preview.getByRole('button', { name: 'Dismiss details and view media' }).click();
+    await expect(information).toBeHidden();
+    await preview.getByRole('button', { name: 'Details', exact: true }).click();
+    await page.goBack();
+    await expect(information).toBeHidden();
+    await expect(preview).toBeVisible();
+  }
   await page.goBack();
   await expect(preview).toBeHidden();
   await expect(page).toHaveURL(/\/library$/);
@@ -127,11 +146,11 @@ test('the preview steps onto older pages, and Load more recovers from a failed p
   await cards.nth(49).click();
   const preview = page.getByRole('dialog', { name: 'Saved image' });
   await expect(preview.getByText('50 of 50+')).toBeVisible();
-  await stepPreview(page, preview, 'file', 1);
+  await stepPreview(preview, 'file', 1);
   await expect(preview.getByText('Could not load older media. Try again.')).toBeVisible();
   await expect(preview.getByText('50 of 50+')).toBeVisible();
   await page.unroute(olderPages);
-  await stepPreview(page, preview, 'file', 1);
+  await stepPreview(preview, 'file', 1);
   await expect(preview.getByText('51 of 52')).toBeVisible();
   await expect(preview.getByText('Saved 2', { exact: true })).toBeVisible();
   await expect(preview.getByText('Could not load older media. Try again.')).toBeHidden();
@@ -165,11 +184,12 @@ test('unfavoriting the file on screen in Favorites moves to the next favorite', 
 
   const preview = await openPreview(page, 'Generated image');
   await expect(preview.getByText('1 of 2')).toBeVisible();
-  await preview.getByRole('button', { name: 'Remove from favorites' }).click();
+  await preview.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Remove from favorites' }).click();
   // The other favorite takes its place; the preview never shows a file outside the filter.
   await expect(preview.getByText('1 of 2')).toBeHidden();
-  await expect(preview.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
-  await preview.getByRole('button', { name: 'Remove from favorites' }).click();
+  await preview.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Remove from favorites' }).click();
   await expect(preview).toBeHidden();
   await expect(page.getByText('No favorites yet.', { exact: false })).toBeVisible();
 });

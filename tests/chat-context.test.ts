@@ -38,6 +38,10 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     const { chats, db, requests, store } = studio;
     let c = await referenceChat(studio, ['reference']);
     const stored = store.get(c.id);
+    db.prepare(
+      "UPDATE assets SET metadata_json=json_set(metadata_json,'$.prompt',?) WHERE id=?",
+    ).run('Amber reeds in the foreground', 'reference');
+    db.prepare('INSERT INTO asset_notes VALUES (?,?,0)').run('reference', 'Keep the crop wide');
     stored.assets = ['reference'];
     stored.groups = [
       {
@@ -74,6 +78,10 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     c = await idle(chats, c.id);
     expect(c.error).toBeNull();
     expect(images(last())).toHaveLength(1);
+    expect(c.asset_manifest[0]?.metadata).not.toHaveProperty('prompt');
+    expect(c.asset_manifest[0]?.note).toBe('Keep the crop wide');
+    expect(partText(last())).not.toContain('Amber reeds in the foreground');
+    expect(partText(last())).toContain('Keep the crop wide');
     expect(partText(last())).toContain('Green scene');
     expect(partText(last())).toContain('first_frame');
     chats.send(c.id, { version: c.version, text: 'Make the background darker', assets: [] });

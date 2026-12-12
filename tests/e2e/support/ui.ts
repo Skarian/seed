@@ -142,16 +142,9 @@ export async function gesture(touch: CDPSession, fingers: Array<{ from: Point; t
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
-/** Moves the open preview to the previous or next file: a swipe on a phone, where the arrow
- *  buttons are hidden, and the arrow button on desktop. */
-export async function stepPreview(page: Page, preview: Locator, noun: string, by: -1 | 1) {
-  if (!isPhone(page))
-    return preview.getByRole('button', { name: `${by < 0 ? 'Previous' : 'Next'} ${noun}` }).click();
-  const { width = 0, height = 0 } = page.viewportSize() ?? {};
-  const from = { x: width / 2, y: height / 2 };
-  const touch = await page.context().newCDPSession(page);
-  await gesture(touch, [{ from, to: { x: from.x - 150 * by, y: from.y } }]);
-  await touch.detach();
+/** Step using the visible arrow at every viewport width. */
+export async function stepPreview(preview: Locator, noun: string, by: -1 | 1) {
+  await preview.getByRole('button', { name: `${by < 0 ? 'Previous' : 'Next'} ${noun}` }).click();
 }
 
 /** Sends a chat message. The assistant picks the workflow unless a slash command names one. */

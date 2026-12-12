@@ -5,7 +5,7 @@ import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { api } from './api.js';
+import { readJob } from './api.js';
 import { plural, workflowNames } from './format.js';
 import { RequestSummary } from './jobs.js';
 import { useLoraNames } from './loras.js';
@@ -53,7 +53,7 @@ export type Branch = { jobs: JobRecord[]; fresh: boolean };
 async function loadBranch(from: string, outputs: string[], mode: Mode) {
   const jobs = await Promise.all(
     outputs.map((id) =>
-      api<JobRecord>(`/jobs/${encodeURIComponent(id)}`, ['request', 'submission_id']).catch(() => {
+      readJob(id).catch(() => {
         throw new Error('An original output is no longer available.');
       }),
     ),

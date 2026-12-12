@@ -59,7 +59,7 @@ test('pick up to 10 images for editing across filters, then replace the draft', 
   await prompt(page).pressSequentially('Warmer light');
   await page.goto('/library');
   await openPreview(page, 'Saved 3');
-  await page.getByRole('button', { name: 'Edit image' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const replace = page.getByRole('alertdialog', { name: 'Replace your editing draft?' });
   await expect(replace).toContainText('will be replaced with Saved 3');
   await replace.getByRole('button', { name: 'Keep draft' }).click();
@@ -68,7 +68,7 @@ test('pick up to 10 images for editing across filters, then replace the draft', 
 
   await page.goto('/library');
   await openPreview(page, 'Saved 3');
-  await page.getByRole('button', { name: 'Edit image' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await replace.getByRole('button', { name: 'Replace draft' }).click();
   await expect(chosen).toHaveCount(1);
   await expect(inputs.getByRole('button', { name: 'Preview Saved 3' })).toBeVisible();

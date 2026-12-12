@@ -5,10 +5,8 @@ import { RequestHeader, requestAttachments } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
 import { Markdown } from './markdown.js';
 import { Transcript } from './chat-transcript.js';
-import { ApiError } from './api.js';
 import { workflowNames } from './format.js';
-import { useAsset } from './library-api.js';
-import { MediaThumb, content, thumbnail } from './media-files.js';
+import { MediaThumb, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
 import { Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
 
@@ -156,24 +154,20 @@ function Message(props: {
 }
 
 /** A chat file in the media preview, stepping through the files it was shown with. */
-export function AssetPreview(props: { ids: string[]; initial: string; onClose: () => void }) {
+export function AssetPreview(props: {
+  ids: string[];
+  initial: string;
+  chatName?: string;
+  onClose: () => void;
+}) {
   const { ids } = props;
   const [id, setId] = useState(props.initial);
-  const asset = useAsset(id);
-  const gone = asset.error instanceof ApiError && asset.error.status === 404;
   const nav = { noun: 'file' as const, index: Math.max(0, ids.indexOf(id)), total: ids.length };
   return (
     <MediaPreview
       label="Conversation asset"
-      media={asset.data && { ...asset.data, id, url: content(id) }}
-      error={
-        gone
-          ? 'This file is no longer available.'
-          : asset.error
-            ? 'Could not load this file. Please try again.'
-            : undefined
-      }
-      onRetry={gone ? undefined : () => void asset.refetch()}
+      chatName={props.chatName}
+      assetId={id}
       nav={{ ...nav, go: (index) => setId(ids[index] ?? id) }}
       onClose={props.onClose}
     />

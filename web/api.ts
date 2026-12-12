@@ -109,6 +109,8 @@ export const read =
   ({ signal }: { signal: AbortSignal }) =>
     api<T>(path, fields, { signal });
 
+export const readJob = (id: string, signal?: AbortSignal) =>
+  api<JobRecord>(`/jobs/${encodeURIComponent(id)}`, ['request', 'submission_id'], { signal });
 /** A saved file's details. */
 export const readAsset = (id: string, signal?: AbortSignal) =>
   api<AssetDetails>(`/assets/${encodeURIComponent(id)}`, ['kind', 'name'], { signal });

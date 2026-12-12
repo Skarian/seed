@@ -19,7 +19,7 @@ const stack = (): string[] => {
 let entries = 0;
 /** One history entry per open overlay, so Back closes the topmost one and stays on the page.
  *  Returns the close function: it steps back, then runs `after` once the entry is gone. */
-export function useHistoryEntry(onClose: () => void) {
+export function useHistoryEntry(onClose: () => void, enabled = true) {
   const callback = useRef(onClose);
   useEffect(() => {
     callback.current = onClose;
@@ -28,6 +28,7 @@ export function useHistoryEntry(onClose: () => void) {
   const entry = useRef({ registered: false, mounted: false });
   const after = useRef<() => void>(undefined);
   useEffect(() => {
+    if (!enabled) return undefined;
     const current = entry.current;
     current.mounted = true;
     if (!current.registered) {
@@ -51,10 +52,12 @@ export function useHistoryEntry(onClose: () => void) {
       removeEventListener('popstate', pop);
       // StrictMode re-runs the effect at once; only a real unmount takes the entry back.
       queueMicrotask(() => {
-        if (!current.mounted && stack().at(-1) === id) history.back();
+        if (current.mounted) return;
+        current.registered = false;
+        if (stack().at(-1) === id) history.back();
       });
     };
-  }, [id]);
+  }, [id, enabled]);
   return (then?: () => void) => {
     if (stack().at(-1) === id) {
       after.current = then;
@@ -66,6 +69,17 @@ export function useHistoryEntry(onClose: () => void) {
   };
 }
 
+export function useFavoriteAction(id: string, saved?: boolean) {
+  const favorite = usePendingFavorite(id) ?? saved;
+  const set = useSetFavorite(id);
+  return {
+    favorite,
+    label: favorite ? 'Remove from favorites' : 'Add to favorites',
+    disabled: useOrganizing(id) || favorite === undefined,
+    onSelect: () => set.mutate(!favorite, { onError: (error) => toast.error(error.message) }),
+  };
+}
+
 /** The star. `saved` is the last read value; a pending change shows at once everywhere.
  *  `name` goes into the accessible name where many stars share a page. */
 export function FavoriteButton(props: {
@@ -74,11 +88,7 @@ export function FavoriteButton(props: {
   className: string;
   name?: string;
 }) {
-  const pending = usePendingFavorite(props.id);
-  const favorite = pending ?? props.saved;
-  const set = useSetFavorite(props.id);
-  const busy = useOrganizing(props.id);
-  const label = favorite ? 'Remove from favorites' : 'Add to favorites';
+  const { favorite, label, disabled, onSelect } = useFavoriteAction(props.id, props.saved);
   const named =
     props.name &&
     (favorite ? `Remove ${props.name} from favorites` : `Add ${props.name} to favorites`);
@@ -88,9 +98,9 @@ export function FavoriteButton(props: {
       aria-label={named || label}
       title={label}
       aria-pressed={!!favorite}
-      disabled={busy || favorite === undefined}
+      disabled={disabled}
       className={cx(props.className, favorite && 'text-[#e9b949]!')}
-      onClick={() => set.mutate(!favorite, { onError: (error) => void toast.error(error.message) })}
+      onClick={onSelect}
     >
       {favorite ? icons.starred : icons.star}
     </button>
