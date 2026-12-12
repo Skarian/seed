@@ -211,7 +211,7 @@ test('filter by media type', async ({ page, seed }) => {
   await expect(page.getByRole('button', { name: 'Generated video', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Audio', exact: true }).click();
-  await expect(page.getByText('No audio in Library')).toBeVisible();
+  await expect(page.getByText('No audio yet')).toBeVisible();
 });
 
 test('the preview steps onto older pages, and Load more recovers from a failed page', async ({
@@ -246,6 +246,7 @@ test('the preview steps onto older pages, and Load more recovers from a failed p
   const more = page.getByRole('button', { name: 'Load more' });
   await more.click();
   await expect(page.getByText('Could not load older media. Try again.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeEnabled();
   await page.unroute(olderPages);
   await more.click();
   await expect(cards).toHaveCount(52);

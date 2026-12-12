@@ -175,31 +175,17 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
       onClose={onClose}
       footer={footer}
     >
-      <div className="mb-4 flex items-center gap-1 empty:hidden">
-        {total > 1 && (
-          <Stepper
-            noun="revision"
-            number={revision.number}
-            total={total}
-            onShow={draft.show}
-            className="gap-1 text-muted"
-          >
-            {historical && <span className="ml-2">Earlier revision · read-only</span>}
-          </Stepper>
-        )}
-        {status === 'preparing' && (
-          <Button
-            size="sm"
-            variant="danger-outline"
-            className="ml-auto"
-            onClick={() => {
-              run(() => actions.decide(chat.id, card.id, revision.number, false).then(onClose));
-            }}
-          >
-            Cancel
-          </Button>
-        )}
-      </div>
+      {total > 1 && (
+        <Stepper
+          noun="revision"
+          number={revision.number}
+          total={total}
+          onShow={draft.show}
+          className="mb-4 gap-1 text-muted"
+        >
+          {historical && <span className="ml-2">Earlier revision · read-only</span>}
+        </Stepper>
+      )}
       {historical ? (
         <RequestSummary request={request} inputs={chat.asset_manifest} notes={revision.notes} />
       ) : (

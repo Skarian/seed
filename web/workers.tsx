@@ -5,6 +5,7 @@ import { hasUndismissedLaunchFailure, isRejectedLaunch } from '../shared/worker-
 import { usePool, usePoolAction, usePoolBusy } from './api.js';
 import { AddWorkers } from './add-workers.js';
 import { elapsed, money, plural, providerName, spend } from './format.js';
+import { notifyIssue } from './results.js';
 import { Confirm, Dialog } from './overlays.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, Empty, Notice, TabPanel, Tabs, cx, icons, toast } from './ui.js';
@@ -111,14 +112,17 @@ export function WorkerToasts() {
   useEffect(() => {
     if (!snapshot) return;
     const { waiting, told } = seen.current;
+    const { activityOpen, workers } = useStore.getState();
+    const visible = activityOpen || (workers.open && workers.tab === 'workers');
     const ready = { image: 0, video: 0 };
     for (const worker of snapshot.workers) {
       if (hasUndismissedLaunchFailure(worker) && !told.has(worker.id)) {
         told.add(worker.id);
-        if (seen.current.started)
-          toast.error(
-            `${workerClassLabels[worker.worker_class]} worker launch failed. Open GPU workers for details.`,
-            { id: `launch-${worker.id}`, duration: 6000 },
+        if (seen.current.started && !visible)
+          notifyIssue(
+            'launch-' + worker.id,
+            workerClassLabels[worker.worker_class] + ' worker didn’t start',
+            () => useStore.getState().openWorkers(),
           );
       }
       if (worker.state === 'released' || worker.quit_mode) waiting.delete(worker.id);
@@ -137,7 +141,7 @@ export function WorkerToasts() {
           `${ready[role] === 1 ? '' : `${ready[role]} `}${role} worker${ready[role] === 1 ? '' : 's'} ready`,
       );
     const message = parts.join(' · ');
-    if (message)
+    if (message && !visible)
       toast.success(`${message[0]?.toUpperCase()}${message.slice(1)}`, {
         id: 'workers-ready',
         duration: 6000,

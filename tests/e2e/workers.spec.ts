@@ -17,8 +17,8 @@ test('rent an image worker, use it, then finish and quit', async ({ page }) => {
   await expect(dialog.getByText('1 worker · $1.24/hr')).toBeVisible();
   await dialog.getByRole('button', { name: 'Start', exact: true }).click();
 
-  await expect(page.getByText('Image worker ready')).toBeVisible();
   await expect(dialog.getByText('Ready', { exact: true })).toBeVisible();
+  await expect(page.getByText('Image worker ready')).toBeHidden();
   await expectWorkerStatus(page, '1 ready');
 
   await openWorkers(page);
@@ -194,7 +194,7 @@ test('Activity opens a released worker at its startup logs, which outlast a fail
   await clickInSidebar(page, /^Activity/);
   await page
     .getByRole('dialog', { name: 'Activity' })
-    .getByRole('button', { name: 'View worker' })
+    .getByRole('button', { name: /Image worker/ })
     .click();
   const dialog = page.getByRole('dialog', { name: 'GPU workers' });
   const log = dialog.getByRole('region', { name: 'Worker setup' });
@@ -217,8 +217,10 @@ test('launch failures are announced as they happen, never again on a reload', as
   await expectWorkerStatus(page, 'No workers running');
   seed.gpu.scenario.launch = 'vast_capacity';
   await seed.rent('image', 'vast');
-  const imageFailed = page.getByText('Image worker launch failed. Open GPU workers for details.');
+  const imageFailed = page.getByText('Image worker didn’t start');
   await expect(imageFailed).toBeVisible();
+  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeVisible();
 
   await page.reload();
   await expectWorkerStatus(page, '1 launch failed');
@@ -227,9 +229,7 @@ test('launch failures are announced as they happen, never again on a reload', as
   await page.waitForResponse(/\/api\/v1\/pool$/);
   expect(await imageFailed.count()).toBe(0);
   await seed.rent('video', 'vast');
-  await expect(
-    page.getByText('Video worker launch failed. Open GPU workers for details.'),
-  ).toBeVisible();
+  await expect(page.getByText('Video worker didn’t start')).toBeVisible();
   expect(await imageFailed.count()).toBe(0);
   await expectWorkerStatus(page, '2 launches failed');
 });

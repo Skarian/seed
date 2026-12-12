@@ -1,6 +1,6 @@
 import { Confirm, Menu, Popover } from './overlays.js';
 import { LibraryGrid, Tile } from './library-grid.js';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   useCollections,
   useChangeCollection,
@@ -12,7 +12,7 @@ import {
 } from './library-api.js';
 import { plural } from './format.js';
 import { content } from './media-files.js';
-import { useLibrarySelection, type SelectionProps } from './library-selection.js';
+import { LoadMore, useLibrarySelection, type SelectionProps } from './library-selection.js';
 import { SelectionDialogs, CollectionChoices } from './collections.js';
 import { MediaPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
@@ -21,16 +21,14 @@ import {
   CheckIcon,
   Button,
   Empty,
-  ErrorText,
-  Loading,
   Notice,
+  Retry,
   cx,
   icons,
   useMediaQuery,
   toast,
 } from './ui.js';
 
-type Library = ReturnType<typeof useLibrary>;
 const kinds: Array<[LibraryKind, string]> = [
   ['all', 'All'],
   ['image', 'Images'],
@@ -65,10 +63,19 @@ function LibraryView({
     browse = useBrowse(items, query, JSON.stringify(filter)),
     { asset } = browse;
 
+  const kind = { all: 'items', image: 'images', video: 'videos', audio: 'audio' }[filter.kind];
+  const loadError = query.isFetchNextPageError
+    ? 'Could not load older media. Try again.'
+    : 'Could not load Library. Retrying…';
   const { setVisible, setLibrary, collection, title, selected, selecting, toggle } = state;
   return (
     <div className="mx-auto flex h-[var(--viewport-height,100dvh)] w-full max-w-[1600px] flex-col">
-      <LibraryHeader drawerButton={drawerButton} state={state} items={items} filter={filter} />
+      <LibraryHeader
+        ready={!!query.data}
+        drawerButton={drawerButton}
+        state={state}
+        filter={filter}
+      />
 
       <div
         aria-label="Library media"
@@ -78,36 +85,60 @@ function LibraryView({
           selecting && 'max-sm:mb-[calc(64px+env(safe-area-inset-bottom))]',
         )}
       >
-        {query.isError && (
-          <Notice className="m-4 sm:mx-6" tone="danger">
-            Could not load Library.
-          </Notice>
-        )}
         {!query.data ? (
-          !query.isError && <Loading className="p-4 sm:px-6">Loading Library...</Loading>
+          query.isError ? (
+            <Empty
+              icon={icons.library}
+              title="Couldn’t load your Library"
+              action={<Retry onClick={() => void query.refetch()} />}
+            />
+          ) : (
+            <div
+              role="status"
+              aria-label="Loading Library"
+              className="@container sm:px-6 motion-safe:animate-pulse"
+            >
+              <div className="flex h-11 items-center px-3 sm:px-0">
+                <span className="h-3 w-20 rounded bg-line" />
+              </div>
+              <div className="grid grid-cols-2 gap-0.5 sm:gap-1 max-sm:@min-[458px]:grid-cols-3 sm:@min-[716px]:grid-cols-3 sm:@min-[1075px]:grid-cols-4">
+                {Array.from({ length: 16 }, (_, i) => (
+                  <div key={i} className="aspect-video bg-line" />
+                ))}
+              </div>
+            </div>
+          )
         ) : !items.length ? (
           <Empty
+            icon={icons.library}
             title={
-              filter.kind === 'all'
-                ? !filter.collection && !filter.favorites
+              collection || filter.favorites
+                ? 'No ' + kind + ' in ' + title
+                : filter.kind === 'all'
                   ? 'No media yet'
-                  : 'No items in ' + title
-                : `No ${kinds.find((k) => k[0] === filter.kind)?.[1].toLowerCase()} in ${title}`
+                  : 'No ' + kind + ' yet'
             }
             action={
               filter.kind !== 'all' && (
-                <Button onClick={() => setLibrary({ kind: 'all' })}>Clear filter</Button>
+                <Button size="sm" onClick={() => setLibrary({ kind: 'all' })}>
+                  Clear filter
+                </Button>
               )
             }
           >
-            {collection && 'Select items in All media and choose Add to collection.'}
+            {collection
+              ? 'Select items in All media and choose Add to collection.'
+              : filter.favorites
+                ? 'Star items to see them here.'
+                : filter.kind === 'audio'
+                  ? 'Audio files you add appear here.'
+                  : 'Images and videos you create appear here.'}
           </Empty>
         ) : (
           <div className="sm:px-6">
             <LibraryGrid
               items={items}
-              selection={selecting ? state : undefined}
-              onVisible={selecting ? setVisible : undefined}
+              {...(selecting && { selection: state, onVisible: setVisible })}
             >
               {(item) => (
                 <Tile
@@ -151,15 +182,7 @@ function LibraryView({
         <MediaPreview
           label={asset.kind === 'image' ? 'Saved image' : 'Saved media'}
           media={{ ...asset, url: content(asset.id) }}
-          controls={
-            query.isError && (
-              <Notice tone="danger">
-                {query.isFetchNextPageError
-                  ? 'Could not load older media. Try again.'
-                  : 'Could not load Library. Retrying…'}
-              </Notice>
-            )
-          }
+          controls={query.isError && <Notice tone="danger">{loadError}</Notice>}
           nav={{
             noun: 'file',
             index: browse.index,
@@ -239,10 +262,11 @@ export function LibraryNav({ close }: { close: () => void }) {
 }
 
 function LibraryHeader({
+  ready,
   state,
   filter,
   drawerButton,
-}: SelectionProps & { drawerButton: React.ReactNode }) {
+}: Omit<SelectionProps, 'items'> & { ready: boolean; drawerButton: React.ReactNode }) {
   const {
     update,
     total,
@@ -262,11 +286,11 @@ function LibraryHeader({
     download,
   } = state;
   const phone = useMediaQuery('(max-width:639px)');
-  const selectButton = (
+  const selectButton = ready && !!total && (
     <Button
-      className="ml-auto min-h-11"
+      className="peer ml-auto min-h-11"
       variant="ghost"
-      disabled={busy || total === undefined}
+      disabled={busy}
       onClick={() => {
         setSelecting(true);
         if (selecting) update('all');
@@ -330,15 +354,17 @@ function LibraryHeader({
           </div>
         </div>
       ) : (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-sm:min-h-11">
           {drawerButton}
           <h1 className="text-2xl font-semibold">{title}</h1>
-          {total !== undefined && <span className="text-muted">{plural(total, 'item')}</span>}
+          {ready && total !== undefined && (
+            <span className="text-muted">{plural(total, 'item')}</span>
+          )}
           {phone && selectButton}
           {collection && (
             <Menu
               trigger={
-                <Button className="ml-auto" aria-label="Collection options">
+                <Button className="ml-auto [.peer~&]:ml-0" aria-label="Collection options">
                   {icons.more}
                 </Button>
               }
@@ -356,7 +382,7 @@ function LibraryHeader({
           )}
         </div>
       )}
-      <div className="mt-3 flex items-center justify-between sm:mt-4">
+      <div className="mt-3 flex min-h-11 items-center justify-between sm:mt-4">
         <div
           role="group"
           aria-label="Media type"
@@ -377,31 +403,5 @@ function LibraryHeader({
         {!phone && selectButton}
       </div>
     </header>
-  );
-}
-
-/** Loads the next page when it scrolls into view; a button for keyboards and failures. */
-export function LoadMore({ query, disabled }: { query: Library; disabled?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
-  const idle = hasNextPage && !isFetchingNextPage && !isFetchNextPageError && !disabled;
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || !idle) return undefined;
-    const observer = new IntersectionObserver(
-      (seen) => seen.some((entry) => entry.isIntersecting) && void fetchNextPage(),
-      { root: element.closest('.overflow-y-auto'), rootMargin: '1400px 0px' },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [idle, fetchNextPage]);
-  if (!hasNextPage) return null;
-  return (
-    <div ref={ref} className="mt-6 grid justify-items-center gap-2">
-      <ErrorText>{isFetchNextPageError && 'Could not load older media. Try again.'}</ErrorText>
-      <Button disabled={isFetchingNextPage || disabled} onClick={() => void fetchNextPage()}>
-        {isFetchingNextPage ? 'Loading…' : 'Load more'}
-      </Button>
-    </div>
   );
 }

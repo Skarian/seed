@@ -363,9 +363,10 @@ export function Generate({
           onCreate={() => void create()}
         />
         <div className="min-w-0 border-t border-line pt-6 lg:[grid-area:results]">
-          <Results latest={feedback.latest} all={feedback.jobs} workflow={workflow} />
+          <Results latest={feedback.latest} setDetails={feedback.setDetails} workflow={workflow} />
         </div>
       </div>
+      {feedback.dialog}
       {replaceDialog}
     </div>
   );

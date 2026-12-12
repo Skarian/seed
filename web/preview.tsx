@@ -390,7 +390,7 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
       }
       error={
         !slot ? (
-          'This output is no longer available.'
+          'Output deleted'
         ) : !id ? (
           <span className={jobText[requestJobState(slot.job)]}>
             Output {index + 1} · {slot.status}

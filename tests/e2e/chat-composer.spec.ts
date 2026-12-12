@@ -372,7 +372,7 @@ test('branch a Generate output into a new chat, keeping the draft across a reloa
   await seed.create();
   await clickInSidebar(page, /^Activity/);
   const activity = page.getByRole('dialog', { name: 'Activity' });
-  await activity.getByRole('button', { name: 'View details' }).click();
+  await activity.getByRole('button', { name: /^Text to image/ }).click();
   await page.getByRole('button', { name: 'Edit request' }).click();
   await page.getByRole('menuitem', { name: 'Same seed in Chat' }).click();
   const draft = page.getByRole('button', { name: 'View draft request' });
