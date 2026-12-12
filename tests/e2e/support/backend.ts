@@ -1,3 +1,4 @@
+import { fixtureMedia } from './fixture-media.js';
 // A real Seed server on a fresh profile with fake GPUs and services. Journey tests
 // start one per test; `npm run demo` starts one to click through by hand.
 import { randomUUID } from 'node:crypto';
@@ -10,7 +11,7 @@ import { credential } from '../../../server/core/credential-store.js';
 import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
 import type { OffersResponse } from '../../../shared/contracts/pool.js';
 import { Jobs } from '../../../server/jobs/jobs.js';
-import { fakeGpu, fakeLocalSetup, fixtureMedia } from './fake-gpu.js';
+import { fakeGpu, fakeLocalSetup } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
 
 /** The fake cloud's scenario per profile, for steps that never reach a fake service. */

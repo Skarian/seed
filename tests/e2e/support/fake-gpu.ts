@@ -1,13 +1,10 @@
 // In-memory RunPod/Vast providers, GPU workers and This PC's setup for journey tests. Nothing
 // here can reach a real provider or run the native installer: every method answers from local
 // state and fixture media.
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, readFile } from 'node:fs/promises';
-import { existsSync, mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
-import sharp from 'sharp';
+import { fixtureMedia } from './fixture-media.js';
 import type {
   PoolDependencies,
   ProviderDriver,
@@ -44,31 +41,6 @@ type Scenario = {
   /** Starting an approved request: at once, failing once, or waiting until set back to 'ok'. */
   start: 'ok' | 'fail_once' | 'hold';
 };
-
-const ffmpeg: unknown = createRequire(import.meta.url)('ffmpeg-static');
-const media = { dir: path.resolve('.local/e2e-media') };
-const image = path.join(media.dir, 'output.png');
-const video = path.join(media.dir, 'output.mp4');
-
-/** Renders the fixture outputs once per machine; every backend copies them. */
-export async function fixtureMedia() {
-  if (existsSync(image) && existsSync(video)) return { image, video };
-  mkdirSync(media.dir, { recursive: true });
-  const art =
-    '<svg width="1344" height="768"><rect width="1344" height="768" fill="#6d8063"/>' +
-    '<path d="M0 520 300 200 600 530 900 230 1344 560V768H0" fill="#425e55"/></svg>';
-  await sharp(Buffer.from(art)).png().toFile(image);
-  if (typeof ffmpeg !== 'string') throw Error('ffmpeg-static has no binary for this platform.');
-  execFileSync(
-    ffmpeg,
-    '-hide_banner -loglevel error -y -loop 1 -i'
-      .split(' ')
-      .concat(image, '-f lavfi -i sine=frequency=440:sample_rate=32000 -t 2'.split(' '))
-      .concat('-vf format=yuv420p -r 12 -c:v libx264 -preset ultrafast -c:a aac'.split(' '), video),
-    { windowsHide: true },
-  );
-  return { image, video };
-}
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
