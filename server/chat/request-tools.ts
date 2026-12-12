@@ -98,7 +98,7 @@ function newRequest({ workflow, mode }: RequestToolContext) {
     size: video ? defaultPreferences.video : defaultPreferences.image,
     ...(video ? { duration_seconds: 5, format: 'video' } : {}),
   };
-  const settings = { mode, count: 1, seed: 'random', output };
+  const settings = { mode, count: video ? 3 : 5, seed: 'random', output };
   if (!video) return settings;
   return {
     ...settings,

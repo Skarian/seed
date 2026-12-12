@@ -118,8 +118,8 @@ it('one review holds requests from two workflows, and each is edited in its own'
       expect(c.error).toBeNull();
       const [still, clip] = c.groups[0]!.cards;
       expect([still!.workflow, clip!.workflow]).toEqual(['text-to-image', 'text-to-video']);
+      expect(c.groups[0]!.cards.map((card) => card.revisions[0]!.request.count)).toEqual([5, 3]);
       expect(c.groups).toHaveLength(1);
-      // The refused edit is a tool result in the last model call.
       const refused = JSON.stringify(requests.at(-1)!.messages);
       expect(refused).toContain('This request is text-to-image');
       expect(refused).toContain('Call use_workflow with text-to-image');
