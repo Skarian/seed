@@ -22,6 +22,7 @@ import {
   Button,
   Empty,
   Notice,
+  Retry,
   cx,
   icons,
   useMediaQuery,
@@ -62,11 +63,14 @@ function LibraryView({
     browse = useBrowse(items, query, JSON.stringify(filter)),
     { asset } = browse;
 
+  const loadError = query.isFetchNextPageError
+    ? 'Could not load older media. Try again.'
+    : 'Could not load Library. Retrying…';
   const { setVisible, setLibrary, collection, title, selected, selecting, toggle } = state;
   return (
     <div className="mx-auto flex h-[var(--viewport-height,100dvh)] w-full max-w-[1600px] flex-col">
       <LibraryHeader
-        ready={!!query.data && !query.isError}
+        ready={!!query.data}
         drawerButton={drawerButton}
         state={state}
         filter={filter}
@@ -82,53 +86,58 @@ function LibraryView({
       >
         {!query.data ? (
           query.isError ? (
-            <div className="grid h-full place-items-center">
-              <Empty
-                title="Couldn’t load your Library"
-                action={
-                  <Button size="sm" onClick={() => void query.refetch()}>
-                    Retry
-                  </Button>
-                }
-              />
-            </div>
+            <Empty
+              icon={icons.library}
+              title="Couldn’t load your Library"
+              action={<Retry onClick={() => void query.refetch()} />}
+            />
           ) : (
             <div
               role="status"
               aria-label="Loading Library"
-              className="grid grid-flow-dense grid-cols-3 gap-0.5 pt-11 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] sm:gap-1 sm:px-6 motion-safe:animate-pulse"
+              className="@container sm:px-6 motion-safe:animate-pulse"
             >
-              {Array.from({ length: 24 }, (_, i) => (
-                <div
-                  key={i}
-                  className={cx('h-32 bg-line sm:h-[200px]', i % 5 === 0 && 'col-span-2')}
-                />
-              ))}
+              <div className="flex h-11 items-center px-3 sm:px-0">
+                <span className="h-3 w-20 rounded bg-line" />
+              </div>
+              <div className="grid grid-cols-2 gap-0.5 sm:gap-1 max-sm:@min-[458px]:grid-cols-3 sm:@min-[716px]:grid-cols-3 sm:@min-[1075px]:grid-cols-4">
+                {Array.from({ length: 16 }, (_, i) => (
+                  <div key={i} className="aspect-video bg-line" />
+                ))}
+              </div>
             </div>
           )
         ) : !items.length ? (
           <Empty
+            icon={icons.library}
             title={
               filter.kind === 'all'
-                ? !filter.collection && !filter.favorites
-                  ? 'No media yet'
-                  : 'No items in ' + title
-                : `No ${kinds.find((k) => k[0] === filter.kind)?.[1].toLowerCase()} in ${title}`
+                ? collection || filter.favorites
+                  ? 'No items in ' + title
+                  : 'No media yet'
+                : 'No ' + kinds.find(([id]) => id === filter.kind)?.[1].toLowerCase() + ' yet'
             }
             action={
               filter.kind !== 'all' && (
-                <Button onClick={() => setLibrary({ kind: 'all' })}>Clear filter</Button>
+                <Button size="sm" onClick={() => setLibrary({ kind: 'all' })}>
+                  Clear filter
+                </Button>
               )
             }
           >
-            {collection && 'Select items in All media and choose Add to collection.'}
+            {collection
+              ? 'Select items in All media and choose Add to collection.'
+              : filter.favorites
+                ? 'Star items to see them here.'
+                : filter.kind === 'audio'
+                  ? 'Audio files you add appear here.'
+                  : 'Images and videos you create appear here.'}
           </Empty>
         ) : (
           <div className="sm:px-6">
             <LibraryGrid
               items={items}
-              selection={selecting ? state : undefined}
-              onVisible={selecting ? setVisible : undefined}
+              {...(selecting && { selection: state, onVisible: setVisible })}
             >
               {(item) => (
                 <Tile
@@ -172,15 +181,7 @@ function LibraryView({
         <MediaPreview
           label={asset.kind === 'image' ? 'Saved image' : 'Saved media'}
           media={{ ...asset, url: content(asset.id) }}
-          controls={
-            query.isError && (
-              <Notice tone="danger">
-                {query.isFetchNextPageError
-                  ? 'Could not load older media. Try again.'
-                  : 'Could not load Library. Retrying…'}
-              </Notice>
-            )
-          }
+          controls={query.isError && <Notice tone="danger">{loadError}</Notice>}
           nav={{
             noun: 'file',
             index: browse.index,
@@ -352,7 +353,7 @@ function LibraryHeader({
           </div>
         </div>
       ) : (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-sm:min-h-11">
           {drawerButton}
           <h1 className="text-2xl font-semibold">{title}</h1>
           {ready && total !== undefined && (
@@ -380,7 +381,7 @@ function LibraryHeader({
           )}
         </div>
       )}
-      <div className="mt-3 flex items-center justify-between sm:mt-4">
+      <div className="mt-3 flex min-h-11 items-center justify-between sm:mt-4">
         <div
           role="group"
           aria-label="Media type"

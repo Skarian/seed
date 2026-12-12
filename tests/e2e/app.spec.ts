@@ -1,3 +1,4 @@
+import type { JobRecord } from '../../shared/contracts/jobs.js';
 import type { Route } from '@playwright/test';
 import { test, expect } from './support/seed.js';
 import {
@@ -157,4 +158,27 @@ test('on a phone the sidebar is a drawer @phone', async ({ page, seed }) => {
   await expect(page.getByRole('region', { name: 'Text to video' })).toBeVisible();
   await prompt(page).fill('Waves rolling onto a beach');
   await expect(page.getByRole('button', { name: 'Create video ↗' })).toBeEnabled();
+});
+
+test('Activity keeps both outcomes when one output fails', async ({ page, seed }) => {
+  await seed.create();
+  const { items } = await seed.api<{ items: JobRecord[] }>('GET', '/api/v1/jobs');
+  const [saved] = items;
+  if (!saved) throw Error('Missing saved fixture');
+  const failed = {
+    ...saved,
+    id: 'failed-output',
+    submission_index: 2,
+    state: 'failed',
+    outputs: [],
+    error: 'Out of memory',
+  };
+  await page.route('**/api/v1/jobs?mode=*', (r) =>
+    r.fulfill({ json: { items: [saved, failed], next_cursor: null } }),
+  );
+  await clickInSidebar(page, /^Activity/);
+  await page.getByRole('button', { name: /1 saved · 1 failed/ }).click();
+  await expect(
+    page.getByText('Out of memory', { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
 });

@@ -325,14 +325,19 @@ export function Progress({ value, label }: { value?: number; label: string }) {
   );
 }
 
+export const Retry = ({ onClick }: { onClick: () => void }) => (
+  <Button size="sm" onClick={onClick}>
+    Retry
+  </Button>
+);
 export function Empty(props: {
   icon?: React.ReactNode;
-  title: string;
+  title: React.ReactNode;
   children?: React.ReactNode;
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center px-6 py-16 text-center">
+    <div className="flex flex-col items-center px-6 py-16 text-center wrap-anywhere">
       {props.icon && (
         <div className="mb-4 grid size-11 place-items-center rounded-full border border-line bg-surface text-muted">
           {props.icon}
@@ -396,11 +401,7 @@ export function Notice(props: {
     >
       <div className="min-w-0 flex-1">{props.children}</div>
       {props.action}
-      {props.onRetry && (
-        <Button size="sm" onClick={props.onRetry}>
-          Retry
-        </Button>
-      )}
+      {props.onRetry && <Retry onClick={props.onRetry} />}
     </div>
   );
 }

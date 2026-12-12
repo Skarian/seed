@@ -9,7 +9,7 @@ import {
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
 import type { PoolWorker } from '../shared/contracts/pool.js';
-import { groupJobs, jobActive, jobNeedsAttention, jobStateLabels } from '../shared/jobs.js';
+import { groupJobs, jobActive, jobStateLabels } from '../shared/jobs.js';
 import { loraWorkflowLabels } from '../shared/loras.js';
 import { workerClassLabels } from '../shared/pool.js';
 import { isRejectedLaunch, workerStatusLabel } from '../shared/worker-outcome.js';
@@ -18,10 +18,11 @@ import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
 import { money, providerName, spend, workflowNames } from './format.js';
 import { JobDetails, RelativeTime, canCancelJob } from './job-details.js';
 import { OutputTile, ProgressText, requestJobState } from './jobs.js';
+import { jobIssues } from './results.js';
 import { Dialog } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
-import { Button, Empty, Notice, cx, icons } from './ui.js';
+import { Button, Empty, Notice, Retry, cx, icons } from './ui.js';
 
 /** Generations, LoRA imports and workers, newest first. Workers are global; the rest follow
  *  the current mode. Finished entries stay hidden after Clear until they change again. */
@@ -71,16 +72,16 @@ export function ActivityDialog() {
   const { entries, loaded, failed, retry, finished } = useEntries(mode);
   const clear = useClearActivity();
   const cancel = useJobAction();
+  const cancelling = cancel.isPending ? cancel.variables.id : undefined;
   return (
     <Dialog
       title="Activity"
-      size="md"
+      sheet="bottom"
       onClose={() => close(false)}
       headerAction={
         <Button
           size="sm"
           variant="ghost"
-          className="-mt-1"
           title="Clear finished entries. Active work and saved media stay."
           disabled={!finished || clear.isPending || cancel.isPending}
           onClick={() => clear.mutate(mode)}
@@ -89,31 +90,17 @@ export function ActivityDialog() {
         </Button>
       }
     >
-      <div className="sm:h-[min(65dvh,560px)] max-sm:h-full">
-        {clear.error && (
-          <Notice tone="danger">
-            {clear.error.message || 'Could not clear activity. Try again.'}
-          </Notice>
-        )}
+      <div className="max-h-[min(65dvh,560px)] min-h-[min(12rem,50dvh)]">
+        {clear.error && <Notice tone="danger">{clear.error.message}</Notice>}
         {cancel.error && <Notice tone="danger">{cancel.error.message}</Notice>}
         {!loaded || !entries.length ? (
-          <div className="grid h-full place-items-center">
-            {failed ? (
-              <Empty
-                title="Couldn’t load activity"
-                action={
-                  <Button size="sm" onClick={retry}>
-                    Retry
-                  </Button>
-                }
-              />
-            ) : (
-              <Empty
-                icon={icons.activity}
-                title={loaded ? 'No activity yet' : 'Loading activity…'}
-              />
-            )}
-          </div>
+          <Empty
+            icon={icons.activity}
+            title={
+              failed ? 'Couldn’t load activity' : loaded ? 'No activity yet' : 'Loading activity…'
+            }
+            action={failed && <Retry onClick={retry} />}
+          />
         ) : (
           <ul className="divide-y divide-line">
             {entries.map((entry) => (
@@ -125,14 +112,8 @@ export function ActivityDialog() {
                 ) : (
                   <GenerationRow
                     group={entry.group}
-                    cancelling={
-                      cancel.isPending && entry.group.some((job) => job.id === cancel.variables.id)
-                    }
-                    onCancel={() =>
-                      entry.group
-                        .filter(canCancelJob)
-                        .forEach((job) => cancel.mutate({ id: job.id, action: 'cancel' }))
-                    }
+                    cancelling={cancelling}
+                    cancel={(id) => cancel.mutate({ id, action: 'cancel' })}
                   />
                 )}
               </li>
@@ -175,7 +156,11 @@ function Row(props: {
   );
 }
 
-function GenerationRow(props: { group: JobRecord[]; cancelling: boolean; onCancel: () => void }) {
+function GenerationRow(props: {
+  group: JobRecord[];
+  cancelling?: string;
+  cancel: (id: string) => void;
+}) {
   const { group } = props;
   const [detail, setDetail] = useState<string>();
   const [viewing, setViewing] = useState<string>();
@@ -183,18 +168,27 @@ function GenerationRow(props: { group: JobRecord[]; cancelling: boolean; onCance
   if (!first) return null;
   const active = group.filter(jobActive);
   const saved = group.filter((job) => requestJobState(job) === 'completed');
-  const issues = group.filter(jobNeedsAttention);
-  const failed = issues.filter((job) => requestJobState(job) === 'failed').length;
+  const { first: issue, failed } = jobIssues(group);
   const lead = active.find((job) => job.progress) ?? active[0];
   const [preview] = saved;
-  const selected = issues[0] ?? lead ?? first;
-  const cancellable = group.some(canCancelJob);
-  let status: React.ReactNode = first.state === 'completed' ? 'Missing' : 'Cancelled';
+  const selected = issue ?? lead ?? first;
+  const cancellable = group.filter(canCancelJob);
+  const cancel = () => cancellable.forEach((job) => props.cancel(job.id));
+  const pending = cancellable.some((job) => job.id === props.cancelling);
+  let status: React.ReactNode;
   if (failed) status = <span className="text-danger">{failed} failed</span>;
-  else if (issues.length) status = <span className="text-warn">Needs attention</span>;
+  else if (issue) status = <span className="text-warn">Needs attention</span>;
   else if (lead)
     status = lead.progress ? <ProgressText job={lead} /> : jobStateLabels[requestJobState(lead)];
-  else if (preview) status = <span className="text-success">{saved.length} saved</span>;
+  else if (!preview)
+    status = group.some((job) => job.state === 'completed') ? 'Output deleted' : 'Cancelled';
+  if (preview)
+    status = (
+      <>
+        <span className="text-success">{saved.length} saved</span>
+        {status && <> · {status}</>}
+      </>
+    );
   return (
     <>
       <Row
@@ -204,7 +198,7 @@ function GenerationRow(props: { group: JobRecord[]; cancelling: boolean; onCance
         onOpen={() => setDetail(selected.id)}
         status={status}
       >
-        {(preview || cancellable) && (
+        {(preview || cancellable.length > 0) && (
           <div className="absolute bottom-1 right-2 flex items-center gap-2">
             {preview && (
               <OutputTile
@@ -213,13 +207,8 @@ function GenerationRow(props: { group: JobRecord[]; cancelling: boolean; onCance
                 onSelect={() => setViewing(preview.outputs[0])}
               />
             )}
-            {cancellable && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={props.cancelling}
-                onClick={props.onCancel}
-              >
+            {cancellable.length > 0 && (
+              <Button size="sm" variant="ghost" disabled={pending} onClick={cancel}>
                 Cancel
               </Button>
             )}

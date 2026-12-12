@@ -8,7 +8,7 @@ import { Dialog } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
-import { Button, Disclosure, ErrorText, Notice, useNow } from './ui.js';
+import { Button, Disclosure, Empty, Notice, icons, useNow } from './ui.js';
 import {
   requestJobState,
   jobText,
@@ -21,8 +21,7 @@ import {
 
 function unknownText(job: JobRecord) {
   const recovery = job.recovery;
-  if (!recovery)
-    return 'The worker has not confirmed this output yet. Reconnect it to recover its receipt before trying again.';
+  if (!recovery) return 'The worker hasn’t confirmed whether it received this request.';
   if (recovery.action === 'retry_local')
     return 'The local engine was interrupted. Retry on This PC checks saved output before starting a new attempt.';
   if (recovery.action === 'retry' || recovery.pending)
@@ -40,20 +39,20 @@ function unknownText(job: JobRecord) {
       'The worker accepted this request before its engine was interrupted. Seed cannot safely start it again.',
     cancelled: 'Cancellation has been requested for this output.',
   };
-  return (
-    reasons[recovery.reason] ??
-    'Seed still cannot confirm this request. View the original worker for its status.'
-  );
+  return reasons[recovery.reason] ?? 'Seed still cannot confirm this request.';
 }
 export function explanation(job: JobRecord, state: string) {
   const media = isVideoWorkflow(job.request.workflow) ? 'video' : 'image';
+  const reason = job.error
+    ?.trim()
+    .split(/\n|(?<=\.)\s+/)[0]
+    ?.trim();
   const texts: Record<string, string> = {
-    blocked:
-      'This output is waiting for a compatible worker. Resolve the issue below, then continue this request.',
+    blocked: reason || job.waiting_reason || `No compatible ${media} worker is ready.`,
     unknown: unknownText(job),
     failed: job.recovery_blocked
       ? 'This output is already generated. Fix the connection or storage issue, then retry saving. This does not generate again.'
-      : 'This output could not be completed. See the error below before trying again.',
+      : reason || 'The worker didn’t return an output.',
     queued: job.waiting_reason ?? `Waiting for a compatible ${media} worker.`,
     saving: 'Saving the output to Library.',
     cancelled: 'This output was cancelled.',
@@ -90,8 +89,8 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
       size="lg"
       onClose={props.onClose}
     >
-      <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-        <div className="min-w-0 grid content-start gap-2 pointer-coarse:gap-0">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className="min-w-0 grid grid-cols-1 content-start gap-2 pointer-coarse:gap-0">
           <RequestSummary
             request={job.request}
             seed={job.seed}
@@ -100,7 +99,7 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
           />
           <Technical job={job} />
         </div>
-        <section aria-label="Outputs" className="min-w-0 grid content-start gap-3">
+        <section aria-label="Outputs" className="min-w-0 grid grid-cols-1 content-start gap-3">
           <h3 className="font-semibold">Outputs</h3>
           {props.jobs.length > 1 && (
             <div className="flex flex-wrap gap-2">
@@ -122,7 +121,6 @@ export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose
 }
 
 function Technical({ job }: { job: JobRecord }) {
-  const [error, setError] = useState('');
   const json = JSON.stringify(job, null, 2);
   const download = () => {
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
@@ -133,7 +131,7 @@ function Technical({ job }: { job: JobRecord }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   return (
-    <Disclosure summary="Technical details">
+    <Disclosure className="min-w-0" summary="Technical details">
       {job.worker?.executor && (
         <span className="text-sm text-muted wrap-anywhere">
           Executor: {job.worker.executor === 'local' ? 'This PC' : 'Cloud'}
@@ -141,24 +139,15 @@ function Technical({ job }: { job: JobRecord }) {
         </span>
       )}
       <div className="my-2 flex gap-2">
-        <Button
-          size="sm"
-          onClick={() =>
-            void Promise.resolve()
-              .then(() => navigator.clipboard.writeText(json))
-              .catch(() => setError('Could not copy. Use Download instead.'))
-          }
-        >
-          Copy
-        </Button>
+        <Copy text={json} label="Copy" />
         <Button size="sm" onClick={download}>
           Download
         </Button>
       </div>
-      <ErrorText>{error}</ErrorText>
       <pre
+        aria-label="Request JSON"
         tabIndex={0}
-        className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-sunken p-2.5 font-mono text-xs"
+        className="max-h-64 max-w-full overflow-auto whitespace-pre rounded-md bg-sunken p-2.5 font-mono text-xs"
       >
         {json}
       </pre>
@@ -170,6 +159,7 @@ type OutputButton = { label: string; onClick: () => void; tone?: 'primary' | 'gh
 type Handlers = {
   run: (action: 'cancel' | 'continue' | 'retry-save') => void;
   recover: () => void;
+  retry: () => void;
   viewWorker: (id: string) => void;
   openWorkers: () => void;
 };
@@ -177,15 +167,13 @@ export function outputButtons(job: JobRecord, state: string, checking: boolean, 
   const buttons: OutputButton[] = [];
   const primary = 'primary' as const;
   if (state === 'failed' && !job.recovery_blocked)
-    buttons.push({
-      label: 'Retry',
-      tone: primary,
-      onClick: () => branchJobs([job], false, job.source?.chat_id ? 'chat' : 'generate'),
-    });
+    buttons.push({ label: 'Retry', tone: primary, onClick: on.retry });
   if (job.recovery_blocked)
     buttons.push({ label: 'Retry saving', tone: primary, onClick: () => on.run('retry-save') });
-  if (state === 'blocked')
+  if (state === 'blocked') {
     buttons.push({ label: 'Continue request', tone: primary, onClick: () => on.run('continue') });
+    buttons.push({ label: 'View workers', onClick: on.openWorkers });
+  }
   const recovering = state === 'unknown' || checking;
   const recovery = job.recovery;
   if (recovering && recovery?.action && !checking)
@@ -206,7 +194,7 @@ export function outputButtons(job: JobRecord, state: string, checking: boolean, 
 function OutputMedia({ job, jobs }: { job: JobRecord; jobs: JobRecord[] }) {
   const [viewing, setViewing] = useState(false);
   const asset = job.outputs[0];
-  if (!asset) return <p className="text-muted">No longer available</p>;
+  if (!asset) return <Empty icon={icons.library} title="Output deleted" />;
   return (
     <div className="overflow-hidden rounded-md bg-sunken">
       {isVideoWorkflow(job.request.workflow) ? (
@@ -230,27 +218,7 @@ function OutputMedia({ job, jobs }: { job: JobRecord; jobs: JobRecord[] }) {
   );
 }
 
-function OutputState(props: { job: JobRecord; jobs: JobRecord[]; state: string }) {
-  const { job, state } = props;
-  if (state === 'completed') return <OutputMedia job={job} jobs={props.jobs} />;
-  return (
-    <>
-      <p className="text-sm">
-        {job.progress && jobActive(job) ? <ProgressText job={job} /> : explanation(job, state)}
-      </p>
-      {['failed', 'unknown', 'blocked'].includes(state) && (
-        <Disclosure summary="Error details">
-          <pre className="whitespace-pre-wrap rounded-md bg-sunken p-2.5 font-mono text-xs">
-            {job.error || 'No additional error details.'}
-          </pre>
-          {job.error && <CopyError text={job.error} />}
-        </Disclosure>
-      )}
-    </>
-  );
-}
-
-function CopyError({ text }: { text: string }) {
+function Copy({ text, label }: { text: string; label: string }) {
   const [status, setStatus] = useState('');
   const copy = () =>
     // Clipboard is missing over plain HTTP; the promise turns that into a message.
@@ -258,17 +226,17 @@ function CopyError({ text }: { text: string }) {
       .then(() => navigator.clipboard.writeText(text))
       .then(
         () => setStatus('Copied'),
-        () => setStatus('Could not copy error.'),
+        () => setStatus('Couldn’t copy.'),
       );
   return (
-    <p className="mt-2 flex items-center gap-2 text-sm">
+    <span className="inline-flex items-center gap-2 text-sm">
       <Button size="sm" onClick={() => void copy()}>
-        Copy error
+        {label}
       </Button>
       <span role="status" className="text-muted">
         {status}
       </span>
-    </p>
+    </span>
   );
 }
 
@@ -292,42 +260,76 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
   const buttons = outputButtons(job, state, checking, {
     run: (name) => action.mutate({ id: job.id, action: name }),
     recover: () => recover.mutate(job.id),
+    retry: () => {
+      onClose();
+      branchJobs([job], false, job.source?.chat_id ? 'chat' : 'generate');
+    },
     viewWorker: (id) => {
       onClose();
       openWorkers(undefined, id);
     },
-    openWorkers: () => openWorkers(isVideoWorkflow(job.request.workflow) ? 'video' : 'image'),
+    openWorkers: () => {
+      onClose();
+      openWorkers(
+        state === 'blocked' ? undefined : isVideoWorkflow(job.request.workflow) ? 'video' : 'image',
+      );
+    },
   });
-  return (
-    <div aria-busy={checking} className="grid gap-3 rounded-lg border border-line p-4">
-      <h4 className={`font-semibold ${jobText[requestJobState(job)] ?? ''}`}>
-        {jobStateLabels[requestJobState(job)] ?? state}
-      </h4>
-      <OutputState job={job} jobs={jobs} state={state} />
-      {checking && (
-        <p role="status" className="text-sm text-muted">
-          Checking the original worker for this request…
-        </p>
+  const label = requestJobState(job);
+  const actions = (buttons.length > 0 || checking) && (
+    <div className="flex flex-wrap justify-center gap-2">
+      {checking && job.recovery && (
+        <Button size="sm" variant="primary" disabled>
+          Checking worker…
+        </Button>
       )}
-      {(buttons.length > 0 || checking) && (
-        <div className="flex flex-wrap gap-2">
-          {checking && job.recovery && (
-            <Button size="sm" variant="primary" disabled>
-              Checking worker…
-            </Button>
+      {buttons.map((button) => (
+        <Button
+          key={button.label}
+          size="sm"
+          variant={button.tone ?? 'secondary'}
+          disabled={pending && button.label !== 'View worker'}
+          onClick={button.onClick}
+        >
+          {button.label}
+        </Button>
+      ))}
+    </div>
+  );
+  const heading = <span className={jobText[label]}>{jobStateLabels[label]}</span>;
+  return (
+    <div
+      aria-busy={checking}
+      className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-line p-4"
+    >
+      {['failed', 'unknown', 'blocked'].includes(state) ? (
+        <>
+          <Empty title={heading} icon={icons.info} action={actions}>
+            {explanation(job, state)}
+          </Empty>
+          {job.error && (
+            <Disclosure summary="Error details" className="min-w-0">
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-sunken p-2.5 font-mono text-xs">
+                {job.error}
+              </pre>
+              <Copy text={job.error} label="Copy error" />
+            </Disclosure>
           )}
-          {buttons.map((button) => (
-            <Button
-              key={button.label}
-              size="sm"
-              variant={button.tone ?? 'secondary'}
-              disabled={pending && button.label !== 'View worker'}
-              onClick={button.onClick}
-            >
-              {button.label}
-            </Button>
-          ))}
-        </div>
+        </>
+      ) : (
+        <>
+          {label !== 'missing' && (
+            <h4 className="font-semibold">
+              {job.progress && jobActive(job) ? <ProgressText job={job} /> : heading}
+            </h4>
+          )}
+          {state === 'completed' ? (
+            <OutputMedia job={job} jobs={jobs} />
+          ) : (
+            !job.progress && <p className="text-sm">{explanation(job, state)}</p>
+          )}
+          {actions}
+        </>
       )}
       {error && <Notice tone="danger">{error.message}</Notice>}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3 text-sm text-muted">
@@ -336,7 +338,15 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
           <RelativeTime iso={job.metrics?.terminal_at ?? job.updated_at} />
         </span>
         {['completed', 'cancelled'].includes(state) && (
-          <BranchMenu align="end" jobs={[job]} disabled={pending} />
+          <BranchMenu
+            align="end"
+            jobs={[job]}
+            disabled={pending}
+            close={(branch) => {
+              onClose();
+              branch();
+            }}
+          />
         )}
       </div>
     </div>

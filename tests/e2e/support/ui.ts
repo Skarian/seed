@@ -100,6 +100,8 @@ export async function expectPhoneLayout(page: Page, where: string) {
     if (document.documentElement.scrollWidth > width)
       found.push(`the page is ${document.documentElement.scrollWidth}px wide`);
     for (const element of document.querySelectorAll<HTMLElement>('body *')) {
+      // The request JSON preserves formatting and scrolls inside its own column.
+      if (element.matches('pre[aria-label="Request JSON"]')) continue;
       const { overflowX } = getComputedStyle(element);
       const scrolls = overflowX === 'auto' || overflowX === 'scroll';
       if (scrolls && element.scrollWidth > element.clientWidth + 1)

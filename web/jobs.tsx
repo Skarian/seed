@@ -126,7 +126,7 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
   return <TilePlaceholder job={job} state={state === 'completed' ? 'missing' : state} />;
 }
 function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
-  const label = state === 'missing' ? 'Missing' : jobStateLabels[state];
+  const label = state === 'missing' ? 'Unavailable' : jobStateLabels[state];
   const now = useProgressClock(job);
   const stage =
     jobActive(job) && job.progress
@@ -161,7 +161,7 @@ export function OutputTile(props: {
   const { rowHeight } = props;
   const ratio = outputRatio(props.job);
   const state = requestJobState(props.job);
-  const label = state === 'missing' ? 'Missing' : (jobStateLabels[state] ?? state);
+  const label = state === 'missing' ? 'Unavailable' : (jobStateLabels[state] ?? state);
   const name =
     props.selected !== undefined
       ? `Select output: ${label}`

@@ -211,8 +211,10 @@ test('launch failures are announced as they happen, never again on a reload', as
   await expectWorkerStatus(page, 'No workers running');
   seed.gpu.scenario.launch = 'vast_capacity';
   await seed.rent('image', 'vast');
-  const imageFailed = page.getByText('Image worker launch failed. Open GPU workers for details.');
+  const imageFailed = page.getByText('Image worker didn’t start');
   await expect(imageFailed).toBeVisible();
+  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeVisible();
 
   await page.reload();
   await expectWorkerStatus(page, '1 launch failed');
@@ -221,9 +223,7 @@ test('launch failures are announced as they happen, never again on a reload', as
   await page.waitForResponse(/\/api\/v1\/pool$/);
   expect(await imageFailed.count()).toBe(0);
   await seed.rent('video', 'vast');
-  await expect(
-    page.getByText('Video worker launch failed. Open GPU workers for details.'),
-  ).toBeVisible();
+  await expect(page.getByText('Video worker didn’t start')).toBeVisible();
   expect(await imageFailed.count()).toBe(0);
   await expectWorkerStatus(page, '2 launches failed');
 });

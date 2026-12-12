@@ -191,7 +191,7 @@ function recovery(values: Partial<JobRecord>, checking = false) {
   const value = job(values);
   const state = jobState(value);
   const none = () => undefined;
-  const handlers = { run: none, recover: none, viewWorker: none, openWorkers: none };
+  const handlers = { run: none, retry: none, recover: none, viewWorker: none, openWorkers: none };
   const buttons = outputButtons(value, state, checking, handlers).map((button) => button.label);
   return { text: explanation(value, state), buttons };
 }
@@ -242,10 +242,7 @@ describe('job recovery', () => {
         'The worker accepted this request before its engine was interrupted. Seed cannot safely start it again.',
       ],
       ['cancelled', 'Cancellation has been requested for this output.'],
-      [
-        'submission_unknown',
-        'Seed still cannot confirm this request. View the original worker for its status.',
-      ],
+      ['submission_unknown', 'Seed still cannot confirm this request.'],
     ] as const;
     for (const [reason, text] of reasons)
       expect(recovery({ recovery: { pending: false, reason } })).toEqual({ text, buttons: [] });
@@ -253,20 +250,25 @@ describe('job recovery', () => {
       /^Seed couldn’t confirm this request/,
     );
     expect(recovery({})).toEqual({
-      text: 'The worker has not confirmed this output yet. Reconnect it to recover its receipt before trying again.',
+      text: 'The worker hasn’t confirmed whether it received this request.',
       buttons: [],
     });
   });
 
   it('retries failed jobs as a new request and saves generated output again without generating', () => {
-    expect(recovery({ state: 'failed', error: 'Out of memory' })).toEqual({
-      text: 'This output could not be completed. See the error below before trying again.',
+    expect(recovery({ state: 'failed', error: 'Out of memory\nRaw diagnostics' })).toEqual({
+      text: 'Out of memory',
       buttons: ['Retry'],
     });
     expect(recovery({ state: 'running', recovery_blocked: true })).toEqual({
       text: 'This output is already generated. Fix the connection or storage issue, then retry saving. This does not generate again.',
       buttons: ['Retry saving'],
     });
-    expect(recovery({ state: 'blocked' }).buttons).toEqual(['Continue request', 'Cancel']);
+    expect(
+      recovery({ state: 'blocked', waiting_reason: 'The selected model is unavailable.' }),
+    ).toEqual({
+      text: 'The selected model is unavailable.',
+      buttons: ['Continue request', 'View workers', 'Cancel'],
+    });
   });
 });

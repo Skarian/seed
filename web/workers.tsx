@@ -5,6 +5,7 @@ import { hasUndismissedLaunchFailure, isRejectedLaunch } from '../shared/worker-
 import { usePool, usePoolAction, usePoolBusy } from './api.js';
 import { AddWorkers } from './add-workers.js';
 import { elapsed, money, providerName, spend } from './format.js';
+import { notifyIssue } from './results.js';
 import { Confirm, Dialog } from './overlays.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, Empty, Notice, TabPanel, Tabs, cx, icons, toast } from './ui.js';
@@ -118,9 +119,10 @@ export function WorkerToasts() {
       if (hasUndismissedLaunchFailure(worker) && !told.has(worker.id)) {
         told.add(worker.id);
         if (seen.current.started && !visible)
-          toast.error(
-            `${workerClassLabels[worker.worker_class]} worker launch failed. Open GPU workers for details.`,
-            { id: `launch-${worker.id}`, duration: 6000 },
+          notifyIssue(
+            'launch-' + worker.id,
+            workerClassLabels[worker.worker_class] + ' worker didn’t start',
+            () => useStore.getState().openWorkers(),
           );
       }
       if (worker.state === 'released' || worker.quit_mode) waiting.delete(worker.id);

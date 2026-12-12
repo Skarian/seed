@@ -18,7 +18,11 @@ test('a lost submission is checked on its worker and finishes once', async ({ pa
   await expect(
     details.getByText('Seed couldn’t confirm this request.', { exact: false }),
   ).toBeVisible();
-  if (onPhone()) await expectPhoneLayout(page, 'job details');
+  if (onPhone()) {
+    await details.getByText('Technical details').click();
+    await expect(details.getByLabel('Request JSON')).toBeVisible();
+    await expectPhoneLayout(page, 'job details');
+  }
 
   // Retry checks the worker first. While it checks, a poll that left before the retry was
   // accepted must not bring Retry back.
