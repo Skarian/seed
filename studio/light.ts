@@ -163,23 +163,27 @@ export function reliefScale(s: Shape) {
     170
   );
 }
+const bell = (t: number) => Math.exp(-t * t);
+const ramp = (t: number) => Math.max(0, Math.min(1, t));
 export function kneeRelief(x: number, y: number, z: number) {
-  const bell = (t: number) => Math.exp(-t * t);
-  const ramp = (t: number) => Math.max(0, Math.min(1, t));
   const knee = x - 0.143 + 0.09 * (y + 0.433);
   const shin = ramp((z - 0.019) / 0.052) * bell(knee / 0.036);
-  const patella = shin * (0.009 * bell((y + 0.422) / 0.032) - 0.002 * bell((y + 0.461) / 0.019));
+  const patella = shin * (0.011 * bell((y + 0.422) / 0.032) - 0.002 * bell((y + 0.461) / 0.019));
   const tibia = shin * 0.003 * bell((y + 0.574) / 0.124) * bell(knee / 0.019);
   const condyle =
     0.0035 *
     bell((Math.abs(knee) - 0.042) / 0.02) *
     bell((y + 0.431) / 0.031) *
     bell((z - 0.04) / 0.049);
-  return patella + tibia + condyle;
+  // The medial calf head extends farther down the shin than the lateral head.
+  const rear = ramp((0.006 - z) / 0.04);
+  const calf = x - 0.15 + 0.096 * (y + 0.54);
+  const medial = bell((calf + 0.024) / 0.029) * bell((y + 0.582) / 0.105);
+  const lateral = bell((calf - 0.026) / 0.03) * bell((y + 0.552) / 0.092);
+  const hollow = bell(calf / 0.034) * bell((y + 0.414) / 0.039);
+  return patella + tibia + condyle + rear * (0.009 * medial + 0.006 * lateral - 0.004 * hollow);
 }
 export function thighRelief(x: number, y: number, z: number) {
-  const bell = (t: number) => Math.exp(-t * t);
-  const ramp = (t: number) => Math.max(0, Math.min(1, t));
   return (
     ramp((z + 0.01) / 0.09) *
     (0.011 * bell((x - 0.119 + 0.044 * (y + 0.29)) / 0.048) * bell((y + 0.235) / 0.122) +
@@ -190,8 +194,6 @@ export function thighRelief(x: number, y: number, z: number) {
 // Sculpt in material space at the subdivided resolution. Store the relief
 // once, then follow the actual surface normals under twist and flexion.
 export function reliefMap(chart: Float32Array, indices: Uint32Array) {
-  const bell = (t: number) => Math.exp(-t * t);
-  const ramp = (t: number) => Math.max(0, Math.min(1, t));
   const marks: number[] = [];
   const active = new Uint8Array(chart.length / 3);
   for (let i = 0; i < chart.length; i += 3) {
@@ -245,7 +247,16 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const sacrum = -rear * 0.003 * bell((x - 0.048) / 0.018) * bell((y - 0.015) / 0.022);
     const crest =
       front * 0.0045 * bell((x - 0.124) / 0.026) * bell((y - 0.046 - 0.55 * (x - 0.124)) / 0.028);
-    const torso = collar + neck + blade + spine + sacrum + crest;
+    // The fold fades before the outer hip. Follow the posed surface
+    // normal so the lower pole rolls into the hamstring under flexion.
+    const seam = y + 0.118 - 0.04 * (x - 0.065);
+    const seat =
+      rear *
+      (0.013 * bell((x - 0.082) / 0.081) * bell((seam - 0.05) / 0.068) -
+        0.011 * bell(seam / 0.019) * bell((x - 0.067) / 0.066) * ramp(x / 0.028) -
+        0.012 * bell(x / 0.024) * bell((y + 0.036) / 0.09) -
+        0.004 * bell((y - 0.09) / 0.078) * bell(x / 0.117));
+    const torso = seat + 1.26 * collar + neck + 1.34 * blade + 1.4 * spine + 1.42 * sacrum + crest;
 
     const back =
       rear *

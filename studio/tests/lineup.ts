@@ -20,6 +20,21 @@ function profile(shape: Shape) {
   const hip = joints[prepared.index['upperleg01.L']][1];
   const knee = joints[prepared.index['lowerleg01.L']][1];
   const foot = joints[prepared.index['foot.L']][1];
+  const depths = [
+    [0.23, 0.44],
+    [0.05, 0.16],
+    [-0.14, 0.015],
+  ].map(([low, high]) => {
+    let front = -Infinity,
+      back = Infinity;
+    for (let i = 0; i < v.length; i += 3) {
+      const y = asset.chart[i + 1];
+      if (Math.abs(asset.chart[i]) > 0.16 || y <= low || y >= high) continue;
+      front = Math.max(front, v[i + 2]);
+      back = Math.min(back, v[i + 2]);
+    }
+    return (front - back) / head;
+  });
   const planes = [
     shoulder - 0.03 * scale,
     root + 0.14 * scale,
@@ -47,11 +62,14 @@ function profile(shape: Shape) {
       hi[k] = Math.max(hi[k], x);
     }
   }
-  return [
-    prepared.standingHeads,
-    ...hi.map((x, i) => (x - lo[i]) / head),
-    prepared.measures.arm / (Math.PI * head * 100),
-  ];
+  return {
+    depths,
+    widths: [
+      prepared.standingHeads,
+      ...hi.map((x, i) => (x - lo[i]) / head),
+      prepared.measures.arm / (Math.PI * head * 100),
+    ],
+  };
 }
 
 // Approximate design ratios, with unscored dimensions left blank.
@@ -71,7 +89,7 @@ for (const [i, { label }] of lineup.entries()) {
   await test(label + ' silhouette', () => {
     const shape = applyBuild(defaults, 'lineup' + i);
     const errors = (body: Shape) =>
-      profile(body).flatMap((v, j) => {
+      profile(body).widths.flatMap((v, j) => {
         const target = targets[i][j];
         return target === null ? [] : [Math.abs(v / target - 1)];
       });
@@ -80,5 +98,21 @@ for (const [i, { label }] of lineup.entries()) {
     const before = errors(applyBuild(shape, startingBuilds[i]));
     assert.ok(Math.max(...fit) < 0.08, label + ' largest error ' + Math.max(...fit));
     assert.ok(mean(fit) < mean(before), label + ' fit ' + mean(fit) + ' baseline ' + mean(before));
+  });
+}
+
+// Separate profile checks so width improvements cannot mask flattened depth.
+for (const [i, chest, waist, seat] of [
+  [3, 1.1, 0.9, 1.12],
+  [6, 1, 0.86, 1.06],
+]) {
+  await test(lineup[i].label + ' side silhouette', () => {
+    const { depths } = profile(applyBuild(defaults, 'lineup' + i));
+    for (const [j, target] of [chest, waist, seat].entries()) {
+      assert.ok(
+        Math.abs(depths[j] / target - 1) < 0.07,
+        'depth band ' + j + ' measured ' + depths[j],
+      );
+    }
   });
 }

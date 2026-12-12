@@ -24,4 +24,6 @@ The targets in `tests/lineup.ts` are visual estimates for art direction. Heights
 
 The test divides standing height, shoulder span, waist, hips, thigh, calf, rib cage and equivalent upper-arm diameter by chin-to-crown length. It skips null entries. Cal and Ike omit standing height and leg widths. Roxy omits height, shoulders and calf. Each build must reduce mean absolute relative error against its starting preset and keep each scored dimension within 8% of its target. This measures fit to the chosen ratios only. The source images have no calibrated cameras or ground-truth measurements.
 
+Lucia and Mandy also have separate chest, abdomen and pelvic depth checks. Each spans the frontmost to rearmost points in a neutral material band within 16 cm of the centerline in the template, normalized by head length. The 7% tolerance guards the chosen shapes against regressions. These are design ranges. Perspective, hair and pose limit direct comparison with the reference views.
+
 Run `npm test --prefix studio` to repeat the fit checks and exercise all 13 poses per study. The mesh crossing test samples the subdivided surface within the body region defined in `tests/model.ts`. These are development cases and do not enter the sealed pilot.
