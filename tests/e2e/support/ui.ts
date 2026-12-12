@@ -157,5 +157,5 @@ export async function send(page: Page, text: string, workflow?: string) {
     await composer.press('Enter');
   }
   await composer.pressSequentially(text);
-  await composer.press('Enter');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
