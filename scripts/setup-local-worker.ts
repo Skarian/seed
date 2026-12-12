@@ -118,8 +118,8 @@ async function runtime() {
   const python = path.join(venv, 'Scripts/python.exe');
   if (!existsSync(python)) await run(uv, ['venv', venv, '--python', spec.python]);
   const index = ['--extra-index-url', spec.torch_index, '--index-strategy', 'unsafe-best-match'];
-  const lock = path.join(repo, 'worker/requirements-windows.lock');
-  await run(uv, ['pip', 'sync', '--python', python, ...index, '--require-hashes', lock]);
+  const lock = ['--require-hashes', path.join(repo, 'worker/requirements-windows.lock')];
+  await run(uv, ['pip', 'sync', '--python', python, ...index, '--compile-bytecode', ...lock]);
   const script =
     "import json,torch,sys,importlib.metadata as m; p=torch.cuda.get_device_properties(0); print(json.dumps({'base_python':sys._base_executable,'torch':torch.__version__,'gpu':p.name,'vram_bytes':p.total_memory,'gpu_uuid':str(p.uuid),'device_count':torch.cuda.device_count(),'kitchen':m.version('comfy-kitchen'),'aimdo':m.version('comfy-aimdo')}))";
   const probe: unknown = JSON.parse(
