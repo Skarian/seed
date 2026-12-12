@@ -65,25 +65,10 @@ const dots: Record<string, string> = {
   blocked: 'bg-warn',
   cancelled: 'bg-line-strong',
 };
-function TileBody({
-  job,
-  state,
-  card,
-  onMissing,
-}: {
-  job: JobRecord;
-  state: string;
-  card?: string;
-  onMissing?: (asset: string) => void;
-}) {
+function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: string }) {
   const asset = job.outputs[0];
   const [missing, setMissing] = useState('');
-  const failed = () => {
-    if (asset) {
-      setMissing(asset);
-      onMissing?.(asset);
-    }
-  };
+  const failed = () => setMissing(asset ?? '');
   if (state === 'completed' && asset && missing !== asset)
     return isVideoWorkflow(job.request.workflow) ? (
       <>
@@ -134,7 +119,9 @@ function TileBody({
         )}
       >
         {icons.info}
-        {state === 'completed' ? 'Missing' : state !== card && jobStateLabels[state]}
+        {state === 'completed' || state === 'missing'
+          ? 'Missing'
+          : state !== card && jobStateLabels[state]}
       </span>
     );
   return <TilePlaceholder job={job} state={state} />;
@@ -158,14 +145,15 @@ function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
     </span>
   );
 }
-export const requestJobState = (job: JobRecord) =>
-  job.recovery_blocked ? 'blocked' : jobState(job);
+export function requestJobState(job: JobRecord) {
+  if (job.recovery_blocked) return 'blocked';
+  return job.state === 'completed' && !job.outputs[0] ? 'missing' : jobState(job);
+}
 /** One output: its media when saved, otherwise its state and progress. */
 export function OutputTile(props: {
   job: JobRecord;
   onSelect: () => void;
   requestCard?: string;
-  onMissing?: (asset: string) => void;
   selected?: boolean;
   label?: string;
   className?: string;
@@ -173,7 +161,7 @@ export function OutputTile(props: {
   const state = props.requestCard ? requestJobState(props.job) : jobState(props.job);
   const d = props.job.output_dimensions;
   const ratio = d ? d.width + '/' + d.height : props.job.request.output.aspect.replace(':', '/');
-  const label = jobStateLabels[state] ?? state;
+  const label = state === 'missing' ? 'Missing' : (jobStateLabels[state] ?? state);
   const name =
     props.selected !== undefined
       ? `Select output: ${label}`
@@ -193,12 +181,7 @@ export function OutputTile(props: {
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
-      <TileBody
-        job={props.job}
-        state={state}
-        card={props.requestCard}
-        onMissing={props.onMissing}
-      />
+      <TileBody job={props.job} state={state} card={props.requestCard} />
       {!props.requestCard && (
         <span
           title={label}
