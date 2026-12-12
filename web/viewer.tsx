@@ -1,4 +1,4 @@
-import { MediaThumb, thumbnail, content } from './media-files.js';
+import { FilmstripThumb } from './media-files.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
@@ -279,25 +279,21 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
           tabIndex={i === nav.index ? 0 : -1}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
-          className="group grid h-11 shrink-0 place-items-center sm:h-[52px]"
+          aria-description={slot.id ? undefined : slot.status}
+          title={slot.id ? undefined : slot.status}
+          className="group relative grid h-11 min-w-11 shrink-0 place-items-center sm:h-[52px]"
           onClick={() => nav.go(i)}
         >
-          <span
-            style={{ aspectRatio: slot.ratio ?? 1 }}
-            className="flex h-full items-center justify-center overflow-hidden rounded-md border-2 border-transparent bg-surface text-xs group-aria-current:border-accent-ink"
-          >
-            {slot.id ? (
-              <MediaThumb
-                kind={slot.kind ?? 'image'}
-                image={thumbnail(slot.id)}
-                video={slot.kind === 'video' ? content(slot.id) : undefined}
-              />
-            ) : slot.percent === undefined ? (
-              slot.status
-            ) : (
-              `${slot.percent}%`
-            )}
-          </span>
+          <FilmstripThumb slot={slot} />
+          {!slot.id && (
+            <span aria-hidden="true" className="absolute rounded bg-surface px-0.5 text-xs">
+              {slot.percent !== undefined
+                ? `${slot.percent}%`
+                : slot.status === 'Failed'
+                  ? '!'
+                  : '◷'}
+            </span>
+          )}
         </button>
       ))}
     </nav>

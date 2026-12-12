@@ -1,7 +1,7 @@
 import React, { useCallback, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobState, jobStateLabels } from '../shared/jobs.js';
+import { outputRatio, jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
 import { remembered } from './chat-api.js';
@@ -331,9 +331,9 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
     .filter((job) => job.outputs.length || job.state !== 'completed')
     .sort((a, b) => a.submission_index - b.submission_index)
     .flatMap((job) =>
-      (job.outputs.length ? job.outputs : [undefined]).map((id) => ({
-        key: id ?? job.id,
-        ratio: job.output_dimensions && job.output_dimensions.width / job.output_dimensions.height,
+      (job.outputs.length ? job.outputs : [undefined]).map((id, index) => ({
+        key: `${job.id}:${index}`,
+        ratio: outputRatio(job),
         id,
         job,
         kind: job.request.workflow.endsWith('video') ? 'video' : 'image',

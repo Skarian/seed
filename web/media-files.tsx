@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import type { PreviewNav } from './viewer.js';
 import { Upload } from 'tus-js-client';
 import type { Mode } from '../shared/contracts/common.js';
 import { errorText, readAsset } from './api.js';
@@ -139,4 +141,23 @@ export async function upload(item: InputItem, mode: Mode, progress: (value: numb
       throw new Error('File verification is taking longer than expected. Try again shortly.');
     await sleep(1000);
   }
+}
+
+export function FilmstripThumb({ slot }: { slot: NonNullable<PreviewNav['slots']>[number] }) {
+  // Keep the initial shape for this job/output while its metadata and media arrive.
+  const [ratio] = useState(slot.ratio ?? 1);
+  return (
+    <span
+      style={{ aspectRatio: ratio }}
+      className="flex h-full items-center justify-center overflow-hidden rounded-md border-2 border-transparent bg-surface text-xs group-aria-current:border-accent-ink"
+    >
+      {slot.id ? (
+        <MediaThumb
+          kind={slot.kind ?? 'image'}
+          image={thumbnail(slot.id)}
+          video={slot.kind === 'video' ? content(slot.id) : undefined}
+        />
+      ) : null}
+    </span>
+  );
 }

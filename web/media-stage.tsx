@@ -10,6 +10,7 @@ const fitted: View = { scale: 1, x: 0, y: 0 };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
+/** Click to toggle fit and 2x, wheel or pinch to zoom at the pointer, and drag to pan. Touch also supports double-tap. */
 function useZoom(onZoom: (zoomed: boolean) => void, failed: boolean) {
   const surface = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -85,7 +86,10 @@ function useZoom(onZoom: (zoomed: boolean) => void, failed: boolean) {
     if (!previous) return;
     const before = [...pointers.current.values()];
     const next = point(event);
-    if (mouseDown.current && distance(mouseDown.current, next) > 4) mouseDown.current = undefined;
+    if (mouseDown.current) {
+      if (distance(mouseDown.current, next) <= 4) return;
+      mouseDown.current = undefined;
+    }
     const value = current.current;
     pointers.current.set(event.pointerId, next);
     const [a, b] = before;
