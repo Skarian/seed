@@ -62,34 +62,34 @@ test('decide on two requests one at a time, and retry the one that could not sta
   // The last request waiting offers to approve both.
   await expect(forest.getByRole('button', { name: 'Approve all 2' })).toBeVisible();
   await expect(lake.getByRole('button', { name: 'Approve all 2' })).toBeHidden();
-  await expect(forest.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+  await expect(forest.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
 
   // No worker can take it yet, so approving offers GPU workers. It starts without waiting for
-  // the forest, and starting fails once.
-  await lake.getByRole('button', { name: 'Approve' }).click();
+  // the lake, and starting fails once.
+  await forest.getByRole('button', { name: 'Approve', exact: true }).click();
   const workers = page.getByRole('dialog', { name: 'GPU workers' });
   await expect(workers).toBeVisible();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
-  await expect(lake.getByText('Couldn’t start')).toBeVisible();
-  await expect(lake.getByText('The queue could not take this request.')).toBeVisible();
-  await expect(forest.getByText('1 output')).toBeVisible();
+  await expect(forest.getByText('Couldn’t start')).toBeVisible();
+  await expect(forest.getByText('The queue could not take this request.')).toBeVisible();
+  await expect(lake.getByText('1 output')).toBeVisible();
 
-  await forest.getByRole('button', { name: 'Review request' }).click();
+  await lake.getByRole('button', { name: 'Review request' }).click();
   const review = page.getByRole('dialog', { name: 'Text to image' });
   await expect(review.getByRole('textbox', { name: 'Prompt' })).toHaveValue(
-    'A pine forest in morning fog',
+    'A quiet mountain lake at dawn',
   );
   await review.getByRole('button', { name: 'Approve' }).click();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(review).toBeHidden();
-  await expect(forest.getByRole('button', { name: 'Cancel' })).toBeVisible();
-  await expect(lake.getByText('Couldn’t start')).toBeVisible();
+  await expect(lake.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(forest.getByText('Couldn’t start')).toBeVisible();
 
-  await lake.getByRole('button', { name: 'Retry' }).click();
+  await forest.getByRole('button', { name: 'Retry' }).click();
   await expect(workers).toBeVisible();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
-  await expect(lake.getByText('Couldn’t start')).toBeHidden();
-  await expect(lake.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(forest.getByText('Couldn’t start')).toBeHidden();
+  await expect(forest.getByRole('button', { name: 'Cancel' })).toBeVisible();
 
   // Generating requests do not hold back the next message.
   seed.chat.say({ text: 'Both are on their way.' });
