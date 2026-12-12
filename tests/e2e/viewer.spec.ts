@@ -312,6 +312,11 @@ for (const [width, height] of [
           await expect(stage.getByRole('alert')).toContainText(
             item.state === 'failed' ? 'Failed' : 'Running',
           );
+          if (item.state === 'failed')
+            await expect(stage.getByText(/Output .*Failed/)).toHaveCSS(
+              'color',
+              'rgb(238, 138, 124)',
+            );
           await panels(dialog, baseline);
         }
       }

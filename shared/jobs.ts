@@ -18,8 +18,8 @@ export const jobStateLabels: Record<string, string> = {
   cancelling: 'Cancelling',
   completed: 'Complete',
   failed: 'Failed',
-  blocked: 'Needs action',
-  unknown: 'Status unknown',
+  blocked: 'Needs attention',
+  unknown: 'Needs attention',
   cancelled: 'Cancelled',
 };
 export const jobActive = (j: JobRecord) =>

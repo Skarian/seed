@@ -78,9 +78,13 @@ function LibraryView({
           selecting && 'max-sm:mb-[calc(64px+env(safe-area-inset-bottom))]',
         )}
       >
-        {query.isError && <Notice tone="danger">Could not load Library.</Notice>}
+        {query.isError && (
+          <Notice className="m-4" tone="danger">
+            Could not load Library.
+          </Notice>
+        )}
         {!query.data ? (
-          <Loading>Loading Library...</Loading>
+          !query.isError && <Loading className="p-4">Loading Library...</Loading>
         ) : !items.length ? (
           <Empty
             title={
@@ -88,10 +92,7 @@ function LibraryView({
                 ? !filter.collection && !filter.favorites
                   ? 'No media yet'
                   : 'No items in ' + title
-                : 'No ' +
-                  kinds.find((k) => k[0] === filter.kind)?.[1].toLowerCase() +
-                  ' in ' +
-                  title
+                : `No ${kinds.find((k) => k[0] === filter.kind)?.[1].toLowerCase()} in ${title}`
             }
             action={
               filter.kind !== 'all' && (

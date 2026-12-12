@@ -198,7 +198,7 @@ function GenerationRow(props: {
     <Row
       title={workflowNames[first.request.workflow]}
       status={
-        <span className="flex flex-wrap justify-end gap-x-2">
+        <span className="flex flex-wrap justify-end [&>span+span]:before:mx-1 [&>span+span]:before:text-muted [&>span+span]:before:content-['·']">
           {active.length > 0 && <span>{active.length} in progress</span>}
           {lead && (
             <span>
@@ -207,7 +207,9 @@ function GenerationRow(props: {
           )}
           {saved.length > 0 && <span className="text-success">{saved.length} saved</span>}
           {failed > 0 && <span className="text-danger">{failed} failed</span>}
-          {waiting > 0 && <span className="text-warn">{waiting} awaiting action</span>}
+          {waiting > 0 && (
+            <span className="text-warn">Needs attention{waiting > 1 && ` (${waiting})`}</span>
+          )}
           {!active.length && !saved.length && !issues.length && 'Cancelled'}
         </span>
       }
@@ -281,7 +283,13 @@ function WorkerRow({ worker }: { worker: PoolWorker }) {
     <Row
       title={`${workerClassLabels[worker.worker_class]} worker · ${providerName(worker.provider)}`}
       status={workerStatusLabel(worker)}
-      color={rejected ? 'text-danger' : worker.issue ? 'text-warn' : undefined}
+      color={
+        rejected
+          ? 'text-danger'
+          : worker.issue || worker.state === 'needs_attention'
+            ? 'text-warn'
+            : undefined
+      }
     >
       <p className="text-sm">{worker.gpu}</p>
       <p className="text-xs tabular-nums text-subtle">

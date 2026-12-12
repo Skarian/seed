@@ -136,6 +136,7 @@ export function WorkerCard(props: {
       {worker.actions.includes('local_fallback') && (
         <Notice
           tone="neutral"
+          className="max-sm:flex-col max-sm:items-start"
           role="status"
           action={
             <Button size="sm" disabled={busy} onClick={() => run('local_fallback')}>

@@ -116,3 +116,16 @@ export const ChevronIcon = ({ className }: { className?: string }) => (
     <path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke="currentColor" strokeWidth="1.5" />
   </svg>
 );
+
+export const Spinner = ({ label }: { label?: string }) => (
+  <svg
+    viewBox="0 0 16 16"
+    className="size-4 animate-spin"
+    role={label ? 'status' : undefined}
+    aria-label={label}
+    aria-hidden={label ? undefined : true}
+  >
+    <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeOpacity="0.2" />
+    <path d="M14.5 8A6.5 6.5 0 0 0 8 1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+  </svg>
+);

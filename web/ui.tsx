@@ -1,25 +1,35 @@
-import React from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useMemo,
+  useSyncExternalStore,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import * as RadixTabs from '@radix-ui/react-tabs';
 import * as RadixCheckbox from '@radix-ui/react-checkbox';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { CheckIcon, ChevronIcon, icons } from './icons.js';
+import { CheckIcon, ChevronIcon, Spinner, icons } from './icons.js';
 
 export { toast } from 'react-hot-toast/headless';
 
 export const cx = (...names: Array<string | false | null | undefined>) =>
   names.filter(Boolean).join(' ');
 
-export { CheckIcon, ChevronIcon, CloseIcon, icons } from './icons.js';
+export { CheckIcon, ChevronIcon, CloseIcon, Spinner, icons } from './icons.js';
 export function useMediaQuery(query: string) {
-  const media = React.useMemo(() => matchMedia(query), [query]);
-  const subscribe = React.useCallback(
+  const media = useMemo(() => matchMedia(query), [query]);
+  const subscribe = useCallback(
     (change: () => void) => {
       media.addEventListener('change', change);
       return () => media.removeEventListener('change', change);
     },
     [media],
   );
-  return React.useSyncExternalStore(subscribe, () => media.matches);
+  return useSyncExternalStore(subscribe, () => media.matches);
 }
 
 const variants = {
@@ -31,13 +41,17 @@ const variants = {
   /** A destructive action that opens a confirmation, which then uses `danger`. */
   'danger-outline': 'border border-line-strong bg-surface text-danger hover:bg-danger-soft',
 };
-const sizes = { sm: 'h-7 px-2.5 text-sm pointer-coarse:h-9', md: 'h-8 px-3', lg: 'h-10 px-4' };
+const sizes = {
+  sm: 'h-7 px-2.5 text-sm pointer-coarse:h-9',
+  md: 'h-8 px-3 pointer-coarse:h-9',
+  lg: 'h-10 px-4',
+};
 type ButtonProps = React.ComponentProps<'button'> & {
   variant?: keyof typeof variants;
   size?: keyof typeof sizes;
 };
 export function Button({ variant = 'secondary', size = 'md', className, ...props }: ButtonProps) {
-  const compact = size === 'sm' && variant !== 'ghost';
+  const compact = size !== 'lg' && variant !== 'ghost';
   const face = cx(
     'inline-flex items-center justify-center gap-1.5 rounded-md transition-colors',
     variants[variant],
@@ -53,7 +67,7 @@ export function Button({ variant = 'secondary', size = 'md', className, ...props
         className,
       )}
     >
-      {compact ? <span className={face}>{props.children}</span> : props.children}
+      {compact ? <span className={cx(face, 'w-full')}>{props.children}</span> : props.children}
     </button>
   );
 }
@@ -65,8 +79,8 @@ export function IconButton({
   className,
   ...props
 }: Omit<ButtonProps, 'aria-label'> & { label: string }) {
-  const [tip, setTip] = React.useState(false);
-  const hover = React.useRef(false);
+  const [tip, setTip] = useState(false);
+  const hover = useRef(false);
   const track = (event: React.PointerEvent) => {
     hover.current = event.type === 'pointerenter' && event.pointerType === 'mouse';
   };
@@ -153,11 +167,9 @@ export function Checkbox(props: {
   );
 }
 
-const FieldContext = React.createContext<{
-  id: string;
-  describedBy?: string;
-  invalid: boolean;
-} | null>(null);
+const FieldContext = createContext<{ id: string; describedBy?: string; invalid: boolean } | null>(
+  null,
+);
 /** Label, hint and error wired to the control inside with id and aria attributes. */
 export function Field(props: {
   label: string;
@@ -165,7 +177,7 @@ export function Field(props: {
   error?: string;
   children: React.ReactNode;
 }) {
-  const id = React.useId();
+  const id = useId();
   const hint = props.hint ? `${id}-hint` : undefined;
   const error = props.error ? `${id}-error` : undefined;
   return (
@@ -192,7 +204,7 @@ export function Field(props: {
   );
 }
 function useField(props: { id?: string; 'aria-describedby'?: string }) {
-  const field = React.useContext(FieldContext);
+  const field = useContext(FieldContext);
   return {
     id: props.id ?? field?.id,
     'aria-describedby': cx(props['aria-describedby'], field?.describedBy) || undefined,
@@ -203,8 +215,8 @@ function useField(props: { id?: string; 'aria-describedby'?: string }) {
  *  It replaces the native corner handle, which iOS does not have, with a 44 px target on touch
  *  screens. The field keeps its own height until it is resized. */
 export function Resizable({ children }: { children: React.ReactNode }) {
-  const root = React.useRef<HTMLDivElement>(null);
-  const drag = React.useRef<{ y: number; height: number }>(undefined);
+  const root = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; height: number }>(undefined);
   const field = () => root.current?.querySelector<HTMLElement>('textarea,[role=combobox]');
   const measured = () => field()?.offsetHeight ?? 160;
   const resize = (value: number) => {
@@ -311,19 +323,6 @@ export function Progress({ value, label }: { value?: number; label: string }) {
   );
 }
 
-export const Spinner = ({ label }: { label?: string }) => (
-  <svg
-    viewBox="0 0 16 16"
-    className="size-4 animate-spin"
-    role={label ? 'status' : undefined}
-    aria-label={label}
-    aria-hidden={label ? undefined : true}
-  >
-    <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeOpacity="0.2" />
-    <path d="M14.5 8A6.5 6.5 0 0 0 8 1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-  </svg>
-);
-
 export function Empty(props: {
   icon?: React.ReactNode;
   title: string;
@@ -421,8 +420,8 @@ export const Loading = (props: { children: React.ReactNode; className?: string }
 
 /** The time, refreshed every `interval` ms while `running`: for countdowns and expiry. */
 export function useNow(interval: number, running = true) {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
     const timer = running ? setInterval(() => setNow(Date.now()), interval) : undefined;
     return () => clearInterval(timer);
   }, [interval, running]);

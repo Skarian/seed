@@ -8,6 +8,7 @@ import { workflowNames } from './format.js';
 import { RequestHeader } from './chat-request.js';
 import { JobDetails } from './job-details.js';
 import { BranchMenu, OutputTile, requestJobState } from './jobs.js';
+import { fitRow } from './library-grid.js';
 import { ContextMenu } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
@@ -221,11 +222,40 @@ export function RequestCard(props: CardProps) {
   const { busy, error, run } = useRun();
   const [preview, setPreview] = useState<string>();
   const [details, setDetails] = useState<string>();
-  const jobs = chat.jobs
-    .filter((job) => revision.job_ids.includes(job.id))
-    .sort((a, b) => a.submission_index - b.submission_index);
-  // Wrap before a label has less than 72px across or 88px of height.
-  const rowHeight = Math.max(88, ...jobs.map((job) => 72 / outputRatio(job)));
+  const [width, setWidth] = useState(0);
+  const measure = React.useCallback((node: HTMLDivElement | null) => {
+    if (!node) return undefined;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  // Wrap before labels lose their padding. The last row cannot outgrow a fuller row.
+  const { jobs, rows } = React.useMemo(() => {
+    const outputs = chat.jobs
+      .filter((job) => revision.job_ids.includes(job.id))
+      .sort((a, b) => a.submission_index - b.submission_index);
+    const outputRows: { tiles: JobRecord[]; height: number }[] = [];
+    let sum = 0,
+      minimum = 88;
+    for (const job of outputs) {
+      const ratio = outputRatio(job);
+      const row = outputRows.at(-1);
+      const fit = fitRow(width, 8, (row?.tiles.length ?? 0) + 1, sum + ratio);
+      if (row && fit >= Math.max(minimum, 72 / ratio)) {
+        row.tiles.push(job);
+        row.height = fit;
+        minimum = Math.max(minimum, 72 / ratio);
+        sum += ratio;
+      } else {
+        minimum = Math.max(88, 72 / ratio);
+        sum = ratio;
+        outputRows.push({ tiles: [job], height: width / ratio });
+      }
+    }
+    const last = outputRows.at(-1);
+    if (last) last.height = Math.min(last.height, outputRows.at(-2)?.height ?? 288);
+    return { jobs: outputs, rows: outputRows };
+  }, [chat.jobs, revision.job_ids, width]);
   const { list, status, pending, branch, editable, failure, failed } = useCardActions(
     { ...props, revision },
     jobs,
@@ -237,8 +267,7 @@ export function RequestCard(props: CardProps) {
       <article
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
-          'w-chat-lane overflow-hidden rounded-lg border border-line bg-surface',
-          failed < jobs.length && 'max-sm:w-full',
+          'w-chat-lane max-sm:w-full overflow-hidden rounded-lg border border-line bg-surface',
           (status === 'denied' || status === 'replaced') && 'opacity-70',
           pending && 'shadow-float',
         )}
@@ -259,19 +288,24 @@ export function RequestCard(props: CardProps) {
           </p>
         )}
         {failed < jobs.length && (
-          <div className="flex flex-wrap items-start gap-2 px-3 pb-3">
-            {jobs.map((job) => (
-              <OutputTile
-                key={job.id}
-                job={job}
-                rowHeight={rowHeight}
-                onSelect={() =>
-                  job.state === 'completed' && job.outputs[0]
-                    ? setPreview(job.outputs[0])
-                    : setDetails(job.id)
-                }
-              />
-            ))}
+          <div ref={measure} className="flex flex-col gap-2 px-3 pb-3">
+            {width > 0 &&
+              rows.map(({ tiles, height }) => (
+                <div className="flex gap-2" key={tiles[0]?.id}>
+                  {tiles.map((job) => (
+                    <OutputTile
+                      key={job.id}
+                      job={job}
+                      rowHeight={Math.min(height, 288)}
+                      onSelect={() =>
+                        job.state === 'completed' && job.outputs[0]
+                          ? setPreview(job.outputs[0])
+                          : setDetails(job.id)
+                      }
+                    />
+                  ))}
+                </div>
+              ))}
           </div>
         )}
         <ErrorText className="px-4 pb-3">

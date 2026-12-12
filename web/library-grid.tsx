@@ -1,4 +1,3 @@
-import { formatElapsed } from '../shared/generation-progress.js';
 import { DayCheck, type SelectionProps } from './library-selection.js';
 import { api } from './api.js';
 import { flushSync } from 'react-dom';
@@ -51,13 +50,9 @@ function rowAt(result: GridRow[], start: number) {
   }
   return Math.max(0, low - 1);
 }
-function useRowLayout(
-  width: number,
-  phone: boolean,
-  compact: boolean,
-  target: number,
-  gap: number,
-) {
+export const fitRow = (width: number, gap: number, count: number, sum: number) =>
+  (width - gap * (count - 1)) / sum;
+function useRowLayout(width: number, compact: boolean, target: number, gap: number) {
   const [today] = useState(() => new Date());
   return useMemo(() => {
     const initial = { top: 0, day: '', resume: 0, result: Array<GridRow>() };
@@ -72,9 +67,8 @@ function useRowLayout(
       let tiles: (typeof result)[number]['tiles'] = [];
       const flush = (fill = false) => {
         if (!tiles.length) return;
-        const fit = (width - gap * (tiles.length - 1)) / sum;
-        const minimum = phone ? 44 : 0;
-        const height = fill ? fit : Math.min(fit, Math.max(minimum, target));
+        const fit = fitRow(width, gap, tiles.length, sum);
+        const height = fill ? fit : Math.min(fit, target);
         checkpoint = { top, day: title ? '' : day, resume, result };
         resume += tiles.length;
         result.push({ top, height, title, tiles });
@@ -102,7 +96,7 @@ function useRowLayout(
       last = { items: assets, cache: { ...checkpoint, result: result.slice(0, -1) } };
       return { result, top };
     };
-  }, [compact, target, gap, width, phone, today]);
+  }, [compact, target, gap, width, today]);
 }
 function useJumpPreviews(rows: GridRow[]) {
   const [batch, setBatch] = useState<React.ContextType<typeof JumpPreviews>>();
@@ -155,7 +149,7 @@ export function LibraryGrid({
   const [frame, setFrame] = useState({ width: 0, top: 0, height: 0, phone: false });
   const gap = frame.phone ? 2 : 4;
   const target = frame.phone ? 128 : compact ? 144 : 200;
-  const layout = useRowLayout(frame.width, frame.phone, !!compact, target, gap);
+  const layout = useRowLayout(frame.width, !!compact, target, gap);
   const { result, top } = useMemo(() => layout(items), [layout, items]);
   const { batch, prepareJump } = useJumpPreviews(result);
   const jumpTo = useEffectEvent(prepareJump);
@@ -382,7 +376,9 @@ export function Tile(props: {
             <span className="absolute bottom-1.5 right-1.5 grid min-w-6 px-1 place-items-center rounded bg-black/50 text-white [&_svg]:size-3">
               {asset.duration === undefined
                 ? icons.play
-                : formatElapsed(Math.floor(asset.duration))}
+                : Math.floor(asset.duration / 60) +
+                  ':' +
+                  String(Math.floor(asset.duration) % 60).padStart(2, '0')}
             </span>
           )}
           {props.pressed !== undefined && (

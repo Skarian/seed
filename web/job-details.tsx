@@ -62,7 +62,6 @@ export function explanation(job: JobRecord, state: string) {
   };
   return texts[state] ?? 'Waiting for the worker to report progress.';
 }
-const lostConnection = /\bdisconnected\b|\bunreachable\b|\bconnection (lost|closed|failed)\b/i;
 
 /** Every output of one submission, with the request and what can be done about each output. */
 export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose: () => void }) {
@@ -297,9 +296,7 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
   return (
     <div aria-busy={checking} className="grid gap-3 rounded-lg border border-line p-4">
       <h4 className={`font-semibold ${jobText[requestJobState(job)] ?? ''}`}>
-        {state === 'failed' && lostConnection.test(job.error ?? '')
-          ? 'Worker connection lost'
-          : (jobStateLabels[state] ?? state)}
+        {jobStateLabels[requestJobState(job)] ?? state}
       </h4>
       <OutputState job={job} jobs={jobs} state={state} />
       {checking && (

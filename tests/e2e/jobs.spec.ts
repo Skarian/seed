@@ -9,10 +9,12 @@ test('a lost submission is checked on its worker and finishes once', async ({ pa
   seed.gpu.scenario.submission = 'lost';
   await prompt(page).fill('A heron in the reeds');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(page.getByText('Generation needs attention').first()).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Latest generation' }).getByRole('status').first(),
+  ).toHaveText('Needs attention');
   await page.getByRole('button', { name: 'View issue' }).click();
   const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
-  await expect(details.getByRole('heading', { name: 'Status unknown' })).toBeVisible();
+  await expect(details.getByRole('heading', { name: 'Needs attention' })).toBeVisible();
   await expect(
     details.getByText('Seed couldn’t confirm this request.', { exact: false }),
   ).toBeVisible();
@@ -54,7 +56,9 @@ test('a request its restarted engine cannot run again says why and links its wor
   seed.gpu.scenario.engine = 'restarted';
   await prompt(page).fill('A heron taking flight');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(page.getByText('Generation needs attention').first()).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Latest generation' }).getByRole('status').first(),
+  ).toHaveText('Needs attention');
   await page.getByRole('button', { name: 'View issue' }).click();
   const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
   await expect(

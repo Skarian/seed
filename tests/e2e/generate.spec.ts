@@ -67,7 +67,9 @@ test('a failed generation explains itself', async ({ page, seed }) => {
   seed.gpu.scenario.generation = 'failure';
   await prompt(page).fill('A red kite in the wind');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(page.getByText('Generation needs attention').first()).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Latest generation' }).getByRole('status').first(),
+  ).toHaveText('Failed');
   await page.getByRole('button', { name: 'View issue' }).click();
   const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
   await expect(details.getByRole('heading', { name: 'Failed' })).toBeVisible();

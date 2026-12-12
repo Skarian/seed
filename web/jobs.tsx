@@ -158,7 +158,6 @@ export function OutputTile(props: {
   label?: string;
   className?: string;
 }) {
-  // Grow widths in proportion to aspect ratio, including when the only tile is a portrait.
   const { rowHeight } = props;
   const ratio = outputRatio(props.job);
   const state = requestJobState(props.job);
@@ -172,15 +171,7 @@ export function OutputTile(props: {
   return (
     <button
       type="button"
-      style={
-        rowHeight
-          ? {
-              aspectRatio: ratio,
-              flex: `${ratio * 10} 1 ${ratio * rowHeight}px`,
-              maxWidth: ratio * 288,
-            }
-          : undefined
-      }
+      style={rowHeight ? { height: rowHeight, width: ratio * rowHeight } : undefined}
       aria-pressed={props.selected}
       aria-label={props.label ?? name}
       onClick={props.onSelect}

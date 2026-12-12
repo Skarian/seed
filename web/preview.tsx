@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { progressParts } from '../shared/generation-progress.js';
-import { outputRatio, jobState, jobStateLabels } from '../shared/jobs.js';
+import { outputRatio, jobActive, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
 import { remembered } from './chat-api.js';
@@ -359,12 +359,15 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         id,
         job,
         kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
-        status: job.progress
-          ? progressParts(job.progress, job.request.workflow).name
-          : jobStateLabels[jobState(job)],
+        status:
+          jobActive(job) && job.progress
+            ? progressParts(job.progress, job.request.workflow).name
+            : jobStateLabels[requestJobState(job)],
         since: job.progress?.since,
         percent:
-          !id && job.progress?.phase === 'generating' ? (job.progress.percent ?? 0) : undefined,
+          !id && jobActive(job) && job.progress?.phase === 'generating'
+            ? (job.progress.percent ?? 0)
+            : undefined,
       })),
     );
   const [selected, setSelected] = useState(() =>

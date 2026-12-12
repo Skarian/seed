@@ -66,6 +66,7 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   await page.goto('/chat');
   await send(page, 'Frame the departing train.');
   const card = page.getByRole('article', { name: 'Text to image request' });
+  const cardWidth = await card.evaluate((el) => el.clientWidth);
   const approve = card.getByRole('button', { name: 'Approve', exact: true });
   await expect(card.getByText('Needs approval')).toBeVisible();
   if (test.info().project.name === 'phone') {
@@ -79,6 +80,7 @@ test('request cards and batch viewer', async ({ page, seed }) => {
     await timer.evaluate((duration) => {
       duration.textContent = '0s';
     });
+    expect(await card.evaluate((el) => el.clientWidth)).toBe(cardWidth);
     await expect(page).toHaveScreenshot('chat-' + state + '.png');
   };
   await captureChat('review');
@@ -158,6 +160,10 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   await expect(card.getByText('Queued')).toHaveCount(2);
   const active = card.getByRole('button', { name: 'Running' });
   expect(await active.evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
+  const heights = await card
+    .getByRole('button', { name: /^(Running|Queued)$/ })
+    .evaluateAll((tiles) => tiles.map((t) => t.clientHeight));
+  expect(heights).toEqual(Array(3).fill(heights[0]));
   await expect(card).toHaveScreenshot('chat-mixed.png');
 
   jobs = [first, { ...second, state: 'cancelled' }];
