@@ -350,12 +350,7 @@ for (const viewportWidth of [390, 820, 1440])
       await page.setViewportSize({ width: viewportWidth, height: 900 });
       const { ids, source } = await fixtures(seed);
       const releases = await Promise.all(
-        [...ids, source].map((id, i) =>
-          hold(
-            page,
-            '**/assets/' + id + (i >= images.length && i < shapes.length ? '/content' : '/preview'),
-          ),
-        ),
+        [...ids, source].map((id) => hold(page, '**/assets/' + id + '/preview')),
       );
       await page.goto('/library', { waitUntil: 'domcontentloaded' });
       const tiles = page.getByRole('button', { name: /^Saved \d+$/ });

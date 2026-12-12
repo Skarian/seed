@@ -1,3 +1,4 @@
+import { Previews } from './previews.js';
 import { metadataSql } from '../core/db.js';
 import { optional, type IdParams } from '../../shared/contracts/common.js';
 import { StoredMetadata } from '../../shared/contracts/library.js';
@@ -84,38 +85,6 @@ export async function probe(file: string) {
     format: data.format.format_name || '',
   };
 }
-export async function videoColor(file: string) {
-  if (!ffmpeg) return undefined;
-  try {
-    const { stdout } = await exec(
-      ffmpeg,
-      [
-        '-nostdin',
-        '-loglevel',
-        'error',
-        '-i',
-        file,
-        '-frames:v',
-        '1',
-        '-vf',
-        'scale=64:64',
-        '-f',
-        'image2pipe',
-        '-vcodec',
-        'png',
-        'pipe:1',
-      ],
-      { encoding: 'buffer', timeout: 10000, windowsHide: true },
-    );
-    const {
-      dominant: { r, g, b },
-    } = await sharp(stdout).stats();
-    return `rgb(${r},${g},${b})`;
-  } catch {
-    // Optional thumbnail metadata must not prevent a verified video from being saved.
-    return undefined;
-  }
-}
 /** The resolved path of a stored asset, or null when it points outside the data folder. */
 export const assetFile = (data: string, relative: string) => {
   const file = path.resolve(data, relative);
@@ -166,7 +135,6 @@ async function verify(kind: string, file: string): Promise<AssetMetadata> {
     container = Object.keys(containerTypes).find((f) => formats.includes(f));
   return {
     ...probed,
-    ...(kind === 'video' && { dominant_color: await videoColor(file) }),
     mime_type: container ? (containerTypes[container]?.(kind) ?? '') : 'application/octet-stream',
   };
 }
@@ -179,6 +147,7 @@ export class Media {
   private store?: FileStore;
   private db: Database.Database;
   private diagnostics?: Diagnostics;
+  readonly previews: Previews;
   readonly paths: StudioPaths;
   constructor(db: Database.Database, paths: StudioPaths, diagnostics?: Diagnostics) {
     this.db = db;
@@ -186,6 +155,11 @@ export class Media {
     this.diagnostics = diagnostics;
     this.directory = path.join(paths.data, 'media/originals');
     mkdirSync(this.directory, { recursive: true });
+    this.previews = new Previews(paths.data, paths.cache, (id, color) => {
+      db.prepare(
+        "UPDATE assets SET metadata_json=json_set(metadata_json,'$.dominant_color',?) WHERE id=?",
+      ).run(color, id);
+    });
   }
   /** The asset, or null. Damaged details throw, reported once by id because they can quote saved text. */
   get(id: string) {
@@ -353,6 +327,7 @@ export class Media {
         if (!existsSync(file) || statSync(file).size !== item.metadata.size) continue;
         try {
           const metadata = await verify(item.kind, file);
+          await this.previews.warm(item.id, item.relative_path, item.kind);
           this.mark(item.id, { ...metadata, state: 'ready', sha256: await fileDigest(file) });
         } catch {
           this.mark(item.id, {

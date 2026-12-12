@@ -12,7 +12,7 @@ const images = ['jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif', 'tiff'].ma
 );
 export const content = (id: string) => `/api/v1/assets/${encodeURIComponent(id)}/content`;
 /** A cached WebP of a saved image, 384 px for grids and tiles or 1280 px for larger views.
- *  The full file is for the viewer and downloads only. Videos and audio have none. */
+ *  The full file is for the viewer and downloads only. Videos have a 384 px still. Audio has no preview. */
 export const thumbnail = (id: string, size: 384 | 1280 = 384) =>
   `/api/v1/assets/${encodeURIComponent(id)}/preview${size === 1280 ? '?size=1280' : ''}`;
 /** A chosen file shows itself; a saved one its preview. */
