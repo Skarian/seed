@@ -227,7 +227,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
     // A slash command names this message's workflow; otherwise the agent chooses.
     const workflow = workflowIn(text);
     if (held || !configured || mentions.missing || !text.trim()) return;
-    void send.submit(text, { workflow, reasoning }, draft.branch, mentions.binding);
+    void send.submit(prefix + body, { workflow, reasoning }, draft.branch, mentions.binding);
   }
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;
   return (

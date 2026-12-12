@@ -37,7 +37,7 @@ function RequestThumbnail({ request, output, onOpen }: RequestMedia) {
 }
 
 function LoraNames({ request }: { request: GenerationRequest }) {
-  const names = useLoraNames(request.mode, request.loras, false);
+  const names = useLoraNames(request).map(({ name }) => name);
   return names.length ? (
     <p className="flex gap-1 text-xs text-muted" title={names.join(', ')}>
       <span className="truncate">{names[0]}</span>

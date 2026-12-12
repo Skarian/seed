@@ -147,8 +147,10 @@ test('read what the assistant did and mention the request in a message', async (
   await expect(page.getByRole('button', { name: 'Copy input' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy result' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Edit request' }).click();
-  await page.getByRole('button', { name: 'Mention in chat' }).click();
+  for (let mention = 0; mention < 2; mention++) {
+    await page.getByRole('button', { name: 'Edit request' }).click();
+    await page.getByRole('button', { name: 'Mention in chat' }).click();
+  }
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   const tile = page.getByRole('button', { name: 'View feedback request' });
   await expect(tile).toHaveText(/Text to image\s*1 output/);

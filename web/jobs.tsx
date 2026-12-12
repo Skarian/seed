@@ -324,7 +324,7 @@ const useAssets = (references: InputReference[] = []) =>
  *  its output size; a job shows the size it recorded. */
 export function RequestSummary(props: Summary) {
   const { request } = props;
-  const loras = useLoraNames(request.mode, request.loras);
+  const loras = useLoraNames(request).map(({ name, scale }) => `${name} · ${scale}`);
   const assets = useAssets(request.references);
   const size = resolution(
     props,
