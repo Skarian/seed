@@ -26,7 +26,7 @@ import { useInputs } from './input-panel.js';
 import { ReviewDialog } from './review.js';
 import { navigate, useSearch } from './router.js';
 import { useMode, useStore } from './store.js';
-import { Button, Notice, Spinner, toast } from './ui.js';
+import { Button, IconButton, Notice, Spinner, icons, toast } from './ui.js';
 
 // Chat: talk through what to make; the assistant prepares requests and nothing runs until
 // they are approved. The view is keyed by chat, so switching chats starts clean.
@@ -203,10 +203,16 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
   }
   const held =
     send.busy || inputs.busy || (draft.pending && !draft.branch) || connection.state !== 'online';
+  const ready = !held && configured && !!text.trim() && !mentions.missing;
+  const stop =
+    chat?.activity === 'thinking' && !text.trim()
+      ? () =>
+          void actions.stop(chat.id).catch((failure: unknown) => toast.error(errorText(failure)))
+      : undefined;
   function submit() {
     // A slash command names this message's workflow; otherwise the agent chooses.
     const workflow = workflowIn(text);
-    if (held || !configured || mentions.missing || !text.trim()) return;
+    if (!ready) return;
     void send.submit(prefix + body, { workflow, reasoning }, draft.branch, mentions.binding);
   }
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;
@@ -270,20 +276,7 @@ function ComposerBar({ chat, chatId, composer, draft, connection, ...props }: Ba
           onFiles={(files) => !send.busy && void inputs.add(files)}
           placeholder="Describe what you want to create… use / to name a workflow"
         />
-        <Actions
-          connection={connection}
-          send={send}
-          error={error}
-          ready={!held && configured && !!text.trim() && !mentions.missing}
-          onStop={
-            chat?.activity === 'thinking' && !text.trim()
-              ? () =>
-                  void actions
-                    .stop(chat.id)
-                    .catch((failure: unknown) => toast.error(errorText(failure)))
-              : undefined
-          }
-        >
+        <Actions connection={connection} send={send} error={error} ready={ready} onStop={stop}>
           <Button
             variant="ghost"
             aria-pressed={reasoning}
@@ -305,13 +298,12 @@ function Actions(props: {
   error?: string;
   ready: boolean;
   onStop?: () => void;
-  /** Message settings, shown before Stop and Send. */
   children: React.ReactNode;
 }) {
   const { connection, send } = props;
   const lost = connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed';
-  const note =
-    connection.state !== 'online' ? lost : send.state === 'uploading' ? 'Uploading…' : '';
+  const progress = send.state === 'uploading' ? 'Uploading…' : 'Sending…';
+  const note = connection.state !== 'online' ? lost : send.busy && progress;
   return (
     <div className="flex items-center gap-2 pb-2 pl-12 pr-2">
       <span role="status" className="min-w-0 flex-1 truncate text-sm text-danger">
@@ -323,15 +315,21 @@ function Actions(props: {
       </span>
       {props.children}
       {props.onStop ? (
-        <Button variant="danger-outline" onClick={props.onStop}>
-          Stop
-        </Button>
+        <IconButton label="Stop" variant="danger" onClick={props.onStop}>
+          {icons.stop}
+        </IconButton>
       ) : connection.state === 'offline' ? (
         <Button onClick={connection.reconnect}>Reconnect</Button>
       ) : (
-        <Button type="submit" variant="primary" disabled={!props.ready}>
-          {send.busy ? 'Sending…' : send.state === 'failed' ? 'Retry' : 'Send'}
-        </Button>
+        <IconButton
+          label="Send"
+          type="submit"
+          variant="primary"
+          disabled={!props.ready}
+          className="disabled:bg-accent-soft! disabled:text-accent-ink!"
+        >
+          {icons.send}
+        </IconButton>
       )}
     </div>
   );
