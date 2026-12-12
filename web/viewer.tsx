@@ -4,7 +4,7 @@ import type { AssetDetails } from '../shared/contracts/library.js';
 import { useSaveFrame } from './library-api.js';
 import { bytes, workflowNames } from './format.js';
 
-import { Button, toast, cx, icons } from './ui.js';
+import { toast, cx, icons } from './ui.js';
 import { AssetNote } from './organize.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { dimensionLabel } from '../shared/resolution.js';
@@ -304,33 +304,31 @@ export function ViewerDetails(props: {
       aria-label="File details"
       className="grid shrink-0 content-start gap-5 overflow-y-auto border-line bg-surface p-4 text-fg max-sm:max-h-[60%] max-sm:border-t max-sm:rounded-t-xl sm:w-[min(360px,40vw)] sm:border-l [&_h3]:mb-2 [&_h3]:text-xs [&_h3]:uppercase [&_h3]:tracking-wide [&_h3]:text-muted"
     >
-      <header
-        className="sticky -top-4 z-10 -mx-4 -mt-4 grid touch-none grid-cols-[1fr_auto] items-center bg-surface px-4 pt-2 sm:hidden"
-        onPointerDown={(event) => {
-          startY.current = event.clientY;
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerCancel={() => {
-          startY.current = undefined;
-        }}
-        onPointerUp={(event) => {
-          if (startY.current !== undefined && event.clientY - startY.current > 50)
-            props.onDismiss();
-          startY.current = undefined;
-        }}
-      >
-        <span
-          aria-hidden="true"
-          className="col-span-full mx-auto h-1 w-10 rounded-full bg-line-strong"
-        />
-        <h2 className="font-semibold">Details</h2>
-        <Button
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={props.onDismiss}
-          variant="ghost"
+      <header className="sticky -top-4 z-10 -mx-4 -mt-4 bg-surface px-4 pb-2 sm:hidden">
+        <button
+          type="button"
+          aria-label="Dismiss details"
+          className="grid h-8 w-full touch-none place-items-center"
+          onPointerDown={(event) => {
+            startY.current = event.clientY;
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerCancel={() => {
+            startY.current = undefined;
+          }}
+          onPointerUp={(event) => {
+            if (startY.current !== undefined && event.clientY - startY.current > 50) {
+              startY.current = undefined;
+              props.onDismiss();
+            }
+          }}
+          onClick={(event) => {
+            if (!event.detail || startY.current !== undefined) props.onDismiss();
+          }}
         >
-          Close details
-        </Button>
+          <span className="h-1 w-10 rounded-full bg-line-strong" />
+        </button>
+        <h2 className="font-semibold">Details</h2>
       </header>
       {prompt && (
         <section>
