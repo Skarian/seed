@@ -154,7 +154,14 @@ function NavButton(props: {
         props.current ? 'bg-selected font-medium text-fg' : 'text-muted hover:text-fg',
       )}
     >
-      <span className={props.current ? 'text-accent-ink' : undefined}>{props.icon}</span>
+      <span
+        className={cx(
+          'grid size-[18px] shrink-0 place-items-center [&_svg]:size-full',
+          props.current && 'text-accent-ink',
+        )}
+      >
+        {props.icon}
+      </span>
       {props.label}
     </button>
   );

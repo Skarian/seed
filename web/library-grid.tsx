@@ -206,7 +206,8 @@ export function LibraryGrid({
     };
   }, []);
   // Mount the destination first. Offscreen requests compete with the visible batch.
-  const margin = batch && !batch.images ? 0 : Math.max(target * 2, frame.height);
+  const margin =
+    batch && !batch.images ? 0 : Math.max(target * 2, frame.height * (frame.phone ? 2.5 : 1));
   const start = frame.top - margin;
   const first = items.length > 100 ? rowAt(result, start) : 0;
   let end = first;
@@ -354,7 +355,6 @@ export function Tile(props: {
             <video
               key={attempt}
               {...media}
-              src={`${media.src}#t=0.1`}
               muted
               playsInline
               preload="metadata"
