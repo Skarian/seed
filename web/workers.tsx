@@ -41,9 +41,14 @@ function workerSummary(snapshot: PoolSnapshot) {
     localStatus(local),
     failed && `${failed} launch${failed === 1 ? '' : 'es'} failed`,
   ];
-  const attention = !!(snapshot.summary.needs_attention || failed || local?.issue);
-  const active = !!(snapshot.summary.active || (local?.enabled && !local.paused));
-  return { text: parts.filter(Boolean).join(' · ') || 'No workers running', attention, active };
+  const attention = snapshot.summary.needs_attention || local?.issue;
+  const ready = counts.get('ready') || local?.state === 'ready';
+  return {
+    text: parts.filter(Boolean).join(' · ') || 'No workers running',
+    attention,
+    ready,
+    failed,
+  };
 }
 
 /** The sidebar button: what the pool is doing and what it costs. */
@@ -70,11 +75,13 @@ export function WorkersStatus({ className, onOpen }: { className: string; onOpen
             aria-hidden="true"
             className={cx(
               'size-1.5 rounded-full',
-              pool.isError || status?.attention
-                ? 'bg-warn'
-                : status?.active
-                  ? 'bg-success'
-                  : 'bg-line-strong',
+              pool.isError || status?.failed
+                ? 'bg-danger-fill'
+                : status?.attention
+                  ? 'bg-warn'
+                  : status?.ready
+                    ? 'bg-success'
+                    : 'bg-line-strong',
             )}
           />
         </span>
@@ -173,7 +180,7 @@ export function WorkersDialog() {
         <Stat label="Spent" value={summary ? spend(summary.estimated_spend) : '—'} />
       </div>
       {pool.isError && (
-        <Notice className="mb-4" onRetry={() => void pool.refetch()}>
+        <Notice tone="danger" className="mb-4" onRetry={() => void pool.refetch()}>
           Worker status is unavailable. Reconnecting…
         </Notice>
       )}

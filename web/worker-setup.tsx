@@ -66,7 +66,7 @@ function fileLabel(file: File, worker: PoolWorker) {
 }
 function fileStatus(file: File) {
   if (file.omitted) return 'Skipped';
-  if (file.error) return 'Needs attention';
+  if (file.error) return 'Failed';
   if (file.ready) return 'Verified';
   if (file.state === 'verifying' || file.state === 'checking') return 'Checking';
   return file.state === 'downloading'
@@ -87,7 +87,7 @@ function Stages({ step }: { step: number }) {
           <div
             className={cx(
               'mb-1 h-1 rounded-full',
-              index < step ? 'bg-accent' : index === step ? 'bg-accent/45' : 'bg-selected',
+              index < step ? 'bg-success' : index === step ? 'bg-subtle' : 'bg-selected',
             )}
           />
           <span className={index <= step ? 'font-medium text-fg' : 'text-subtle'}>
@@ -170,7 +170,14 @@ function ModelFiles({ worker, prep }: { worker: PoolWorker; prep: Preparation })
                 ? `Adapter ${adapters.indexOf(file.path) + 1}`
                 : fileLabel(file, worker)}
             </span>
-            <span className="tabular-nums text-muted">{fileStatus(file)}</span>
+            <span
+              className={cx(
+                'tabular-nums',
+                file.error && !file.omitted ? 'text-danger' : 'text-muted',
+              )}
+            >
+              {fileStatus(file)}
+            </span>
           </li>
         ))}
       </ul>
@@ -271,7 +278,7 @@ function useSetupRead() {
   };
 }
 const localTone = (worker: LocalWorkerView | null) =>
-  worker?.issue ? 'warn' : worker?.enabled && !worker.paused ? 'success' : 'neutral';
+  worker?.issue ? 'warn' : worker?.state === 'ready' ? 'success' : 'neutral';
 
 /** This PC: the user's own GPU. Its worker comes with the pool; setup has its own read. */
 export function ThisPc() {
@@ -395,6 +402,7 @@ function LocalStorage(props: {
         {(['models', 'runtime', 'all'] as const).map((kind) => (
           <Button
             key={kind}
+            variant="danger-outline"
             size="sm"
             disabled={props.disabled || setup.state === 'running'}
             onClick={() => props.onRemove(kind)}

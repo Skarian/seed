@@ -1,14 +1,4 @@
-import React, {
-  createContext,
-  useCallback,
-  useMemo,
-  useSyncExternalStore,
-  useContext,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import React from 'react';
 import * as RadixTabs from '@radix-ui/react-tabs';
 import * as RadixCheckbox from '@radix-ui/react-checkbox';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -21,43 +11,50 @@ export const cx = (...names: Array<string | false | null | undefined>) =>
 
 export { CheckIcon, ChevronIcon, CloseIcon, icons } from './icons.js';
 export function useMediaQuery(query: string) {
-  const media = useMemo(() => matchMedia(query), [query]);
-  const subscribe = useCallback(
+  const media = React.useMemo(() => matchMedia(query), [query]);
+  const subscribe = React.useCallback(
     (change: () => void) => {
       media.addEventListener('change', change);
       return () => media.removeEventListener('change', change);
     },
     [media],
   );
-  return useSyncExternalStore(subscribe, () => media.matches);
+  return React.useSyncExternalStore(subscribe, () => media.matches);
 }
 
 const variants = {
   primary:
-    'bg-accent text-on-accent hover:bg-accent-hover disabled:bg-selected disabled:text-subtle disabled:opacity-100',
+    'bg-accent text-on-accent hover:bg-accent-hover disabled:bg-selected disabled:text-subtle disabled:opacity-100 group-disabled/compact:bg-selected group-disabled/compact:text-subtle',
   secondary: 'border border-line-strong bg-surface text-fg hover:bg-hover',
   ghost: 'text-muted hover:bg-hover hover:text-fg',
   danger: 'bg-danger-fill text-white hover:bg-danger-hover',
   /** A destructive action that opens a confirmation, which then uses `danger`. */
   'danger-outline': 'border border-line-strong bg-surface text-danger hover:bg-danger-soft',
 };
-const sizes = { sm: 'h-7 px-2.5 text-sm', md: 'h-8 px-3', lg: 'h-10 px-4' };
+const sizes = { sm: 'h-7 px-2.5 text-sm pointer-coarse:h-9', md: 'h-8 px-3', lg: 'h-10 px-4' };
 type ButtonProps = React.ComponentProps<'button'> & {
   variant?: keyof typeof variants;
   size?: keyof typeof sizes;
 };
 export function Button({ variant = 'secondary', size = 'md', className, ...props }: ButtonProps) {
+  const compact = size === 'sm' && variant !== 'ghost';
+  const face = cx(
+    'inline-flex items-center justify-center gap-1.5 rounded-md transition-colors',
+    variants[variant],
+    sizes[size],
+  );
   return (
     <button
       type="button"
       {...props}
       className={cx(
-        'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors disabled:pointer-events-none disabled:opacity-45',
-        variants[variant],
-        sizes[size],
+        'select-none whitespace-nowrap font-medium disabled:pointer-events-none disabled:opacity-45',
+        compact ? 'group/compact inline-flex items-center rounded-md' : face,
         className,
       )}
-    />
+    >
+      {compact ? <span className={face}>{props.children}</span> : props.children}
+    </button>
   );
 }
 
@@ -68,8 +65,8 @@ export function IconButton({
   className,
   ...props
 }: Omit<ButtonProps, 'aria-label'> & { label: string }) {
-  const [tip, setTip] = useState(false);
-  const hover = useRef(false);
+  const [tip, setTip] = React.useState(false);
+  const hover = React.useRef(false);
   const track = (event: React.PointerEvent) => {
     hover.current = event.type === 'pointerenter' && event.pointerType === 'mouse';
   };
@@ -156,9 +153,11 @@ export function Checkbox(props: {
   );
 }
 
-const FieldContext = createContext<{ id: string; describedBy?: string; invalid: boolean } | null>(
-  null,
-);
+const FieldContext = React.createContext<{
+  id: string;
+  describedBy?: string;
+  invalid: boolean;
+} | null>(null);
 /** Label, hint and error wired to the control inside with id and aria attributes. */
 export function Field(props: {
   label: string;
@@ -166,7 +165,7 @@ export function Field(props: {
   error?: string;
   children: React.ReactNode;
 }) {
-  const id = useId();
+  const id = React.useId();
   const hint = props.hint ? `${id}-hint` : undefined;
   const error = props.error ? `${id}-error` : undefined;
   return (
@@ -193,7 +192,7 @@ export function Field(props: {
   );
 }
 function useField(props: { id?: string; 'aria-describedby'?: string }) {
-  const field = useContext(FieldContext);
+  const field = React.useContext(FieldContext);
   return {
     id: props.id ?? field?.id,
     'aria-describedby': cx(props['aria-describedby'], field?.describedBy) || undefined,
@@ -204,8 +203,8 @@ function useField(props: { id?: string; 'aria-describedby'?: string }) {
  *  It replaces the native corner handle, which iOS does not have, with a 44 px target on touch
  *  screens. The field keeps its own height until it is resized. */
 export function Resizable({ children }: { children: React.ReactNode }) {
-  const root = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ y: number; height: number }>(undefined);
+  const root = React.useRef<HTMLDivElement>(null);
+  const drag = React.useRef<{ y: number; height: number }>(undefined);
   const field = () => root.current?.querySelector<HTMLElement>('textarea,[role=combobox]');
   const measured = () => field()?.offsetHeight ?? 160;
   const resize = (value: number) => {
@@ -275,7 +274,6 @@ export const Select = ({ className, ...props }: React.ComponentProps<'select'>) 
 
 const tones = {
   neutral: 'bg-selected text-muted',
-  accent: 'bg-accent-soft text-accent-ink',
   success: 'bg-success-soft text-success',
   warn: 'bg-warn-soft text-warn',
   danger: 'bg-danger-soft text-danger',
@@ -304,7 +302,7 @@ export function Progress({ value, label }: { value?: number; label: string }) {
     >
       <div
         className={cx(
-          'h-full rounded-full bg-accent transition-[width]',
+          'h-full rounded-full bg-muted transition-[width]',
           percent === undefined && 'w-1/3 animate-pulse',
         )}
         style={percent === undefined ? undefined : { width: `${percent}%` }}
@@ -423,8 +421,8 @@ export const Loading = (props: { children: React.ReactNode; className?: string }
 
 /** The time, refreshed every `interval` ms while `running`: for countdowns and expiry. */
 export function useNow(interval: number, running = true) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
     const timer = running ? setInterval(() => setNow(Date.now()), interval) : undefined;
     return () => clearInterval(timer);
   }, [interval, running]);

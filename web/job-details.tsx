@@ -9,7 +9,15 @@ import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, ErrorText, Notice } from './ui.js';
-import { BranchMenu, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
+import {
+  requestJobState,
+  jobText,
+  BranchMenu,
+  OutputTile,
+  ProgressText,
+  RequestSummary,
+  branchJobs,
+} from './jobs.js';
 
 function unknownText(job: JobRecord) {
   const recovery = job.recovery;
@@ -288,7 +296,7 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
   });
   return (
     <div aria-busy={checking} className="grid gap-3 rounded-lg border border-line p-4">
-      <h4 className="font-semibold">
+      <h4 className={`font-semibold ${jobText[requestJobState(job)] ?? ''}`}>
         {state === 'failed' && lostConnection.test(job.error ?? '')
           ? 'Worker connection lost'
           : (jobStateLabels[state] ?? state)}

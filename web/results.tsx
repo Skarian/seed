@@ -7,7 +7,7 @@ import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobs } from './api.js';
 import { plural } from './format.js';
 import { JobDetails } from './job-details.js';
-import { OutputTile } from './jobs.js';
+import { OutputTile, requestJobState } from './jobs.js';
 import { OutputPreview } from './preview.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
@@ -31,16 +31,24 @@ useStore.subscribe((state, previous) => {
 function notify(records: JobRecord[], workflow: WorkflowId, id: string) {
   const done = records.filter(saved).length;
   const failed = records.filter(jobNeedsAttention).length;
-  const options = { id, duration: 5000 };
+  const error = records.some((job) => requestJobState(job) === 'failed');
+  const options = {
+    id,
+    duration: 5000,
+    icon:
+      failed && !error ? (
+        <span className="rounded-full bg-warn-soft p-1 text-warn">{icons.info}</span>
+      ) : undefined,
+  };
+  const report = error ? toast.error : toast;
   shown.add(id);
   if (done === records.length) toast.success(`${media(workflow, done)} saved to Library`, options);
   else if (done)
-    toast(
+    report(
       `${done} of ${records.length} saved to Library${failed ? ` · ${failed} need attention` : ''}`,
       options,
     );
-  else if (failed)
-    toast.error('Generation needs attention. Check the request for details.', options);
+  else if (failed) report('Generation needs attention. Check the request for details.', options);
   else toast('Generation cancelled', options);
 }
 
@@ -71,7 +79,7 @@ export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boo
       setSubmissions((list) => [...list, { ids, workflow, mode: made }]);
       const id = `generation-${ids[0]}`;
       shown.add(id);
-      toast.success(`Request submitted · ${media(workflow, ids.length)}`, { id, duration: 3500 });
+      toast(`Request submitted · ${media(workflow, ids.length)}`, { id, duration: 3500 });
     },
     latest: latest?.ids.flatMap((id) => jobs?.find((job) => job.id === id) ?? []) ?? [],
   };

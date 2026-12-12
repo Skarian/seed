@@ -281,7 +281,7 @@ export function LaunchBar(props: { selected: WorkerOffer[]; searching: boolean; 
           keys.forget(request);
           useStore.setState({ selection: {} });
           setWorkers({ tab: 'workers' });
-          toast.success('Worker request submitted · Preparing your compute');
+          toast('Worker request submitted · Preparing your compute');
         },
       },
     );

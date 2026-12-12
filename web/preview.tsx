@@ -7,7 +7,7 @@ import { outputRatio, jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
 import { remembered } from './chat-api.js';
-import { BranchMenu } from './jobs.js';
+import { BranchMenu, jobText, requestJobState } from './jobs.js';
 import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
 import { Stage, useSwipe } from './media-stage.js';
@@ -56,7 +56,7 @@ type PreviewProps = {
   assetId?: string;
   /** Leave it out while the file loads; `error` then says why it did not. */
   media?: PreviewMedia;
-  error?: string;
+  error?: React.ReactNode;
   progressBar?: React.ReactNode;
   nav?: PreviewNav;
   onClose: () => void;
@@ -386,11 +386,14 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         )
       }
       error={
-        !slot
-          ? 'This output is no longer available.'
-          : !id
-            ? `Output ${index + 1} · ${slot.status}${slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}`
-            : undefined
+        !slot ? (
+          'This output is no longer available.'
+        ) : !id ? (
+          <span className={jobText[requestJobState(slot.job)]}>
+            Output {index + 1} · {slot.status}
+            {slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}
+          </span>
+        ) : undefined
       }
       nav={{
         noun: 'output',

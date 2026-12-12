@@ -17,7 +17,7 @@ import type { Mode } from '../shared/contracts/common.js';
 import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
 import { dateTime, money, providerName, spend, workflowNames } from './format.js';
 import { ChatLink, JobDetails } from './job-details.js';
-import { OutputTile, ProgressText } from './jobs.js';
+import { OutputTile, ProgressText, requestJobState } from './jobs.js';
 import { Dialog } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
@@ -114,7 +114,7 @@ export function ActivityDialog() {
           </Notice>
         )}
         {cancel.error && <Notice tone="danger">{cancel.error.message}</Notice>}
-        {failed && <Notice>Could not load Activity. Retrying…</Notice>}
+        {failed && <Notice tone="danger">Could not load Activity. Retrying…</Notice>}
       </div>
       {entries.length ? (
         <ul className="divide-y divide-line">
@@ -162,19 +162,14 @@ export function ActivityDialog() {
 function Row(props: {
   title: React.ReactNode;
   status: React.ReactNode;
-  attention?: boolean;
+  color?: string;
   children: React.ReactNode;
 }) {
   return (
     <article className="grid gap-1.5">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="min-w-0 truncate font-semibold">{props.title}</h3>
-        <span
-          className={cx(
-            'shrink-0 text-sm',
-            props.attention ? 'font-medium text-warn' : 'text-muted',
-          )}
-        >
+        <span className={cx('max-w-[65%] text-right text-sm', props.color ?? 'text-muted')}>
           {props.status}
         </span>
       </div>
@@ -196,29 +191,25 @@ function GenerationRow(props: {
   const active = group.filter(jobActive);
   const saved = group.filter((job) => job.state === 'completed');
   const issues = group.filter(jobNeedsAttention);
+  const failed = issues.filter((job) => requestJobState(job) === 'failed').length;
   const lead = active.find((job) => job.progress);
-  const status =
-    [
-      active.length && `${active.length} in progress`,
-      saved.length && `${saved.length} saved`,
-      issues.length && `${issues.length} need attention`,
-    ]
-      .filter(Boolean)
-      .join(' · ') || 'Finished';
+  const waiting = issues.length - failed;
   return (
     <Row
       title={workflowNames[first.request.workflow]}
-      attention={issues.length > 0}
       status={
-        <>
-          {status}
+        <span className="flex flex-wrap justify-end gap-x-2">
+          {active.length > 0 && <span>{active.length} in progress</span>}
           {lead && (
-            <>
-              {' '}
-              · <ProgressText job={lead} />
-            </>
+            <span>
+              <ProgressText job={lead} />
+            </span>
           )}
-        </>
+          {saved.length > 0 && <span className="text-success">{saved.length} saved</span>}
+          {failed > 0 && <span className="text-danger">{failed} failed</span>}
+          {waiting > 0 && <span className="text-warn">{waiting} awaiting action</span>}
+          {!active.length && !saved.length && !issues.length && 'Cancelled'}
+        </span>
       }
     >
       <p className="line-clamp-2 text-sm">{first.request.prompt}</p>
@@ -238,7 +229,12 @@ function GenerationRow(props: {
           {issues.length ? 'Resolve issue' : 'View details'}
         </Button>
         {group.some((job) => jobActive(job) || job.state === 'blocked') && (
-          <Button size="sm" disabled={props.cancelling} onClick={props.onCancel}>
+          <Button
+            size="sm"
+            variant="danger-outline"
+            disabled={props.cancelling}
+            onClick={props.onCancel}
+          >
             Cancel request
           </Button>
         )}
@@ -247,7 +243,7 @@ function GenerationRow(props: {
   );
 }
 
-const importLabels = { ready: 'Ready', failed: 'Needs attention' };
+const importLabels = { ready: 'Ready', failed: 'Failed' };
 function ImportRow({ job }: { job: LoraImportActivity }) {
   return (
     <Row
@@ -257,7 +253,7 @@ function ImportRow({ job }: { job: LoraImportActivity }) {
         </>
       }
       status={importLabels[job.state]}
-      attention={job.state === 'failed'}
+      color={job.state === 'failed' ? 'text-danger' : 'text-success'}
     >
       <p className="text-xs text-subtle">LoRA import · {dateTime(job.created_at)}</p>
       <ul className="grid gap-1 text-sm">
@@ -266,7 +262,9 @@ function ImportRow({ job }: { job: LoraImportActivity }) {
             <span className="min-w-0 truncate">
               {file.name} <span className="text-muted">· {loraWorkflowLabels[file.route]}</span>
             </span>
-            <span className="text-muted">{importLabels[file.state]}</span>
+            <span className={file.state === 'failed' ? 'text-danger' : 'text-success'}>
+              {importLabels[file.state]}
+            </span>
           </li>
         ))}
       </ul>
@@ -283,7 +281,7 @@ function WorkerRow({ worker }: { worker: PoolWorker }) {
     <Row
       title={`${workerClassLabels[worker.worker_class]} worker · ${providerName(worker.provider)}`}
       status={workerStatusLabel(worker)}
-      attention={!!worker.issue}
+      color={rejected ? 'text-danger' : worker.issue ? 'text-warn' : undefined}
     >
       <p className="text-sm">{worker.gpu}</p>
       <p className="text-xs tabular-nums text-subtle">
@@ -293,7 +291,7 @@ function WorkerRow({ worker }: { worker: PoolWorker }) {
           : `${money(worker.hourly)}/hr · ${spend(worker.estimated_spend)} estimated spend`}
       </p>
       {worker.issue && (
-        <p role="alert" className="text-sm text-warn">
+        <p role="alert" className={rejected ? 'text-sm text-danger' : 'text-sm text-warn'}>
           {worker.issue.message}
         </p>
       )}

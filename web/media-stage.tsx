@@ -151,7 +151,9 @@ function ZoomImage(props: { url: string; name: string; onZoom: (zoomed: boolean)
   if (failed)
     return (
       <div className="grid justify-items-center gap-3 text-white/70">
-        <p role="alert">Could not load this image.</p>
+        <p role="alert" className="text-danger">
+          Could not load this image.
+        </p>
         <Pill onClick={() => setFailed(false)}>Retry</Pill>
       </div>
     );
@@ -236,7 +238,7 @@ export function useSwipe(onSwipe?: (by: -1 | 1) => void) {
 
 type StageProps = {
   media?: PreviewMedia;
-  error?: string;
+  error?: React.ReactNode;
   asset?: ReturnType<typeof useAsset>;
   noun?: string;
   onZoom: (zoomed: boolean) => void;
@@ -256,7 +258,13 @@ export function Stage({ media, error, asset, noun = 'file', ...props }: StagePro
         : undefined);
     return (
       <div className="grid justify-items-center gap-3 text-white/70">
-        {message ? <p role="alert">{message}</p> : <Spinner label="Loading preview…" />}
+        {message ? (
+          <p role="alert" className={asset?.error && !gone ? 'text-danger' : undefined}>
+            {message}
+          </p>
+        ) : (
+          <Spinner label="Loading preview…" />
+        )}
         {asset?.error && !gone && <Pill onClick={() => void asset.refetch()}>Retry</Pill>}
       </div>
     );

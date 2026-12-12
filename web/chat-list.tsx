@@ -120,7 +120,7 @@ export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: (
                   type="button"
                   aria-label={[
                     `Open chat: ${item.title}`,
-                    item.error && 'Needs attention',
+                    item.error && 'Failed',
                     working ? 'Working' : news && 'Unread',
                   ]
                     .filter(Boolean)
@@ -134,14 +134,14 @@ export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: (
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{item.title}</span>
-                    {item.error && <span className="block text-xs text-warn">Needs attention</span>}
+                    {item.error && <span className="block text-xs text-danger">Failed</span>}
                   </span>
                   {(working || news) && (
                     <span
                       aria-hidden="true"
                       className={cx(
                         'size-2 rounded-full',
-                        working ? 'animate-pulse bg-accent' : 'bg-accent-ink',
+                        working ? 'animate-pulse bg-subtle' : 'bg-fg',
                       )}
                     />
                   )}

@@ -85,7 +85,7 @@ function chipNode(token: string, chip: Chip) {
   node.dataset.token = token;
   node.title = chip.title ?? '';
   node.className = cx(
-    badgeClass(chip.missing ? 'danger' : command ? 'accent' : 'neutral'),
+    badgeClass(chip.missing ? 'danger' : 'neutral'),
     !command && 'cursor-pointer',
   );
   node.append(chip.label);

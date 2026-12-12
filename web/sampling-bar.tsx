@@ -21,7 +21,7 @@ export function SamplingBar({ percent }: { percent: number }) {
     <span
       aria-hidden="true"
       ref={bar}
-      className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left bg-accent"
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left bg-subtle"
     />
   );
 }

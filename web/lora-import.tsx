@@ -37,7 +37,7 @@ export const link =
 
 /** The import runs in the background: Activity tracks it and the catalogue follows. */
 export function submitted(client: QueryClient) {
-  toast.success('LoRA request submitted · Track it in Activity', { duration: 4500 });
+  toast('LoRA request submitted · Track it in Activity', { duration: 4500 });
   void client.invalidateQueries({ queryKey: keys.loras });
   void client.invalidateQueries({ queryKey: keys.activity });
   void client.invalidateQueries({ queryKey: keys.studio });

@@ -77,12 +77,11 @@ export function BranchMenu(
   );
 }
 
-const dots: Record<string, string> = {
-  completed: 'bg-success',
-  failed: 'bg-danger-fill',
-  unknown: 'bg-warn',
-  blocked: 'bg-warn',
-  cancelled: 'bg-line-strong',
+export const jobText: Record<string, string> = {
+  failed: 'text-danger',
+  unknown: 'text-warn',
+  blocked: 'text-warn',
+  completed: 'text-success',
 };
 function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: boolean }) {
   const asset = job.outputs[0];
@@ -124,29 +123,22 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
       </span>
     );
   }
-  if (card)
-    return (
-      <span
-        className={cx(
-          'grid justify-items-center gap-1 px-1 text-center text-xs',
-          state === 'failed' ? 'text-danger' : 'text-muted',
-        )}
-      >
-        {icons.info}
-        {state === 'completed' || state === 'missing' ? 'Missing' : jobStateLabels[state]}
-      </span>
-    );
-  return <TilePlaceholder job={job} state={state} />;
+  return <TilePlaceholder job={job} state={state === 'completed' ? 'missing' : state} />;
 }
 function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
-  const label = state === 'completed' ? 'No longer available' : jobStateLabels[state];
+  const label = state === 'missing' ? 'Missing' : jobStateLabels[state];
   const now = useProgressClock(job);
   const stage =
     jobActive(job) && job.progress
       ? progressParts(job.progress, job.request.workflow, now)
       : undefined;
   return (
-    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted [@container(height<74px)]:grid-flow-col [@container(height<74px)]:items-center @max-[82px]:text-[11px]/3 @max-[82px]:tracking-tight">
+    <span
+      className={cx(
+        'grid justify-items-center gap-1 px-1 text-center text-xs [@container(height<74px)]:grid-flow-col [@container(height<74px)]:items-center @max-[82px]:text-[11px]/3 @max-[82px]:tracking-tight',
+        jobText[state] ?? 'text-muted',
+      )}
+    >
       {state === 'queued' ? icons.clock : jobActive(job) ? <Spinner /> : icons.info}
       <span role={stage ? 'status' : undefined}>{stage?.name ?? label}</span>
       {stage?.detail && <span className="tabular-nums">{stage.detail}</span>}
@@ -169,7 +161,7 @@ export function OutputTile(props: {
   // Grow widths in proportion to aspect ratio, including when the only tile is a portrait.
   const { rowHeight } = props;
   const ratio = outputRatio(props.job);
-  const state = rowHeight ? requestJobState(props.job) : jobState(props.job);
+  const state = requestJobState(props.job);
   const label = state === 'missing' ? 'Missing' : (jobStateLabels[state] ?? state);
   const name =
     props.selected !== undefined
@@ -205,8 +197,8 @@ export function OutputTile(props: {
         <span
           title={label}
           className={cx(
-            'absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-surface',
-            dots[state] ?? 'bg-accent',
+            'absolute right-1.5 top-1.5 size-2 rounded-full bg-current ring-2 ring-surface',
+            jobText[state] ?? 'text-muted',
           )}
         />
       )}

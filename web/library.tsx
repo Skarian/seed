@@ -78,7 +78,7 @@ function LibraryView({
           selecting && 'max-sm:mb-[calc(64px+env(safe-area-inset-bottom))]',
         )}
       >
-        {query.isError && <Notice>Could not load Library.</Notice>}
+        {query.isError && <Notice tone="danger">Could not load Library.</Notice>}
         {!query.data ? (
           <Loading>Loading Library...</Loading>
         ) : !items.length ? (

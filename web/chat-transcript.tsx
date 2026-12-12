@@ -40,7 +40,7 @@ function rejection(result: unknown) {
 }
 
 const dots = {
-  running: 'animate-pulse bg-accent',
+  running: 'animate-pulse bg-subtle',
   succeeded: 'bg-success',
   failed: 'bg-danger',
   stopped: 'bg-subtle',

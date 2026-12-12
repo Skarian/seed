@@ -67,7 +67,11 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   await send(page, 'Frame the departing train.');
   const card = page.getByRole('article', { name: 'Text to image request' });
   const approve = card.getByRole('button', { name: 'Approve', exact: true });
-  await expect(approve).toBeVisible();
+  await expect(card.getByText('Needs approval')).toBeVisible();
+  if (test.info().project.name === 'phone') {
+    await expect(approve).toHaveCSS('height', '44px');
+    await expect(approve.locator('span')).toHaveCSS('height', '36px');
+  }
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   const captureChat = async (state: string) => {
     // The server measures the scripted turn on its own clock.
@@ -83,9 +87,15 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   await expect(card.getByRole('button', { name: 'View job details' })).toBeVisible();
   const url = '/api/v1/chats/' + new URL(page.url()).searchParams.get('chat');
   const chat = await seed.api<ChatDetails>('GET', url);
-  expect(chat.jobs).toHaveLength(2);
+  const [sample] = chat.jobs;
   let jobs: JobRecord[] = [];
-  await page.route('**' + url, (r) => r.fulfill({ json: { ...chat, jobs } }));
+  const revision = chat.groups[0]?.cards[0]?.revisions[0];
+  if (!sample || !revision) throw Error('Missing batch fixture');
+  await page.route('**' + url, (r) => {
+    revision.job_ids = jobs.filter((j) => j.id !== 'saved-frame').map((j) => j.id);
+    revision.request.count = revision.job_ids.length;
+    return r.fulfill({ json: { ...chat, activity: 'idle', jobs } });
+  });
   await page.route('**' + url + '/events', (r) => r.abort());
   await page.route('**/api/v1/jobs?mode=sfw', (r) =>
     r.fulfill({ json: { items: jobs, next_cursor: null } }),
@@ -114,10 +124,8 @@ test('request cards and batch viewer', async ({ page, seed }) => {
     await captureChat(state);
     if (state !== 'generating' && state !== 'completed') continue;
     if (state === 'generating') {
-      const first = jobs[0];
-      if (!first) throw Error('Missing batch fixture');
       const saved = { id: 'saved-frame', submission_index: 2, outputs: ids.slice(0, 1) };
-      jobs.push({ ...first, ...saved, state: 'completed' });
+      jobs.push({ ...sample, ...saved, state: 'completed' });
       await page.reload();
     }
     await clickInSidebar(page, /^Activity/);
@@ -138,10 +146,7 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   }
   const [first, second] = jobs;
   if (!first || !second) throw Error('Missing batch fixture');
-  const revision = chat.groups[0]?.cards[0]?.revisions[0];
-  if (!revision) throw Error('Missing revision');
-  revision.job_ids.push('third');
-  revision.request.count = 3;
+
   jobs = [
     { ...first, state: 'running', progress: { phase: 'starting', since: '2026-06-10T11:59:48Z' } },
     { ...second, state: 'queued' },
@@ -153,16 +158,14 @@ test('request cards and batch viewer', async ({ page, seed }) => {
   await expect(card.getByText('Queued')).toHaveCount(2);
   const active = card.getByRole('button', { name: 'Running' });
   expect(await active.evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
-  await captureChat('mixed');
-  revision.job_ids.pop();
-  revision.request.count = 2;
+  await expect(card).toHaveScreenshot('chat-mixed.png');
+
   jobs = [first, { ...second, state: 'cancelled' }];
   await page.reload();
   await expect(card.locator('header')).toContainText('1 of 2 failed');
   await expect(card.getByRole('button', { name: 'Failed' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Cancelled' })).toBeVisible();
-  revision.request.count = 1;
-  revision.job_ids = [first.id];
+
   for (const ratio of [9 / 16, 16 / 9, 1 / 4, 4]) {
     const progress = { phase: 'generating' as const, since: now, percent: 42 };
     const output_dimensions = { width: ratio * 144, height: 144 };

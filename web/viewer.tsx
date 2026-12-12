@@ -157,7 +157,7 @@ export function FramePicker(props: {
         {...{ min: 0, max: end, step: 1 / fps, value: time }}
         disabled={save.isPending}
         onChange={(event) => seek(Number(event.target.value))}
-        className="min-w-40 flex-1 accent-accent-ink"
+        className="min-w-40 flex-1 accent-white"
       />
       <Tool
         label="Next frame"
@@ -213,7 +213,7 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
               r="20"
               pathLength="100"
               fill="none"
-              className="stroke-accent-ink"
+              className="stroke-white/80"
               strokeWidth="2"
               strokeDasharray={`${percent} 100`}
             />

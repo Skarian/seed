@@ -192,7 +192,7 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
         {stop && working && (
           <Button
             size="sm"
-            variant="secondary"
+            variant="danger-outline"
             className="ml-auto"
             onClick={() => {
               stop();

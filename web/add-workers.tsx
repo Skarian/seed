@@ -88,6 +88,7 @@ export function AddWorkers() {
       <OfferFilters provider={provider} view={view} searching={searching} />
       {offers.error && (
         <Notice
+          tone="danger"
           action={
             <Button size="sm" onClick={() => void offers.refetch()}>
               Retry search
@@ -166,7 +167,11 @@ function IssueNotice({ issue }: { issue: PoolIssue }) {
   const prefix =
     name && !issue.message.toLowerCase().includes(name.toLowerCase()) ? `${name}: ` : '';
   return (
-    <Notice role="status" action={<CredentialsButton size="sm" code={issue.code} />}>
+    <Notice
+      tone={issue.action ? 'warn' : 'danger'}
+      role="status"
+      action={<CredentialsButton size="sm" code={issue.code} />}
+    >
       {prefix}
       {issue.message}
     </Notice>

@@ -66,12 +66,7 @@ function UserText(props: { text: string; onOpen: (asset: string) => void }) {
     const key = (at += part.length);
     const [, label, asset] = mentionPattern.exec(part) ?? [];
     const command = commandName(part);
-    if (command)
-      return (
-        <Badge key={key} tone="accent">
-          {command}
-        </Badge>
-      );
+    if (command) return <Badge key={key}>{command}</Badge>;
     if (!asset) return part;
     return (
       <button

@@ -119,7 +119,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
           <ul aria-label="Supported workflows" className="flex flex-wrap gap-1.5">
             {group.files.map((file) => (
               <li key={file.id}>
-                <Badge tone="accent">{loraWorkflowLabels[file.route]}</Badge>
+                <Badge>{loraWorkflowLabels[file.route]}</Badge>
               </li>
             ))}
           </ul>

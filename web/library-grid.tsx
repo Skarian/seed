@@ -374,7 +374,7 @@ export function Tile(props: {
             </span>
           )}
           {state === 'error' && (
-            <span className="absolute inset-0 grid place-items-center bg-sunken p-3 text-center text-sm text-muted">
+            <span className="absolute inset-0 grid place-items-center bg-sunken p-3 text-center text-sm text-danger">
               Media unavailable. Click to retry.
             </span>
           )}

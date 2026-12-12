@@ -25,9 +25,7 @@ export function CredentialsButton(props: { code?: string; size?: 'sm' }) {
 
 const card = 'grid gap-3 rounded-lg border bg-surface p-4';
 const RoleBadge = ({ worker }: { worker: Pick<PoolWorker, 'worker_class'> }) => (
-  <Badge tone={worker.worker_class === 'image' ? 'accent' : 'neutral'}>
-    {workerClassLabels[worker.worker_class]}
-  </Badge>
+  <Badge>{workerClassLabels[worker.worker_class]}</Badge>
 );
 
 export function LaunchFailure({ worker }: { worker: PoolWorker }) {
@@ -36,11 +34,11 @@ export function LaunchFailure({ worker }: { worker: PoolWorker }) {
   return (
     <article
       aria-label={`${workerClassLabels[worker.worker_class]} worker launch failed`}
-      className={cx(card, 'border-warn/40')}
+      className={cx(card, 'border-danger/40')}
     >
       <div className="flex items-center gap-2">
         <RoleBadge worker={worker} />
-        <span className="text-sm font-medium text-warn">Launch failed</span>
+        <span className="text-sm font-medium text-danger">Launch failed</span>
       </div>
       <div>
         <h3 className="font-semibold">{worker.gpu}</h3>
@@ -75,7 +73,7 @@ function stateDot(worker: PoolWorker) {
   if (worker.quit_mode || ['releasing', 'finishing'].includes(worker.state))
     return 'bg-line-strong';
   if (worker.state === 'ready') return 'bg-success';
-  return ['generating', 'saving'].includes(worker.state) ? 'bg-accent' : 'bg-accent animate-pulse';
+  return 'bg-subtle';
 }
 
 /** What the worker is doing, also while it prepares. */
@@ -153,7 +151,7 @@ export function WorkerCard(props: {
         <div
           role="group"
           aria-label="LoRA failures"
-          className="rounded-md border border-warn/25 bg-warn-soft p-3"
+          className="rounded-md border border-danger/25 bg-danger-soft p-3"
         >
           <p className="font-medium">Some LoRAs could not be prepared</p>
           <ul className="mt-1.5 grid gap-1 text-sm">
@@ -296,7 +294,7 @@ export function StartupLogs({
   const summary = (
     <span className="flex min-w-0 items-center gap-2">
       {open ? 'Startup logs' : 'View startup logs'}
-      {record?.collection === 'sealed' && <Badge>Saved</Badge>}
+      {record?.collection === 'sealed' && <Badge tone="success">Saved</Badge>}
       {latest && <span className="truncate font-normal text-subtle">{latest}</span>}
     </span>
   );
@@ -342,7 +340,7 @@ function LogRecord(props: {
       {record && <p className="text-xs text-subtle">{logTime(record)}</p>}
       {record?.reason && <p className="text-muted">{record.reason}</p>}
       {logs.isError && record && (
-        <p role="alert" className="text-warn">
+        <p role="alert" className="text-danger">
           Could not refresh startup logs. Previous logs are still shown.
         </p>
       )}

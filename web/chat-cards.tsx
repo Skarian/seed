@@ -90,7 +90,12 @@ function approveAll(
   return [{ label: `Approve all ${waiting.length}`, run }];
 }
 
-type Action = { label: string; run: () => unknown; tone?: 'primary'; anytime?: boolean };
+type Action = {
+  label: string;
+  run: () => unknown;
+  tone?: 'primary' | 'danger-outline';
+  anytime?: boolean;
+};
 type CardProps = {
   chat: ChatDetails;
   group: ChatGroup;
@@ -118,16 +123,17 @@ function useCardActions(
   if (pending)
     list.push(
       ...approveAll(chat, group, card, actions.decide),
-      { label: 'Deny', run: () => decide(false) },
+      { label: 'Deny', tone: 'danger-outline', run: () => decide(false) },
       { label: 'Approve', run: () => decide(true), tone: 'primary' },
     );
   if (status === 'preparing' && onStop)
     // Allow cancellation while approval is still awaiting a start.
-    list.push({ label: 'Cancel', run: onStop, anytime: true });
+    list.push({ label: 'Cancel', tone: 'danger-outline', run: onStop, anytime: true });
   if (status === 'refused') list.push({ label: 'Retry', run: () => decide(true), tone: 'primary' });
   if (running.length)
     list.push({
       label: 'Cancel',
+      tone: 'danger-outline',
       run: () =>
         Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
     });
@@ -231,10 +237,10 @@ export function RequestCard(props: CardProps) {
       <article
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
-          'w-chat-lane overflow-hidden rounded-lg border bg-surface',
+          'w-chat-lane overflow-hidden rounded-lg border border-line bg-surface',
           failed < jobs.length && 'max-sm:w-full',
           (status === 'denied' || status === 'replaced') && 'opacity-70',
-          pending ? 'border-accent/40 shadow-float' : 'border-line',
+          pending && 'shadow-float',
         )}
       >
         <RequestHeader
@@ -244,7 +250,7 @@ export function RequestCard(props: CardProps) {
           onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
         >
           {stepper}
-          {pending && <Badge tone="accent">Review</Badge>}
+          {pending && <Badge tone="warn">Needs approval</Badge>}
           {failure && <Badge tone="danger">{failure}</Badge>}
         </RequestHeader>
         {status && status !== 'refused' && (
