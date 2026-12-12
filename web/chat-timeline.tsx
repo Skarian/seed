@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
-import { RequestHeader, requestAttachments, requestWidth } from './chat-request.js';
+import { RequestHeader, requestAttachments } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
 import { Markdown } from './markdown.js';
 import { Transcript } from './chat-transcript.js';
@@ -104,7 +104,7 @@ function Message(props: {
     );
   const { requests, body } = requestAttachments(chat, user ? message.text : '', message.id);
   const files = message.assets.length > 0 && (
-    <div className="flex flex-wrap justify-end gap-1.5">
+    <div className="flex flex-wrap justify-end gap-1.5 px-3 pt-2.5 last:pb-2.5">
       {message.assets.map((id) => (
         <button
           key={id}
@@ -121,14 +121,9 @@ function Message(props: {
       ))}
     </div>
   );
+  const fitContent = user && !requests.length && 'justify-items-end';
   return (
-    <div
-      className={cx(
-        'grid grid-cols-1 gap-2',
-        user && 'ml-auto',
-        requests.length ? requestWidth : user && 'w-[85%] justify-items-end',
-      )}
-    >
+    <div className={cx('grid w-[85%] grid-cols-1 gap-2', user && 'ml-auto', fitContent)}>
       {user && <span className="sr-only">You</span>}
       {message.transcript && <Transcript transcript={message.transcript} />}
       {!message.transcript && message.reasoning_text && (
@@ -136,7 +131,7 @@ function Message(props: {
           <p className="whitespace-pre-wrap text-sm text-muted">{message.reasoning_text}</p>
         </Disclosure>
       )}
-      {files}
+      {!user && files}
       {user ? (
         <div className="grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm bg-selected">
           {requests.map((item) => (
@@ -147,6 +142,7 @@ function Message(props: {
               onReview={() => props.onReview(item.id, item.revision)}
             />
           ))}
+          {files}
           {body && (
             <p className="whitespace-pre-wrap break-words px-3 py-2.5">
               <UserText text={body} onOpen={(id) => onOpen([id], id)} />
@@ -252,11 +248,15 @@ export function Timeline(props: TimelineProps) {
         />
       ))}
       {chat.partial_reasoning && (
-        <Disclosure summary="Thinking…" open>
+        <Disclosure summary="Thinking…" open className="w-[85%]">
           <p className="whitespace-pre-wrap text-sm text-muted">{chat.partial_reasoning}</p>
         </Disclosure>
       )}
-      {chat.partial && <Markdown text={chat.partial} streaming />}
+      {chat.partial && (
+        <div className="w-[85%]">
+          <Markdown text={chat.partial} streaming />
+        </div>
+      )}
       {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
       {chat.error && chat.error !== last?.error && <Notice tone="danger">{chat.error}</Notice>}
     </div>

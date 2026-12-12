@@ -5,7 +5,7 @@ import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
-import { RequestHeader, requestWidth } from './chat-request.js';
+import { RequestHeader } from './chat-request.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs, requestJobState } from './jobs.js';
 import { ContextMenu, Popover, PopoverClose } from './overlays.js';
@@ -289,8 +289,7 @@ export function RequestCard(props: CardProps) {
       <article
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
-          requestWidth,
-          'overflow-hidden rounded-lg border bg-surface',
+          'w-[85%] overflow-hidden rounded-lg border bg-surface',
           chip.dimmed && 'opacity-70',
           pending ? 'border-accent/40 shadow-float' : 'border-line',
         )}
