@@ -153,19 +153,65 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeHidden();
 });
 
-test('shows each worker phase on an approved output', async ({ page, seed }) => {
+test('shows worker phases in the badge and four-column portrait output tiles', async ({
+  page,
+  seed,
+  isMobile,
+}) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   const { scenario } = seed.gpu;
   scenario.generation = 'hold';
-  scenario.phase = { phase: 'loading' };
+  seed.chat.say({
+    request: { prompt: 'A quiet lake', aspect_ratio: '9:16', seed: '42', batch_size: 16 },
+  });
   await page.goto('/chat');
-  await send(page, 'A mountain lake at dawn please');
+  await send(page, 'A portrait of a quiet lake');
   const card = cards(page);
   await card.getByRole('button', { name: 'Approve' }).click();
-  await expect(card.getByRole('status')).toHaveText('Loading models');
+  const badge = card.locator('header').getByText('Running', { exact: true });
+  await expect(badge).toBeVisible();
+  const observed = await badge.evaluateHandle((element) => {
+    const labels = [element.textContent];
+    const observer = new MutationObserver(() => {
+      if (labels.at(-1) !== element.textContent) labels.push(element.textContent);
+    });
+    observer.observe(element, { subtree: true, childList: true, characterData: true });
+    return labels;
+  });
+  scenario.phase = { phase: 'loading' };
+  const status = card.getByRole('status');
+  await expect(status).toHaveText('Loading models');
+  await expect(card.getByText('Loading models', { exact: true })).toHaveCount(2);
+  const fits = () =>
+    status.evaluate((label) => {
+      const tile = label.closest('button')?.getBoundingClientRect();
+      if (!tile) return false;
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      return (
+        tile.height > tile.width &&
+        [...text.getClientRects()].every(
+          (r) =>
+            r.left >= tile.left &&
+            r.right <= tile.right &&
+            r.top >= tile.top &&
+            r.bottom <= tile.bottom,
+        )
+      );
+    });
+  expect(await fits()).toBe(true);
   scenario.phase = { phase: 'generating', percent: 42 };
   await expect(card.getByText('42%', { exact: true })).toBeVisible();
+  await expect(card.getByText('Generating', { exact: true })).toHaveCount(2);
+  expect(await fits()).toBe(true);
   scenario.phase = { phase: 'finishing' };
-  await expect(card.getByRole('status')).toHaveText('Finishing');
+  await expect(card.getByText('Finishing', { exact: true })).toHaveCount(2);
+  expect(await observed.jsonValue()).toEqual([
+    'Running',
+    'Loading models',
+    'Generating',
+    'Finishing',
+  ]);
 });

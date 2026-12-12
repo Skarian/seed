@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
+import { progressParts } from '../shared/generation-progress.js';
 import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
@@ -253,6 +254,14 @@ export function RequestCard(props: CardProps) {
   const states = new Set(outcomes);
   const state = cardState(states, proposal);
   const chip: Presentation = presentation[state];
+  const phases = new Set(
+    jobs
+      .filter((_, i) => outcomes[i] === state)
+      .map((job) =>
+        job.progress ? progressParts(job.progress, job.request.workflow).name : chip.label,
+      ),
+  );
+  const phase = phases.size === 1 ? [...phases][0] : chip.label;
   const problems = ['failed', 'missing'].flatMap((key) => {
     return states.has(key) ? [outcomes.filter((value) => value === key).length + ' ' + key] : [];
   });
@@ -273,7 +282,7 @@ export function RequestCard(props: CardProps) {
           onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
         >
           {stepper}
-          <Badge tone={chip.tone}>{(state === 'mixed' && problems.join(', ')) || chip.label}</Badge>
+          <Badge tone={chip.tone}>{(state === 'mixed' && problems.join(', ')) || phase}</Badge>
         </RequestHeader>
         {(states.size > 1 || jobs.some((job) => job.state === 'completed' || jobActive(job))) && (
           <div className="grid gap-2 px-3 pb-3" style={{ gridTemplateColumns }}>

@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import json
 import os
@@ -11,11 +12,16 @@ from aiohttp import web
 
 @pytest.fixture(autouse=True)
 def fake_model_management(monkeypatch):
-    class Sampler:
-        def sample(self, run):
-            return run()
+    class Loader:
+        def load_unet(self, model):
+            return (model,)
 
-    monkeypatch.setitem(sys.modules, "comfy.samplers", SimpleNamespace(KSAMPLER=Sampler))
+    monkeypatch.setitem(sys.modules, "nodes", SimpleNamespace(UNETLoader=Loader))
+    monkeypatch.setitem(
+        sys.modules,
+        "comfy.patcher_extension",
+        SimpleNamespace(WrappersMP=SimpleNamespace(SAMPLER_SAMPLE="sampler_sample")),
+    )
 
     class Patcher:
         def load(self, run):
@@ -244,16 +250,26 @@ def test_device_load_temporarily_overrides_execution_phase(tmp_path, monkeypatch
     module.send_with_progress("executing", {"node": "7", "prompt_id": "job"})
 
     def phase():
-        return module.EXECUTION_ACTIVITY["phase"]
+        response = asyncio.run(module.studio_session(None))
+        return json.loads(response.text)["execution_activity"]["phase"]
 
     for patcher in (module.CoreModelPatcher(), module.ModelPatcherDynamic()):
         assert patcher.load(phase) == "loading"
         assert phase() is None
+
+    wrappers = {}
+    model = SimpleNamespace(add_wrapper_with_key=lambda kind, key, fn: wrappers.update({kind: fn}))
+    assert module.SeedUNETLoader().load_unet(model) == (model,)
 
     def first_step():
         assert phase() == "generating"
         assert module.SAMPLING_PROGRESS is None
         return "sampled"
 
-    assert module.KSAMPLER().sample(first_step) == "sampled"
+    assert wrappers["sampler_sample"](first_step) == "sampled"
     assert phase() is None
+    with pytest.raises(ValueError, match="original"):
+        wrappers["sampler_sample"](lambda: int("original"))
+    assert phase() is None
+    uninstrumented = object()
+    assert module.SeedUNETLoader().load_unet(uninstrumented) == (uninstrumented,)

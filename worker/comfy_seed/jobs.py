@@ -319,7 +319,13 @@ def install(server, workspace, workspace_id, engine_id):
                     status=422,
                 )
             # Use native validation/queue, with the second readiness check after validation awaits.
-            valid = await execution.validate_prompt(job_id, graph, None)
+            execution_graph = {
+                key: {**node, "class_type": "SeedUNETLoader"}
+                if isinstance(node, dict) and node.get("class_type") == "UNETLoader"
+                else node
+                for key, node in graph.items()
+            }
+            valid = await execution.validate_prompt(job_id, execution_graph, None)
             if getattr(server, "seed_stopping", False):
                 return web.json_response(
                     {"error": "The engine is stopping", "accepted": False}, status=409
@@ -357,7 +363,14 @@ def install(server, workspace, workspace_id, engine_id):
             number = server.number
             server.number += 1
             server.prompt_queue.put(
-                (number, job_id, graph, {"seed_job_id": job_id, "client_id": job_id}, valid[2], {})
+                (
+                    number,
+                    job_id,
+                    execution_graph,
+                    {"seed_job_id": job_id, "client_id": job_id},
+                    valid[2],
+                    {},
+                )
             )
             return web.json_response({"prompt_id": job_id})
 

@@ -221,7 +221,9 @@ async def test_engine_duplicate_submission_and_queued_cancel(tmp_path, monkeypat
     try:
         job_id = str(uuid.uuid4())
         body = request_for(job_id)
+        body["prompt"]["1"] = {"class_type": "UNETLoader", "inputs": {}}
         assert (await client.post("/studio/prompt", json=body, headers=HEADERS)).status == 200
+        assert queue.pending[0][2]["1"]["class_type"] == "SeedUNETLoader"
         repeat = await client.post("/studio/prompt", json=body, headers=HEADERS)
         assert repeat.status == 200 and (await repeat.json())["already_recorded"] is True
         assert queue.put_count == 1 and calls == [job_id]
