@@ -78,6 +78,12 @@ export const SelectionResult = Type.Object({
   undo: optional.string,
 });
 export type SelectionResult = Static<typeof SelectionResult>;
+export const DeletionResult = Type.Object({
+  count: Type.Integer(),
+  inUse: Type.Array(Type.String()),
+  failed: Type.Array(Type.String()),
+});
+export type DeletionResult = Static<typeof DeletionResult>;
 export const PreviewBatch = Closed({
   ids: Type.Array(Type.String(), { minItems: 1, maxItems: 96 }),
 });

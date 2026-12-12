@@ -251,10 +251,14 @@ export function bulkDeletion(
         busy = busyAssets(jobs, records);
       for (const job of records)
         if (job.state !== 'completed') for (const id of job.outputs) busy.add(id);
-      const skipped: string[] = [],
+      const inUse: string[] = [],
+        failed: string[] = [],
         deleted = new Set<string>();
       const queue = db.prepare('INSERT INTO pending_unlinks VALUES (?)');
       const removeRow = db.prepare('DELETE FROM assets WHERE id=? AND relative_path=?');
+      const current = db
+        .prepare<[string], string>('SELECT relative_path FROM assets WHERE id=?')
+        .pluck();
       const note = db.prepare('DELETE FROM asset_notes WHERE id=?');
       db.transaction(() => {
         for (const { id, relative_path } of rows) {
@@ -263,7 +267,10 @@ export function bulkDeletion(
             !assetFile(paths.data, relative_path) ||
             !removeRow.run(id, relative_path).changes
           ) {
-            skipped.push(id);
+            const file = current.get(id);
+            if (file === undefined) continue;
+            if (file === relative_path && busy.has(id)) inUse.push(id);
+            else failed.push(id);
             continue;
           }
           queue.run(relative_path);
@@ -290,6 +297,6 @@ export function bulkDeletion(
           })
           .catch(() => cleanupFailed('CACHE_DELETE_FAILED'));
       }
-      return skipped;
+      return { count: deleted.size, inUse, failed };
     });
 }

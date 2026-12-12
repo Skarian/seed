@@ -94,19 +94,22 @@ it('skips active inputs and unfinished outputs, and updates completed owners', a
     insert.run(state, job.request.workflow, state, JSON.stringify(job), time, time, state, 0);
   }
 
+  asset('unsafe');
+  db.exec("UPDATE assets SET relative_path='../outside' WHERE id='unsafe'");
+  // Simulate one selected row disappearing before its turn, in either scan order.
+  db.exec(`INSERT INTO assets VALUES ('a','image','a','a','{}','2026'),('b','image','b','b','{}','2026');
+    CREATE TRIGGER gone AFTER DELETE ON assets WHEN OLD.id IN ('a','b')
+    BEGIN DELETE FROM assets WHERE id IN ('a','b'); END;`);
   const { token } = (await select('all')).json<{ token: string }>();
   expect((await select('delete', token)).json()).toMatchObject({
-    count: 2,
-    ids: ['input', 'saving'],
+    count: 3,
+    inUse: ['input', 'saving'],
+    failed: ['unsafe'],
   });
-  expect(
-    db
-      .prepare(
-        "SELECT json_extract(snapshot_json,'$.deleted_outputs') FROM jobs WHERE id='completed'",
-      )
-      .pluck()
-      .get(),
-  ).toBe('["first","second"]');
+  const history = db.prepare(
+    "SELECT json_extract(snapshot_json,'$.deleted_outputs') FROM jobs WHERE id='completed'",
+  );
+  expect(history.pluck().get()).toBe('["first","second"]');
   await expect
     .poll(() => [input, saving, first, second].map((file) => existsSync(file)))
     .toEqual([true, true, false, false]);
@@ -129,7 +132,7 @@ it('consumes a 100k selection once, leaving later arrivals and other modes alone
   asset('later');
   expect((await select('delete', token, 'nsfw')).statusCode).toBe(404);
   const result = await select('delete', token);
-  expect(result.json()).toMatchObject({ count, ids: [] });
+  expect(result.json()).toEqual({ count, inUse: [], failed: [] });
   expect((await select('delete', token)).statusCode).toBe(404);
   expect(db.prepare('SELECT id FROM assets ORDER BY id').pluck().all()).toEqual(['later', 'other']);
   expect(db.prepare('SELECT count(*) FROM pending_unlinks').pluck().get()).toBeGreaterThan(0);

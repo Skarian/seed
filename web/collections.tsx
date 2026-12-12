@@ -254,7 +254,7 @@ export function SelectionDialogs({ state }: SelectionProps) {
           disabled={!preview || preview.count !== count}
           onConfirm={() => (preview ? deleteItems(preview.ids) : Promise.resolve())}
         >
-          {isError && <p role="alert">Could not read selection. Close and try again.</p>}
+          {isError && <p role="alert">Couldn't load these items. Close and try again.</p>}
           <div className="flex gap-1 overflow-hidden">
             {preview?.sample?.map((i) => (
               <span

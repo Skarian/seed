@@ -101,6 +101,30 @@ test('delete a large selection before the server replies', async ({ page, seed }
     .toBe(false);
 });
 
+for (const [busy, other, message] of [
+  [2, 0, '2 are in use and were kept.'],
+  [1, 0, '1 is in use and was kept.'],
+  [0, 1, "1 couldn't be deleted."],
+  [1, 1, "2 couldn't be deleted."],
+] as const)
+  test(`partial delete reports ${message} @desktop`, async ({ page, seed }) => {
+    const ids = await seed.saveImages(4);
+    await page.goto('/library');
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: /^Select all/ }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    const count = 4 - busy - other;
+    await page.route('**/assets/selection', (route) =>
+      route.request().postData()?.includes('"delete"')
+        ? route.fulfill({
+            json: { count, inUse: ids.slice(0, busy), failed: ids.slice(busy, busy + other) },
+          })
+        : route.continue(),
+    );
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 4 items' }).click();
+    await expect(page.getByText(`Deleted ${count} items. ${message}`)).toBeVisible();
+  });
+
 test('a failed delete restores the selected tile', async ({ page, seed }) => {
   await seed.saveImages(2);
   await page.goto('/library');
@@ -112,7 +136,7 @@ test('a failed delete restores the selected tile', async ({ page, seed }) => {
     route.request().postData()?.includes('"delete"') ? route.abort() : route.continue(),
   );
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 1 item' }).click();
-  await expect(page.getByText('Could not delete selected items')).toBeVisible();
+  await expect(page.getByText("Couldn't delete these items.")).toBeVisible();
   await expect(tile).toBeVisible();
   await expect(page.getByRole('button', { name: 'Saved 2', exact: true })).toBeVisible();
 });

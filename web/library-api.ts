@@ -24,7 +24,7 @@ import type {
 import { api, jobsChanged, read, readAsset } from './api.js';
 import { toast } from 'react-hot-toast/headless';
 import { plural } from './format.js';
-import type { SelectionRequest, SelectionResult } from '../shared/contracts/library.js';
+import type { SelectionRequest, DeletionResult } from '../shared/contracts/library.js';
 import { useMode } from './store.js';
 
 const keys = { library: ['library'], collections: ['collections'] } as const;
@@ -232,22 +232,27 @@ export function useDeleteSelection() {
       mode: SelectionRequest['mode'];
       ids: Set<string>;
     }) =>
-      api<SelectionResult>('/assets/selection', ['count', 'ids'], {
+      api<DeletionResult>('/assets/selection', ['count', 'inUse', 'failed'], {
         body: { mode, token, action: 'delete', visible: [] },
       }),
-    onSuccess: async ({ count, ids }, { ids: selected }) => {
+    onSuccess: async ({ count, inUse, failed }, { ids: selected }) => {
       const deleted = new Set(selected);
-      for (const id of ids) deleted.delete(id);
+      for (const id of [...inUse, ...failed]) deleted.delete(id);
       await editLibrary(client, deleted, () => false);
       void client.invalidateQueries({ queryKey: keys.collections });
       void client.invalidateQueries({ queryKey: ['asset'] });
       jobsChanged(client);
       const message = 'Deleted ' + plural(count, 'item');
-      if (ids.length) toast.error(message + '. ' + ids.length + ' could not be deleted.');
+      if (failed.length)
+        toast.error(`${message}. ${failed.length + inUse.length} couldn't be deleted.`);
+      else if (inUse.length)
+        toast.error(
+          `${message}. ${inUse.length === 1 ? '1 is in use and was kept' : inUse.length + ' are in use and were kept'}.`,
+        );
       else toast.success(message);
     },
     onError: () => {
-      toast.error('Could not delete selected items');
+      toast.error("Couldn't delete these items.");
       void client.invalidateQueries({ queryKey: keys.library });
     },
   });

@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { SelectionRequest, type SelectionResult } from '../../shared/contracts/library.js';
+import {
+  SelectionRequest,
+  type SelectionResult,
+  type DeletionResult,
+} from '../../shared/contracts/library.js';
 import type Database from 'better-sqlite3';
 import type { AssetCollection, AssetOrganization } from '../../shared/contracts/library.js';
 
@@ -175,7 +179,7 @@ function editSelection(db: Database.Database, q: SelectionRequest, token: string
 export function registerSelections(
   app: FastifyInstance,
   db: Database.Database,
-  remove: (rows: { id: string; relative_path: string }[]) => Promise<string[]>,
+  remove: (rows: { id: string; relative_path: string }[]) => Promise<DeletionResult>,
 ) {
   db.exec(
     'CREATE TEMP TABLE library_selections(token TEXT PRIMARY KEY,mode TEXT,used INTEGER,restore INTEGER); CREATE TEMP TABLE library_selected(token TEXT,asset_id TEXT,PRIMARY KEY(token,asset_id)) WITHOUT ROWID;',
@@ -268,7 +272,7 @@ export function registerSelections(
           )
           .all(token);
         drop(token);
-        return remove(rows).then((ids) => ({ ...result, count: rows.length - ids.length, ids }));
+        return remove(rows);
       }
       result.days = edit(q, token);
       if (q.action === 'page') {
