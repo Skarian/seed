@@ -236,17 +236,7 @@ export function useArrowKeys(dialog: React.RefObject<HTMLElement | null>, nav?: 
 }
 
 /** The file's name and its position in the set. */
-export function Heading({
-  name,
-  badge,
-  nav,
-  chatName,
-}: {
-  chatName?: string;
-  name?: string;
-  badge?: string;
-  nav?: PreviewNav;
-}) {
+export function Heading({ name, badge, nav }: { name?: string; badge?: string; nav?: PreviewNav }) {
   const more = nav?.more ? '+' : '';
   return (
     <div className="min-w-0 px-2">
@@ -254,11 +244,9 @@ export function Heading({
         {badge && <span className="rounded bg-white/15 px-1.5 text-xs">{badge}</span>}
         <span className="truncate">{name}</span>
       </p>
-      {nav && (nav.total > 1 || nav.more || chatName) && (
+      {nav && (nav.total > 1 || nav.more) && (
         <p aria-live="polite" className="text-xs tabular-nums text-white/55">
-          {nav.loading
-            ? 'Loading more…'
-            : `${nav.index + 1} of ${nav.total}${more}${chatName ? ' · ' + chatName : ''}`}
+          {nav.loading ? 'Loading more…' : `${nav.index + 1} of ${nav.total}${more}`}
         </p>
       )}
     </div>
@@ -278,7 +266,7 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
           key={slot.key}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
-          className="grid h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 place-items-center overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
+          className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink *:object-contain"
           onClick={() => nav.go(i)}
         >
           {slot.id ? (

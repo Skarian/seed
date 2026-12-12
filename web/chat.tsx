@@ -163,9 +163,7 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
           onMention={mention}
         />
       )}
-      {preview && (
-        <AssetPreview chatName={chat?.title} {...preview} onClose={() => setPreview(undefined)} />
-      )}
+      {preview && <AssetPreview {...preview} onClose={() => setPreview(undefined)} />}
       {stop.dialog}
     </div>
   );

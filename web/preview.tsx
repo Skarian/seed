@@ -4,7 +4,7 @@ import type { JobRecord } from '../shared/contracts/jobs.js';
 import { jobState, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
-import { remembered, useChats } from './chat-api.js';
+import { remembered } from './chat-api.js';
 import { branchJobs } from './jobs.js';
 import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
@@ -45,7 +45,6 @@ type PreviewProps = {
   localNote?: React.ReactNode;
   badge?: string;
   job?: JobRecord;
-  chatName?: string;
 };
 type Panels = {
   url?: string;
@@ -221,9 +220,7 @@ function useViewer({ media: given, assetId, job: source, controls }: PreviewProp
     queryFn: ({ signal }) => readJob(media?.job_id ?? '', signal),
   });
   const job = source ?? origin.data;
-  const chats = useChats(useMode());
-  const chatName = chats.data?.find((chat) => chat.id === job?.source?.chat_id)?.title;
-  return { asset, chatName, job, media, panels, change, video, bindVideo };
+  return { asset, job, media, panels, change, video, bindVideo };
 }
 
 function useViewerHistory(onClose: () => void, details: boolean, onDismiss: () => void) {
@@ -277,7 +274,6 @@ export function MediaPreview(props: PreviewProps) {
                 name={job ? workflowNames[job.request.workflow] : media?.name}
                 badge={props.badge}
                 nav={props.nav}
-                chatName={props.chatName ?? viewer.chatName}
               />
             </div>
             {media && (
@@ -381,7 +377,6 @@ export function OutputPreview(props: {
       }}
       onClose={props.onClose}
       job={slot?.job}
-      chatName={props.chatName}
     />
   );
 }
