@@ -38,16 +38,17 @@ function RequestThumbnail({ request, output, onOpen }: RequestMedia) {
 
 function LoraChips({ request }: { request: GenerationRequest }) {
   const picked = request.loras ?? [];
-  const names = useLoraNames(request.mode, picked);
+  const names = useLoraNames(request.mode, picked, false);
   if (!picked.length) return null;
   return (
     <ul aria-label="LoRAs" className="mt-1 flex flex-wrap gap-1.5">
       {picked.map((pick, index) => (
         <li
           key={pick.id}
+          title={names[index]}
           className="max-w-full rounded-md border border-line-strong px-2 py-0.5 wrap-anywhere text-xs text-muted"
         >
-          {names[index]}
+          <span className="line-clamp-2">{names[index]}</span>
         </li>
       ))}
     </ul>

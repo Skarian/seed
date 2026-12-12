@@ -18,13 +18,12 @@ const useLoras = (mode: Mode, enabled = true) =>
     select: (data) => data.items,
     enabled,
   });
-/** "Name v2 · 0.8" for each selected LoRA. */
-export function useLoraNames(mode: Mode, picks: LoraSelection[] = []) {
+export function useLoraNames(mode: Mode, picks: LoraSelection[] = [], showStrength = true) {
   const entries = useLoras(mode, picks.length > 0).data;
   return picks.map((pick) => {
     const entry = entries?.find((lora) => lora.id === pick.id);
     const name = entry ? [entry.name, entry.version].filter(Boolean).join(' ') : 'LoRA';
-    return `${name} · ${pick.scale}`;
+    return showStrength ? `${name} · ${pick.scale}` : name;
   });
 }
 
