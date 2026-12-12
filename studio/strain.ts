@@ -1,4 +1,4 @@
-import { Vector3, Quaternion } from 'three';
+import { Vector3, Quaternion, MathUtils } from 'three';
 import type { Prepared, Rig } from './types.ts';
 // Precompute rest lengths for the skin around shoulders, hips and other folds.
 // Local projections limit a stretched triangle without splitting any edge.
@@ -217,6 +217,14 @@ export function innerThighs(v: Float32Array, rig: Rig, scale: number) {
   const right = rig.position('upperleg01.R');
   const axisL = rig.position('lowerleg01.L').sub(left);
   const axisR = rig.position('lowerleg01.R').sub(right);
+  const s = rig.prepared.model.settings;
+  // As the legs split, the adductors lengthen and lose transverse bulk.
+  const parallel = Math.max(0, Math.cos(axisL.angleTo(axisR)));
+  const close = MathUtils.smoothstep(parallel, 0.96, 1);
+  const mass =
+    scale *
+    parallel ** 4 *
+    Math.max(0, 0.044 * Math.tanh(2.7 * s.thighs) + 0.012 * s.weight + 0.008 * s.adipose);
   for (let i = 0; i < chart.length; i += 3) {
     if (!dominant[i / 3].startsWith('upperleg')) continue;
     const t = Math.min(1, Math.max(0, (-chart[i + 1] - 0.014) / 0.418));
@@ -236,7 +244,12 @@ export function innerThighs(v: Float32Array, rig: Rig, scale: number) {
         (v[i + 1] - y + 0.5 * dy) * dy +
         (v[i + 2] - z + 0.5 * dz) * dz) *
       inverse;
-    const lift = 0.5 * (Math.sqrt(gap * gap + 0.000048 * scale * scale) - gap);
+    // Add adductor volume before limiting against the opposite leg.
+    const inner = 1 - MathUtils.smoothstep(Math.abs(chart[i]), 0, 0.101);
+    const attachment = MathUtils.smoothstep(t, 0.25 - 0.14 * close, 0.38 - 0.13 * close);
+    const fullness = attachment * mass * inner * Math.exp(-(((t - 0.385) / 0.29) ** 2));
+    const free = gap - fullness;
+    const lift = 0.5 * (Math.sqrt(free * free + 0.000048 * scale * scale) - free) - fullness;
     const shift = lift * blend * blend * (3 - 2 * blend) * inverse;
     v[i] += dx * shift;
     v[i + 1] += dy * shift;

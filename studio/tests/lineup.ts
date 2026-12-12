@@ -1,4 +1,6 @@
-import { asset } from './model.ts';
+import { asset, assertClear, sub } from './model.ts';
+import { compose } from '../poses.ts';
+import { surface } from '../surface.ts';
 import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 import assert from 'node:assert/strict';
@@ -113,6 +115,41 @@ for (const [i, chest, waist, seat] of [
         Math.abs(depths[j] / target - 1) < 0.07,
         'depth band ' + j + ' measured ' + depths[j],
       );
+    }
+  });
+
+  await test(lineup[i].label + ' close stance', () => {
+    const shape = applyBuild(defaults, 'lineup' + i);
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    const pose = compose(
+      prepared,
+      {
+        name: 'Open',
+        group: 'Standing',
+        joints: {
+          'upperleg01.L': [0, 0, -5.8],
+          'upperleg01.R': [0, 0, 5.8],
+          'upperarm01.L': [12],
+          'upperarm01.R': [12],
+          'lowerarm01.L': [19],
+          'lowerarm01.R': [19],
+        },
+      },
+      shape,
+      mask,
+    );
+    sub.update(asset.chart);
+    const material = sub.positions.slice();
+    sub.update(surface(prepared, rig, pose, mask, shape, false).vertices, shape);
+    assertClear('Body');
+    // Check the final, subdivided inner contour on both sides, in metres.
+    for (const side of [-1, 1]) {
+      let gap = Infinity;
+      for (let j = 0; j < material.length; j += 3) {
+        if (material[j] * side <= 0 || Math.abs(material[j + 1] + 0.19) > 0.012) continue;
+        gap = Math.min(gap, side * sub.positions[j]);
+      }
+      assert.ok(gap > 0 && gap < 0.012, 'medial thigh clearance ' + gap);
     }
   });
 }

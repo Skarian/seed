@@ -89,7 +89,8 @@ function chest(asset: Asset, v: Float64Array, s: Shape) {
     v[i + 1] +=
       density * tissue[i + 1] -
       swell * (0.34 * mobile + 0.66 * envelope) -
-      0.018 * s.upperPole * upper;
+      0.018 * s.upperPole * upper -
+      0.012 * density * ease((cup - 0.25) / 0.48) * upper;
     v[i + 2] +=
       density * tissue[i + 2] +
       0.029 * s.bustLift * base +
@@ -105,7 +106,9 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
   const { chart } = asset;
   const drive = Math.max(0, s.projection + 0.24 * s.bustBias * side);
   const size = Math.max(0, 2 * s.cupsize - 1);
-  const strength = ease(0.74 * size + 1.37 * drive + 0.26 * s.upperPole);
+  const strength = ease(
+    1.08 * size + 1.57 * drive + 0.29 * s.upperPole + 0.19 * s.gender * ease(2 * s.cupsize),
+  );
   if (!strength) return;
   // A soft maximum follows the apex continuously across a slider sweep.
   const apex = new Vector3();
@@ -127,7 +130,7 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
   const height = 0.066 + 0.025 * drive + 0.014 * size;
   const centerX = Math.max(width + 0.003, side * apex.x - 0.016);
   const centerZ = apex.y + 0.0025 - depth - 0.007 * drive;
-  const centerY = apex.z + 0.011;
+  const centerY = apex.z + 0.007;
   for (let i = 0; i < v.length; i += 3) {
     const x = side * chart[i],
       y = chart[i + 1];
