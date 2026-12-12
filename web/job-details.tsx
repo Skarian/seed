@@ -9,8 +9,7 @@ import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, ErrorText, Notice } from './ui.js';
-import { RequestSummary } from './chat-request.js';
-import { BranchMenu, ChatLink, OutputTile, ProgressText, branchJobs } from './jobs.js';
+import { BranchMenu, OutputTile, ProgressText, RequestSummary, branchJobs } from './jobs.js';
 
 function unknownText(job: JobRecord) {
   const recovery = job.recovery;
@@ -325,9 +324,25 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
           Seed {job.seed} · {dateTime(job.metrics?.terminal_at ?? job.updated_at)}
         </span>
         {['completed', 'cancelled'].includes(state) && (
-          <BranchMenu jobs={[job]} disabled={pending} />
+          <BranchMenu align="end" jobs={[job]} disabled={pending} />
         )}
       </div>
     </div>
+  );
+}
+
+/** " · View chat ↗" after a date, for a request made in Chat. */
+export function ChatLink({ chat }: { chat?: string }) {
+  if (!chat) return null;
+  return (
+    <>
+      {' · '}
+      <a
+        href={`/chat?chat=${encodeURIComponent(chat)}`}
+        className="font-medium text-accent-ink hover:underline"
+      >
+        View chat ↗
+      </a>
+    </>
   );
 }

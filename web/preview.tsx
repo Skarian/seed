@@ -126,7 +126,7 @@ function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' |
       <Download media={media} className="mr-auto sm:hidden" />
       {(id || media.file) && <Button onClick={attach}>Attach</Button>}
       {job ? (
-        <BranchMenu jobs={[job]} dark variant="primary" close={close} />
+        <BranchMenu align="end" jobs={[job]} dark variant="primary" close={close} />
       ) : (
         id &&
         media.kind === 'image' && (

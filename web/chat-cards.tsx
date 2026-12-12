@@ -306,7 +306,7 @@ export function RequestCard(props: CardProps) {
                 {icons.note}
               </IconButton>
             )}
-            {branch && <BranchMenu jobs={jobs} disabled={chat.groups.some(isOpen)} />}
+            {branch && <BranchMenu align="start" jobs={jobs} disabled={chat.groups.some(isOpen)} />}
             {list.map(({ label, run: perform, tone, anytime }, index) => (
               <Button
                 key={label}

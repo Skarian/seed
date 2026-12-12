@@ -1,22 +1,18 @@
 import React, { useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { requestMentionPattern, type ChatDetails } from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
-import type { AssetDetails } from '../shared/contracts/library.js';
-import { dimensionLabel, resolveDimensions, type Dimensions } from '../shared/resolution.js';
-import { inputLabels } from '../shared/reference-labels.js';
-import type { GenerationRequest, InputReference } from '../shared/contracts/generation.js';
+import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { ApiError, readAsset, readJob } from './api.js';
+import { readJob } from './api.js';
 import { plural, workflowNames } from './format.js';
-import { MediaPreview } from './preview.js';
-import { RequestSettings } from './jobs.js';
+import { RequestSummary } from './jobs.js';
 import { useLoraNames } from './loras.js';
-import { MediaThumb, content, thumbnail } from './media-files.js';
+import { MediaThumb, thumbnail } from './media-files.js';
 import { Dialog } from './overlays.js';
 import { navigate, useSearch } from './router.js';
-import { cx, Disclosure, ErrorText, IconButton, icons } from './ui.js';
+import { cx, ErrorText, IconButton, icons } from './ui.js';
 
 type Open = (ids: string[], initial: string) => void;
 
@@ -218,168 +214,5 @@ export function BranchAttachment({
         </Dialog>
       )}
     </>
-  );
-}
-
-function Clamped({ text, label }: { text: string; label: string }) {
-  const [open, setOpen] = useState(false);
-  const long = text.length > 400;
-  return (
-    <>
-      <p className={cx('whitespace-pre-wrap', long && !open && 'line-clamp-6')}>{text}</p>
-      {long && (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="mt-1 text-sm font-medium text-accent-ink hover:underline"
-        >
-          {open ? 'Show less' : `Show full ${label}`}
-        </button>
-      )}
-    </>
-  );
-}
-
-/** A request's inputs as saved with it, or the files it names. */
-type Inputs = ReadonlyArray<{ id: string; name: string; note?: string }>;
-type Summary = {
-  request: GenerationRequest;
-  /** The seed shown; by default the request's resolved seeds, or its seed. */
-  seed?: string;
-  inputs?: Inputs;
-  /** The notes at the time of the request, in place of the inputs' notes. */
-  notes?: Record<string, string>;
-  /** A job's recorded output size; `null` when it has none. Left out, it is worked out. */
-  dimensions?: Dimensions | null;
-};
-
-function resolution({ request, dimensions }: Summary, assets: Array<AssetDetails | undefined>) {
-  if (dimensions) return dimensionLabel(dimensions);
-  if (dimensions === null) return 'Not recorded';
-  const index = request.references?.findIndex((ref) => ref.role === 'source') ?? -1;
-  const { width, height } = assets[index] ?? {};
-  try {
-    const source = width && height ? { width, height } : undefined;
-    const { workflow, output } = request;
-    return dimensionLabel(resolveDimensions(workflow, output.size, output.aspect, source));
-  } catch {
-    return 'Source dimensions unavailable';
-  }
-}
-const range = (input: InputReference) =>
-  input.range &&
-  `${input.range.start_seconds}–${Number((input.range.start_seconds + input.range.duration_seconds).toFixed(2))}`;
-const roleLabel = (role: InputReference['role']) =>
-  role === 'first_frame' ? 'First frame' : role === 'last_frame' ? 'Last frame' : 'Input';
-/** Each input's thumbnail, name, role and note, opening the preview. */
-function SummaryInputs(props: Summary & { assets: ReturnType<typeof useAssets> }) {
-  const references = props.request.references ?? [];
-  const { assets } = props;
-  const [open, setOpen] = useState<number>();
-  const labels = inputLabels(references);
-  const gone = (index: number) => {
-    const error = assets[index]?.error;
-    return error instanceof ApiError && error.status === 404;
-  };
-  const shown = open === undefined ? undefined : references[open];
-  const details = open === undefined ? undefined : assets[open]?.data;
-  return (
-    <>
-      <ul className="grid gap-2 text-sm">
-        {references.map((input, index) => {
-          const saved = props.inputs?.find((item) => item.id === input.asset_id);
-          const note = props.notes ? props.notes[input.asset_id] : saved?.note;
-          const missing = gone(index);
-          const name = missing
-            ? 'No longer available'
-            : (saved?.name ?? assets[index]?.data?.name ?? input.kind);
-          return (
-            <li key={input.id} className="flex items-start gap-3">
-              <button
-                type="button"
-                aria-label={`Open ${name}`}
-                disabled={missing}
-                onClick={() => setOpen(index)}
-                className="relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-sunken text-subtle disabled:cursor-default"
-              >
-                {missing ? (
-                  '–'
-                ) : (
-                  <MediaThumb
-                    kind={input.kind}
-                    image={thumbnail(input.asset_id)}
-                    video={content(input.asset_id)}
-                  />
-                )}
-              </button>
-              <span className="min-w-0">
-                <span className="block truncate font-medium">{name}</span>
-                <span className="text-muted">
-                  {input.role.replaceAll('_', ' ')}
-                  {input.framing && ` · ${input.framing}`}
-                  {input.range && ` · ${range(input)} s`}
-                  {input.include_audio && ' · Audio on'}
-                </span>
-                {note && <span className="block text-muted">{note}</span>}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      {shown && open !== undefined && (
-        <MediaPreview
-          label="Input preview"
-          badge={labels.get(shown.id)?.slice(1, -1) ?? roleLabel(shown.role)}
-          media={details && { ...details, id: shown.asset_id, url: content(shown.asset_id) }}
-          error={gone(open) ? 'This input is no longer available.' : undefined}
-          nav={{ noun: 'input', index: open, total: references.length, go: setOpen }}
-          controls={
-            shown.range && (
-              <p className="text-sm text-muted">
-                Selected clip: {range(shown)} seconds · Preview plays the full source
-              </p>
-            )
-          }
-          onClose={() => setOpen(undefined)}
-        />
-      )}
-    </>
-  );
-}
-
-const useAssets = (references: InputReference[] = []) =>
-  useQueries({
-    queries: references.map((input) => ({
-      queryKey: ['asset', input.asset_id],
-      queryFn: ({ signal }: { signal: AbortSignal }) => readAsset(input.asset_id, signal),
-    })),
-  });
-
-/** What was asked for: prompt, inputs, note and settings. A sent or drafted request works out
- *  its output size; a job shows the size it recorded. */
-export function RequestSummary(props: Summary) {
-  const { request } = props;
-  const assets = useAssets(request.references);
-  const size = resolution(
-    props,
-    assets.map((asset) => asset.data),
-  );
-  const section = (title: string, body: React.ReactNode) => (
-    <section>
-      <h3 className="mb-1 text-xs font-medium text-subtle">{title}</h3>
-      {body}
-    </section>
-  );
-  return (
-    <div className="grid content-start gap-4">
-      {section('Prompt', <Clamped text={request.prompt} label="prompt" />)}
-      {!!request.references?.length &&
-        section('Inputs', <SummaryInputs {...props} assets={assets} />)}
-      {request.note && section('Note', <Clamped text={request.note} label="note" />)}
-      <Disclosure summary="Settings">
-        <RequestSettings {...props} size={size} />
-      </Disclosure>
-    </div>
   );
 }

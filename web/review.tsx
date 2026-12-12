@@ -7,7 +7,7 @@ import { useChatActions } from './chat-api.js';
 import { Stepper, isOpen, requestStatus, useRun } from './chat-cards.js';
 import type { ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
-import { RequestSummary } from './chat-request.js';
+import { RequestSummary } from './jobs.js';
 import { referenceItems } from './generation.js';
 import {
   InputsPanel,
