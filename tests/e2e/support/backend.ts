@@ -99,6 +99,12 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
     return app;
   };
   let app = await start();
+  const stop = () => {
+    // A journey may end before it releases a fake that an in-flight request is awaiting.
+    gpu.scenario.probe = 'ready';
+    gpu.scenario.start = 'ok';
+    return app.close();
+  };
   return {
     url,
     root,
@@ -212,11 +218,11 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
     },
     /** Stops and starts the server on the same profile and port, as a reboot would. */
     async restart() {
-      await app.close();
+      await stop();
       app = await start();
     },
     async close() {
-      await app.close();
+      await stop();
       scenarios.delete(paths.data);
       // Windows can hold a closed file a moment longer; retrying is what rmSync offers for it.
       rmSync(root, { recursive: true, force: true, maxRetries: 5 });

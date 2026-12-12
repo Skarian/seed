@@ -203,38 +203,42 @@ function useField(props: { id?: string; 'aria-describedby'?: string }) {
 /** A text field with a resize grip: drag it, or focus it and press the up and down arrow keys.
  *  It replaces the native corner handle, which iOS does not have, with a 44 px target on touch
  *  screens. The field keeps its own height until it is resized. */
-function Resizable({ children }: { children: React.ReactNode }) {
+export function Resizable({ children }: { children: React.ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const drag = useRef<{ y: number; height: number }>(undefined);
-  const field = () => root.current?.querySelector('textarea');
+  const field = () => root.current?.querySelector<HTMLElement>('textarea,[contenteditable]');
   const measured = () => field()?.offsetHeight ?? 160;
   const resize = (value: number) => {
     const element = field();
-    const height = Math.round(Math.max(96, Math.min(Math.max(240, innerHeight * 0.7), value)));
-    if (element) element.style.height = `${height}px`;
+    if (element) {
+      element.style.maxHeight = '70dvh';
+      element.style.height = `${Math.max(96, Math.min(innerHeight * 0.7, value))}px`;
+    }
   };
   const stop = () => void (drag.current = undefined);
   return (
     <div
       ref={root}
-      className="relative grid [&>textarea]:resize-none [&>textarea]:pr-11 pointer-coarse:[&>textarea]:pr-14"
+      className="relative grid [&>textarea]:resize-none [&_textarea]:pr-14 [&_[contenteditable]]:pr-14"
     >
       {children}
       <button
         type="button"
         aria-label="Resize field"
         title="Drag to resize, or use the up and down arrow keys"
-        className="absolute bottom-0.5 right-0.5 grid size-8 cursor-ns-resize touch-none select-none place-items-center rounded-md text-subtle hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:size-11"
+        className="absolute bottom-0.5 right-0.5 grid size-11 cursor-ns-resize touch-none select-none place-items-center rounded-md text-subtle hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
         onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.stopPropagation();
           event.preventDefault();
           drag.current = { y: event.clientY, height: measured() };
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={(event) => {
-          if (drag.current) resize(drag.current.height + event.clientY - drag.current.y);
+          if (event.currentTarget.hasPointerCapture(event.pointerId) && drag.current)
+            resize(drag.current.height + event.clientY - drag.current.y);
         }}
-        onPointerUp={stop}
-        onPointerCancel={stop}
+
         onLostPointerCapture={stop}
         onKeyDown={(event) => {
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;

@@ -239,3 +239,40 @@ export async function viewerGeometry(dialog: Locator, strip: boolean) {
     ];
   }, strip);
 }
+
+export async function resizePrompt(field: Locator) {
+  const page = field.page();
+  const grip = page.getByRole('button', { name: 'Resize field' });
+  const height = async () => (await field.boundingBox())?.height ?? 0;
+
+  await grip.scrollIntoViewIfNeeded();
+  const before = await height();
+  const scroll = () =>
+    field.evaluate((el) => {
+      const offsets = [];
+      for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement)
+        offsets.push(ancestor.scrollTop);
+      return offsets;
+    });
+  const offsets = await scroll();
+  const box = await grip.boundingBox();
+  if (!box) throw new Error('The grip is not on screen');
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  const { x, y } = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  if (isPhone(page)) {
+    // One finger, as the touch screen sends it.
+    const touch = await page.context().newCDPSession(page);
+    await gesture(touch, [{ from: { x, y }, to: { x, y: y + 80 } }]);
+    await touch.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 80, { steps: 4 });
+    await page.mouse.up();
+  }
+  await expect.poll(height).toBeCloseTo(before + 80, 0);
+  expect(await scroll()).toEqual(offsets);
+  await grip.press('ArrowUp');
+  await expect.poll(height).toBeCloseTo(before + 56, 0);
+}

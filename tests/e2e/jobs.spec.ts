@@ -1,9 +1,11 @@
+import type { Page } from '@playwright/test';
+import type { Backend } from './support/backend.js';
 import { test, expect } from './support/seed.js';
 import { expectPhoneLayout, expectWorkerStatus, prompt, stepPreview } from './support/ui.js';
 
 const onPhone = () => test.info().project.name === 'phone';
 
-test('a lost submission is checked on its worker and finishes once', async ({ page, seed }) => {
+async function lostSubmission(page: Page, seed: Backend) {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   seed.gpu.scenario.submission = 'lost';
@@ -11,7 +13,29 @@ test('a lost submission is checked on its worker and finishes once', async ({ pa
   await page.getByRole('button', { name: 'Create image ↗' }).click();
   await expect(page.getByText('Generation needs attention').first()).toBeVisible();
   await page.getByRole('button', { name: 'View issue' }).click();
-  const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
+  return page.getByRole('dialog', { name: 'Text to image', exact: true });
+}
+
+test('server shutdown releases a held worker recovery probe @desktop', async ({ page, seed }) => {
+  const details = await lostSubmission(page, seed);
+  seed.gpu.scenario.probe = 'hold';
+  await details.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(details.getByRole('button', { name: 'Checking worker…' })).toBeDisabled();
+  await page.close();
+  let restarted = false;
+  const restart = seed.restart().then(() => {
+    restarted = true;
+  });
+  try {
+    await expect.poll(() => restarted).toBe(true);
+  } finally {
+    seed.gpu.scenario.probe = 'ready';
+    await restart;
+  }
+});
+
+test('a lost submission is checked on its worker and finishes once', async ({ page, seed }) => {
+  const details = await lostSubmission(page, seed);
   await expect(details.getByRole('heading', { name: 'Status unknown' })).toBeVisible();
   await expect(
     details.getByText('Seed couldn’t confirm this request.', { exact: false }),
