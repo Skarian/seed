@@ -171,7 +171,11 @@ function action(id: string) {
     undo: () => historyStep(back, forward),
     redo: () => historyStep(forward, back),
     open: () => $('#open').click(),
-    export: () => $('#export', HTMLDialogElement).showModal(),
+    export: () => {
+      drawCast(app, asset, stage, true, true);
+      draw();
+      $('#export', HTMLDialogElement).showModal();
+    },
     close: () => $('#export', HTMLDialogElement).close(),
     download: () => void exportFile(stage, app.state, title.value, message),
     inspect: () => sheet('inspect'),

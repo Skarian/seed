@@ -102,7 +102,10 @@ export function smoothFolds(v: Float32Array, { folds: rows, chart }: Prepared['a
           ((chart[a + 1] - 0.394) / 0.078) ** 2 -
           (chart[a + 2] / 0.099) ** 2,
       );
-      const limit = sq * n * 0.016 * (1 - axilla) ** 3;
+      const lap =
+        Math.max(0, 1 - ((chart[a + 1] - 0.018) / 0.211) ** 2 - (chart[a] / 0.219) ** 2) *
+        Math.min(1, Math.max(0, chart[a + 2] / 0.049));
+      const limit = sq * n * 0.016 * (1 - axilla) ** 3 * (1 - lap) ** 5;
       if (delta <= limit) continue;
       const w = (0.72 * (1 - Math.sqrt(limit / delta))) / n;
       v[a] += w * dx;
@@ -263,7 +266,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const x = Math.abs(chart[i]),
       y = chart[i + 1],
       z = chart[i + 2];
-    if (y < -0.436 || y > 0.551 || x > 0.252) continue;
+    if (y < -0.883 || y > 0.551 || x > 0.474) continue;
     const front = ramp((z - 0.018) / 0.083),
       rear = ramp((-z - 0.008) / 0.072);
     const line = x - 0.043;
@@ -298,9 +301,31 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       (0.011 * bell((x - 0.119 + 0.044 * (y + 0.29)) / 0.048) * bell((y + 0.235) / 0.122) +
         0.008 * bell((x - 0.089) / 0.032) * bell((y + 0.349) / 0.055) -
         0.004 * bell((x - 0.075 + 0.14 * (y + 0.245)) / 0.02) * bell((y + 0.247) / 0.088));
-    const tone = abdomen + collar + back + thigh;
-    if (Math.abs(tone) + Math.abs(pec) < 0.000045) continue;
-    marks.push(i, tone, pec);
+
+    // Bony landmarks remain visible at low muscle tone. Coordinates follow
+    // the neutral material chart, so changing limb length carries them along.
+    const knee = x - 0.143 + 0.09 * (y + 0.433);
+    const shin = ramp((z - 0.019) / 0.052) * bell(knee / 0.036);
+    const patella = shin * (0.007 * bell((y + 0.422) / 0.038) - 0.002 * bell((y + 0.461) / 0.019));
+    const tibia = shin * 0.003 * bell((y + 0.574) / 0.124) * bell(knee / 0.019);
+    const ankle =
+      0.004 *
+      bell((Math.abs(x - 0.175) - 0.031) / 0.018) *
+      bell((y + 0.846 + 0.3 * (x - 0.175)) / 0.026) *
+      bell((z + 0.014) / 0.029);
+    const elbow =
+      0.005 * bell((x - 0.356) / 0.036) * bell((y - 0.257) / 0.032) * ramp((0.01 - z) / 0.03);
+    const socket = 0.004 * bell((x - 0.171) / 0.031) * bell((y - 0.499) / 0.027) * bell(z / 0.048);
+    const notch = 0.003 * bell(x / 0.021) * bell((y - 0.477) / 0.021) * front;
+    const bone = patella + tibia + ankle + elbow + socket + collar - notch;
+    const radial = x - 0.218 + 0.89 * (y - 0.41);
+    const delt =
+      0.008 * bell((radial - 0.048) / 0.052) * bell((y - 0.427) / 0.077) * bell(z / 0.066);
+    const forearm =
+      0.005 * bell((x - 0.395) / 0.054) * bell((y - 0.217) / 0.055) * bell((z - 0.081) / 0.053);
+    const tone = abdomen + back + thigh + delt + forearm;
+    if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) < 0.000045) continue;
+    marks.push(i, tone, pec, bone);
     active[i / 3] = 1;
   }
   const faces: number[] = [];
@@ -319,7 +344,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
         (1 - 0.55 * s.adipose) *
         s.height) /
       170;
-    if (!force) return;
+    const landmark = (s.height / 170) * (1 - 0.45 * s.weight - 0.28 * s.adipose);
     normals.fill(0);
     const a = new Vector3(),
       b = new Vector3(),
@@ -337,48 +362,10 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       }
     }
     const flat = 1 - ramp((s.cupsize - 0.45) * 2 + s.gender * 0.76 + s.projection);
-    for (let i = 0; i < marks.length; i += 3) {
+    for (let i = 0; i < marks.length; i += 4) {
       const j = marks[i];
-      const d = force * (marks[i + 1] + flat * marks[i + 2]);
+      const d = force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3];
       a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
     }
   };
-}
-
-// The upper arm shortens on the inside of elbow flexion. The projected
-// forearm direction is the bend direction even after shoulder rotation.
-export function flexArm(v: Float32Array, rig: Rig, side: string, size: number) {
-  const { model, asset } = rig.prepared;
-  const origin = rig.position('upperarm01.' + side);
-  const elbow = rig.position('lowerarm01.' + side);
-  const axis = elbow.clone().sub(origin);
-  const length = axis.length();
-  axis.normalize();
-  const bend = rig
-    .position('wrist.' + side)
-    .sub(elbow)
-    .normalize();
-  const dot = axis.dot(bend);
-  const s = model.settings;
-  const amount = (1 - dot) * 0.5 * s.muscle * (1 - 0.67 * s.weight);
-  if (amount < 0.001) return;
-  bend.addScaledVector(axis, -dot);
-  const radial = new Vector3();
-  for (const [j, label] of asset.dominant.entries()) {
-    if (!label.startsWith('upperarm') || !label.endsWith(side)) continue;
-    const i = j * 3;
-    radial.fromArray(v, i).sub(origin);
-    const t = radial.dot(axis) / length;
-    const mask = Math.max(0, 1 - ((t - 0.54) / 0.405) ** 2) ** 2;
-    if (!mask) continue;
-    radial.addScaledVector(axis, -t * length);
-    const front = Math.min(1, Math.max(0, radial.dot(bend) / (0.035 * size)));
-    const w = mask * amount;
-    radial
-      .multiplyScalar(w * (0.13 + 0.16 * front))
-      .addScaledVector(bend, w * front * 0.015 * size);
-    v[i] += radial.x;
-    v[i + 1] += radial.y;
-    v[i + 2] += radial.z;
-  }
 }

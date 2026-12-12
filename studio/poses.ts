@@ -2,7 +2,7 @@ import type { Prepared, Rig, Pose, Pins, Shape, Entry } from './types.ts';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { AnnyRig, groundPose, handPose, presetPose, CHAINS } from './character/posing.ts';
 import { avoidTorso, fitPins, plantFeet } from './contacts.ts';
-import { palmOnSeat } from './support.ts';
+import { palmOnSeat, recline, palmOnThigh } from './support.ts';
 import { surface, weights } from './surface.ts';
 
 const radians = Math.PI / 180;
@@ -50,9 +50,9 @@ export const library: Entry[] = [
       'foot.L': [-6, 10, 6],
       'upperleg01.R': [2, -6, 2],
       'foot.R': [0, -9, -7],
-      'upperarm01.L': [23, 0, 1],
+      'upperarm01.L': [18, -4, -3],
       'lowerarm01.L': [1],
-      'upperarm01.R': [21, 0, 2],
+      'upperarm01.R': [23, 4, 6],
       'lowerarm01.R': [1],
     },
   },
@@ -77,15 +77,16 @@ export const library: Entry[] = [
     seat: true,
     support: 'R',
     joints: {
-      spine05: [-4, -8, 9],
-      spine03: [2, -12, 4],
-      head: [3, -12, -9],
+      spine05: [4, -5, 6],
+      spine03: [-3, -8, 5],
+      head: [5, -14, -8],
       'clavicle.R': [0, 0, 9],
       'upperarm01.L': [5, 0, 8],
       'upperarm01.R': [8, 0, -7],
-      'upperleg01.L': [0, 7],
-      'upperleg01.R': [0, -6],
-      'foot.L': [-4],
+      'upperleg01.L': [0, 4],
+      'lowerleg01.L': [-12],
+      'upperleg01.R': [0, -4],
+      'foot.L': [8],
       'foot.R': [-4],
     },
   },
@@ -252,7 +253,10 @@ export function compose(
         Math.max(0, s.weight - 0.36) * 11 +
         Math.max(0, s.hips) * 9 +
         Math.max(0, s.armFat) * 6 +
-        padding;
+        padding +
+        (entry.name === 'Stride' || entry.name === 'Lunge'
+          ? 9 * s.adipose + 4 * Math.max(0, s.latMass)
+          : 0);
       pose = rotate(pose, 'upperarm01.' + side, [0, 0, clearance * direction]);
     } else if (entry.seat && entry.support !== side) {
       pose = rotate(pose, 'upperarm01.' + side, [
@@ -280,16 +284,19 @@ export function compose(
     ...settings,
   };
   if (entry.floor) {
-    const { vertices } = surface(prepared, rig, grounded, masks ?? weights(prepared), shape, false);
-    let low = Infinity;
-    for (let i = 1; i < vertices.length; i += 3) low = Math.min(low, vertices[i]);
-    grounded.position[1] -= low;
-    return grounded;
+    return recline(rig, grounded, masks ?? weights(prepared), shape);
   }
   if (['Sprint', 'Balance'].includes(entry.name)) return grounded;
   const planted = plantFeet(rig, grounded);
   if (!entry.support) return planted;
-  const { seat } = surface(prepared, rig, planted, masks ?? weights(prepared), shape, true);
+  const { seat, vertices } = surface(
+    prepared,
+    rig,
+    planted,
+    masks ?? weights(prepared),
+    shape,
+    true,
+  );
   if (seat === null) return planted;
   let leaning = planted;
   const side = entry.support;
@@ -298,7 +305,12 @@ export function compose(
     const shoulder = rig.position('upperarm01.' + side),
       elbow = rig.position('lowerarm01.' + side);
     const length = shoulder.distanceTo(elbow) + elbow.distanceTo(rig.position('wrist.' + side));
-    const gap = shoulder.y - seat - (0.017 * shape.height) / 170 - length * 0.978;
+    const clearance = 0.115 * shape.adipose + 0.054 * shape.lowerFold;
+    const gap =
+      shoulder.y -
+      seat -
+      (0.017 * shape.height) / 170 -
+      length * (0.978 - clearance * clearance * 1.6);
     if (gap <= 0) break;
     leaning = rotate(leaning, pass < 3 ? 'clavicle.' + side : 'spine05', [
       0,
@@ -306,7 +318,8 @@ export function compose(
       (side === 'L' ? -1 : 1) * Math.min(5, (gap * 340 * 170) / shape.height),
     ]);
   }
-  return palmOnSeat(rig, leaning, side, seat);
+  const supported = palmOnSeat(rig, leaning, side, seat);
+  return entry.name === 'Seated' ? palmOnThigh(rig, supported, vertices) : supported;
 }
 
 export function pinsFor(rig: Rig, pose: Pose, keys: string[]) {

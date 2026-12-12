@@ -1,4 +1,5 @@
-import type { Prepared, Evaluated, Rig, Pose, Pins } from './types.ts';
+import { separate } from './strain.ts';
+import type { Prepared, Evaluated, Rig, Pose, Shape, Pins } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { CHAINS, evaluatePose } from './character/posing.ts';
 
@@ -104,4 +105,284 @@ export function avoidTorso(
     point.copy(local.normalize().multiply(extent).applyQuaternion(rotation).add(center));
   }
   return point;
+}
+
+// Estimate the pressure on each mobile lobe before moving any skin. A
+// compliant attachment lets the entire patch travel with the load. Only
+// the residual overlap indents it, with a wider rim as softness increases.
+export function tissueContact(v: Float32Array, rig: Rig, masks: Float32Array, s: Shape) {
+  const scale = s.height / 170;
+  const { chart } = rig.prepared.asset;
+  const reach =
+    scale * (0.032 + 0.013 * s.weight + 0.009 * s.adipose + 0.008 * Math.max(0, s.armMass));
+  const segments = ['L', 'R']
+    .flatMap((side) => {
+      const joint = (key: string) => rig.position(key + '.' + side);
+
+      const arm = joint('upperarm01'),
+        elbow = joint('lowerarm01'),
+        hand = joint('wrist');
+      return [
+        { a: arm.lerp(elbow, 0.21), b: elbow, r: reach * 1.17, taper: 0.25 },
+        { a: elbow, b: hand, r: reach, taper: 0.42 },
+        { a: hand, b: joint('finger3-1'), r: 0.022 * scale, taper: 0 },
+      ];
+    })
+    .map(({ a, b, r, taper }) => {
+      const axis = b.clone().sub(a);
+      return { a, axis, r, taper, inv: 1 / Math.max(1e-8, axis.lengthSq()) };
+    });
+  const clamp = (x: number) => Math.max(0, Math.min(1, x));
+  const patches = [s.bellySoft, s.gluteSoft, s.bustSoft * (1 - 0.5 * s.firmness)].flatMap((soft) =>
+    [-1, 1].map(() => ({ soft, force: new Vector3(), weight: 0 })),
+  );
+  const p = new Vector3(),
+    normal = new Vector3(),
+    hit = new Vector3();
+  const rows: number[] = [];
+  const root = rig.position('root');
+  const up = rig.position('spine03').sub(root).normalize();
+  const legs = ['R', 'L'].map((side) => {
+    const hip = rig.position('upperleg01.' + side);
+    const axis = rig
+      .position('lowerleg01.' + side)
+      .sub(hip)
+      .normalize();
+    const flex = clamp((up.dot(axis) + 0.75) / 0.65);
+    const n = up
+      .clone()
+      .addScaledVector(axis, -Math.max(0, up.dot(axis)) + 0.24)
+      .normalize();
+    const points: number[] = [];
+    if (flex > 0) {
+      for (let i = 0; i < chart.length; i += 3) {
+        if (
+          chart[i + 1] > -0.035 ||
+          chart[i + 1] < -0.37 ||
+          chart[i + 2] < 0.012 ||
+          Math.sign(chart[i]) !== (side === 'L' ? 1 : -1)
+        )
+          continue;
+        points.push(v[i], v[i + 1], v[i + 2]);
+      }
+    }
+    return { n, points, flex };
+  });
+  for (let aIndex = 0; aIndex < v.length; aIndex++) {
+    const k = aIndex % 3,
+      i = aIndex - k,
+      j = (i / 3) * 4;
+    const w = masks[j + k];
+    if (w < 0.001) continue;
+    const id = 2 * k + Number(chart[i] > 0);
+    let depth = -0.045 * scale;
+    for (const { a, axis, r, taper, inv } of segments) {
+      p.fromArray(v, i).sub(a);
+      const t = clamp(p.dot(axis) * inv);
+      p.addScaledVector(axis, -t);
+      const dist = p.length();
+      const overlap = r * (1 - taper * t) - dist;
+      if (overlap <= depth || dist < 1e-6) continue;
+      depth = overlap;
+      hit.copy(p).divideScalar(dist);
+    }
+    for (const { n, points, flex } of legs) {
+      if (k !== 0) continue;
+      for (let a = 0; a < points.length; a += 3) {
+        const dx = points[a] - v[i],
+          dy = points[a + 1] - v[i + 1],
+          dz = points[a + 2] - v[i + 2];
+        const h = dx * n.x + dy * n.y + dz * n.z;
+        const distance = dx * dx + dy * dy + dz * dz - h * h;
+        const pressure = (h + 0.006 * scale - distance / (0.084 * scale)) * flex;
+        if (pressure <= depth || distance >= 0.0064 * scale * scale) continue;
+        depth = pressure;
+        hit.copy(n);
+      }
+    }
+    const patch = patches[id];
+    if (depth > 0) {
+      const pressure = Math.min(0.055 * scale, depth) * w;
+      patch.force.addScaledVector(hit, pressure * pressure);
+      patch.weight += pressure;
+    }
+    rows.push(i, w, id, depth, hit.x, hit.y, hit.z);
+  }
+  for (const { force, weight, soft } of patches)
+    force.multiplyScalar((0.12 + 0.88 * soft) / (weight + 0.009 * scale));
+  for (let j = 0; j < rows.length; j += 7) {
+    const i = rows[j],
+      w = rows[j + 1],
+      id = rows[j + 2],
+      depth = rows[j + 3];
+    const { force, soft } = patches[id];
+    const other = patches[id % 2 ? id - 1 : id + 1];
+    const share = 0.5 * clamp(1 - Math.abs(chart[i]) / (id < 2 ? 0.112 : 0.044)) ** 2;
+    p.copy(force).lerp(other.force, share).multiplyScalar(w);
+    normal.fromArray(rows, j + 4);
+    const gap = depth - p.dot(normal);
+    const rim = scale * (0.009 + 0.026 * soft);
+    const lift =
+      gap > 0
+        ? rim * 0.16 + 0.046 * scale * Math.tanh(gap / (0.046 * scale))
+        : rim * 0.16 * clamp(1 + gap / rim) ** 3;
+    p.addScaledVector(normal, lift * clamp(2 * w) * (0.7 + 0.3 * soft));
+    v[i] += p.x;
+    v[i + 1] += p.y;
+    v[i + 2] += p.z;
+  }
+}
+
+// The upper arm shortens on the inside of elbow flexion. The projected
+// forearm direction is the bend direction even after shoulder rotation.
+export function flexArm(v: Float32Array, rig: Rig, side: string, size: number) {
+  const { model, asset } = rig.prepared;
+  const origin = rig.position('upperarm01.' + side);
+  const elbow = rig.position('lowerarm01.' + side);
+  separate(
+    v,
+    rig.prepared.crease.get('lowerarm01.' + side),
+    elbow,
+    origin.clone().sub(elbow),
+    rig.position('wrist.' + side).sub(elbow),
+    size,
+  );
+  const axis = elbow.clone().sub(origin);
+  const length = axis.length();
+  axis.normalize();
+  const bend = rig
+    .position('wrist.' + side)
+    .sub(elbow)
+    .normalize();
+  const dot = axis.dot(bend);
+  const s = model.settings;
+  const amount = (1 - dot) * 0.5 * s.muscle * (1 - 0.67 * s.weight);
+  if (amount < 0.001) return;
+  bend.addScaledVector(axis, -dot);
+  const radial = new Vector3();
+  for (const [j, label] of asset.dominant.entries()) {
+    if (!label.startsWith('upperarm') || !label.endsWith(side)) continue;
+    const i = j * 3;
+    radial.fromArray(v, i).sub(origin);
+    const t = radial.dot(axis) / length;
+    const mask = Math.max(0, 1 - ((t - 0.54) / 0.405) ** 2) ** 2;
+    if (!mask) continue;
+    radial.addScaledVector(axis, -t * length);
+    const front = Math.min(1, Math.max(0, radial.dot(bend) / (0.035 * size)));
+    const w = mask * amount;
+    radial
+      .multiplyScalar(w * (0.13 + 0.16 * front))
+      .addScaledVector(bend, w * front * 0.015 * size);
+    v[i] += radial.x;
+    v[i + 1] += radial.y;
+    v[i + 2] += radial.z;
+  }
+}
+
+// Keep neighbouring latitude rings ordered through the compressed front
+// of the hip. Follow a curved section from the groin onto the thigh.
+export function rollHip(v: Float32Array, rig: Rig, size: number) {
+  const { chart } = rig.prepared.asset;
+  const root = rig.position('root');
+  const up = rig.position('spine03').sub(root).normalize();
+  const across = rig.position('upperleg01.L').sub(rig.position('upperleg01.R')).normalize();
+  const front = across.clone().cross(up).normalize();
+  const legs = ['R', 'L'].map((side) => {
+    const hip = rig.position('upperleg01.' + side);
+    const axis = rig
+      .position('lowerleg01.' + side)
+      .sub(hip)
+      .normalize();
+    const t =
+      Math.max(0, Math.min(1, (axis.dot(up) + 0.76) / 0.62)) *
+      Math.max(0, Math.min(1, axis.dot(front) / 0.6));
+    return { t, normal: up.clone().sub(axis).normalize(), inward: axis.add(up).normalize(), hip };
+  });
+  const p = new Vector3(),
+    n = new Vector3(),
+    inward = new Vector3();
+  const ramp = (x: number) => {
+    const t = Math.min(1, Math.max(0, x));
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < v.length; i += 3) {
+    const x = chart[i],
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < -0.27 || y > 0.18 || z < 0 || Math.abs(x) > 0.205) continue;
+    const [r, l] = legs;
+    const side = ramp((x + 0.116) / 0.232);
+    const flex = r.t * (1 - side) + l.t * side;
+    if (!flex) continue;
+    n.copy(r.normal).lerp(l.normal, side).normalize();
+    inward.copy(r.inward).lerp(l.inward, side).normalize();
+    p.copy(r.hip).lerp(l.hip, side).multiplyScalar(-1);
+    p.x += v[i];
+    p.y += v[i + 1];
+    p.z += v[i + 2];
+    const h = p.dot(n) / size,
+      d = p.dot(inward) / size;
+    const offset = 0.021 + 0.057 * (1 - ramp(Math.abs(x) / 0.122));
+    const material = y + offset;
+    const excess = d - (0.115 + 0.05 * rig.prepared.model.settings.adipose);
+    const center = 1 - ramp(Math.abs(x) / 0.103);
+    const divider = -(0.407 + 0.11 * center) * (excess + Math.sqrt(excess * excess + 0.001));
+    const target = divider + material * 0.23 - 0.021 * center;
+    const gap = target - h;
+    const w =
+      flex *
+      ramp(z / 0.057) *
+      ramp((0.205 - Math.abs(x)) / 0.067) *
+      ramp((y + 0.27) / 0.114) *
+      ramp((0.155 - y) / 0.126);
+    const move =
+      w *
+      size *
+      (material * gap > 0 ? 1 : Math.exp(-((material / 0.044) ** 2))) *
+      Math.min(0.092, Math.max(-0.092, gap));
+    v[i] += n.x * move;
+    v[i + 1] += n.y * move;
+    v[i + 2] += n.z * move;
+  }
+
+  // Smooth across the closely spaced navel loops by physical distance.
+  // A one-ring average alone leaves a narrow ridge above a deep fold.
+  const pressure = Math.max(legs[0].t, legs[1].t);
+  if (!pressure) return;
+  const frontWall: number[] = [];
+  for (let i = 0; i < v.length; i += 3) {
+    if (
+      chart[i + 1] > -0.055 &&
+      chart[i + 1] < 0.277 &&
+      chart[i + 2] > 0.025 &&
+      Math.abs(chart[i]) < 0.19
+    )
+      frontWall.push(i);
+  }
+  const copy = v.slice();
+  for (const i of frontWall) {
+    const w =
+      pressure *
+      ramp((0.155 - Math.abs(chart[i])) / 0.066) *
+      ramp((0.132 - Math.abs(chart[i + 1] - 0.112)) / 0.066);
+    if (!w) continue;
+    p.set(0, 0, 0);
+    let total = 0;
+    for (const j of frontWall) {
+      const sq =
+        (chart[i] - chart[j]) ** 2 +
+        (chart[i + 1] - chart[j + 1]) ** 2 +
+        (chart[i + 2] - chart[j + 2]) ** 2;
+      if (sq > 0.0049) continue;
+      const weight = (1 - sq / 0.0049) ** 3;
+      p.x += copy[j] * weight;
+      p.y += copy[j + 1] * weight;
+      p.z += copy[j + 2] * weight;
+      total += weight;
+    }
+    p.divideScalar(total);
+    v[i] += w * (p.x - v[i]);
+    v[i + 1] += w * (p.y - v[i + 1]);
+    v[i + 2] += w * (p.z - v[i + 2]);
+  }
 }

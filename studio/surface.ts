@@ -1,10 +1,9 @@
-import { tissueMasks, supportAbdomen } from './tissue.ts';
+import { tissueMasks } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
-import { torsoSections } from './contacts.ts';
+import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
 import {
-  flexArm,
   reliefMap,
   skinEdges,
   relaxSkin,
@@ -98,6 +97,16 @@ export function weights(prepared: Prepared) {
       );
     }
     prepared.crease.set(name, band);
+    const elbow: number[] = [];
+    for (const [j, label] of prepared.asset.dominant.entries()) {
+      if (!label.endsWith(side) || !/^(upperarm|lowerarm)/.test(label)) continue;
+      const a = 3 * j,
+        c = prepared.asset.chart;
+      const offset =
+        (0.355 - Math.abs(c[a])) * 0.59 + (c[a + 1] - 0.261) * 0.69 + (0.011 - c[a + 2]) * 0.4;
+      elbow.push(a, offset * size, smooth(0.138, 0.066, Math.abs(offset)));
+    }
+    prepared.crease.set('lowerarm01.' + side, elbow);
   }
   return points;
 }
@@ -141,6 +150,7 @@ export function surface(
   masks: Float32Array,
   shape: Shape,
   seated: boolean | undefined,
+  inertia?: Vector3[],
 ) {
   const result = evaluatePose(prepared, pose);
   const { vertices: v } = result;
@@ -163,6 +173,7 @@ export function surface(
               Math.max(0, shape.cupsize - 0.5),
           )) *
         shape.bustSoft *
+        (1.18 - 0.47 * shape.firmness) *
         factor,
     ),
   ];
@@ -173,6 +184,7 @@ export function surface(
   const load = Math.max(0, -layers[2].dot(chestNormal));
   layers[2].addScaledVector(chestNormal, 0.76 * load);
   const outward = new Vector3(1, 0, 0).applyQuaternion(thorax).multiplyScalar(load * 0.51);
+  inertia?.forEach((delta, k) => layers[k].add(delta));
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
     const stretch = masks[j + 3] * (shape.headSize - 1);
@@ -192,19 +204,33 @@ export function surface(
     if (masks[j + 1] > 0.18) bottom = Math.min(bottom, v[i + 1]);
   }
   settle(v, anchor, prepared.patch);
+  const supine = smooth(0.7, 0.98, chestNormal.y);
   let seat =
     seated && Number.isFinite(bottom) ? bottom + factor * (0.006 + 0.026 * shape.gluteSoft) : null;
-  if (seat !== null) {
+  if (seat !== null) compress(seat, 1, 0.03);
+  else if (supine > 0)
+    compress(bottom + factor * supine * (0.006 + 0.03 * shape.gluteSoft), supine, 0);
+  function compress(plane: number, pressure: number, offset: number) {
     for (let i = 0; i < v.length; i += 3) {
       const dx = v[i] - root.x,
         dz = v[i + 2] - root.z;
-      if (Math.abs(dx) > 0.43 * factor || Math.abs(dz) > 0.215 * factor) continue;
-      const depth = (v[i + 1] - seat) / factor;
+      if (Math.abs(dx) > 0.43 * factor || Math.abs(dz) > 0.305 * factor) continue;
+      const depth = (v[i + 1] - plane) / factor;
       if (depth < -0.11 || depth > 0.09) continue;
-      if (/^(wrist|metacarpal|finger)/.test(prepared.asset.dominant[i / 3])) continue;
+      if (!/^(spine|pelvis|root|upperleg)/.test(prepared.asset.dominant[i / 3])) continue;
       const lift = (Math.sqrt(depth * depth + 0.000004) - depth) * 0.5;
-      v[i + 1] += lift * factor;
-      v[i] += dx * lift * 4 * shape.gluteSoft;
+      v[i + 1] += lift * factor * smooth(0.305, 0.215, Math.abs(dz) / factor);
+      // The compressed pad spreads along the contact surface around
+      // each ischial support, including skin just outside the footprint.
+      const softness = shape.gluteSoft;
+      const radius = 0.054 + 0.057 * softness;
+      const spread = smooth(radius, -0.025, depth) * (0.006 + 0.026 * softness) * pressure;
+      const side = Math.tanh(prepared.asset.chart[i] / 0.04);
+      const radial = dx / factor - side * 0.069;
+      const rear = dz / factor + offset;
+      const amount = spread * factor * (0.21 + 0.34 * softness) * masks[4 * (i / 3) + 1];
+      v[i] += Math.tanh(radial / 0.072) * amount;
+      v[i + 2] += Math.tanh(rear / 0.09) * amount;
     }
   }
   for (const side of ['L', 'R']) {
@@ -213,10 +239,8 @@ export function surface(
     const clavicle = rig.position('clavicle.' + side);
     const inward = clavicle.clone().sub(pivot).normalize();
     const down = root.clone().sub(clavicle).normalize();
-    const arm = rig
-      .position('lowerarm01.' + side)
-      .sub(pivot)
-      .normalize();
+    const arm = rig.position('lowerarm01.' + side);
+    arm.sub(pivot).normalize();
     flexArm(v, rig, side, factor);
     const angle = arm.dot(down);
     if (angle > 0.64) {
@@ -256,20 +280,21 @@ export function surface(
       factor,
     );
   }
-  supportAbdomen(v, rig, shape);
+
+  tissueContact(v, rig, masks, shape);
+  rollHip(v, rig, factor);
   innerThighs(v, rig, factor);
   chestContact(v, rig, factor);
   smoothFolds(v, prepared.asset);
   relaxSkin(v, prepared);
   if (seat !== null) {
     let minimum = Infinity;
-    for (let i = 0; i < v.length; i += 3) {
+    for (let i = 0; i < v.length; i += 3)
       if (
         /^(pelvis|root|upperleg)/.test(prepared.asset.dominant[i / 3]) &&
         Math.abs(v[i + 2] - root.z) < 0.211 * factor
       )
         minimum = Math.min(minimum, v[i + 1]);
-    }
     if (Number.isFinite(minimum)) seat = minimum;
   }
   return { ...result, seat };

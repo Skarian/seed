@@ -3,10 +3,12 @@ import test from 'node:test';
 import { Ray, Vector3 } from 'three';
 import { asset } from './model.ts';
 import { config, createRestModel } from '../character/kernel.ts';
-import { AnnyRig, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
+import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
 import { library, compose, dragJoint, pinsFor } from '../poses.ts';
-import { surface, weights, subdivision } from '../surface.ts';
+import { surface, subdivision } from '../surface.ts';
 import { applyBuild, readStudy, initial } from '../study.ts';
+import { prepare } from '../cast.ts';
+import { tissueContact } from '../contacts.ts';
 import { defaults } from '../panel.ts';
 
 const sub = subdivision(asset.arrays.triangles, asset.chart);
@@ -98,9 +100,7 @@ if (process.argv.includes('--stress')) {
 }
 for (const [index, shape] of builds.entries()) {
   await test('all poses for build ' + index, () => {
-    const prep = prepareCharacter(asset, shape),
-      m = weights(prep),
-      rig = new AnnyRig(prep);
+    const { prepared: prep, rig, mask: m } = prepare(asset, { shape });
     for (const entry of library) {
       const pose = compose(prep, entry, shape, m);
       const { vertices, seat } = surface(prep, rig, pose, m, shape, entry.seat);
@@ -111,15 +111,37 @@ for (const [index, shape] of builds.entries()) {
       else assert.equal(seat, null);
       if (entry.support && seat !== null) {
         let palm = Infinity,
+          heel = Infinity,
+          tips = Infinity,
           hip = Infinity;
         for (const [i, label] of asset.dominant.entries()) {
           const height = vertices[3 * i + 1] - seat;
           if (label.endsWith(entry.support) && /^(wrist|finger|metacarpal)/.test(label))
             palm = Math.min(palm, height);
+          if (label === 'wrist.' + entry.support) heel = Math.min(heel, height);
+          if (label === 'finger2-3.' + entry.support) tips = Math.min(tips, height);
           if (/^(root|pelvis|upperleg)/.test(label)) hip = Math.min(hip, height);
         }
+        if (index < 43)
+          assert.ok(
+            Math.max(heel, tips) < (0.01 * shape.height) / 170,
+            'Hand contact ' + [heel, tips],
+          );
         assert.ok(Math.abs(palm) < 0.005, entry.name + ' support gap ' + palm);
         assert.ok(Math.abs(hip) < 0.003, entry.name + ' seat gap ' + hip);
+      }
+      if (entry.floor && index < 43) {
+        const contact = [Infinity, Infinity, Infinity, Infinity];
+        for (const [i, n] of asset.dominant.entries()) {
+          const zone = ['head', 'spine', 'foot.L', 'foot.R'].indexOf(
+            n.replace(/spine\d+/, 'spine'),
+          );
+          if (zone >= 0) contact[zone] = Math.min(contact[zone], vertices[i * 3 + 1]);
+        }
+        assert.ok(
+          Math.max(...contact) < (0.012 * shape.height) / 170,
+          'Recline support ' + contact,
+        );
       }
       const { low, stretch } = measure(vertices, prep.edges);
       assert.ok(Math.abs(low) < 0.01, entry.name + ' floor ' + low);
@@ -129,9 +151,8 @@ for (const [index, shape] of builds.entries()) {
   });
 }
 await test('arm and leg drags preserve segment length and planted feet', () => {
-  const prep = prepareCharacter(asset, defaults),
-    rig = new AnnyRig(prep);
-  const pose = compose(prep, library[8], defaults, weights(prep));
+  const { prepared: prep, rig, mask } = prepare(asset, { shape: defaults });
+  const pose = compose(prep, library[8], defaults, mask);
   const pins = pinsFor(rig, pose, ['foot.L', 'foot.R']);
   for (const [tip, { root, mid, kind }] of Object.entries(CHAINS)) {
     rig.apply(pose);
@@ -175,9 +196,7 @@ await test('study input is bounded and unknown fields cannot become markup', () 
 });
 
 await test('each tissue control deforms the surface without moving the skeleton', () => {
-  const prep = prepareCharacter(asset, defaults),
-    rig = new AnnyRig(prep),
-    mask = weights(prep);
+  const { prepared: prep, rig, mask } = prepare(asset, { shape: defaults });
   const pose = compose(prep, library[3], defaults, mask);
   for (const key of ['bellySoft', 'bustSoft', 'gluteSoft']) {
     const a = surface(prep, rig, pose, mask, { ...defaults, [key]: 0 }, true);
@@ -190,9 +209,7 @@ await test('each tissue control deforms the surface without moving the skeleton'
   }
 });
 await test('singular, folded and unreachable limb targets remain finite', () => {
-  const prep = prepareCharacter(asset, defaults),
-    rig = new AnnyRig(prep),
-    mask = weights(prep);
+  const { prepared: prep, rig, mask } = prepare(asset, { shape: defaults });
   const p = compose(prep, library[8], defaults, mask);
   for (const [tip, chain] of Object.entries(CHAINS)) {
     rig.apply(p);
@@ -284,14 +301,20 @@ function pierces(segment: Vector3[], triangle: Vector3[]) {
   }
   return false;
 }
-function assertClear() {
+function assertClear(lap = false) {
   const bounds = faces
     .map(({ region, indices }) => {
       const verts = indices.map((i) => new Vector3().fromArray(sub.positions, i));
       const [a, b, c] = verts;
       const lo = a.clone().min(b).min(c),
         hi = a.clone().max(b).max(c);
-      return { region, indices, lo, hi, verts };
+      const i = indices[0];
+      const hip =
+        Math.abs(chart[i]) < 0.196 &&
+        chart[i + 1] < 0.165 &&
+        chart[i + 1] > -0.16 &&
+        chart[i + 2] > 0.014;
+      return { region: lap ? hip : region, indices, lo, hi, verts };
     })
     .sort((a, b) => a.lo.y - b.lo.y);
   for (let i = 0; i < bounds.length; i++) {
@@ -303,7 +326,7 @@ function assertClear() {
       if (a.hi.x < b.lo.x || a.lo.x > b.hi.x || a.hi.z < b.lo.z || a.lo.z > b.hi.z) continue;
       if (a.indices.some((k) => b.indices.includes(k))) continue;
       if (pierces(a.verts, b.verts) || pierces(b.verts, a.verts))
-        assert.fail('Chest crossing at ' + a.indices + ' and ' + b.indices);
+        assert.fail((lap ? 'Hip' : 'Chest') + ' crossing at ' + a.indices + ' and ' + b.indices);
     }
   }
 }
@@ -330,9 +353,7 @@ for (const [build, cupsize, firmness, bustSeparation = 0, projection] of process
   const shape = applyBuild({ ...defaults, gender: 1, cupsize }, build);
   Object.assign(shape, { firmness, bustSeparation });
   if (projection) shape.projection = projection;
-  const prep = prepareCharacter(asset, shape),
-    mask = weights(prep),
-    rig = new AnnyRig(prep);
+  const { prepared: prep, mask, rig } = prepare(asset, { shape });
   for (const index of [2, 3, 8, 10]) {
     const entry = library[index];
     await test(`Chest clearance ${entry.name} - ${build} / ${cupsize} / ${firmness} / ${bustSeparation}`, () => {
@@ -343,3 +364,32 @@ for (const [build, cupsize, firmness, bustSeparation = 0, projection] of process
     });
   }
 }
+
+for (const index of [0, 12, 15, 17]) {
+  await test('Seated hip and abdomen clearance on build ' + index, () => {
+    const s = applyBuild({ ...defaults, gender: Number(index !== 12) }, index);
+    const { prepared: prep, mask, rig } = prepare(asset, { shape: s });
+    const pose = compose(prep, library[3], s, mask);
+    const { vertices } = surface(prep, rig, pose, mask, s, true);
+    sub.update(vertices, s);
+    assertClear(true);
+  });
+}
+await test('soft contact moves adjacent abdominal tissue with the same fixed pose', () => {
+  const s = applyBuild({ ...defaults, gender: 1 }, 15);
+  const { prepared: prep, mask, rig } = prepare(asset, { shape: s });
+  const pose = compose(prep, library[3], s, mask);
+  rig.apply(pose);
+  const { vertices } = evaluatePose(prep, pose);
+  const a = vertices.slice(),
+    b = vertices.slice();
+  tissueContact(a, rig, mask, { ...s, bellySoft: 0 });
+  tissueContact(b, rig, mask, { ...s, bellySoft: 1 });
+  let shifted = 0;
+  for (let j = 0; j < mask.length; j += 4) {
+    const i = (j / 4) * 3;
+    if (mask[j] < 0.2) continue;
+    if (Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) > 0.001) shifted++;
+  }
+  assert.ok(shifted > 10, 'affected vertices ' + shifted);
+});

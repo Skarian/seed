@@ -1,3 +1,4 @@
+import { Quaternion, Vector3 } from 'three';
 import type { Asset, Shape, State, App, View } from './types.ts';
 import { AnnyRig, prepareCharacter, groundPose, mirrorPose } from './character/posing.ts';
 import { compose, library } from './poses.ts';
@@ -95,7 +96,66 @@ export function castAction(app: App, asset: Asset, id: string) {
   }
   Object.assign(app, prepare(asset, s));
 }
-export function drawCast(app: App, asset: Asset, stage: View, quality: boolean) {
+
+// Resolve the transient lag in world space before applying contact. Each
+// patch follows its own attachment with a critically damped spring. Nothing
+// transient enters the saved pose or the reference export.
+let motionFrame = 0;
+const movement = new WeakMap<
+  App['rig'],
+  { time: number; dragging: boolean; anchors: Vector3[]; offsets: Vector3[]; velocity: Vector3[] }
+>();
+function inertia(app: App, quality: boolean, stop: boolean) {
+  const { rig, state: s } = app;
+  const shape = s.shape;
+  const scale = shape.height / 170;
+  rig.apply(s.pose);
+  const anchors = ['spine03', 'root', 'spine02'].map((key, k) =>
+    rig
+      .position(key)
+      .add(
+        new Vector3(0, 0, [0.132, -0.1, 0.163][k] * scale).applyQuaternion(
+          rig.nodes[key].getWorldQuaternion(new Quaternion()),
+        ),
+      ),
+  );
+  const now = performance.now();
+  const previous = movement.get(rig);
+  const moving = !stop && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const dragging = moving && !quality;
+  if (!previous || !moving || (quality && !previous.dragging) || now - previous.time > 500) {
+    movement.set(rig, {
+      time: now,
+      dragging,
+      anchors,
+      offsets: anchors.map(() => new Vector3()),
+      velocity: anchors.map(() => new Vector3()),
+    });
+    return undefined;
+  }
+  const { offsets, velocity } = previous;
+  const dt = Math.max(0.002, (now - previous.time) * 0.001);
+  const softness = [shape.bellySoft, shape.gluteSoft, shape.bustSoft * (1 - 0.6 * shape.firmness)];
+  let active = false;
+  for (const [k, point] of anchors.entries()) {
+    const soft = softness[k];
+    const frequency = 42 - 23 * soft;
+    const decay = Math.exp(-frequency * dt);
+    const x = offsets[k],
+      v = velocity[k];
+    const delta = previous.anchors[k].sub(point);
+    x.addScaledVector(delta, 0.37 * soft).clampLength(0, scale * soft * 0.024);
+    const slope = v.clone().addScaledVector(x, frequency);
+    x.addScaledVector(slope, dt).multiplyScalar(decay);
+    v.addScaledVector(slope, -frequency * dt).multiplyScalar(decay);
+    if (x.length() + v.length() / frequency > 0.00032 * scale) active = true;
+  }
+  movement.set(rig, { time: now, dragging: dragging || active, anchors, offsets, velocity });
+  return active ? offsets : undefined;
+}
+
+export function drawCast(app: App, asset: Asset, stage: View, quality: boolean, stop = false) {
+  cancelAnimationFrame(motionFrame);
   const { state: s, rig, mask, prepared } = app;
   if (stage.cached !== s.partner) {
     stage.cached = s.partner;
@@ -108,8 +168,14 @@ export function drawCast(app: App, asset: Asset, stage: View, quality: boolean) 
       stage.other.figure.material.color.set(stage.palette[color]);
     }
   }
-  const result = surface(prepared, rig, s.pose, mask, s.shape, s.seated);
-  stage.update(result, rig.position('root'), s.shape.height / 170, quality);
+  const drift = inertia(app, quality, stop);
+  const result = surface(prepared, rig, s.pose, mask, s.shape, s.seated, drift);
+  if (drift)
+    motionFrame = requestAnimationFrame(() => {
+      drawCast(app, asset, stage, quality);
+      stage.render();
+    });
+  stage.update(result, rig.position('root'), s.shape.height / 170, quality && !drift);
   stage.figure.material.color.set(stage.palette[s.color]);
 }
 

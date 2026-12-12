@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import type { Asset, Shape, Rig } from './types.ts';
+import type { Asset, Shape } from './types.ts';
 
 // Follow material points on the same neutral mesh under every proportion
 // change. Using the deformed height here would slide the masks across skin.
@@ -76,16 +76,16 @@ function chest(asset: Asset, v: Float64Array, s: Shape) {
     const projection = Math.max(0, flat[i + 1] - tissue[i + 1]);
     const mobile = ease(projection / 0.052);
     const envelope = pad * ease((y - 0.257) / 0.078) * ease((0.481 - y) / 0.101);
-    const swell = 0.051 * drive + 0.019 * bias;
+    const swell = 0.044 * drive + 0.019 * bias;
     const width = 0.32 * s.bustWidth + 0.26 * drive + 0.08 * bias;
     const upper = falloff((y - 0.387) / 0.093) * pad;
-    const grow = drive * 0.43;
+    const grow = drive * 0.34;
     const arc = 0.74 * mobile + 0.26 * envelope;
     v[i] += density * tissue[i] + side * (width * (x - 0.084) * envelope + 0.009 * drive * arc);
     v[i + 1] +=
       density * tissue[i + 1] -
       swell * (0.34 * mobile + 0.66 * envelope) -
-      0.025 * s.upperPole * upper;
+      0.018 * s.upperPole * upper;
     v[i + 2] +=
       density * tissue[i + 2] +
       0.029 * s.bustLift * base +
@@ -131,12 +131,12 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
     const dx = side * v[i] - centerX,
       dy = v[i + 2] - centerY,
       dz = -v[i + 1] - centerZ;
-    const top = ease(dy / height);
+    const top = ease((dy / height + 0.12) / 1.02);
     const ratio = Math.hypot(dx / width, dy / (height * (1 + 0.14 * top)), dz / depth);
     const transition = ease((dz / depth + 0.66) / 0.7) * ease((1.62 - ratio) / 0.53);
     const border =
       ease(x / 0.049) * ease((0.206 - x) / 0.069) * ease((chart[i + 2] - 0.006) / 0.069);
-    const w = strength * transition * border * (0.98 - 0.09 * top);
+    const w = strength * transition * border * (0.95 - (0.81 - 0.16 * s.upperPole) * top);
     const correction = w * (1 / Math.max(0.52, ratio) - 1);
     v[i] += side * dx * correction;
     v[i + 1] -= dz * correction;
@@ -157,13 +157,13 @@ function spacing(asset: Asset, v: Float64Array, s: Shape) {
       z = chart[i + 2];
     if (y < 0.21 || y > 0.54 || z < 0.02 || x > 0.227) continue;
     const w =
-      ease((y - 0.215) / 0.096) *
-      ease((0.528 - y) / 0.125) *
+      ease((y - 0.231) / 0.076) *
+      ease((0.468 - y) / 0.117) *
       ease((z - 0.023) / 0.076) *
       ease((0.224 - x) / 0.115);
     const medial = Math.tanh(v[i] / (Math.abs(distance) + 0.006));
-    v[i] -= distance * medial * w;
-    v[i + 1] -= 0.36 * Math.max(0, distance) * w * ease((0.099 - x) / 0.064) * ease(x / 0.042);
+    v[i] -= distance * medial * w * (0.72 + 0.28 * ease((z - 0.096) / 0.032));
+    v[i + 1] -= 0.19 * Math.max(0, distance) * w * ease((0.099 - x) / 0.064) * ease(x / 0.042);
   }
 }
 function abdomen(
@@ -261,63 +261,4 @@ export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
   refineProfile(asset, v, s, 1);
   refineProfile(asset, v, s, -1);
   spacing(asset, v, s);
-}
-
-// Carry the front wall of the abdomen on a torso frame during hip flexion.
-// Blend the supports across the midline so a raised knee can displace
-// one side without splitting the crease or pulling the navel along the leg.
-export function supportAbdomen(v: Float32Array, rig: Rig, s: Shape) {
-  const { asset, model, scale } = rig.prepared;
-  const root = rig.position('root');
-  const up = rig.position('spine03').sub(root).normalize();
-  const left = rig.position('upperleg01.L'),
-    right = rig.position('upperleg01.R');
-  const front = left.clone().sub(right).cross(up).normalize();
-  const across = up.clone().cross(front);
-  const thighL = rig.position('lowerleg01.L').sub(left).normalize();
-  const thighR = rig.position('lowerleg01.R').sub(right).normalize();
-  const flexL = ease((thighL.dot(up) + 0.69) / 0.71) * ease(thighL.dot(front) / 0.6);
-  const flexR = ease((thighR.dot(up) + 0.69) / 0.71) * ease(thighR.dot(front) / 0.6);
-  if (flexL + flexR < 0.001) return;
-  const { vertices, heads } = model;
-  const radius =
-    0.083 +
-    0.035 * s.adipose +
-    0.022 * Math.max(0, s.quadMass) +
-    0.02 * s.weight +
-    0.018 * s.thighs;
-  const p = new Vector3();
-  const { chart } = asset;
-  for (let i = 0; i < chart.length; i += 3) {
-    const x = chart[i],
-      y = chart[i + 1],
-      z = chart[i + 2];
-    if (y < -0.109 || y > 0.31 || z < 0.006 || Math.abs(x) > 0.209) continue;
-    const side = ease((x + 0.094) / 0.188);
-    const flex = flexL * side + flexR * (1 - side);
-    const w =
-      ease((z - 0.006) / 0.091) * ease((y + 0.109) / 0.109) * ease((0.31 - y) / 0.167) * flex;
-    const depth = heads[1] - vertices[i + 1];
-    const vertical = vertices[i + 2] - heads[2];
-    const shift =
-      radius +
-      Math.min(
-        0.071,
-        Math.max(-0.036, (thighL.dot(up) * side + thighR.dot(up) * (1 - side)) * 0.115),
-      );
-    const h = vertical - shift;
-    const pad = ease((depth - 0.095) / 0.139);
-    const support =
-      shift + 0.5 * (h + Math.sqrt(h * h + 0.0036)) + 0.052 * pad * ease((y + 0.018) / 0.144);
-
-    const rolled =
-      depth * (0.7 + 0.248 * ease((y + 0.032) / 0.138)) + 0.022 * falloff((y - 0.125) / 0.152);
-    p.copy(root)
-      .addScaledVector(across, vertices[i] * scale * 1.035)
-      .addScaledVector(up, scale * support)
-      .addScaledVector(front, scale * rolled);
-    v[i] += w * (p.x - v[i]);
-    v[i + 1] += w * (p.y - v[i + 1]);
-    v[i + 2] += w * (p.z - v[i + 2]);
-  }
 }
