@@ -236,6 +236,7 @@ export function Timeline(props: TimelineProps) {
   const { run, busy, error } = useRun();
   const entries = timeline(chat);
   const last = chat.messages.at(-1)?.transcript;
+  const thinking = chat.activity === 'thinking';
   const streaming = chat.partial || chat.partial_reasoning || last?.state === 'running';
   return (
     <div className="grid gap-6 wrap-anywhere">
@@ -253,7 +254,7 @@ export function Timeline(props: TimelineProps) {
         </Disclosure>
       )}
       {chat.partial && <Markdown text={chat.partial} streaming />}
-      {chat.activity === 'thinking' && !streaming && <Loading>Thinking…</Loading>}
+      {thinking && !streaming && <Loading>Thinking…</Loading>}
       {!!chat.queued?.length && (
         <div className="grid gap-2">
           {chat.queued.map((message) => (
@@ -274,9 +275,7 @@ export function Timeline(props: TimelineProps) {
               }
             />
           ))}
-          <p className="text-right text-sm text-muted">
-            Pending · {chat.activity === 'thinking' ? "read at the agent's next step" : 'paused'}
-          </p>
+          <p className="text-right text-sm text-muted">{thinking ? 'Queued' : 'Not sent'}</p>
         </div>
       )}
       {error && <Notice tone="danger">{error}</Notice>}

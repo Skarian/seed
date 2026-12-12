@@ -169,7 +169,9 @@ it('keeps preparing an approval across Stop and manual queue delivery', () =>
     const send = (text: string) =>
       chats.send(c.id, { version: chats.view(c.id).version, text, assets: [] });
     send('Think');
-    const queued = send('Make another version').queued?.[0];
+    const running = send('Make another version');
+    expect(chats.send(c.id)).toEqual(running);
+    const queued = running.queued?.[0];
     if (!queued) throw Error('Missing queued message');
     queue.push([
       { operation: 'revise', request_id: card.id, changes: { prompt: 'Another version' } },
@@ -184,7 +186,9 @@ it('keeps preparing an approval across Stop and manual queue delivery', () =>
         'And keep the colors',
       ]);
       await expect.poll(() => chats.view(c.id).activity).toBe('preparing');
-      expect(() => chats.removePending(c.id, queued.id)).toThrow('no longer pending');
+      const current = chats.view(c.id);
+      expect(chats.removePending(c.id, queued.id)).toEqual(current);
+      expect(chats.send(c.id)).toEqual(current);
     } finally {
       prepared.open();
     }

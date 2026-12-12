@@ -61,7 +61,7 @@ export function ChatDialogs() {
   return (
     <Confirm
       title="Delete chat?"
-      description="Queued and running jobs will continue. Their outputs and existing media stay in Library."
+      description="Generations already running or queued will finish, and everything they make stays in Library."
       action="Delete chat"
       onClose={close}
       onConfirm={async () => {

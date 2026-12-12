@@ -147,9 +147,7 @@ test.describe('while a request is generating', () => {
           await expect(pending).toHaveCount(3);
           await send(page, 'Discard this');
           await expect(pending).toHaveCount(4);
-          await expect(
-            page.getByText("Pending · read at the agent's next step", { exact: true }),
-          ).toBeVisible();
+          await expect(page.getByText('Queued', { exact: true })).toBeVisible();
           await page.reload();
           await pending.last().click();
           await expect(pending).toHaveCount(3);
@@ -201,7 +199,7 @@ test.describe('while a request is generating', () => {
     await pending.last().click();
     await expect(pending).toHaveCount(1);
     expect(seed.chat.bodies.length).toBe(before + 1);
-    await expect(page.getByText('Pending · paused', { exact: true })).toBeVisible();
+    await expect(page.getByText('Not sent', { exact: true })).toBeVisible();
     await page
       .getByRole('form', { name: 'Message' })
       .getByRole('button', { name: 'Send now' })

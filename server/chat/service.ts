@@ -174,13 +174,14 @@ export class Chats {
   removePending(id: string, message: string) {
     const chat = this.store.get(id);
     const index = chat.queued?.findIndex((m) => m.id === message) ?? -1;
-    if (index < 0) throw Error('This message is no longer pending.');
+    if (index < 0) return this.details(chat);
     chat.queued?.splice(index, 1);
     return this.commit(chat);
   }
   send(id: string, input?: ChatMessageBody) {
     const chat = this.store.get(id);
     if (input) this.checkVersion(chat, input.version);
+    else if (this.turns.running(id) || !chat.queued?.length) return this.details(chat);
     const key = chatCredential(this.paths);
     if (!key) throw Error('Add your OpenRouter key in Admin → Credentials.');
     this.store.collectOutputs(chat);
@@ -188,8 +189,7 @@ export class Chats {
       this.store.assertAssets(chat, input.assets);
       (chat.queued ??= []).push(this.turns.message(chat, input));
       if (this.turns.running(id)) return this.commit(chat);
-    } else if (this.turns.running(id) || !chat.queued?.length)
-      throw Error('No paused queue to send.');
+    }
 
     this.turns.start(chat, key);
     return this.view(id);
