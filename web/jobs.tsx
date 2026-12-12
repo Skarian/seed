@@ -4,7 +4,7 @@ import type { GenerationRequest, InputReference } from '../shared/contracts/gene
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { progressLabel, progressParts } from '../shared/generation-progress.js';
-import { jobState, jobStateLabels } from '../shared/jobs.js';
+import { jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
 import { inputLabels } from '../shared/reference-labels.js';
 import { dimensionLabel, resolveDimensions, type Dimensions } from '../shared/resolution.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../shared/video-settings.js';
@@ -15,7 +15,7 @@ import { MediaThumb, content, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
-import { Disclosure, Spinner, cx, useNow } from './ui.js';
+import { Disclosure, Spinner, cx, icons, useNow } from './ui.js';
 
 // A job's tile and progress, branching from it, and the summary of what a request asked for.
 
@@ -26,18 +26,6 @@ export function ProgressText({ job }: { job: JobRecord }) {
   const now = useProgressClock(job);
   return job.progress ? <>{progressLabel(job.progress, job.request.workflow, now)}</> : null;
 }
-function TileProgress({ job }: { job: JobRecord }) {
-  const now = useProgressClock(job);
-  if (!job.progress) return null;
-  const { name, detail } = progressParts(job.progress, job.request.workflow, now);
-  return (
-    <span role="status" className="grid text-center text-xs leading-tight">
-      {name}
-      {detail && <span className="tabular-nums text-muted">{detail}</span>}
-    </span>
-  );
-}
-
 /** Branches into Generate, which reads `fromJob`, `seed` and `outputs` from the address, or
  *  into a Chat draft in the request's chat (or a new one) that is proposed when sent. */
 export function branchJobs(jobs: JobRecord[], fresh: boolean, destination: 'chat' | 'generate') {
@@ -77,7 +65,7 @@ const dots: Record<string, string> = {
   blocked: 'bg-warn',
   cancelled: 'bg-line-strong',
 };
-function TileBody({ job, state }: { job: JobRecord; state: string }) {
+function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: string }) {
   const asset = job.outputs[0];
   const [missing, setMissing] = useState('');
   const failed = () => setMissing(asset ?? '');
@@ -106,33 +94,74 @@ function TileBody({ job, state }: { job: JobRecord; state: string }) {
         className="size-full object-cover"
       />
     );
-  if (state === 'completed')
-    return <span className="px-1 text-center text-xs text-muted">No longer available</span>;
+  if (card && jobActive(job)) {
+    const percent = job.progress?.percent;
+    return (
+      <span className="request-shimmer text-[clamp(0.875rem,15cqi,1.5rem)] font-semibold tabular-nums">
+        {percent !== undefined && (
+          <>
+            {percent}%
+            <span
+              className="absolute bottom-0 left-0 h-0.5 bg-accent"
+              style={{ width: percent + '%' }}
+            />
+          </>
+        )}
+      </span>
+    );
+  }
+  if (card)
+    return (
+      <span
+        className={cx(
+          'grid justify-items-center gap-1 px-1 text-center text-xs',
+          state === 'failed' ? 'text-danger' : 'text-muted',
+        )}
+      >
+        {icons.info}
+        {state === 'completed' || state === 'missing'
+          ? 'Missing'
+          : state !== card && jobStateLabels[state]}
+      </span>
+    );
+  return <TilePlaceholder job={job} state={state} />;
+}
+function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
+  const label = state === 'completed' ? 'No longer available' : jobStateLabels[state];
+  const now = useProgressClock(job);
+  const stage =
+    jobActive(job) && job.progress
+      ? progressParts(job.progress, job.request.workflow, now)
+      : undefined;
   return (
-    <span className="grid justify-items-center gap-1 px-1 text-muted">
-      {['running', 'starting', 'saving', 'cancelling'].includes(state) ? (
+    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted">
+      {jobActive(job) && state !== 'queued' ? (
         <Spinner />
       ) : (
         <span aria-hidden="true">{state === 'queued' ? '◷' : 'ⓘ'}</span>
       )}
-      {job.progress ? (
-        <TileProgress job={job} />
-      ) : (
-        <span className="text-xs">{jobStateLabels[state] ?? state}</span>
-      )}
+      <span role={stage ? 'status' : undefined}>{stage?.name ?? label}</span>
+      {stage?.detail && <span className="tabular-nums">{stage.detail}</span>}
     </span>
   );
+}
+export function requestJobState(job: JobRecord) {
+  if (job.recovery_blocked) return 'blocked';
+  return job.state === 'completed' && !job.outputs[0] ? 'missing' : jobState(job);
 }
 /** One output: its media when saved, otherwise its state and progress. */
 export function OutputTile(props: {
   job: JobRecord;
   onSelect: () => void;
+  requestCard?: string;
   selected?: boolean;
   label?: string;
   className?: string;
 }) {
-  const state = jobState(props.job);
-  const label = jobStateLabels[state] ?? state;
+  const state = props.requestCard ? requestJobState(props.job) : jobState(props.job);
+  const d = props.job.output_dimensions;
+  const ratio = d ? d.width + '/' + d.height : props.job.request.output.aspect.replace(':', '/');
+  const label = state === 'missing' ? 'Missing' : (jobStateLabels[state] ?? state);
   const name =
     props.selected !== undefined
       ? `Select output: ${label}`
@@ -142,23 +171,26 @@ export function OutputTile(props: {
   return (
     <button
       type="button"
+      style={props.requestCard ? { aspectRatio: ratio === 'source' ? 1 : ratio } : undefined}
       aria-pressed={props.selected}
       aria-label={props.label ?? name}
       onClick={props.onSelect}
       className={cx(
         'relative grid shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
-        props.className ?? 'size-20',
+        props.requestCard ? '@container w-full rounded-lg' : (props.className ?? 'size-20'),
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
-      <TileBody job={props.job} state={state} />
-      <span
-        title={label}
-        className={cx(
-          'absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-surface',
-          dots[state] ?? 'bg-accent',
-        )}
-      />
+      <TileBody job={props.job} state={state} card={props.requestCard} />
+      {!props.requestCard && (
+        <span
+          title={label}
+          className={cx(
+            'absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-surface',
+            dots[state] ?? 'bg-accent',
+          )}
+        />
+      )}
     </button>
   );
 }
