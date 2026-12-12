@@ -50,7 +50,11 @@ function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
   const alternate = useStore((state) => state.alternate);
   const setAlternate = useStore((state) => state.setAlternate);
   const [open, setOpen] = useState(false);
-  const press = useLongPress(800, () => setAlternate(!useStore.getState().alternate));
+  const switchMode = () => {
+    if (route.page === 'chat') navigate('/chat', { replace: true });
+    setAlternate(!alternate);
+  };
+  const press = useLongPress(800, switchMode);
   const toggle = () => !press.held.current && setOpen((value) => !value);
   const holdKey = (event: React.KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
   const trigger = (
@@ -98,7 +102,7 @@ function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
         }))}
       />
       {alternate && (
-        <IconButton label="Return to Seed" onClick={() => setAlternate(false)}>
+        <IconButton label="Return to Seed" onClick={switchMode}>
           🌶️
         </IconButton>
       )}

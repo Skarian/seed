@@ -39,15 +39,22 @@ let unsaved = '';
 
 export function Chat({ chatId }: { chatId?: string }) {
   const mode = useMode();
+  const query = useChat(chatId);
+  const owner = query.data?.mode;
+  const wrongMode = owner !== undefined && owner !== mode;
   // A branch draft without a chat of its own starts a new one.
   const drafting = new URLSearchParams(useSearch()).has('fromJob');
   useEffect(() => {
-    if (chatId) remembered.set(`selected.${mode}`, chatId);
+    if (chatId && owner === mode) remembered.set(`selected.${mode}`, chatId);
     const saved = remembered.get(`selected.${mode}`);
-    if (!chatId && saved && !drafting)
+    if (wrongMode) {
+      if (saved === chatId) remembered.set(`selected.${mode}`, '');
+      navigate('/chat', { replace: true });
+    } else if (!chatId && saved && !drafting)
       navigate(`/chat?chat=${encodeURIComponent(saved)}`, { replace: true });
-  }, [chatId, mode, drafting]);
-  return <ChatView key={`${mode}:${chatId ?? ''}`} chatId={chatId} />;
+  }, [chatId, mode, drafting, owner, wrongMode]);
+  if (wrongMode) return null;
+  return <ChatView key={`${mode}:${chatId ?? ''}`} chatId={chatId} query={query} />;
 }
 
 /** Stop, asking first when jobs or a preparing request would be cancelled with the agent. */
@@ -93,9 +100,8 @@ function Conversation(
   );
 }
 
-function ChatView({ chatId }: { chatId?: string }) {
+function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof useChat> }) {
   const mode = useMode();
-  const query = useChat(chatId);
   const connection = useConnection(query);
   const chat = chatId ? query.data : undefined;
   const [review, setReview] = useState<{ card: string; revision?: number }>();
