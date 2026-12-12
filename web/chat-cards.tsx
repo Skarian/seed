@@ -6,8 +6,8 @@ import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
 import { RequestHeader } from './chat-request.js';
-import { BranchMenu, JobDetails } from './job-details.js';
-import { OutputTile, requestJobState } from './jobs.js';
+import { JobDetails } from './job-details.js';
+import { BranchMenu, OutputTile, requestJobState } from './jobs.js';
 import { ContextMenu } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
@@ -323,12 +323,7 @@ export function RequestCard(props: CardProps) {
         )}
 
         {preview && (
-          <OutputPreview
-            jobs={jobs}
-            initial={preview}
-            onClose={() => setPreview(undefined)}
-            chatName={chat.title}
-          />
+          <OutputPreview jobs={jobs} initial={preview} onClose={() => setPreview(undefined)} />
         )}
         {details && (
           <JobDetails jobs={jobs} initial={details} onClose={() => setDetails(undefined)} />
