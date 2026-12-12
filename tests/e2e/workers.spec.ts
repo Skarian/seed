@@ -36,7 +36,7 @@ test('offers can be filtered and explain why none match', async ({ page, seed })
   await expect(
     dialog.getByText('Vast availability could not be loaded.', { exact: false }),
   ).toBeVisible();
-  await expect(dialog.getByText('Availability needs attention')).toBeVisible();
+  await expect(dialog.getByText('No matching GPUs')).toHaveCount(0);
 
   await dialog.getByRole('button', { name: /RunPod/ }).click();
   await expect(dialog.getByRole('checkbox', { name: /RTX PRO 6000/ })).toBeVisible();
@@ -129,6 +129,8 @@ test('a worker fetches failed base models through this PC, and a failed quit say
   const dialog = await openWorkers(page);
   const card = dialog.getByRole('article', { name: /^Image worker RTX PRO 6000/ });
   await expect(card.getByText('Setup paused')).toBeVisible();
+  await expect(card.getByText('Needs attention', { exact: true })).toHaveCount(1);
+  await expect(card.getByText(/Worker preparation needs attention/)).toHaveCount(0);
   await card.getByRole('button', { name: 'Download through this PC' }).click();
   await expect(card.getByText('Ready for your next request')).toBeVisible();
   await expect(card.getByRole('button', { name: 'Download through this PC' })).toBeHidden();

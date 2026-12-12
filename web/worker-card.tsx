@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PoolWorker, StartupLogSnapshot } from '../shared/contracts/pool.js';
-import { workerClassLabels, workerStateLabels } from '../shared/pool.js';
+import { workerClassLabels, preparationFallback } from '../shared/pool.js';
 import { workerStatusLabel } from '../shared/worker-outcome.js';
 import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';
@@ -76,13 +76,6 @@ function stateDot(worker: PoolWorker) {
   return 'bg-subtle';
 }
 
-/** What the worker is doing, also while it prepares. */
-function statusLine(worker: PoolWorker) {
-  if (worker.current_activity) return worker.current_activity;
-  if (worker.state === 'ready') return 'Ready for your next request';
-  return workerStateLabels[worker.state];
-}
-
 export function WorkerCard(props: {
   worker: PoolWorker;
   serverTime?: string;
@@ -90,6 +83,9 @@ export function WorkerCard(props: {
   onShutdown: (action: Shutdown['action']) => void;
 }) {
   const { worker } = props;
+  const activity =
+    worker.current_activity ||
+    (worker.state === 'ready' ? 'Ready for your next request' : undefined);
   const action = usePoolAction(worker.id);
   const busy = usePoolBusy(worker.id);
   const failed =
@@ -122,13 +118,13 @@ export function WorkerCard(props: {
         </div>
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-line pt-3 text-sm">
-        <span className="font-medium">{statusLine(worker)}</span>
+        <span className="font-medium">{activity}</span>
         <span className="tabular-nums text-muted">
           Estimated spend <strong className="text-fg">{spend(worker.estimated_spend)}</strong>
         </span>
       </div>
       <Preparation worker={worker} serverTime={props.serverTime} />
-      {worker.issue && (
+      {worker.issue && worker.issue.message !== preparationFallback && (
         <Notice action={<CredentialsButton size="sm" code={worker.issue.code} />}>
           {worker.issue.message}
         </Notice>

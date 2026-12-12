@@ -163,7 +163,6 @@ describe('worker setup progress', () => {
     const paused = setup({ state: 'needs_attention', preparation: prep() });
     expect(paused).toContain('Setup paused');
     expect(paused).toContain('Rate unavailable');
-    expect(paused).toContain('Use the recovery options below, or quit at any time.');
     expect(paused).not.toContain('downloads left');
     const quitting = setup({ quit_mode: 'finish', preparation: prep() });
     expect(quitting).toContain('Finishing accepted requests');
@@ -199,7 +198,7 @@ describe('job recovery', () => {
     expect(
       recovery({ recovery: { pending: false, action: 'retry', reason: 'submission_unknown' } }),
     ).toEqual({
-      text: 'Seed couldn’t confirm this request. Retry checks the original worker and resumes or safely resends the same request.',
+      text: 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.',
       buttons: ['Retry'],
     });
     const local = { pending: false, action: 'retry_local', reason: 'engine_interrupted' } as const;

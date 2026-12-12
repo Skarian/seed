@@ -1,5 +1,7 @@
 import type { WorkerClass, WorkerState } from './contracts/pool.js';
 
+export const preparationFallback =
+  'Worker preparation needs attention. Check the file details below and choose a recovery action.';
 export const workerStateLabels: Record<WorkerState, string> = {
   starting: 'Starting',
   preparing: 'Preparing',

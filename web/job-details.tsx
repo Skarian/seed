@@ -26,7 +26,7 @@ function unknownText(job: JobRecord) {
   if (recovery.action === 'retry_local')
     return 'The local engine was interrupted. Retry on This PC checks saved output before starting a new attempt.';
   if (recovery.action === 'retry' || recovery.pending)
-    return 'Seed couldn’t confirm this request. Retry checks the original worker and resumes or safely resends the same request.';
+    return 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.';
   const reasons: Partial<Record<typeof recovery.reason, string>> = {
     worker_unavailable:
       'The original worker is unavailable. View its status to check the connection.',

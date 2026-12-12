@@ -31,16 +31,16 @@ function downloadTime(seconds: number) {
   const minutes = Math.ceil(seconds / 60);
   return minutes < 60 ? `About ${minutes}m` : `About ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
-function preparationHint(worker: PoolWorker, failed: boolean, eta: number | null | undefined) {
+function preparationHint(worker: PoolWorker) {
   const prep = worker.preparation;
-  if (failed) return 'Use the recovery options below, or quit at any time.';
   if (worker.quit_mode) return 'This worker will quit after its accepted requests are saved.';
   if (!prep) return 'Waiting for the provider to start the container and connect.';
   if (prep.stage === 'starting_engine')
     return 'Models are downloaded. Loading the runtime and checking the GPU.';
   if (prep.stage === 'verifying') return 'Verifying downloaded files before starting the engine.';
   if (prep.stalled) return 'Waiting for transfer updates. The worker may still be downloading.';
-  if (eta != null) return `${downloadTime(eta)} of downloads left. Engine startup follows.`;
+  if (prep.eta_seconds != null && (prep.bytes_per_second ?? 0) > 0)
+    return `${downloadTime(prep.eta_seconds)} of downloads left. Engine startup follows.`;
   if (prep.bytes_total && prep.bytes_done >= prep.bytes_total)
     return 'Downloads finished. Checking files before engine startup.';
   return prep.bytes_per_second == null
@@ -107,8 +107,6 @@ export function Preparation({ worker, serverTime }: { worker: PoolWorker; server
   const prep = worker.preparation;
   const failed = ['needs_attention', 'reconnecting'].includes(worker.state);
   const step = !prep ? 0 : prep.stage === 'starting_engine' ? 2 : 1;
-  const moving = !failed && !prep?.stalled && (prep?.bytes_per_second ?? 0) > 0;
-  const eta = moving && step === 1 && prep?.stage !== 'verifying' ? prep?.eta_seconds : null;
   const title = <strong className="font-semibold">{preparationTitle(worker, failed)}</strong>;
   return (
     <section
@@ -121,7 +119,7 @@ export function Preparation({ worker, serverTime }: { worker: PoolWorker; server
       ) : (
         title
       )}
-      <p className="text-sm text-muted">{preparationHint(worker, failed, eta)}</p>
+      {!failed && <p className="text-sm text-muted">{preparationHint(worker)}</p>}
       {step === 1 && prep && <ModelFiles worker={worker} prep={prep} />}
     </section>
   );

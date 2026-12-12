@@ -79,12 +79,12 @@ function LibraryView({
         )}
       >
         {query.isError && (
-          <Notice className="m-4" tone="danger">
+          <Notice className="m-4 sm:mx-6" tone="danger">
             Could not load Library.
           </Notice>
         )}
         {!query.data ? (
-          !query.isError && <Loading className="p-4">Loading Library...</Loading>
+          !query.isError && <Loading className="p-4 sm:px-6">Loading Library...</Loading>
         ) : !items.length ? (
           <Empty
             title={

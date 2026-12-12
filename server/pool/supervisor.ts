@@ -1,3 +1,4 @@
+import { preparationFallback } from '../../shared/pool.js';
 import type { Provider, WorkerState } from '../../shared/contracts/pool.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import {
@@ -57,9 +58,7 @@ function applyHealth(w: RentalRecord, health: WorkerHealth, now: string) {
     : failed
       ? {
           code: 'preparation_failed',
-          message:
-            health.preparation.error ??
-            'Worker preparation needs attention. Check the file details below and choose a recovery action.',
+          message: health.preparation.error ?? preparationFallback,
           retryable: true,
         }
       : undefined;

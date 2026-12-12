@@ -46,7 +46,9 @@ export function AddWorkers() {
   const items = offers.data?.items ?? [];
   const view = useFilters(items, role, provider);
   const issues = offers.data?.issues ?? [];
-  const shown = issues.filter((issue) => !issue.provider || issue.provider === provider);
+  const shown = offers.error
+    ? []
+    : issues.filter((issue) => !issue.provider || issue.provider === provider);
   const searching = offers.isFetching;
   const selected = items.filter((offer) => selection[offer.id]);
   const now = useNow(5000);
@@ -110,12 +112,14 @@ export function AddWorkers() {
           ))}
         </div>
       ) : (
-        <NoOffers
-          provider={provider}
-          attention={!view.own.length && shown.length > 0}
-          filtered={view.filters.gpuTypes.length > 0}
-          onClear={() => view.setFilter({ gpuTypes: [] })}
-        />
+        !offers.error &&
+        (view.own.length > 0 || !shown.length) && (
+          <NoOffers
+            provider={provider}
+            filtered={view.filters.gpuTypes.length > 0}
+            onClear={() => view.setFilter({ gpuTypes: [] })}
+          />
+        )
       )}
       <p className="text-sm text-subtle">
         Every new worker prepares all enabled compatible LoRAs. Availability is checked again when
@@ -178,28 +182,18 @@ function IssueNotice({ issue }: { issue: PoolIssue }) {
   );
 }
 
-function NoOffers(props: {
-  provider: Provider;
-  attention: boolean;
-  filtered: boolean;
-  onClear: () => void;
-}) {
+function NoOffers(props: { provider: Provider; filtered: boolean; onClear: () => void }) {
   // Each provider suggests its own remedies, never the other provider.
-  const hint = props.attention
-    ? 'Resolve the provider messages above, then refresh availability.'
-    : props.filtered
-      ? 'Choose other GPU types, clear the GPU filter or adjust the other filters.'
-      : props.provider === 'vast'
-        ? 'Try another region, raise the rate limit or refresh availability.'
-        : 'Raise the rate limit or refresh availability.';
+  const hint = props.filtered
+    ? 'Choose other GPU types, clear the GPU filter or adjust the other filters.'
+    : props.provider === 'vast'
+      ? 'Try another region, raise the rate limit or refresh availability.'
+      : 'Raise the rate limit or refresh availability.';
   return (
     <div className="rounded-lg border border-dashed border-line-strong">
       <Empty
-        title={props.attention ? 'Availability needs attention' : 'No matching GPUs'}
-        action={
-          !props.attention &&
-          props.filtered && <Button onClick={props.onClear}>Clear GPU filter</Button>
-        }
+        title="No matching GPUs"
+        action={props.filtered && <Button onClick={props.onClear}>Clear GPU filter</Button>}
       >
         {hint}
       </Empty>

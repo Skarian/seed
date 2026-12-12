@@ -9,7 +9,7 @@ import {
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
 import type { PoolWorker } from '../shared/contracts/pool.js';
-import { groupJobs, jobActive, jobNeedsAttention } from '../shared/jobs.js';
+import { groupJobs, jobActive, jobNeedsAttention, jobStateLabels } from '../shared/jobs.js';
 import { loraWorkflowLabels } from '../shared/loras.js';
 import { workerClassLabels } from '../shared/pool.js';
 import { isRejectedLaunch, workerStatusLabel } from '../shared/worker-outcome.js';
@@ -143,7 +143,9 @@ export function ActivityDialog() {
           ))}
         </ul>
       ) : (
-        <Empty icon={icons.activity} title={loaded ? 'No activity yet.' : 'Loading activity…'} />
+        !failed && (
+          <Empty icon={icons.activity} title={loaded ? 'No activity yet.' : 'Loading activity…'} />
+        )
       )}
       {open && detail && (
         <JobDetails jobs={open} initial={detail.job} onClose={() => setDetail(null)} />
@@ -192,18 +194,20 @@ function GenerationRow(props: {
   const saved = group.filter((job) => job.state === 'completed');
   const issues = group.filter(jobNeedsAttention);
   const failed = issues.filter((job) => requestJobState(job) === 'failed').length;
-  const lead = active.find((job) => job.progress);
+  const lead = active.find((job) => job.progress) ?? active[0];
   const waiting = issues.length - failed;
   return (
     <Row
       title={workflowNames[first.request.workflow]}
       status={
         <span className="flex flex-wrap justify-end [&>span+span]:before:mx-1 [&>span+span]:before:text-muted [&>span+span]:before:content-['·']">
-          {active.length > 0 && <span>{active.length} in progress</span>}
-          {lead && (
+          {active.length > 1 && <span>{active.length} in progress</span>}
+          {lead?.progress ? (
             <span>
               <ProgressText job={lead} />
             </span>
+          ) : (
+            lead && active.length === 1 && <span>{jobStateLabels[requestJobState(lead)]}</span>
           )}
           {saved.length > 0 && <span className="text-success">{saved.length} saved</span>}
           {failed > 0 && <span className="text-danger">{failed} failed</span>}
@@ -264,9 +268,11 @@ function ImportRow({ job }: { job: LoraImportActivity }) {
             <span className="min-w-0 truncate">
               {file.name} <span className="text-muted">· {loraWorkflowLabels[file.route]}</span>
             </span>
-            <span className={file.state === 'failed' ? 'text-danger' : 'text-success'}>
-              {importLabels[file.state]}
-            </span>
+            {job.files.length > 1 && (
+              <span className={file.state === 'failed' ? 'text-danger' : 'text-success'}>
+                {importLabels[file.state]}
+              </span>
+            )}
           </li>
         ))}
       </ul>
