@@ -235,6 +235,16 @@ try {
       isMobile: true,
     });
     phone.on('pageerror', (e) => errors.push(e.message));
+    await phone.goto(server.resolvedUrls.local[0] + '?study=lineup');
+    await phone.locator('#loading').waitFor({ state: 'hidden' });
+    assert.equal(await phone.inputValue('#lineup'), 'lineup3');
+    for (let i = 0; i < 9; i++) {
+      await phone.selectOption('#lineup', 'lineup' + i);
+      assert.equal(await phone.inputValue('#lineup'), 'lineup' + i);
+    }
+    await phone.reload();
+    await phone.locator('#loading').waitFor({ state: 'hidden' });
+    assert.equal(await phone.inputValue('#lineup'), 'lineup8');
     await phone.goto(server.resolvedUrls.local[0] + '?pilot');
     await phone.locator('#loading').waitFor({ state: 'hidden' });
     for (let repeat = 0; repeat < 3; repeat++)

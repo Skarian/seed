@@ -1,5 +1,6 @@
+import { lineup } from './lineup.ts';
 import type { App, Asset, Shape, State, View, Study } from './types.ts';
-import { retained, fitMeasures } from './measure.ts';
+import { retained, fitMeasures, buildOptions } from './measure.ts';
 import { actor, reshape, preset, castAction } from './cast.ts';
 import { config, sanitize, unpack } from './character/kernel.ts';
 import { CHAINS, JOINTS, sanitizePose } from './character/posing.ts';
@@ -240,6 +241,10 @@ export function renderFile(stage: View, pass: string, size: number, color: strin
 
 export function applyBuild(shape: Shape, index: string | number): Shape {
   if (index === '') return shape;
+  if (typeof index === 'string' && /^lineup[0-9]+$/.test(index)) {
+    const row = lineup[Number(index.slice(6))];
+    return row ? { ...defaults, ...config.defaults, ...row.values } : shape;
+  }
   if (typeof index === 'string' && index.startsWith('region')) {
     const profile = config.profiles[Number(index.slice(6))];
     if (!profile) return shape;
@@ -323,8 +328,13 @@ export async function startExample(name: string, app: App, asset: Asset) {
     Object.assign(state, { set: 'Arcade', grid: false, mode: 'Stage', format: '4:5' });
     return 'Palm to palm';
   }
-  if (!['anatomy', 'anime', 'composition', 'pilot'].includes(name)) return null;
+  if (!['anatomy', 'anime', 'composition', 'pilot', 'lineup'].includes(name)) return null;
   Object.assign(state, { mode: 'Body', grid: false, handles: false });
+  if (name === 'lineup') {
+    reshape(app, asset, applyBuild(defaults, 'lineup3'));
+    preset(app, 1);
+    return 'Figure studies';
+  }
   if (name === 'pilot') {
     reshape(app, asset, applyBuild({ ...defaults, gender: 1, height: 169 }, 15));
     preset(app, 3);
@@ -353,4 +363,22 @@ export async function startExample(name: string, app: App, asset: Asset) {
   reshape(app, asset, applyBuild(shape, anime ? 21 : 17));
   preset(app, anime ? 1 : 8);
   return anime ? 'Anime proportions' : 'Anatomy study';
+}
+
+export function studyPicker(app: App, asset: Asset, stage: View) {
+  let picker = document.querySelector<HTMLSelectElement>('#lineup');
+  if (!picker) {
+    const select = document.createElement('select');
+    select.id = 'lineup';
+    select.setAttribute('aria-label', 'Figure study');
+    select.onchange = () => {
+      app.remember();
+      reshape(app, asset, applyBuild(app.state.shape, select.value));
+      app.refresh(!stage.closeup);
+    };
+    $('#view').append(select);
+    picker = select;
+  }
+  picker.innerHTML =
+    '<option selected disabled value="">Custom</option>' + buildOptions(app.state.shape, true);
 }

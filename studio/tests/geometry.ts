@@ -3,7 +3,7 @@ import { trial } from '../correctives.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { asset, sub, assertClear, navelDepth, builds, presetCount } from './model.ts';
+import { asset, sub, assertClear, navelDepth, builds, presetCount, studies } from './model.ts';
 import { config, createRestModel } from '../character/kernel.ts';
 import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
 import { library } from '../library.ts';
@@ -81,6 +81,7 @@ for (const [index, shape] of builds.entries()) {
       const pose = compose(prep, entry, shape, m);
       const { vertices, seat } = surface(prep, rig, pose, m, shape, entry.seat);
       sub.update(vertices, shape);
+      if (studies.includes(shape)) assertClear('Body');
       assert.ok(sub.positions.every(Number.isFinite), entry.name);
       const depth = (navelDepth() * 170) / shape.height;
       assert.ok(depth > 0.0005 && depth < 0.016, entry.name + ' navel depth ' + depth);

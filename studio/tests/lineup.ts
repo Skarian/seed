@@ -1,0 +1,84 @@
+import { asset } from './model.ts';
+import { prepare } from '../cast.ts';
+import { defaults } from '../panel.ts';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { evaluatePose, presetPose } from '../character/posing.ts';
+import { lineup } from '../lineup.ts';
+import { applyBuild } from '../study.ts';
+import type { Shape } from '../types.ts';
+
+// Fixed orthographic landmarks, relative to chin-to-crown height.
+// Slice edges rather than picking a vertex at a convenient height.
+function profile(shape: Shape) {
+  const { prepared } = prepare(asset, { shape });
+  const { vertices: v, joints } = evaluatePose(prepared, presetPose());
+  const root = joints[prepared.index.root][1],
+    scale = shape.height / 170;
+  const head = shape.height / 100 / prepared.standingHeads;
+  const shoulder = joints[prepared.index['upperarm01.L']][1];
+  const hip = joints[prepared.index['upperleg01.L']][1];
+  const knee = joints[prepared.index['lowerleg01.L']][1];
+  const foot = joints[prepared.index['foot.L']][1];
+  const planes = [
+    shoulder - 0.03 * scale,
+    root + 0.14 * scale,
+    root - 0.068 * scale,
+    hip * 0.66 + knee * 0.34,
+    knee * 0.65 + foot * 0.35,
+    root + 0.33 * scale,
+  ];
+  const lo = planes.map(() => Infinity),
+    hi = planes.map(() => -Infinity);
+  const edges = asset.pairs;
+  for (let j = 0; j < edges.length; j += 3) {
+    const a = edges[j],
+      b = edges[j + 1],
+      ay = v[a + 1],
+      by = v[b + 1];
+    for (let k = 0; k < planes.length; k++) {
+      const h = planes[k];
+      if (ay > h === by > h) continue;
+      if (k !== 0 && Math.abs(asset.chart[a]) > 0.222) continue;
+      if (k === 5 && asset.dominant[a / 3].includes('arm')) continue;
+      if ((k === 3 || k === 4) && asset.chart[a] < 0) continue;
+      const x = v[a] + ((v[b] - v[a]) * (h - ay)) / (by - ay);
+      lo[k] = Math.min(lo[k], x);
+      hi[k] = Math.max(hi[k], x);
+    }
+  }
+  return [
+    prepared.standingHeads,
+    ...hi.map((x, i) => (x - lo[i]) / head),
+    prepared.measures.arm / (Math.PI * head * 100),
+  ];
+}
+
+// Approximate design ratios, with unscored dimensions left blank.
+const targets = [
+  [7.5, 2.31, 1.31, 1.55, 0.74, 0.47, 1.54, 0.49],
+  [null, 2.07, 1.6, 1.66, null, null, 1.51, 0.44],
+  [null, 2.45, 1.7, 1.78, null, null, 1.68, 0.59],
+  [7.45, 1.91, 1.11, 1.74, 0.81, 0.46, 1.24, 0.34],
+  [7.65, 1.9, 1.18, 1.88, 0.88, 0.48, 1.3, 0.36],
+  [null, null, 1.34, 1.94, 0.91, null, 1.37, 0.42],
+  [7.3, 1.82, 1.05, 1.58, 0.73, 0.45, 1.2, 0.33],
+  [7.4, 1.85, 1.15, 1.64, 0.75, 0.48, null, 0.33],
+  [7.1, 1.84, 1.31, 1.67, null, null, 1.26, 0.38],
+];
+const startingBuilds = [2, 3, 6, 0, 7, 13, 0, 1, 13];
+for (const [i, { label }] of lineup.entries()) {
+  await test(label + ' silhouette', () => {
+    const shape = applyBuild(defaults, 'lineup' + i);
+    const errors = (body: Shape) =>
+      profile(body).flatMap((v, j) => {
+        const target = targets[i][j];
+        return target === null ? [] : [Math.abs(v / target - 1)];
+      });
+    const mean = (ns: number[]) => ns.reduce((a, b) => a + b, 0) / ns.length;
+    const fit = errors(shape);
+    const before = errors(applyBuild(shape, startingBuilds[i]));
+    assert.ok(Math.max(...fit) < 0.08, label + ' largest error ' + Math.max(...fit));
+    assert.ok(mean(fit) < mean(before), label + ' fit ' + mean(fit) + ' baseline ' + mean(before));
+  });
+}

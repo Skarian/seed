@@ -1,3 +1,4 @@
+import { lineup } from './lineup.ts';
 import { Vector3 } from 'three';
 import { config } from './character/kernel.ts';
 import type { Prepared, Shape, Asset } from './types.ts';
@@ -77,11 +78,11 @@ export const retained = new Set([
   'maturity',
   ...config.regions.filter((r) => r.group === 'Face').map((r) => r.key),
 ]);
-export function buildOptions(s: Shape) {
+export function buildOptions(s: Shape, studiesOnly = false) {
   const group = (
     name: string,
-    list: typeof config.builds | typeof config.survey,
-    offset: number,
+    list: typeof config.builds | typeof config.survey | typeof lineup,
+    offset: number | string,
   ) => {
     return (
       '<optgroup label="' +
@@ -90,16 +91,23 @@ export function buildOptions(s: Shape) {
       list
         .map(({ label, values }, i) => {
           const match =
-            Object.entries({ ...config.defaults, ...values }).every(
+            Object.entries({
+              ...config.defaults,
+              ...(list === lineup ? { bellySoft: 0.45, bustSoft: 0.55, gluteSoft: 0.6 } : {}),
+              ...values,
+            }).every(
               ([key, value]) => (retained.has(key) && !(key in values)) || s[key] === value,
             ) && s.headSize === ('headSize' in values ? values.headSize : 1);
-          return `<option value="${i + offset}" ${match ? 'selected' : ''}>${label}</option>`;
+          return `<option value="${typeof offset === 'string' ? offset + i : i + offset}" ${match ? 'selected' : ''}>${label}</option>`;
         })
         .join('') +
       '</optgroup>'
     );
   };
+  const studies = group('Figure studies', lineup, 'lineup');
+  if (studiesOnly) return studies;
   return (
+    studies +
     group('Artist builds', config.builds, 0) +
     group('US adult averages - NHANES', config.survey, config.builds.length)
   );

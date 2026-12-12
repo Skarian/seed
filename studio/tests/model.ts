@@ -1,3 +1,4 @@
+import { lineup } from '../lineup.ts';
 import { applyBuild } from '../study.ts';
 import { defaults } from '../panel.ts';
 import { Ray, Vector3 } from 'three';
@@ -121,6 +122,8 @@ if (process.argv.includes('--stress')) {
   for (let i = 0; i < config.builds.length; i++)
     for (const gender of [0, 1]) builds.push(applyBuild({ ...defaults, gender, maturity: 1 }, i));
 }
+export const studies = lineup.map((_, i) => applyBuild(defaults, 'lineup' + i));
+builds.push(...studies);
 export const presetCount = builds.length;
 if (process.argv.includes('--stress')) {
   for (const [i, profile] of config.profiles.entries()) {

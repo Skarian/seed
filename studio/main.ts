@@ -8,28 +8,17 @@ import { panel, $, setup, defaults, filter } from './panel.ts';
 import { library } from './library.ts';
 import { pinsFor, dragJoint } from './poses.ts';
 import { fitPins as constrain } from './contacts.ts';
-
-import {
-  loadAsset,
-  bindFiles,
-  applyBuild,
-  startExample,
-  initial,
-  readStudy,
-  exportFile,
-  setCamera,
-  snapshot,
-} from './study.ts';
+import * as study from './study.ts';
 import { markers } from './gestures.ts';
-
 const example = new URLSearchParams(location.search).get('study');
 trial.compare = example === 'pilot' || new URLSearchParams(globalThis.location.search).has('pilot');
 trial.joints = trial.contact = trial.compare;
 const slot = trial.compare
   ? 'forma-pilot-' + (example ?? 'default')
-  : example && ['anime', 'anatomy', 'composition', 'duet'].includes(example)
+  : example && ['anime', 'anatomy', 'composition', 'duet', 'lineup'].includes(example)
     ? 'forma-' + example
     : 'forma-study';
+
 let app: App;
 const back: string[] = [],
   forward: string[] = [];
@@ -41,7 +30,7 @@ let asset: Asset,
   frame: number,
   saveTimer: number;
 const title = $('#title', HTMLInputElement);
-const save = () => snapshot(app.state, stage, title.value);
+const save = () => study.snapshot(app.state, stage, title.value);
 function flush() {
   try {
     localStorage.setItem(slot, save());
@@ -73,7 +62,7 @@ function remember() {
 function applyStudy(data: Study) {
   app.state = data.state;
   title.value = data.title;
-  setCamera(stage, data.camera);
+  study.setCamera(stage, data.camera);
   Object.assign(app, prepare(asset, app.state));
   refresh(app.state.format === 'Free' && Math.abs(stage.camera.aspect - data.camera.aspect) > 0.01);
 }
@@ -81,7 +70,7 @@ function historyStep(from: string[], to: string[]) {
   const old = from.pop();
   if (!old) return;
   to.push(save());
-  applyStudy(readStudy(old));
+  applyStudy(study.readStudy(old));
 }
 function draw() {
   stage.render();
@@ -121,6 +110,7 @@ function refresh(fit = false) {
   if (fit && !app.state.lock) stage.frame();
   draw();
   panel(app.state, app.rig, stage);
+  if (example === 'lineup') study.studyPicker(app, asset, stage);
   persist();
   historyButtons();
 }
@@ -143,12 +133,12 @@ function reset() {
   if (s.mode === 'Pose') preset(app, s.preset);
   if (s.mode === 'Stage') {
     Object.assign(s, {
-      set: initial.set,
+      set: study.initial.set,
       bearing: 0,
-      format: initial.format,
-      exposure: initial.exposure,
-      angle: initial.angle,
-      color: initial.color,
+      format: study.initial.format,
+      exposure: study.initial.exposure,
+      angle: study.initial.angle,
+      color: study.initial.color,
       grid: true,
       lock: false,
       seated: Boolean(library[s.preset].seat),
@@ -184,7 +174,7 @@ function action(id: string) {
       $('#export', HTMLDialogElement).showModal();
     },
     close: () => $('#export', HTMLDialogElement).close(),
-    download: () => void exportFile(stage, app.state, title.value, message),
+    download: () => void study.exportFile(stage, app.state, title.value, message),
     inspect: () => sheet('inspect'),
     library: () => sheet('library'),
     fit: () => stage.frame(),
@@ -333,7 +323,7 @@ function bind() {
     }
     if (e.target.matches('#build,.profile select')) {
       remember();
-      reshape(app, asset, applyBuild(app.state.shape, e.target.value));
+      reshape(app, asset, study.applyBuild(app.state.shape, e.target.value));
     }
     refresh(
       (e.target.id === 'build' && !stage.closeup) || e.target.dataset.field === 'shape:height',
@@ -341,7 +331,7 @@ function bind() {
   });
   window.addEventListener('pagehide', flush);
   title.addEventListener('input', persist);
-  bindFiles(remember, applyStudy, message);
+  study.bindFiles(remember, applyStudy, message);
   document.addEventListener('keydown', (e) => {
     if (e.target === title || $('#export', HTMLDialogElement).open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -365,10 +355,10 @@ function bind() {
 async function start() {
   setup();
   filter('All');
-  asset = await loadAsset();
+  asset = await study.loadAsset();
   stage = new Stage($('#stage', HTMLCanvasElement), asset, draw);
   stage.resize();
-  const state = structuredClone(initial);
+  const state = structuredClone(study.initial);
   app = { state, ...prepare(asset, state), remember, refresh, preview, message, select };
   preset(app, 3);
   thumbnails(app, stage);
@@ -376,15 +366,15 @@ async function start() {
   let saved;
   try {
     const stored = localStorage.getItem(slot);
-    if (stored) saved = readStudy(stored);
+    if (stored) saved = study.readStudy(stored);
   } catch {
     message('Started a fresh study.');
   }
   if (saved) applyStudy(saved);
   else {
-    if (example) title.value = (await startExample(example, app, asset)) ?? title.value;
+    if (example) title.value = (await study.startExample(example, app, asset)) ?? title.value;
     refresh(true);
-    if (example && ['anime', 'composition', 'duet'].includes(example)) stage.frame(0);
+    if (example && ['anime', 'composition', 'duet', 'lineup'].includes(example)) stage.frame(0);
   }
   if (trial.compare)
     comparison($('#view'), stage, () => {
