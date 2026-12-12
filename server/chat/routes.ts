@@ -60,7 +60,7 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     let unsubscribe: () => void;
     try {
       unsubscribe = chats.subscribe(request.params.id, (value) => {
-        if (!reply.raw.destroyed) reply.raw.write('data: ' + JSON.stringify(value) + '\n\n');
+        if (reply.raw.writable) reply.raw.write('data: ' + JSON.stringify(value) + '\n\n');
       });
     } catch {
       reply.code(404).send({ error: { message: 'Chat not found.' } });
