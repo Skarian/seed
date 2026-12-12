@@ -1,3 +1,5 @@
+import { fitMeasures } from '../measure.ts';
+import { trial } from '../correctives.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
@@ -11,6 +13,34 @@ import { applyBuild, readStudy, initial } from '../study.ts';
 import { prepare } from '../cast.ts';
 import { tissueContact, touching } from '../contacts.ts';
 import { defaults } from '../panel.ts';
+
+trial.contact = trial.joints = process.argv.includes('--candidate');
+for (const [i, { label, target }] of config.survey.entries()) {
+  await test('Standing circumferences for ' + label, () => {
+    const shape = applyBuild(defaults, config.builds.length + i);
+    const { waist, hip, arm } = prepare(asset, { shape }).prepared.measures;
+    for (const [j, n] of [waist, hip, arm].entries())
+      assert.ok(Math.abs(n - target[j]) < 0.3, label + ' ' + n + ' vs ' + target[j]);
+  });
+}
+await test('Fitting returns residuals and preserves unrelated settings', async () => {
+  const input = applyBuild(defaults, 0);
+  const fit = await fitMeasures(asset, input, [92, 102, 32], () => true);
+  assert.ok(fit && fit.error < 0.5);
+  for (const k of ['gender', 'height', 'muscle', 'maturity', 'headSize', 'cupsize'])
+    assert.equal(fit.shape[k], input[k]);
+  const impossible = await fitMeasures(asset, input, [12, 300, 4], () => true);
+  assert.ok(impossible && impossible.error > 1 && Number.isFinite(impossible.error));
+});
+
+await test('Same tape fit with different tissue distributions', async () => {
+  const shape = applyBuild(defaults, config.builds.length + 1);
+  for (const composition of ['soft', 'strong']) {
+    const fit = await fitMeasures(asset, shape, [101.5, 103.3, 34.3], () => true, composition);
+    assert.ok(fit && fit.error < 0.5, composition + ' residual ' + fit?.error);
+    assert.equal(fit.shape.muscle, composition === 'soft' ? 0.24 : 0.92);
+  }
+});
 
 for (const [label, indices, count] of [
   ['base', asset.arrays.triangles, asset.meta.vertexCount],

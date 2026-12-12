@@ -204,7 +204,7 @@ export function tissueContact(
     const id = 2 * k + Number(chart[i] > 0);
     let depth = -0.045 * scale;
     for (const { a, axis, r, taper, inv } of segments) {
-      p.fromArray(v, i).sub(a);
+      p.set(v[i] - a.x, v[i + 1] - a.y, v[i + 2] - a.z);
       const t = clamp(p.dot(axis) * inv);
       p.addScaledVector(axis, -t);
       const dist = p.length();
@@ -247,8 +247,12 @@ export function tissueContact(
     const { force, soft } = patches[id];
     const other = patches[id % 2 ? id - 1 : id + 1];
     const share = 0.5 * clamp(1 - Math.abs(chart[i]) / (id < 2 ? 0.112 : 0.044)) ** 2;
-    p.copy(force).lerp(other.force, share).multiplyScalar(w);
-    normal.fromArray(rows, j + 4);
+    p.set(
+      force.x * (1 - share) + other.force.x * share,
+      force.y * (1 - share) + other.force.y * share,
+      force.z * (1 - share) + other.force.z * share,
+    ).multiplyScalar(w);
+    normal.set(rows[j + 4], rows[j + 5], rows[j + 6]);
     const gap = depth - p.dot(normal);
     const rim = scale * (0.009 + 0.026 * soft);
     const lift =

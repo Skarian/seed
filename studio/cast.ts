@@ -1,3 +1,4 @@
+import { review } from './comparison.ts';
 import { measureLabel, fitMeasures } from './measure.ts';
 import { Quaternion, Vector3 } from 'three';
 import type { Asset, Shape, State, App, View, Actor, Rig } from './types.ts';
@@ -215,7 +216,23 @@ export function drawCast(app: App, asset: Asset, stage: View, quality: boolean, 
       stage.cached = pressure || moving ? undefined : s.partner;
     }
   } else stage.cached = null;
-  const result = surface(prepared, rig, s.pose, mask, s.shape, s.seated, drift, partner);
+  let snapshot: Float32Array | undefined;
+  const result = surface(
+    prepared,
+    rig,
+    s.pose,
+    mask,
+    s.shape,
+    s.seated,
+    drift,
+    partner,
+    review.step
+      ? (step, v) => {
+          if (step === review.step) snapshot = v.slice();
+        }
+      : undefined,
+  );
+  if (snapshot) result.vertices.set(snapshot);
   if (drift.active || moving)
     motionFrame = requestAnimationFrame(() => {
       drawCast(app, asset, stage, quality);

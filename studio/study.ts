@@ -323,8 +323,13 @@ export async function startExample(name: string, app: App, asset: Asset) {
     Object.assign(state, { set: 'Arcade', grid: false, mode: 'Stage', format: '4:5' });
     return 'Palm to palm';
   }
-  if (!['anatomy', 'anime', 'composition'].includes(name)) return null;
+  if (!['anatomy', 'anime', 'composition', 'pilot'].includes(name)) return null;
   Object.assign(state, { mode: 'Body', grid: false, handles: false });
+  if (name === 'pilot') {
+    reshape(app, asset, applyBuild({ ...defaults, gender: 1, height: 169 }, 15));
+    preset(app, 3);
+    return 'Support study';
+  }
   if (name === 'composition') {
     const i = config.survey.findIndex((b) => b.label === 'Male - Middle');
     const base = applyBuild(defaults, config.builds.length + i);

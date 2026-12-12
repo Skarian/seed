@@ -13,6 +13,10 @@ npm run demo --prefix studio
 
 Open [Forma](http://127.0.0.1:4338/), the [anatomy study](http://127.0.0.1:4338/?study=anatomy), the [composition comparison](http://127.0.0.1:4338/?study=composition), the [anime proportion study](http://127.0.0.1:4338/?study=anime) or the [two-figure demo](http://127.0.0.1:4338/?study=duet) on this computer. Each has its own autosave. For a phone on a trusted LAN, build with `npm run build --prefix studio` and serve **only** the static `studio/dist` folder, for example with `python -m http.server 4339 --directory studio/dist`. Open port 4339 at the computer's LAN address in the phone's browser. Stop the static server after the session. Keep this unauthenticated server off the public internet. Use an editable study file to transfer work between devices.
 
+## Anatomy comparison
+
+Open the [seated pilot](http://127.0.0.1:4338/?study=pilot) or add `&pilot` to an example link. Switch between Combined, Baseline, Joints and Contact without moving the camera. Pick Studio, Reverse or Silhouette to inspect the outline. The third control previews intermediate geometry on the active figure. Return to Final before exporting. These inspection settings are session-only. Reopen saved studies in the same mode to reproduce the surface. The [pilot report](./PILOT.md) explains the measurements and limitations.
+
 ## Try a shot
 
 1. Pick Seated. Orbit by dragging empty space. Drag a hand to reach, then drag its elbow to change the bend. Drag the pelvis with both feet pinned. Select the hand in Adjust to curl individual fingers or change depth in Position.

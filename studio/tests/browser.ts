@@ -235,8 +235,24 @@ try {
       isMobile: true,
     });
     phone.on('pageerror', (e) => errors.push(e.message));
-    await phone.goto(server.resolvedUrls.local[0]);
+    await phone.goto(server.resolvedUrls.local[0] + '?pilot');
     await phone.locator('#loading').waitFor({ state: 'hidden' });
+    for (let repeat = 0; repeat < 3; repeat++)
+      for (const step of [
+        'skin',
+        'gravity',
+        'support',
+        'joints',
+        'pressure',
+        'folds',
+        'cleanup',
+        '',
+      ])
+        await phone.getByLabel('Surface stage').selectOption(step);
+    for (const variant of [1, 2, 3, 0])
+      await phone.getByLabel('Anatomy comparison').selectOption({ index: variant });
+    for (const mode of [2, 1, 0])
+      await phone.getByLabel('Inspection lighting').selectOption({ index: mode });
     for (const id of ['library', 'Body', 'Stage', 'add', 'pair'])
       await phone
         .locator('[data-action="' + id + '"]')

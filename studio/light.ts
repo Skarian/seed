@@ -283,9 +283,16 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     if (active[a] + active[b] + active[c]) faces.push(a * 3, b * 3, c * 3);
   }
   const normals = new Float32Array(chart.length);
-  return (v: Float32Array, s: Shape) => {
+  return (v: Float32Array, s: Shape, thickness?: Float32Array) => {
     const force = reliefScale(s);
     const landmark = (s.height / 170) * (1 - 0.45 * s.weight - 0.28 * s.adipose);
+    const flat = 1 - ramp((s.cupsize - 0.45) * 2 + s.gender * 0.76 + s.projection);
+    const height = (i: number) =>
+      force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3];
+    if (thickness) {
+      for (let i = 0; i < marks.length; i += 4) thickness[marks[i] / 3] = Math.max(0, height(i));
+      return;
+    }
     normals.fill(0);
     const a = new Vector3(),
       b = new Vector3(),
@@ -302,10 +309,9 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
         normals[j + 2] += b.z;
       }
     }
-    const flat = 1 - ramp((s.cupsize - 0.45) * 2 + s.gender * 0.76 + s.projection);
     for (let i = 0; i < marks.length; i += 4) {
       const j = marks[i];
-      const d = force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3];
+      const d = height(i);
       a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
     }
   };

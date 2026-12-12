@@ -217,25 +217,30 @@ export function innerThighs(v: Float32Array, rig: Rig, scale: number) {
   const right = rig.position('upperleg01.R');
   const axisL = rig.position('lowerleg01.L').sub(left);
   const axisR = rig.position('lowerleg01.R').sub(right);
-  const n = new Vector3(),
-    center = new Vector3(),
-    p = new Vector3();
   for (let i = 0; i < chart.length; i += 3) {
     if (!dominant[i / 3].startsWith('upperleg')) continue;
     const t = Math.min(1, Math.max(0, (-chart[i + 1] - 0.014) / 0.418));
-    const side = Math.sign(chart[i]);
-    center.copy(left).addScaledVector(axisL, t);
-    n.copy(center).sub(right).addScaledVector(axisR, -t);
-    if (n.lengthSq() < 0.0025 * scale * scale) continue;
-    center.addScaledVector(n, -0.5);
-    n.normalize().multiplyScalar(side);
-    p.fromArray(v, i).sub(center);
-    const gap = p.dot(n);
     const blend = Math.min(1, Math.max(0, (t - 0.11) * 6), (1 - t) * 6);
+    if (blend <= 0) continue;
+    const x = left.x + t * axisL.x,
+      y = left.y + t * axisL.y,
+      z = left.z + t * axisL.z;
+    const dx = x - right.x - t * axisR.x,
+      dy = y - right.y - t * axisR.y,
+      dz = z - right.z - t * axisR.z;
+    const length = Math.hypot(dx, dy, dz);
+    if (length < 0.05 * scale) continue;
+    const inverse = Math.sign(chart[i]) / length;
+    const gap =
+      ((v[i] - x + 0.5 * dx) * dx +
+        (v[i + 1] - y + 0.5 * dy) * dy +
+        (v[i + 2] - z + 0.5 * dz) * dz) *
+      inverse;
     const lift = 0.5 * (Math.sqrt(gap * gap + 0.000048 * scale * scale) - gap);
-    p.addScaledVector(n, lift * blend * blend * (3 - 2 * blend))
-      .add(center)
-      .toArray(v, i);
+    const shift = lift * blend * blend * (3 - 2 * blend) * inverse;
+    v[i] += dx * shift;
+    v[i + 1] += dy * shift;
+    v[i + 2] += dz * shift;
   }
 }
 

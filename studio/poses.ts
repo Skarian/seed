@@ -1,3 +1,4 @@
+import { trial } from './correctives.ts';
 import type { Prepared, Rig, Pose, Pins, Shape, Entry } from './types.ts';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { AnnyRig, groundPose, handPose, presetPose, CHAINS } from './character/posing.ts';
@@ -119,10 +120,31 @@ export function compose(
   }
   const { seat: height, vertices } =
     leaning === planted ? initial : surface(prepared, rig, leaning, band, shape, true);
-  const supported = palmOnSeat(rig, leaning, side, height ?? seat);
+  const supported = plantPalm(rig, leaning, side, height ?? seat, band, shape);
   return entry.name === 'Seated' ? palmOnThigh(rig, supported, vertices) : supported;
 }
 
+function plantPalm(
+  rig: Rig,
+  leaning: Pose,
+  side: string,
+  seat: number,
+  band: Float32Array,
+  shape: Shape,
+) {
+  const { prepared } = rig;
+  let target = seat;
+  let supported = palmOnSeat(rig, leaning, side, target);
+  if (trial.contact) {
+    for (let pass = 0; pass < 3; pass++) {
+      const landed = surface(prepared, rig, supported, band, shape, true);
+      if (landed.seat === null || Math.abs(landed.seat - target) < 0.0005) break;
+      target = landed.seat;
+      supported = palmOnSeat(rig, leaning, side, target);
+    }
+  }
+  return supported;
+}
 export function pinsFor(rig: Rig, pose: Pose, keys: string[]) {
   rig.apply(pose);
   return Object.fromEntries(keys.map((key) => [key, rig.position(key).toArray()]));

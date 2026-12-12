@@ -1,3 +1,4 @@
+import { inspectRender } from './comparison.ts';
 import type { Asset, Result, Actor, App } from './types.ts';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -281,6 +282,7 @@ export class Stage {
     const geo = layer.figure.geometry;
     if (layer !== this) geo.attributes.position.array.set(this.subdivision.positions);
     geo.attributes.position.needsUpdate = true;
+
     shadeSurface(geo, this.subdivision);
     layer.bench.visible = result.seat !== null;
     const seat =
@@ -373,8 +375,12 @@ export class Stage {
     this.controls.update();
   }
   render(present = true) {
+    if (present && inspectRender(this)) return this.presentFrame();
     this.renderer.render(this.scene, this.camera);
-    if (present && this.display) {
+    if (present) this.presentFrame();
+  }
+  presentFrame() {
+    if (this.display) {
       this.display.globalCompositeOperation = 'copy';
       this.display.drawImage(this.renderer.domElement, 0, 0);
     }

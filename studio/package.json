@@ -7,6 +7,7 @@
     "build": "vite build --base ./",
     "test:e2e": "node tests/browser.ts",
     "test": "node --test tests/geometry.ts",
+    "pilot": "node tests/pilot.ts",
     "stress": "node tests/geometry.ts --stress",
     "typecheck": "tsc --noEmit"
   },

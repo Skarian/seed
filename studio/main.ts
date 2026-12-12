@@ -1,3 +1,5 @@
+import { trial } from './correctives.ts';
+import { comparison } from './comparison.ts';
 import type { Asset, App, View, Study } from './types.ts';
 import { mirrorPose, handPose, setFingerCurl, groundPose } from './character/posing.ts';
 import { fitForm, thumbnails, castAction, prepare, preset, reshape, drawCast } from './cast.ts';
@@ -21,8 +23,11 @@ import {
 import { markers } from './gestures.ts';
 
 const example = new URLSearchParams(location.search).get('study');
-const slot =
-  example && ['anime', 'anatomy', 'composition', 'duet'].includes(example)
+trial.compare = example === 'pilot' || new URLSearchParams(globalThis.location.search).has('pilot');
+trial.joints = trial.contact = trial.compare;
+const slot = trial.compare
+  ? 'forma-pilot-' + (example ?? 'default')
+  : example && ['anime', 'anatomy', 'composition', 'duet'].includes(example)
     ? 'forma-' + example
     : 'forma-study';
 let app: App;
@@ -381,6 +386,11 @@ async function start() {
     refresh(true);
     if (example && ['anime', 'composition', 'duet'].includes(example)) stage.frame(0);
   }
+  if (trial.compare)
+    comparison($('#view'), stage, () => {
+      drawCast(app, asset, stage, true, true);
+      draw();
+    });
   bind();
   $('#loading').hidden = true;
 }
