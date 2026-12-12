@@ -53,7 +53,7 @@ export class ChatQueue {
   hold(chat: string, edit: QueueEdit) {
     if (!this.store.get(chat).queued?.some((m) => m.id === edit.id)) return { held: false };
     const existing = this.holds.get(edit.id);
-    if (existing && existing.token !== edit.token) throw Error('Already editing in another tab.');
+    if (existing && existing.token !== edit.token) throw Error('Already being edited.');
     if (existing) existing.timer.refresh();
     else {
       const timer = setTimeout(() => this.release(edit.id), 180_000).unref();
@@ -80,7 +80,9 @@ export class ChatQueue {
     const index = chat.queued?.findIndex((m) => m.id === id) ?? -1;
     if (!chat.queued || index < 0) return false;
     if (input) {
-      if (!input.edit || this.holds.get(id)?.token !== input.edit.token) return false;
+      // A lapsed hold still saves unless another editor took the message.
+      const token = this.holds.get(id)?.token ?? input.edit?.token;
+      if (!input.edit || token !== input.edit.token) return false;
       // A new ID invalidates any sampling that began just before the hold.
       chat.queued[index] = this.message(chat, input);
     } else chat.queued.splice(index, 1);

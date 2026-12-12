@@ -181,7 +181,7 @@ it('expires an abandoned edit and delivers the waiting queue in order', () =>
     try {
       const edit = { id: first.id, token: 'owner' };
       chats.queue.hold(id, edit);
-      expect(() => chats.queue.hold(id, { ...edit, token: 'other' })).toThrow('another tab');
+      expect(() => chats.queue.hold(id, { ...edit, token: 'other' })).toThrow('Already');
       send('Second');
       vi.advanceTimersByTime(120000);
       chats.queue.hold(id, edit);
