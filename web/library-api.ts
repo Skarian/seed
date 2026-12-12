@@ -243,13 +243,12 @@ export function useDeleteSelection() {
       void client.invalidateQueries({ queryKey: ['asset'] });
       jobsChanged(client);
       const message = 'Deleted ' + plural(count, 'item');
-      if (failed.length)
-        toast.error(`${message}. ${failed.length + inUse.length} couldn't be deleted.`);
-      else if (inUse.length)
-        toast.error(
-          `${message}. ${inUse.length === 1 ? '1 is in use and was kept' : inUse.length + ' are in use and were kept'}.`,
-        );
-      else toast.success(message);
+      const prefix = count ? message + '. ' : '';
+      const skipped = failed.length + inUse.length;
+      if (failed.length) toast.error(`${prefix}${skipped} couldn't be deleted.`);
+      else if (inUse.length === 1) toast.error(prefix + '1 is in use and was kept.');
+      else if (inUse.length) toast.error(`${prefix}${skipped} are in use and were kept.`);
+      else if (count) toast.success(message);
     },
     onError: () => {
       toast.error("Couldn't delete these items.");

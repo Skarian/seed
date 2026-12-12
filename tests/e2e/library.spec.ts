@@ -102,10 +102,11 @@ test('delete a large selection before the server replies', async ({ page, seed }
 });
 
 for (const [busy, other, message] of [
-  [2, 0, '2 are in use and were kept.'],
-  [1, 0, '1 is in use and was kept.'],
-  [0, 1, "1 couldn't be deleted."],
-  [1, 1, "2 couldn't be deleted."],
+  [2, 0, 'Deleted 2 items. 2 are in use and were kept.'],
+  [1, 0, 'Deleted 3 items. 1 is in use and was kept.'],
+  [0, 1, "Deleted 3 items. 1 couldn't be deleted."],
+  [1, 1, "Deleted 2 items. 2 couldn't be deleted."],
+  [4, 0, '4 are in use and were kept.'],
 ] as const)
   test(`partial delete reports ${message} @desktop`, async ({ page, seed }) => {
     const ids = await seed.saveImages(4);
@@ -122,7 +123,7 @@ for (const [busy, other, message] of [
         : route.continue(),
     );
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 4 items' }).click();
-    await expect(page.getByText(`Deleted ${count} items. ${message}`)).toBeVisible();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
   });
 
 test('a failed delete restores the selected tile', async ({ page, seed }) => {
