@@ -26,7 +26,14 @@ export type PreviewNav = {
   total: number;
   noun: 'file' | 'output' | 'input';
   go: (index: number) => void;
-  slots?: { key: string; id?: string; kind?: string; status?: string; percent?: number }[];
+  slots?: {
+    key: string;
+    ratio?: number;
+    id?: string;
+    kind?: string;
+    status?: string;
+    percent?: number;
+  }[];
   more?: boolean;
   loading?: boolean;
 };
@@ -216,25 +223,6 @@ export function Arrows({ nav }: { nav: PreviewNav }) {
   ));
 }
 
-/** ArrowLeft and ArrowRight, only in the topmost dialog and never from a field or player. */
-export function useArrowKeys(dialog: React.RefObject<HTMLElement | null>, nav?: PreviewNav) {
-  useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-      if (!nav || modified || event.defaultPrevented || !/^Arrow(Left|Right)$/.test(event.key))
-        return;
-      if (target?.closest('input,textarea,select,video,audio,[contenteditable="true"]')) return;
-      const dialogs = document.querySelectorAll('[role="dialog"],[role="alertdialog"]');
-      if ([...dialogs].at(-1) !== dialog.current) return;
-      event.preventDefault();
-      step(nav, event.key === 'ArrowLeft' ? -1 : 1);
-    };
-    addEventListener('keydown', keydown);
-    return () => removeEventListener('keydown', keydown);
-  }, [dialog, nav]);
-}
-
 /** The file's name and its position in the set. */
 export function Heading({ name, badge, nav }: { name?: string; badge?: string; nav?: PreviewNav }) {
   const more = nav?.more ? '+' : '';
@@ -250,6 +238,25 @@ export function Heading({ name, badge, nav }: { name?: string; badge?: string; n
         </p>
       )}
     </div>
+  );
+}
+
+function FilmstripThumb({ slot }: { slot: NonNullable<PreviewNav['slots']>[number] }) {
+  // Keep the initial shape for this job/output while its metadata and media arrive.
+  const [ratio] = useState(slot.ratio ?? 1);
+  return (
+    <span
+      style={{ aspectRatio: ratio }}
+      className="flex h-full items-center justify-center overflow-hidden rounded-md border-2 border-transparent bg-surface text-xs group-aria-current:border-accent-ink"
+    >
+      {slot.id ? (
+        <MediaThumb
+          kind={slot.kind ?? 'image'}
+          image={thumbnail(slot.id)}
+          video={slot.kind === 'video' ? content(slot.id) : undefined}
+        />
+      ) : null}
+    </span>
   );
 }
 
@@ -272,19 +279,20 @@ export function Filmstrip({ nav }: { nav: PreviewNav }) {
           tabIndex={i === nav.index ? 0 : -1}
           aria-label={`View output ${i + 1}`}
           aria-current={i === nav.index}
-          className="flex items-center justify-center h-11 w-[72px] sm:h-[52px] sm:w-[90px] shrink-0 overflow-hidden rounded-lg border-2 border-transparent bg-surface text-xs aria-current:border-accent-ink"
+          aria-description={slot.id ? undefined : slot.status}
+          title={slot.id ? undefined : slot.status}
+          className="group relative grid h-11 min-w-11 shrink-0 place-items-center sm:h-[52px]"
           onClick={() => nav.go(i)}
         >
-          {slot.id ? (
-            <MediaThumb
-              kind={slot.kind ?? 'image'}
-              image={thumbnail(slot.id)}
-              video={slot.kind === 'video' ? content(slot.id) : undefined}
-            />
-          ) : slot.percent === undefined ? (
-            slot.status
-          ) : (
-            `${slot.percent}%`
+          <FilmstripThumb slot={slot} />
+          {!slot.id && (
+            <span aria-hidden="true" className="absolute rounded bg-surface px-0.5 text-xs">
+              {slot.percent !== undefined
+                ? `${slot.percent}%`
+                : slot.status === 'Failed'
+                  ? '!'
+                  : '◷'}
+            </span>
           )}
         </button>
       ))}
