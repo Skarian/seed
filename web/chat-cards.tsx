@@ -5,7 +5,7 @@ import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
-import { RequestHeader } from './chat-request.js';
+import { RequestHeader, requestWidth } from './chat-request.js';
 import { JobDetails } from './job-details.js';
 import { OutputTile, branchJobs } from './jobs.js';
 import { ContextMenu, Popover, PopoverClose } from './overlays.js';
@@ -278,6 +278,7 @@ function CardBody(props: BodyProps & Omit<React.ComponentProps<'article'>, keyof
       aria-label={`${workflowNames[card.workflow]} request`}
       className={cx(
         className,
+        requestWidth,
         'overflow-hidden rounded-lg border bg-surface',
         pending ? 'border-accent/40 shadow-float' : 'border-line',
       )}

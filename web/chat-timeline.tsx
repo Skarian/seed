@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
-import { RequestHeader, requestAttachments } from './chat-request.js';
+import { RequestHeader, requestAttachments, requestWidth } from './chat-request.js';
 import { RequestCard } from './chat-cards.js';
 import { Reply, Transcript } from './chat-transcript.js';
 import { ApiError } from './api.js';
@@ -9,7 +9,7 @@ import { workflowNames } from './format.js';
 import { useAsset } from './library-api.js';
 import { MediaThumb, content, thumbnail } from './media-files.js';
 import { MediaPreview } from './preview.js';
-import { Badge, badgeClass, Disclosure, Loading, Notice } from './ui.js';
+import { Badge, badgeClass, cx, Disclosure, Loading, Notice } from './ui.js';
 
 // The conversation: messages in order, each request after the message it answers, and the
 // assistant's reply as it streams.
@@ -121,7 +121,10 @@ function Message(props: {
   );
   return (
     <div
-      className={user ? 'ml-auto grid w-[85%] grid-cols-1 justify-items-end gap-2' : 'grid gap-2'}
+      className={cx(
+        'grid grid-cols-1 gap-2',
+        requests.length ? requestWidth : user && 'ml-auto w-[85%] justify-items-end',
+      )}
     >
       {user && <span className="sr-only">You</span>}
       {message.transcript && <Transcript transcript={message.transcript} />}
@@ -132,7 +135,7 @@ function Message(props: {
       )}
       {files}
       {user ? (
-        <div className="grid min-w-0 grid-cols-1 gap-2 has-[header]:w-full rounded-lg rounded-br-sm bg-selected px-3.5 py-2.5">
+        <div className="grid min-w-0 grid-cols-1 rounded-lg rounded-br-sm bg-selected">
           {requests.map((item) => (
             <RequestHeader
               key={item.token}
@@ -142,7 +145,7 @@ function Message(props: {
             />
           ))}
           {body && (
-            <p className="whitespace-pre-wrap break-words">
+            <p className="whitespace-pre-wrap break-words px-3 py-2.5">
               <UserText text={body} onOpen={(id) => onOpen([id], id)} />
             </p>
           )}

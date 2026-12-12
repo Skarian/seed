@@ -36,22 +36,14 @@ function RequestThumbnail({ request, output, onOpen }: RequestMedia) {
   );
 }
 
-function LoraChips({ request }: { request: GenerationRequest }) {
-  const picked = request.loras ?? [];
-  const names = useLoraNames(request.mode, picked, false);
-  if (!picked.length) return null;
+function LoraNames({ request }: { request: GenerationRequest }) {
+  const names = useLoraNames(request.mode, request.loras, false).join(', ');
   return (
-    <ul aria-label="LoRAs" className="flex w-full min-w-0 flex-col items-start gap-1">
-      {picked.map((pick, index) => (
-        <li
-          key={pick.id}
-          title={names[index]}
-          className="max-w-full truncate rounded-full border border-line-strong px-2 py-0.5 text-xs text-muted"
-        >
-          {names[index]}
-        </li>
-      ))}
-    </ul>
+    names && (
+      <p className="truncate text-xs text-muted" title={names}>
+        {names}
+      </p>
+    )
   );
 }
 
@@ -129,6 +121,8 @@ export function requestAttachments(chat: ChatDetails | undefined, text: string, 
   return { requests, body };
 }
 
+export const requestWidth = 'w-full md:w-md max-w-full';
+
 export function RequestHeader(
   props: RequestMedia & {
     onReview: () => void;
@@ -144,9 +138,9 @@ export function RequestHeader(
   return (
     <header
       className={cx(
-        'flex flex-wrap items-start gap-x-2 gap-y-1.5 p-2 text-sm',
-        !cardLabel && 'rounded-md border border-line',
-        !cardLabel && (onRemove ? 'm-2 bg-canvas' : 'bg-surface'),
+        'flex items-start gap-2 px-3 py-2 text-sm',
+        !cardLabel && 'border-b',
+        onRemove ? 'border-line' : 'border-line-strong',
       )}
     >
       <RequestThumbnail {...props} />
@@ -165,6 +159,7 @@ export function RequestHeader(
             </span>
           )}
         </button>
+        {request && <LoraNames request={request} />}
         {caption && <small>{caption}</small>}
       </div>
       {props.children}
@@ -173,7 +168,6 @@ export function RequestHeader(
           {icons.close}
         </IconButton>
       )}
-      {request && <LoraChips request={request} />}
     </header>
   );
 }
