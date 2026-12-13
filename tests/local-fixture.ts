@@ -80,7 +80,7 @@ export const installation: LocalInstallation = {
 };
 
 type Engine = LocalWorker['runtime'];
-function fakeRuntime(paths: StudioPaths) {
+export function fakeRuntime(paths: StudioPaths) {
   const state = { alive: false, recovering: false };
   const connection = new WorkerConnection(paths);
   const status = vi

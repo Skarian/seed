@@ -160,6 +160,7 @@ export async function createApp(options: {
   providerFetch?: typeof fetch;
   chatFetch?: typeof fetch;
   localSetup?: LocalSetupService;
+  localRuntime?: LocalWorker['runtime'];
 }) {
   const { paths } = options;
   const access = new HttpAccess(paths, options.host ?? '127.0.0.1', options.port);
@@ -183,7 +184,8 @@ export async function createApp(options: {
     };
     const pool = new WorkerPool(db, new Loras(paths), dependencies, diagnostics);
     const localSetup = options.localSetup ?? new LocalSetup(paths);
-    if (!options.poolDependencies) pool.local = new LocalWorker(db, paths, { diagnostics });
+    if (!options.poolDependencies || options.localRuntime)
+      pool.local = new LocalWorker(db, paths, { diagnostics, runtime: options.localRuntime });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
     const activity = new Activity(paths);
