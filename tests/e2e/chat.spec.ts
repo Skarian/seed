@@ -73,16 +73,15 @@ test('revise a request before deciding on it', async ({ page }) => {
   await expect(review.getByText('2/2')).toBeVisible();
   await review.getByRole('button', { name: 'Close review' }).click();
 
-  // The card steps back to the revision it replaced, which can no longer be decided.
   const card = page.getByRole('article', { name: 'Text to image request' });
-  await card.getByRole('button', { name: 'Previous request revision' }).click();
-  await expect(card.getByText('1/2')).toBeVisible();
-  await expect(card.getByText('Replaced')).toBeVisible();
-  await expect(card.locator('footer')).toHaveCount(0);
-  await expect(card.getByRole('button', { name: 'Deny' })).toBeHidden();
-  await card.getByRole('button', { name: 'Next request revision' }).click();
-  await expect(card.getByText('2/2')).toBeVisible();
-
+  await expect(card).toHaveCount(1);
+  await expect(card).not.toContainText('2/2');
+  await card.getByRole('button', { name: 'Review request' }).click();
+  await review.getByRole('button', { name: 'Previous revision' }).click();
+  await review.getByRole('button', { name: 'Restore revision' }).click();
+  await card.getByRole('button', { name: 'Review request' }).click();
+  await expect(review.getByText('3/3')).toBeVisible();
+  await review.getByRole('button', { name: 'Close review' }).click();
   await card.getByRole('button', { name: 'Deny' }).click();
   await expect(card.getByText('Denied')).toBeVisible();
 });
