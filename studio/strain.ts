@@ -243,3 +243,30 @@ export function chestContact(v: Float32Array, rig: Rig, scale: number) {
     v[i + 2] += normal.z * push;
   }
 }
+
+export function settle(v: Float32Array, rest: Float32Array, patch: Float32Array) {
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < patch.length; i += 4) {
+      const a = patch[i],
+        b = patch[i + 1],
+        share = patch[i + 2];
+      if (!pass)
+        patch[i + 3] = Math.hypot(
+          rest[a] - rest[b],
+          rest[a + 1] - rest[b + 1],
+          rest[a + 2] - rest[b + 2],
+        );
+      const x = v[a] - v[b],
+        y = v[a + 1] - v[b + 1],
+        z = v[a + 2] - v[b + 2];
+      const length = Math.sqrt(x * x + y * y + z * z);
+      if (length < 1e-7) continue;
+      const amount = 0.42 * (1 - patch[i + 3] / length);
+      for (let k = 0; k < 3; k++) {
+        const delta = (v[a + k] - v[b + k]) * amount;
+        v[a + k] -= delta * share;
+        v[b + k] += delta * (1 - share);
+      }
+    }
+  }
+}

@@ -9,12 +9,12 @@ import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
 import { reliefMap } from './relief.ts';
 import { smoothFolds, shapeFolds, tuck } from './folds.ts';
-import { settle, tissueMasks, fitNavel } from './tissue.ts';
+import { tissueMasks, fitNavel } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
-import { relaxSkin, skinEdges, separate, innerThighs, chestContact } from './strain.ts';
+import { settle, relaxSkin, skinEdges, separate, innerThighs, chestContact } from './strain.ts';
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));

@@ -96,6 +96,7 @@ const region = [
   [3, 12, 4, 14, 15],
   [5, 6, 7, 8, 16],
   [9, 10, 11, 18, 22, 23, 20, 21],
+  [4, 14, 15, 19, 25, 24, 26, 27, 28, 29],
 ];
 const zoom = $('#zoom', HTMLInputElement);
 let built: ReturnType<typeof sculpt>;
@@ -182,8 +183,9 @@ function controls() {
   const labels = ['Height', ...dials];
   labels[4] = entry.gender ? 'Bust' : 'Chest';
   labels[15] = entry.gender ? 'Lift' : 'Upper back';
-  const indices = region[zone];
-  for (const i of entry.gender && zone === 1 ? [...indices, 19] : indices) {
+  labels[19] = 'Upper fullness';
+  labels[25] = 'Lower fullness';
+  for (const i of entry.gender && zone === 1 ? [3, 12] : region[zone]) {
     if (mode.value && (i === 20 || i === 21)) continue;
     const label = labels[i];
     const row = document.createElement('label'),
@@ -236,6 +238,8 @@ function choose(i: number) {
   const clip = $('#motion', HTMLAnchorElement);
   clip.hidden = entry.evaluation === undefined;
   clip.href = 'Forma-Orbit-W' + (1 + Math.floor(idx / 5)) + '.html#' + (idx % 5);
+  $('[data-zone="4"]').hidden = !entry.gender;
+  if (!entry.gender && zone === 4) selectZone(1, true);
   photo.src = entry.photo;
   for (const b of document.querySelectorAll<HTMLButtonElement>('#strip button'))
     b.classList.toggle('active', b.title === entry.name);
@@ -301,8 +305,8 @@ function selectZone(n: number, detail = false) {
   zone = n;
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-zone]'))
     b.classList.toggle('active', Number(b.dataset.zone) === zone);
-  zoom.valueAsNumber = detail ? [1, 1.85, 2.1, 1.65][n] : 1;
-  focus = detail ? [0, 0.204, 0.045, -0.19][n] : 0;
+  zoom.valueAsNumber = detail ? [1, 1.85, 2.1, 1.65, 2.65][n] : 1;
+  focus = detail ? [0, 0.204, 0.045, -0.19, 0.227][n] : 0;
   controls();
   draw();
 }
@@ -353,16 +357,15 @@ gestures(
   zoom,
   (dx, dy) => {
     yaw -= dx * 0.012;
-    if (zoom.valueAsNumber > 1)
-      focus = T.MathUtils.clamp(
-        focus + dy / (0.91 * panel.clientHeight * zoom.valueAsNumber),
-        -0.4,
-        0.4,
-      );
+    const height = 0.91 * panel.clientHeight * zoom.valueAsNumber;
+    if (zoom.valueAsNumber > 1) focus = T.MathUtils.clamp(focus + dy / height, -0.4, 0.4);
     else pitch = T.MathUtils.clamp(pitch + dy * 0.006, -1, 1);
   },
   (t) => {
-    if (!mode.value) selectZone(zoom.valueAsNumber > 1 ? 0 : t < 0.36 ? 1 : t < 0.56 ? 2 : 3, true);
+    if (mode.value) return;
+    if (zoom.valueAsNumber > 1) return selectZone(0, true);
+    const upper = edits[idx].gender && t > 0.18 ? 4 : 1;
+    selectZone(t < 0.36 ? upper : t < 0.56 ? 2 : 3, true);
   },
 );
 $('#sheet').onclick = () => {
@@ -389,11 +392,8 @@ $('#save').onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 };
-group(1);
 const start = roster.findIndex((x) => x.id === location.hash.slice(1));
-if (start >= 0) {
-  group(roster[start].gender);
-  choose(start);
-}
+group(roster[start]?.gender ?? 1);
+if (start >= 0) choose(start);
 layout();
 $('#loading').remove();

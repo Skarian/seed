@@ -80,6 +80,8 @@ function chest(asset: Asset, v: Float64Array, s: Shape) {
     const projection = Math.max(0, flat[i + 1] - tissue[i + 1]);
     const mobile = ease(projection / 0.052);
     const envelope = pad * ease((y - 0.257) / 0.078) * ease((0.481 - y) / 0.101);
+    const wall = falloff((y - 0.245) / 0.156) * ease((0.183 - x) / 0.117) * ease(z / 0.09);
+    v[i + 1] -= 0.028 * s.bustWall * wall;
     const swell = 0.044 * drive + 0.019 * bias;
     const width = 0.32 * s.bustWidth + 0.26 * drive + 0.08 * bias;
     const upper = falloff((y - 0.387) / 0.093) * pad;
@@ -159,8 +161,28 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
     const rise = falloff((dy / height - 0.83) / 1.14) * falloff(dx / (1.4 * span));
     const amount = 0.037 * ease(s.upperPole) + 0.034 * drive;
     const fill = amount * strength * border * rise * ease(dz / depth + 0.86);
-    v[i + 1] -= dz * correction + fill;
-    v[i + 2] += dy * correction;
+    // Shape the underside relative to this side's apex. The footprint
+    // follows material coordinates so a change of lift cannot detach it.
+    const root =
+      border * ease((0.19 - x) / 0.07) * ease((y - 0.195) / 0.09) * ease((0.51 - y) / 0.115);
+    const pole = root * falloff(dx / (1.32 * span)) * ease(dz / depth + 0.7);
+    const round = pole * falloff((dy / height + 0.54) / 0.8);
+    const fold = root * falloff((y - 0.296) / 0.082);
+    v[i + 1] -= dz * correction + fill + 0.024 * s.lowerPole * round;
+    v[i + 2] +=
+      dy * correction +
+      0.028 * s.bustRoot * root +
+      0.021 * s.bustFold * fold -
+      0.008 * s.lowerPole * round;
+    // Use one continuous cap across the apex and both poles.
+    const vertical = (v[i + 2] - centerY - 0.028 * s.bustRoot * root - 0.016) / height;
+    const lateral = (side * v[i] - centerX) / span;
+    const forward = -v[i + 1] - centerZ;
+    const radial = Math.hypot(lateral, vertical / (1 + (0.14 + 0.2 * s.upperPole) * top));
+    const cap =
+      strength * border * ease((forward / depth + 0.04) / 0.56) * ease((1.06 - radial) / 0.42);
+    const target = depth * (1 - 0.68 * radial ** 2) + 0.01 + 0.01 * s.lowerPole * lower;
+    v[i + 1] -= 0.74 * cap * (target - forward);
   }
 }
 
@@ -170,7 +192,9 @@ function spacing(asset: Asset, v: Float64Array, s: Shape) {
   const { chart } = asset;
   const fullness = ease((s.cupsize - 0.46) * 1.91 + 0.8 * s.projection + 0.21 * s.gender);
   const distance =
-    (0.023 + 0.014 * s.weight + 0.007 * s.adipose) * fullness - 0.035 * s.bustSeparation;
+    (0.023 + 0.014 * s.weight + 0.007 * s.adipose) * fullness -
+    0.035 * s.bustSeparation -
+    0.017 * s.bustGap;
   for (let i = 0; i < v.length; i += 3) {
     const x = Math.abs(chart[i]),
       y = chart[i + 1],
@@ -402,32 +426,5 @@ export function fitNavel(v: Float32Array, chart: Float32Array, scale: number) {
     v[i] += w * (p.x - v[i]);
     v[i + 1] += w * (p.y - v[i + 1]);
     v[i + 2] += w * (p.z - v[i + 2]);
-  }
-}
-
-export function settle(v: Float32Array, rest: Float32Array, patch: Float32Array) {
-  for (let pass = 0; pass < 5; pass++) {
-    for (let i = 0; i < patch.length; i += 4) {
-      const a = patch[i],
-        b = patch[i + 1],
-        share = patch[i + 2];
-      if (!pass)
-        patch[i + 3] = Math.hypot(
-          rest[a] - rest[b],
-          rest[a + 1] - rest[b + 1],
-          rest[a + 2] - rest[b + 2],
-        );
-      const x = v[a] - v[b],
-        y = v[a + 1] - v[b + 1],
-        z = v[a + 2] - v[b + 2];
-      const length = Math.sqrt(x * x + y * y + z * z);
-      if (length < 1e-7) continue;
-      const amount = 0.42 * (1 - patch[i + 3] / length);
-      for (let k = 0; k < 3; k++) {
-        const delta = (v[a + k] - v[b + k]) * amount;
-        v[a + k] -= delta * share;
-        v[b + k] += delta * (1 - share);
-      }
-    }
   }
 }

@@ -29,6 +29,12 @@ export const dials = [
   'Knee bend',
   'Lower fullness',
   'Fold height',
+  'Root height',
+  'Lower pole',
+  'Underbust height',
+  'Base width',
+  'Spacing',
+  'Chest wall',
 ];
 // Larger seats with thick thighs need a longer transition. The correction
 // fades toward both limits so the artist still has the full travel.
@@ -58,8 +64,8 @@ export function body(gender: number, height: number, values: number[]): Shape {
     elevation = 0,
     fullnessDial = 0,
   ] = values;
-  const lower = values[21] ?? 0,
-    fold = values[22] ?? 0;
+  const [lower = 0, fold = 0, root = 0, pole = 0, under = 0, width = 0, spacing = 0, wall = 0] =
+    values.slice(21);
   // Weight selects the base frame. Vary the thickness of the layer over
   // muscle independently, even on a large frame.
   const fat = Math.min(
@@ -79,7 +85,7 @@ export function body(gender: number, height: number, values: number[]): Shape {
     muscle: 0.5 + 0.5 * tone,
     adipose: fat,
     relief: 0.49 + 0.48 * tone - 0.27 * softness,
-    shoulders: (span > 0 ? 0.67 : 0.22) * span + 0.02 * strength - 0.06,
+    shoulders: 0.22 * span + 0.45 * Math.max(0, span) + 0.02 * strength - 0.06,
     ribcage: 0.36 * span + 0.16 * mass + 0.14 * chest,
     deltMass: 0.38 * tone + 0.15 * span + 0.22 * strength,
     back: 0.32 * tone + 0.08 * span + 0.19 * lift * (1 - gender),
@@ -90,7 +96,12 @@ export function body(gender: number, height: number, values: number[]): Shape {
     projection: 0.07 * fullness + curve * 0.61 + 0.36 * projection * fullness,
     upperPole: (0.63 + 0.14 * lift + 0.14 * curve + 0.55 * fullnessDial) * fullness,
     bustLift: (0.4 + 0.6 * lift) * fullness,
-    bustWidth: (0.48 + 0.21 * fat + 0.17 * lift) * fullness + 0.32 * curve,
+    bustRoot: root * fullness,
+    bustWall: wall * gender,
+    lowerPole: pole * fullness,
+    bustFold: under * fullness,
+    bustWidth: (0.48 + 0.21 * fat + 0.17 * lift + 0.51 * width) * fullness + 0.32 * curve,
+    bustGap: spacing * fullness,
     firmness: 0.58 + 0.16 * tone - 0.16 * fat + 0.27 * tension,
     waist: (waist > 0 ? 0.49 : 0.19) * waist - 0.08 + 0.04 * mass + 0.105 * breadth,
     flank: 0.46 * waist + 0.11 * mass + 0.21 * breadth,
@@ -102,7 +113,7 @@ export function body(gender: number, height: number, values: number[]): Shape {
     hips: 0.34 * hips + 0.085 * mass,
     outerHip: 0.42 * hips - 0.12 * curveHip,
     highHip: 0.16 * hips - 0.065 * breadth + 0.29 * curveHip,
-    glutes: (seat > 0 ? 0.32 : 0.3) * seat + 0.07 * strength,
+    glutes: 0.3 * seat + 0.02 * Math.max(0, seat) + 0.07 * strength,
     seatDepth: (seat > 0 ? 0.64 : 0.35) * seat,
     seatFullness: lower,
     foldHeight: fold - (1 - Math.abs(fold)) * foldOffset(values),
@@ -278,6 +289,7 @@ export function sculpt(
   const { rig, prepared, mask } = prepare(asset, { shape });
   const clearance =
     (alignment.elbow ?? 0) +
+    0.085 * Math.max(0, shape.bustRoot - shape.bustFold - 0.7) +
     0.35 * Math.max(0, shape.armFat + shape.arms + shape.flank * 0.45 - 0.53) +
     0.21 * Math.max(0, shape.adipose - 0.48) +
     0.19 * Math.max(0, shape.armMass + shape.shoulders - 0.47) +

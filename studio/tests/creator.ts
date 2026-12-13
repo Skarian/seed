@@ -6,7 +6,7 @@ import { surface } from '../surface.ts';
 import { library } from '../library.ts';
 import { asset, sub, enclosed, assertClear } from './model.ts';
 import { body, sculpt, dials } from '../creator.ts';
-import { landmarks, posterior } from '../tools/profile.ts';
+import { landmarks, silhouette } from '../tools/profile.ts';
 import { initial, readStudy } from '../study.ts';
 for (const gender of [0, 1]) {
   await test('Character Lab dial endpoints and study round trip, frame ' + gender, () => {
@@ -55,7 +55,7 @@ for (const gender of [0, 1]) {
         );
         assert.equal(fit.outline.length, 32);
         assert.ok(fit.outline.every(Number.isFinite));
-        if (dial === 'Fullness' && !gender) assert.deepEqual(fit.profile, profile);
+        if ((dial === 'Fullness' || index >= 23) && !gender) assert.deepEqual(fit.profile, profile);
         else
           assert.ok(
             fit.profile.some((v, i) => Math.abs(v - profile[i]) > 0.0001),
@@ -135,7 +135,7 @@ await test('The glute fold moves independently of peak height on a full thigh', 
     const { result } = sculpt(asset, 1, 169, x, { stance: 0.165, reach: 0.35 });
     sub.update(result.vertices, result.settings);
     assertClear('Body');
-    return landmarks(posterior(sub.positions, sub.triangles));
+    return landmarks(silhouette(sub.positions, sub.triangles, 'seat'));
   };
   const low = measure(-1, 0),
     high = measure(1, 0);
@@ -145,4 +145,23 @@ await test('The glute fold moves independently of peak height on a full thigh', 
     full = measure(0, 1);
   assert.ok(full.edge[low.fold - 6] > lean.edge[low.fold - 6] + 1);
   assert.ok(Math.abs(full.fold - lean.fold) <= 4);
+});
+
+await test('Bust controls place the apex and fold independently and fill the lower contour', () => {
+  const sample = (index: number, value: number) => {
+    const x = dials.map(() => 0);
+    x[3] = 0.35;
+    x[index] = value;
+    const { result } = sculpt(asset, 1, 170, x, { stance: 0.155, reach: 0.34 });
+    sub.update(result.vertices, result.settings);
+    assertClear('Body');
+    return landmarks(silhouette(sub.positions, sub.triangles, 'chest'));
+  };
+  assert.ok(sample(23, -1).peak > sample(23, 1).peak + 8);
+  assert.ok(sample(24, 1).edge[55] > sample(24, -1).edge[55] + 2);
+  const low = sample(25, -1),
+    high = sample(25, 1);
+  assert.ok(low.fold > high.fold + 5);
+  assert.ok(Math.abs(low.peak - high.peak) <= 2);
+  assert.ok(sample(28, 1).edge[70] > sample(28, -1).edge[70] + 4);
 });

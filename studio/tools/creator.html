@@ -460,6 +460,9 @@
         border-radius: 8px;
         padding: 4px;
       }
+      #tabs:has([data-zone='4']:not([hidden])) {
+        grid-template-columns: repeat(5, 1fr);
+      }
       #tabs button {
         border: 0;
         font-size: 13px;
@@ -671,7 +674,8 @@
 
         <nav id="tabs">
           <button data-zone="0" class="active">Build</button><button data-zone="1">Upper</button
-          ><button data-zone="2">Core</button><button data-zone="3">Legs</button>
+          ><button data-zone="4">Bust</button><button data-zone="2">Core</button
+          ><button data-zone="3">Legs</button>
         </nav>
         <div id="sliders"></div>
         <div class="metric">

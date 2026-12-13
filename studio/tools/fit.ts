@@ -4,7 +4,7 @@ import { Matrix } from 'ml-matrix';
 import fs from 'node:fs';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
-import { landmarks, posterior } from './profile.ts';
+import { landmarks, silhouette } from './profile.ts';
 import { lineup } from './lineup.ts';
 const wave = process.argv.includes('--wave2');
 const folder = wave ? '.local/wave2/' : '.local/creator/';
@@ -12,6 +12,7 @@ const schema = S.Record(
   S.String(),
   S.Array(
     S.Object({
+      chest: S.Optional(S.Array(S.Number(), { minItems: 91, maxItems: 91 })),
       rear: S.Optional(S.Array(S.Number(), { minItems: 111, maxItems: 111 })),
       outline: S.Optional(S.Array(S.Number(), { minItems: 32, maxItems: 32 })),
       extra: S.Array(S.Number()),
@@ -169,7 +170,7 @@ for (const [id, views] of Object.entries(targets)) {
     for (let it = 0; it < 7; it++) {
       // Bounded least squares on a local finite-difference approximation. Re-evaluate each proposed step on the actual mesh.
       const cols = x.map((v, i) => {
-        if (i === 16) return error(pred, target).fill(0);
+        if (i === 16 || i >= 23) return error(pred, target).fill(0);
         const u = x.slice(),
           d = v > 0.88 ? -0.1 : 0.1;
         u[i] += d;
@@ -224,7 +225,7 @@ for (const [id, views] of Object.entries(targets)) {
       next[22] = fold;
       const { result } = sculpt(asset, g, h, next, { stance, reach });
       sub.update(result.vertices, result.settings);
-      const shape = landmarks(posterior(sub.positions, sub.triangles));
+      const shape = landmarks(silhouette(sub.positions, sub.triangles, 'seat'));
       const turn = Math.abs(shape.fold - reference.fold);
       if (turn > maxTurn) return;
       let loss = 0;
@@ -262,6 +263,48 @@ for (const [id, views] of Object.entries(targets)) {
         [1, 1],
       ])
         trial(baseFull + a * step, baseFold + b * step);
+    }
+  }
+  // Match the upper slope, apex and return to the ribcage independently.
+  // A side view cannot identify medial spacing or attachment width.
+  if (g && views[1].chest) {
+    const ref = landmarks(views[1].chest);
+    const original = x.slice();
+    let best = Infinity,
+      peakLimit = Infinity,
+      foldLimit = Infinity;
+    const evaluate = (index: number, value: number) => {
+      if (Math.abs(value) > 1) return;
+      const next = x.slice();
+      next[index] = value;
+      const { result } = sculpt(asset, g, h, next, { stance, reach });
+      sub.update(result.vertices, result.settings);
+      const profile = landmarks(silhouette(sub.positions, sub.triangles, 'chest'));
+      const peak = Math.abs(profile.peak - ref.peak),
+        fold = Math.abs(profile.fold - ref.fold);
+      if (peak > peakLimit || fold > foldLimit) return;
+      let loss = 8 * peak ** 2 + 15 * fold ** 2;
+      for (let j = 9; j <= Math.min(89, ref.fold + 7); j++) {
+        const distance = profile.edge[j] - ref.edge[j];
+        loss +=
+          (j < ref.peak ? 1 : 2.1) * (distance ** 2 + 24 * (profile.slope[j] - ref.slope[j]) ** 2);
+      }
+      loss += next.reduce((sum, v, i) => sum + 5 * (v - original[i]) ** 2, 0);
+      if (loss >= best) return;
+      if (!Number.isFinite(best)) {
+        peakLimit = Math.max(peak, 1);
+        foldLimit = Math.max(fold, 1);
+      }
+      best = loss;
+      x[index] = value;
+    };
+    evaluate(23, x[23]);
+    for (const step of [0.43, 0.25, 0.16, 0.09, 0.05]) {
+      for (const index of [28, 25, 23, 24, 13, 18, 14]) {
+        const current = x[index];
+        evaluate(index, current - step);
+        evaluate(index, current + step);
+      }
     }
   }
   // Keep the fitted shape. If the arms collide, open both elbows in
