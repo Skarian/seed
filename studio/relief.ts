@@ -1,45 +1,9 @@
 import { MathUtils, Vector3, type Quaternion } from 'three';
 import type { Asset, Shape } from './types.ts';
 
-export function reliefScale(s: Shape) {
-  return (
-    (s.relief *
-      (0.29 + 0.95 * s.muscle) *
-      (1 - 0.77 * s.weight * (1 - 0.88 * s.muscle * s.relief)) *
-      (1 - 0.55 * s.adipose) *
-      s.height) /
-    170
-  );
-}
+import { reliefScale, thighRelief, kneeRelief } from './leg-relief.ts';
 const bell = (t: number) => Math.exp(-t * t);
 const ramp = (t: number) => Math.max(0, Math.min(1, t));
-export function kneeRelief(x: number, y: number, z: number) {
-  const knee = x - 0.143 + 0.09 * (y + 0.433);
-  const shin = ramp((z - 0.019) / 0.052) * bell(knee / 0.036);
-  const patella = shin * (0.013 * bell((y + 0.422) / 0.032) - 0.002 * bell((y + 0.461) / 0.019));
-  const tibia = shin * 0.003 * bell((y + 0.574) / 0.124) * bell(knee / 0.019);
-  const condyle =
-    0.0035 *
-    bell((Math.abs(knee) - 0.042) / 0.02) *
-    bell((y + 0.431) / 0.031) *
-    bell((z - 0.04) / 0.049);
-  // The medial calf head extends farther down the shin than the lateral head.
-  const rear = ramp((0.006 - z) / 0.04);
-  const calf = x - 0.15 + 0.096 * (y + 0.54);
-  const medial = bell((calf + 0.024) / 0.029) * bell((y + 0.582) / 0.105);
-  const lateral = bell((calf - 0.026) / 0.03) * bell((y + 0.552) / 0.092);
-  const hollow = bell(calf / 0.034) * bell((y + 0.414) / 0.039);
-  return patella + tibia + condyle + rear * (0.009 * medial + 0.006 * lateral - 0.004 * hollow);
-}
-export function thighRelief(x: number, y: number, z: number) {
-  return (
-    ramp((z + 0.01) / 0.09) *
-    (0.011 * bell((x - 0.119 + 0.044 * (y + 0.29)) / 0.048) * bell((y + 0.235) / 0.122) +
-      0.007 * bell((x - 0.17 + 0.085 * (y + 0.28)) / 0.034) * bell((y + 0.251) / 0.108) +
-      0.009 * bell((x - 0.089) / 0.032) * bell((y + 0.349) / 0.055) -
-      0.004 * bell((x - 0.075 + 0.14 * (y + 0.245)) / 0.02) * bell((y + 0.247) / 0.088))
-  );
-}
 function armRelief(x: number, y: number, z: number, front: number) {
   const radial = x - 0.218 + 0.89 * (y - 0.41);
   const delt = 0.008 * bell((radial - 0.048) / 0.052) * bell((y - 0.427) / 0.077) * bell(z / 0.066);
@@ -153,8 +117,10 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const notch = 0.004 * bell(x / 0.019) * bell((y - 0.481) / 0.022) * front;
     const bone = kneeRelief(x, y, z) + ankle + elbow + socket + torso - notch;
     const tone = abdomen + back + thigh + armRelief(x, y, z, front);
-    if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) < 0.000045) continue;
-    marks.push(i, tone, pec, bone);
+    const shoulder = bell((x - 0.213 + 0.69 * (y - 0.42)) / 0.072) * bell((y - 0.422) / 0.103);
+    const contour = 1.55 * collar - 0.004 * shoulder * MathUtils.smoothstep(z, -0.022, 0.042);
+    if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) + Math.abs(contour) < 0.000045) continue;
+    marks.push(i, tone, pec, bone, contour);
     active[i / 3] = 1;
   }
   const faces: number[] = [];
@@ -169,10 +135,16 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const force = reliefScale(s);
     const landmark = (s.height / 170) * (1 - 0.45 * s.weight - 0.28 * s.adipose);
     const flat = 1 - ramp((s.cupsize - 0.45) * 2 + s.gender * 0.76 + s.projection);
+    // Keep the shoulder fold clear of the upper arm on full builds in forward reach.
+    const frame =
+      s.gender *
+      landmark *
+      (1 - s.muscle * 0.65) *
+      (1 - MathUtils.smoothstep(s.cupsize, 0.72, 0.92));
     const height = (i: number) =>
-      force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3];
+      force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3] + frame * marks[i + 4];
     if (thickness) {
-      for (let i = 0; i < marks.length; i += 4) thickness[marks[i] / 3] = Math.max(0, height(i));
+      for (let i = 0; i < marks.length; i += 5) thickness[marks[i] / 3] = Math.max(0, height(i));
       return;
     }
     normals.fill(0);
@@ -191,7 +163,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
         normals[j + 2] += b.z;
       }
     }
-    for (let i = 0; i < marks.length; i += 4) {
+    for (let i = 0; i < marks.length; i += 5) {
       const j = marks[i];
       const d = height(i);
       a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
@@ -214,6 +186,7 @@ type Patch = WeakMap<
   }[]
 >;
 const caps: Patch = new WeakMap(),
+  supported: Patch = new WeakMap(),
   thighs: Patch = new WeakMap();
 export function fairChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion) {
   const size = s.cupsize + 0.48 * s.projection;
@@ -226,7 +199,7 @@ export function fairChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion
   if (!strength) return;
   const soften = strength * supportChest(v, asset, s, q);
   fair(v, asset, s.height / 170, caps, [strength, strength]);
-  if (soften) fair(v, asset, s.height / 170, caps, [soften, soften]);
+  if (soften) fair(v, asset, s.height / 170, supported, [soften, soften]);
 }
 export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion) {
   const size = s.cupsize + 0.48 * s.projection;
@@ -258,8 +231,9 @@ export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quatern
   const bridge = MathUtils.clamp((sample(0.076, 0.107) - sample(0, 0.018)) / scale, 0, 0.048);
   // Carry fullness down the inner arc and taper it before the oblique silhouette.
   const pole = MathUtils.smoothstep(s.lowerPole, -0.15, 0.65);
-  const reach = bridge * (0.92 + 0.21 * pole),
-    radius = 0.036 + 0.016 * pole;
+  const fullness = MathUtils.smoothstep(s.upperPole, 0.29, 0.76);
+  const reach = bridge * (0.92 + 0.03 * fullness + 0.21 * pole),
+    radius = 0.036 + 0.003 * fullness + 0.016 * pole;
   const rows: number[] = [],
     weights: number[] = [];
   for (let j = 0; j < folds.length;) {
@@ -282,28 +256,44 @@ export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quatern
     const depth =
       reach * bell((y - 0.371 + 0.01 * pole) / 0.059) * bell(x / radius) * front +
       0.014 * pole * bell((y - 0.357) / 0.044) * bell((x - 0.034) / 0.07) * front;
+    // Blend the upper root into the chest wall without extending the fold.
+    const slope =
+      front *
+      (0.014 * bell((y - 0.451) / 0.044) * bell((x - 0.064) / 0.078) -
+        0.013 * bell((y - 0.412) / 0.046) * bell((x - 0.131) / 0.044));
+    const round =
+      front *
+      (0.004 * bell((y - 0.36) / 0.047) * bell((x - 0.103) / 0.031) -
+        0.002 * bell((y - 0.367) / 0.045) * bell((x - 0.062) / 0.035));
     const taper =
-      (0.003 * band + 0.009 * pole * bell((y - 0.34) / 0.032)) *
+      (0.003 * band + (0.009 - 0.003 * fullness) * pole * bell((y - 0.34) / 0.032)) *
       bell((x - 0.12) / 0.025) *
       MathUtils.smoothstep(z, 0.065, 0.122);
-    p.set(Math.sign(c[i]) * (0.023 + 0.01 * pole) * band * flank, lift, depth - taper)
+    p.set(
+      Math.sign(c[i]) * (0.023 + (0.01 + 0.001 * fullness) * pole) * band * flank,
+      lift + fullness * 0.009 * bell((x - 0.13) / 0.028) * bell((y - 0.315) / 0.035) * front,
+      depth - taper + fullness * (slope + round),
+    )
       .applyQuaternion(q)
-      .multiplyScalar(support * scale);
+      .multiplyScalar(support * scale * (1 - MathUtils.smoothstep(y, 0.457, 0.48)));
     v[i] += p.x;
     v[i + 1] += p.y;
     v[i + 2] += p.z;
-    if (z > 0.077 && x < 0.085 && y > 0.29 && y < 0.46) {
+    if (z > 0.077 && x < 0.17 && y > 0.29 && y < 0.46) {
+      const upper =
+        0.22 * fullness * bell((y - 0.415) / 0.035) * (1 - MathUtils.smoothstep(x, 0.1, 0.16));
       rows.push(row);
       weights.push(
         support *
           0.7 *
-          (1 - MathUtils.smoothstep(x, 0.015, 0.085)) *
+          (1 - MathUtils.smoothstep(x, 0.015, 0.085) * (1 - upper)) *
+          MathUtils.smoothstep(z, 0.077, 0.107) *
           MathUtils.smoothstep(y, 0.29, 0.35) *
           (1 - MathUtils.smoothstep(y, 0.404, 0.46)),
       );
     }
   }
-  // Relax only the compressed midline rings. Read all neighbours
+  // Relax the compressed midline and upper attachment. Read all neighbours
   // before moving a ring so vertex ordering cannot bias either side.
   const next = new Float32Array(rows.length * 3);
   for (let pass = 0; pass < 7; pass++) {
@@ -336,6 +326,7 @@ function fair(v: Float32Array, asset: Asset, scale: number, cache: Patch, streng
       const x = Math.abs(chart[i]),
         y = chart[i + 1],
         z = chart[i + 2];
+      const guided = cache === supported;
       // Leave the hip fold, inner contact, hamstrings and knee anchored.
       const weight =
         cache === thighs
@@ -345,19 +336,23 @@ function fair(v: Float32Array, asset: Asset, scale: number, cache: Patch, streng
             ramp((z + 0.032) / 0.076)
           : ramp((z - 0.076) / 0.045) *
             ramp((y - 0.294) / 0.036) *
-            ramp((0.45 - y) / 0.06) *
-            (1 - ramp((x - 0.106) / 0.033) * ramp((y - 0.35) / 0.032)) *
-            ramp((x - 0.024) / 0.035) *
+            ramp(((guided ? 0.478 : 0.45) - y) / 0.06) *
+            (1 -
+              ramp((x - (guided ? 0.127 : 0.106)) / (guided ? 0.03 : 0.033)) *
+                ramp((y - 0.35) / 0.032)) *
+            ramp((x - (guided ? 0.023 : 0.024)) / 0.035) *
             ramp((0.176 - x) / 0.04);
       if (!weight) continue;
       const ring: number[] = [];
       rings.set(i, ring);
+      const side = Number(chart[i] > 0),
+        normal = new Vector3();
       points.push({
-        side: Number(chart[i] > 0),
+        side,
         index: i,
         weight,
         ring,
-        normal: new Vector3(),
+        normal,
         step: 0,
         mobility: 0,
       });

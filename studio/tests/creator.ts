@@ -329,3 +329,31 @@ await test('Compact support follows the chest frame and preserves wide and unsup
     assert.deepEqual(control, result.vertices);
   }
 });
+
+await test('Supported upper fullness rolls inward at the arm and fills the upper root', () => {
+  const x = dials.map(() => 0);
+  x[30] = 1;
+  const { result, shape } = sculpt(asset, 1, 170, x, { stance: 0.18, reach: 0.38 });
+  const high = result.vertices.slice(),
+    low = high.slice();
+  supportChest(high, asset, { ...shape, upperPole: 1 }, new Quaternion());
+  supportChest(low, asset, { ...shape, upperPole: 0 }, new Quaternion());
+  const sums = [0, 0],
+    counts = [0, 0];
+  for (let i = 0; i < high.length; i += 3) {
+    const lateral = Math.abs(asset.chart[i]),
+      y = asset.chart[i + 1];
+    if (asset.chart[i + 2] < 0.07) continue;
+    const region =
+      lateral < 0.08 && y > 0.43 && y < 0.46
+        ? 0
+        : lateral > 0.12 && lateral < 0.15 && y > 0.39 && y < 0.42
+          ? 1
+          : -1;
+    if (region < 0) continue;
+    sums[region] += high[i + 2] - low[i + 2];
+    counts[region]++;
+  }
+  assert.ok(sums[0] / counts[0] > 0.003);
+  assert.ok(sums[1] / counts[1] < -0.002);
+});

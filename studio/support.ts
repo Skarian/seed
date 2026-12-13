@@ -1,5 +1,5 @@
 import { surface } from './surface.ts';
-import { reliefScale, thighRelief, kneeRelief } from './relief.ts';
+import { reliefScale, thighRelief, kneeRelief } from './leg-relief.ts';
 import { smoothFolds } from './folds.ts';
 import { relaxSkin } from './strain.ts';
 import type { Rig, Pose, Shape } from './types.ts';
