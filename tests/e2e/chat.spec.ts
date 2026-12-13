@@ -6,6 +6,7 @@ import {
   expectChat,
   expectWorkerStatus,
   openContextMenu,
+  prompt,
   send,
   sidebar,
 } from './support/ui.js';
@@ -36,6 +37,7 @@ test('describe an image, approve the request and get the result', async ({ page 
 });
 
 test('switching modes restores the chat for that mode', async ({ page }) => {
+  await prompt(page).fill('Standard draft');
   await page.goto('/chat');
   await send(page, 'A mountain lake at dawn please');
   await expect(page).toHaveURL(/chat\?chat=/);
@@ -43,10 +45,14 @@ test('switching modes restores the chat for that mode', async ({ page }) => {
   const side = await sidebar(page);
   await side.getByRole('button', { name: 'Seed', exact: true }).click({ delay: 1000 });
   await expect(page).toHaveURL(/\/chat$/);
+  await page.goto('/');
+  await expect(prompt(page)).toHaveValue('');
   await page.goto(original);
   await expect(page.getByRole('heading', { name: 'What shall we create today?' })).toBeVisible();
   await clickInSidebar(page, 'Return to Seed');
   await expect(page).toHaveURL(original);
+  await page.goto('/');
+  await expect(prompt(page)).toHaveValue('Standard draft');
 });
 
 test('revise a request before deciding on it', async ({ page }) => {

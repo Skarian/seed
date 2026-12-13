@@ -11,11 +11,12 @@ import { registerAdmin } from '../admin/routes.js';
 import { chatCredential } from '../chat/credentials.js';
 import { registerChats } from '../chat/routes.js';
 import { Chats } from '../chat/service.js';
-import { openDatabase } from '../core/db.js';
+import { Mode } from '../../shared/contracts/common.js';
+import { metadataSql, openDatabase } from '../core/db.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { fail } from '../core/http.js';
 import { packageRoot } from '../core/runtime.js';
-import { isRecord, parseJson, prepareStorage, type StudioPaths } from '../core/storage.js';
+import { matches, isRecord, parseJson, prepareStorage, type StudioPaths } from '../core/storage.js';
 import { Activity } from '../jobs/activity.js';
 import { Jobs } from '../jobs/jobs.js';
 import { registerJobs } from '../jobs/routes.js';
@@ -35,6 +36,12 @@ import { upgradeConfig } from './config-upgrade.js';
 import { acquireCoordinator } from './coordinator-lock.js';
 
 declare module 'fastify' {
+  interface FastifyContextConfig {
+    resource?: 'assets' | 'chats' | 'jobs' | 'collections';
+  }
+  interface FastifyRequest {
+    mode: Mode;
+  }
   interface FastifyInstance {
     /** Lets the entry point record failures that happen after the app is built. */
     seedDiagnostics: Diagnostics;
@@ -102,6 +109,48 @@ async function serveWebApp(app: FastifyInstance, webRoot: string) {
     });
 }
 
+function registerScope(app: FastifyInstance, db: ReturnType<typeof openDatabase>, jobs: Jobs) {
+  app.decorateRequest('mode', 'sfw');
+  const owner = {
+    assets: db.prepare<[string], { mode: string }>(
+      `SELECT COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw') mode FROM assets WHERE id=?`,
+    ),
+    collections: db.prepare<[string], { mode: string }>('SELECT mode FROM collections WHERE id=?'),
+    chats: db.prepare<[string], { mode: string }>('SELECT mode FROM chats WHERE id=?'),
+  };
+  app.addHook('preValidation', (request, reply, done) => {
+    const { query, body, headers } = request;
+    const requested = isRecord(query) ? query.mode : undefined;
+    const supplied = isRecord(body) ? body.mode : undefined;
+    const mode = headers['x-seed-mode'] ?? requested ?? supplied ?? 'sfw';
+    if (
+      !matches(Mode, mode) ||
+      (requested !== undefined && requested !== mode) ||
+      (supplied !== undefined && supplied !== mode)
+    ) {
+      void fail(reply, 400, 'invalid_request', 'Check the request mode.');
+      return;
+    }
+    request.mode = mode;
+    done();
+  });
+  app.addHook('preValidation', (request, reply, done) => {
+    const { params, mode } = request;
+    const { resource } = request.routeOptions.config;
+    if (!resource || !isRecord(params)) return done();
+    const id = params.id ?? params['*'];
+    if (typeof id !== 'string') return done();
+    const stored = resource === 'jobs' ? jobs.get(id)?.request.mode : owner[resource].get(id)?.mode;
+    if (
+      (stored !== undefined && stored !== mode) ||
+      (params['*'] !== undefined && stored === undefined) ||
+      (typeof params.collectionId === 'string' &&
+        owner.collections.get(params.collectionId)?.mode !== mode)
+    )
+      void fail(reply, 404, 'not_found', 'Not found.');
+    else done();
+  });
+}
 export async function createApp(options: {
   paths: StudioPaths;
   port: number;
@@ -137,7 +186,7 @@ export async function createApp(options: {
     if (!options.poolDependencies) pool.local = new LocalWorker(db, paths, { diagnostics });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
-    const activity = new Activity(paths);
+    const activity = new Activity(paths, jobs, imports);
     const chats = new Chats(db, paths, jobs, options.chatFetch);
     const sweepCaches = () =>
       sweepMediaCaches(db, paths, jobs, (failure) =>
@@ -197,6 +246,7 @@ export async function createApp(options: {
         ? fail(reply, statusCode, 'invalid_request', 'Check the request and try again.')
         : fail(reply, 500, 'internal_error', 'seed could not complete this request.');
     });
+    registerScope(app, db, jobs);
     registerLibrary(app, db, paths, jobs.media, jobs, sweepCaches, (code) =>
       record('media.delete_cleanup', { code }, 'warn'),
     );

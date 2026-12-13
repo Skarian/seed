@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ChatSummary } from '../shared/contracts/chat.js';
-import type { Mode } from '../shared/contracts/common.js';
+import { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { WorkerClass } from '../shared/contracts/pool.js';
 import type { WorkflowId } from '../shared/studio.js';
@@ -13,9 +13,15 @@ import {
 import type { LibraryKind } from './library-api.js';
 import { navigate } from './router.js';
 
-// Same draft key and shape as the previous app, so saved drafts carry over.
 const modeKey = 'seed.alternate';
-const draftsKey = 'seed.drafts.v3';
+const initial = readAlternate();
+export const currentMode: Mode = initial
+  ? (Mode.enum.find((value) => value !== 'sfw') ?? 'sfw')
+  : 'sfw';
+export const storageKey = (key: string) => (currentMode === 'sfw' ? key : key + '.' + currentMode);
+const draftsKey = storageKey('seed.drafts.v3');
+export const modeUrl = (url: string) =>
+  currentMode === 'sfw' ? url : url + (url.includes('?') ? '&' : '?') + 'mode=' + currentMode;
 
 function readAlternate() {
   try {
@@ -24,6 +30,10 @@ function readAlternate() {
     return false;
   }
 }
+if (typeof window !== 'undefined')
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && readAlternate() !== initial) location.reload();
+  });
 function readDrafts() {
   try {
     return restoreDrafts(JSON.parse(localStorage.getItem(draftsKey) ?? '{}'));
@@ -39,7 +49,7 @@ type WorkersDialog = {
   workerId?: string;
 };
 
-/** Library filters: the collection is kept per mode, the rest is shared. Not persisted. */
+/** Library filters live only for this page session. */
 type LibraryView = {
   kind: LibraryKind;
   favorites: boolean;
@@ -85,14 +95,20 @@ export const useStore = create<State>()((set, get) => {
   const replaceDraft = (workflow: WorkflowId, draft: GenerationDraft) =>
     set((state) => ({ drafts: { ...state.drafts, [workflow]: draft } }));
   return {
-    alternate: readAlternate(),
+    alternate: initial,
     setAlternate: (alternate) => {
-      set({ alternate, activityOpen: false, attachment: null, chatDialog: null });
+      // A new document discards pending callbacks, streams, dialogs and query caches together.
       try {
         sessionStorage.setItem(modeKey, String(alternate));
       } catch {
-        /* Keep working in memory. */
+        return;
       }
+      history.replaceState(
+        null,
+        '',
+        location.pathname.startsWith('/chat') ? '/chat' : location.pathname,
+      );
+      location.reload();
     },
     activityOpen: false,
     setActivityOpen: (activityOpen) => set({ activityOpen }),
@@ -161,4 +177,4 @@ useStore.subscribe((state, previous) => {
   if (unsaved !== state.draftsUnsaved) useStore.setState({ draftsUnsaved: unsaved });
 });
 
-export const useMode = (): Mode => useStore((state) => (state.alternate ? 'nsfw' : 'sfw'));
+export const useMode = (): Mode => currentMode;

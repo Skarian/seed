@@ -1,3 +1,4 @@
+import { Mode } from '../shared/contracts/common.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -202,7 +203,8 @@ describe('asset favorites and collections', () => {
     await favorite('video');
     await include('video', collection.id);
     asset('other-mode', 'image', { mode: 'nsfw' });
-    await favorite('other-mode');
+    expect((await favorite('other-mode')).statusCode).toBe(404);
+    db.prepare('INSERT INTO asset_favorites VALUES (?)').run('other-mode');
     const query = `?mode=sfw&kind=image&favorites=true&collection_id=${collection.id}`;
     const first = (await listing(query)).json<LibraryPage>();
     expect(first.items).toHaveLength(50);
@@ -237,7 +239,10 @@ describe('asset favorites and collections', () => {
 
   it('enforces collection names and mode boundaries', async () => {
     const standard = await createCollection('Ideas'),
-      spicy = await createCollection('ideas', 'nsfw');
+      second = await createCollection(
+        'ideas',
+        Mode.enum.find((value) => value !== 'sfw'),
+      );
     expect((await send('POST', 'collections', { name: ' IDEAS ', mode: 'sfw' })).statusCode).toBe(
       409,
     );
@@ -256,26 +261,24 @@ describe('asset favorites and collections', () => {
       ).json(),
     ).toMatchObject({ name: 'Favorites to print' });
     asset('frame', 'image', { mode: 'nsfw' });
-    expect((await include('frame', standard.id)).statusCode).toBe(409);
-    expect((await include('frame', spicy.id)).json()).toMatchObject({
-      mode: 'nsfw',
-      collection_ids: [spicy.id],
-    });
-    const frame = await app.inject({ url: '/api/v1/assets/frame', headers: { host } });
-    expect(frame.json()).toMatchObject({ mode: 'nsfw' });
+    for (const target of [standard, second])
+      expect((await include('frame', target.id)).statusCode).toBe(404);
+    expect((await send('PATCH', 'collections/' + second.id, { name: 'Changed' })).statusCode).toBe(
+      404,
+    );
     expect(
-      (await listing('?mode=sfw&collection_id=' + spicy.id)).json<LibraryPage>().items,
+      (await listing('?mode=sfw&collection_id=' + second.id)).json<LibraryPage>().items,
     ).toEqual([]);
     expect(
       (await app.inject({ url: '/api/v1/collections?mode=sfw', headers: { host } }))
         .json<CollectionList>()
         .items.map((item) => item.id),
-    ).not.toContain(spicy.id);
+    ).not.toContain(second.id);
     expect(
       (
         await app.inject({ url: '/api/v1/collections?mode=nsfw', headers: { host } })
       ).json<CollectionList>().items,
-    ).toEqual([{ ...spicy, count: 1 }]);
+    ).toEqual([second]);
   });
 
   it('deletes collection associations only, and cascades asset deletion', async () => {

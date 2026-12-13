@@ -274,6 +274,7 @@ export function selectedAssets(
       ? (chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [])
       : [];
   const selected = [...new Set([...assets, ...mentioned, ...inherited, ...priorInputs])];
+  store.assertAssets(chat, selected);
   if (selected.filter((asset) => store.jobs.media.get(asset)?.kind === 'image').length > 9)
     throw Error('Choose at most nine images for this message.');
   return { selected, assets, text };

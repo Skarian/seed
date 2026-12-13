@@ -208,7 +208,9 @@ export class Media {
       datastore: this.store,
       namingFunction: () => randomUUID(),
       disableTerminationForFinishedUploads: true,
-      onUploadCreate: (_req, upload) => {
+      onUploadCreate: (req, upload) => {
+        if ((req.headers.get('x-seed-mode') ?? 'sfw') !== (upload.metadata?.mode ?? 'sfw'))
+          throw uploadError(400, 'Invalid upload mode.');
         const kind = upload.metadata?.kind,
           size = upload.size ?? 0;
         if (
@@ -270,8 +272,9 @@ export class Media {
       }
     };
     app.all('/api/v1/uploads', handle);
-    app.all('/api/v1/uploads/*', handle);
-    app.get<{ Params: IdParams }>('/api/v1/assets/:id', (req, reply) =>
+    const assetRoute = { config: { resource: 'assets' } } as const;
+    app.all('/api/v1/uploads/*', assetRoute, handle);
+    app.get<{ Params: IdParams }>('/api/v1/assets/:id', assetRoute, (req, reply) =>
       conflict(reply, 'asset_damaged', async () => {
         const item = await this.describe(req.params.id);
         return item

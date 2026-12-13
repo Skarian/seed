@@ -26,7 +26,7 @@ function readPreferences(file: string, candidates: boolean): Result {
       return unreadable('Cannot read remembered resolutions. Try again.');
   }
   if (!isRecord(value))
-    return unreadable('Repair generate-preferences.json before remembering another resolution.');
+    return unreadable('Repair the saved preferences before remembering another resolution.');
   // A retired or unknown size falls back to the default for that family.
   const { image, video } = value;
   return {
@@ -67,7 +67,11 @@ function savePreferences(file: string, change: unknown, candidates: boolean): Re
 }
 
 export function registerGeneratePreferences(app: FastifyInstance, paths: StudioPaths) {
-  const file = path.join(paths.config, 'generate-preferences.json');
+  const file = (mode = 'sfw') =>
+    path.join(
+      paths.config,
+      mode === 'sfw' ? 'generate-preferences.json' : 'generate-preferences.' + mode + '.json',
+    );
   const result = (reply: FastifyReply, action: (candidates: boolean) => Result) => {
     const candidates = process.env.SEED_QUALIFY_RESOLUTIONS === '1',
       preferences = action(candidates);
@@ -76,10 +80,10 @@ export function registerGeneratePreferences(app: FastifyInstance, paths: StudioP
       void fail(reply, status, code, message, status === 503);
     } else void reply.send({ preferences, candidates });
   };
-  app.get('/api/v1/generate-preferences', (_request, reply) => {
-    result(reply, (candidates) => readPreferences(file, candidates));
+  app.get('/api/v1/generate-preferences', (request, reply) => {
+    result(reply, (candidates) => readPreferences(file(request.mode), candidates));
   });
   app.patch('/api/v1/generate-preferences', (request, reply) => {
-    result(reply, (candidates) => savePreferences(file, request.body, candidates));
+    result(reply, (candidates) => savePreferences(file(request.mode), request.body, candidates));
   });
 }

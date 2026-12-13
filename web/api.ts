@@ -1,3 +1,4 @@
+import { currentMode } from './store.js';
 import { useEffect } from 'react';
 import {
   useIsMutating,
@@ -88,7 +89,7 @@ export async function api<T extends object>(
   request: Request = {},
 ): Promise<T> {
   const { body, idempotencyKey, signal } = request;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { 'x-seed-mode': currentMode };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   let response: Response;

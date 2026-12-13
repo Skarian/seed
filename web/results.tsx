@@ -22,10 +22,6 @@ const saved = (job: JobRecord) => job.state === 'completed' && job.outputs.lengt
 
 /** Toasts shown for generations: they belong to the mode they were made in. */
 const notified = new Map<string, string>();
-useStore.subscribe((state, previous) => {
-  if (state.alternate === previous.alternate) return;
-  notified.forEach((_, id) => toast.dismiss(id));
-});
 export function jobIssues(records: JobRecord[]) {
   const issues = records.filter(jobNeedsAttention);
   const failed = issues.filter((job) => requestJobState(job) === 'failed');

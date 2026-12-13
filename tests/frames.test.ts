@@ -1,3 +1,4 @@
+import { Mode } from '../shared/contracts/common.js';
 import { it, expect } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { probe, transcode } from '../server/library/media.js';
 import { checked } from './jobs-fixture.js';
 import { SavedFrame } from '../shared/contracts/library.js';
 
-it('picks original-resolution frames, preserves Spicy mode and notes, and safely deduplicates saves', async () => {
+it('picks original-resolution frames, preserves mode and notes, and safely deduplicates saves', async () => {
   mkdirSync('.local/tests', { recursive: true });
   const root = mkdtempSync(path.resolve('.local/tests/frames-')),
     paths = resolvePaths(root);
@@ -41,7 +42,7 @@ it('picks original-resolution frames, preserves Spicy mode and notes, and safely
       'video',
       'Colour test',
       'media/originals/source.mp4',
-      JSON.stringify({ state: 'ready', mode: 'nsfw', mime_type: 'video/mp4' }),
+      JSON.stringify({ state: 'ready', mode: 'sfw', mime_type: 'video/mp4' }),
       new Date().toISOString(),
     );
     db.prepare('INSERT INTO asset_notes VALUES (?,?,0)').run('source', 'Original note');
@@ -71,7 +72,7 @@ it('picks original-resolution frames, preserves Spicy mode and notes, and safely
     expect(red.json()).toMatchObject({
       width: 320,
       height: 180,
-      mode: 'nsfw',
+      mode: 'sfw',
       source_asset_id: 'source',
       source_time_seconds: 0.5,
     });
@@ -92,11 +93,53 @@ it('picks original-resolution frames, preserves Spicy mode and notes, and safely
       (
         await app.inject({ url: '/api/v1/assets?mode=sfw', headers: { host: headers.host } })
       ).json(),
-    ).toMatchObject({ items: [] });
+    ).toHaveProperty('items.length', 3);
     expect(db.prepare('SELECT note FROM asset_notes WHERE id=?').get(redId)).toEqual({
       note: 'Original note',
     });
     expect(existsSync(file)).toBe(true);
+    const preview = '/api/v1/assets/' + redId + '/preview';
+    expect((await app.inject({ url: preview, headers })).statusCode).toBe(200);
+    for (const mode of Mode.enum.filter((value) => value !== 'sfw')) {
+      const scoped = { ...headers, 'x-seed-mode': mode };
+      for (const url of [
+        preview,
+        '/api/v1/assets/source',
+        '/api/v1/assets/source/content',
+        '/api/v1/assets/source/organization',
+        '/api/v1/notes/source',
+      ])
+        expect((await app.inject({ url, headers: scoped })).statusCode, url).toBe(404);
+      for (const suffix of ['', '/count']) {
+        const response = await app.inject({ url: '/api/v1/assets' + suffix, headers: scoped });
+        expect(response.json()).toMatchObject(suffix ? { count: 0 } : { items: [] });
+      }
+      const batch = async (requestHeaders: Record<string, string>) =>
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/api/v1/assets/previews',
+            headers: requestHeaders,
+            payload: { ids: [redId] },
+          })
+        ).json<unknown>();
+      expect(await batch(headers)).toHaveProperty('images.' + redId);
+      expect(await batch(scoped)).toEqual({ images: {} });
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/api/v1/assets/source/frames',
+            headers: scoped,
+            payload: { time_seconds: 0.5 },
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (await app.inject({ method: 'DELETE', url: '/api/v1/assets/source', headers: scoped }))
+          .statusCode,
+      ).toBe(404);
+    }
     expect(db.prepare('SELECT COUNT(*) AS n FROM jobs').get()).toEqual({ n: 0 });
     writeFileSync(path.join(paths.data, '../outside.txt'), 'private');
     db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(

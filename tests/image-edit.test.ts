@@ -1,3 +1,4 @@
+import { Mode } from '../shared/contracts/common.js';
 import { it, expect } from 'vitest';
 import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
@@ -206,6 +207,10 @@ it('rejects unavailable and hidden source assets before accepting a job', () =>
         'qwen-missing-input-test',
       ),
     ).rejects.toThrow('This input is unavailable.');
+    for (const mode of Mode.enum.filter((value) => value !== 'sfw'))
+      await expect(f.jobs.submit({ ...request, mode }, 'mismatched-reference')).rejects.toThrow(
+        'unavailable',
+      );
     f.db
       .prepare('UPDATE assets SET metadata_json=? WHERE id=?')
       .run(JSON.stringify({ state: 'ready', mode: 'nsfw' }), 'photo');

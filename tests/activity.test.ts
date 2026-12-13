@@ -1,5 +1,10 @@
+import { Mode } from '../shared/contracts/common.js';
+import { createApp } from '../server/app/http.js';
+import { checked } from './jobs-fixture.js';
+import { Submission } from '../shared/contracts/jobs.js';
+import { ChatView } from '../shared/contracts/chat.js';
 import { afterEach, expect, it } from 'vitest';
-import { rmSync, readFileSync, renameSync } from 'node:fs';
+import { rmSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Activity } from '../server/jobs/activity.js';
 import type { Job } from '../server/jobs/store.js';
@@ -72,7 +77,14 @@ function fixture() {
     { list: () => imports },
     { snapshot: () => ({ workers }) },
   ] as const;
-  return { paths, jobs, imports, workers, sources, activity: new Activity(paths) };
+  return {
+    paths,
+    jobs,
+    imports,
+    workers,
+    sources,
+    activity: new Activity(paths, sources[0], sources[1]),
+  };
 }
 it('persists cleared finished entries while preserving active work, recovery, other modes and original records', () => {
   const f = fixture(),
@@ -82,17 +94,20 @@ it('persists cleared finished entries while preserving active work, recovery, ot
   expect(Object.keys(cleared.imports)).toEqual(['import-0', 'import-1']);
   expect(Object.keys(cleared.workers)).toEqual(['worker-0']);
   expect(JSON.stringify([f.jobs, f.imports, f.workers])).toBe(original);
-  expect(new Activity(f.paths).snapshot()).toEqual(cleared);
+  writeFileSync(
+    path.join(f.paths.config, 'activity-cleared.json'),
+    JSON.stringify({
+      ...cleared,
+      jobs: { ...cleared.jobs, private: 'old' },
+      imports: { ...cleared.imports, unavailable: 'old' },
+    }),
+  );
+  expect(new Activity(f.paths, f.sources[0], f.sources[1]).snapshot()).toEqual(cleared);
   expect(f.jobs.filter((j) => visibleActivityJob(j, cleared)).map((j) => j.id)).toContain(
     'save-recovery',
   );
   f.activity.clear('nsfw', ...f.sources);
-  expect(Object.keys(new Activity(f.paths).snapshot().jobs)).toEqual([
-    'job-0',
-    'job-1',
-    'job-2',
-    'private',
-  ]);
+  expect(new Activity(f.paths, f.sources[0], f.sources[1]).snapshot()).toEqual(cleared);
 });
 it('shows new events and updated or retried records after a clear', () => {
   const f = fixture(),
@@ -122,5 +137,74 @@ it('retains the last saved clear state when a write fails', () => {
     ).toBe(original);
   } finally {
     renameSync(f.paths.config + '-unavailable', f.paths.config);
+  }
+});
+
+it('limits activity, chat and job access and remembered sizes to the request mode', async () => {
+  const { root, paths } = tempStudio('scope-');
+  roots.push(root);
+  const app = await createApp({ paths, port: 4311 });
+  const host = '127.0.0.1:4311',
+    headers = { host, origin: 'http://' + host };
+  try {
+    const create = async (url: string, payload: object) =>
+      (
+        await app.inject({
+          url: '/api/v1/' + url,
+          headers: { ...headers, 'idempotency-key': 'test-scope-submission' },
+          method: 'POST',
+          payload,
+        })
+      ).json<unknown>();
+    const chat = checked(ChatView, await create('chats', { mode: 'sfw' }));
+    const job = checked(
+      Submission,
+      await create('jobs', {
+        workflow: 'text-to-image',
+        mode: 'sfw',
+        prompt: 'Test',
+        output: { aspect: '16:9', size: 'image-768' },
+        seed: '1',
+        count: 1,
+      }),
+    ).jobs[0];
+    if (!job) throw Error('Missing job');
+    const preferences = '/api/v1/generate-preferences';
+    expect(
+      (await app.inject({ method: 'PATCH', url: preferences, headers, payload: { video: '480p' } }))
+        .statusCode,
+    ).toBe(200);
+    for (const mode of Mode.enum.filter((value) => value !== 'sfw')) {
+      const scoped = { ...headers, 'x-seed-mode': mode };
+      const get = (suffix: string) => app.inject({ url: '/api/v1/' + suffix, headers: scoped });
+      expect((await get('jobs')).json()).toMatchObject({ items: [] });
+      expect((await get('studio')).json()).toMatchObject({
+        activity: { waiting: 0, active: 0, needs_attention: 0 },
+      });
+      expect((await get('generate-preferences')).json()).toHaveProperty(
+        'preferences.video',
+        '768p',
+      );
+      for (const endpoint of [
+        'jobs/' + job.id,
+        'jobs/' + job.id + '/status',
+        'chats/' + chat.id,
+        'chats/' + chat.id + '/events',
+      ])
+        expect((await get(endpoint)).statusCode).toBe(404);
+      for (const action of ['cancel', 'branch-chat', 'repeat'])
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url: '/api/v1/jobs/' + job.id + '/' + action,
+              headers: scoped,
+              payload: {},
+            })
+          ).statusCode,
+        ).toBe(404);
+    }
+  } finally {
+    await app.close();
   }
 });

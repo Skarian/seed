@@ -1,7 +1,7 @@
 // Job records: their saved form, their states and how they are read and written.
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
-import { maybe, optional } from '../../shared/contracts/common.js';
+import { maybe, optional, type Mode } from '../../shared/contracts/common.js';
 import { LoraSelection } from '../../shared/contracts/generation.js';
 import { JobRecord, type JobState } from '../../shared/contracts/jobs.js';
 import { nextProgress } from '../../shared/generation-progress.js';
@@ -94,8 +94,11 @@ export const holds = (worker: ExecutionWorker | null, id: string): worker is Exe
   worker.quit_mode !== 'now' &&
   worker.current_job_id === id;
 /** Newest first, after the job with id `cursor` when it is not empty. */
-const PAGE =
-  "SELECT id,snapshot_json FROM jobs WHERE (? = '' OR (created_at,id) < (SELECT created_at,id FROM jobs WHERE id=?)) ORDER BY created_at DESC,id DESC LIMIT ?";
+const PAGE = `WITH scoped AS NOT MATERIALIZED (
+  SELECT id,snapshot_json,created_at FROM jobs WHERE CASE WHEN json_valid(snapshot_json)
+    THEN json_extract(snapshot_json,'$.request.mode') ELSE 'sfw' END = ?
+) SELECT id,snapshot_json FROM scoped WHERE (? = '' OR (created_at,id) <
+  (SELECT created_at,id FROM scoped WHERE id=?)) ORDER BY created_at DESC,id DESC LIMIT ?`;
 
 /**
  * Saved jobs, and the tasks this process has in flight for them. Only Seed writes jobs, so
@@ -136,8 +139,8 @@ export class JobStore {
     });
   }
   /** A page of up to `limit` jobs. The cursor counts damaged rows too, so paging reaches every job. */
-  page(limit: number, cursor = '') {
-    const rows = this.rows(PAGE, cursor, cursor, limit + 1);
+  page(limit: number, cursor = '', mode: Mode = 'sfw') {
+    const rows = this.rows(PAGE, mode, cursor, cursor, limit + 1);
     const next = rows.length > limit ? (rows[limit - 1]?.id ?? null) : null;
     return { items: this.readable(rows.slice(0, limit)), next_cursor: next };
   }

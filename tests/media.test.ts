@@ -1,3 +1,4 @@
+import { Mode } from '../shared/contracts/common.js';
 import { it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, statSync, copyFileSync, readFileSync } from 'node:fs';
 import sharp from 'sharp';
@@ -42,6 +43,12 @@ it('resumes a real tus upload and makes a verified original available', async ()
     const location = new URL(start.headers.get('location')!, origin).href;
     const content = origin + '/api/v1/assets/' + location.split('/').pop() + '/content';
     expect((await fetch(content)).status).toBe(409);
+    for (const mode of Mode.enum.filter((value) => value !== 'sfw')) {
+      for (const method of ['HEAD', 'DELETE'])
+        expect(
+          (await fetch(location, { method, headers: { ...headers, 'x-seed-mode': mode } })).status,
+        ).toBe(404);
+    }
     for (const [offset, chunk] of [
       [0, image.subarray(0, 32)],
       [32, image.subarray(32)],

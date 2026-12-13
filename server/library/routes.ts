@@ -30,6 +30,7 @@ export type LibraryJobs = CacheJobs & {
   save(job: CachedJob): void;
 };
 type Id = { Params: IdParams };
+const assetRoute = { config: { resource: 'assets' } } as const;
 
 export function listAssets(
   db: Database.Database,
@@ -78,7 +79,7 @@ function registerAssetLists(
     async (request): Promise<api.LibraryPage> => {
       const query = request.query;
       const limit = query.limit ?? 50;
-      const items = listAssets(db, query.cursor ?? '', limit + 1, query.mode, query.kind, query);
+      const items = listAssets(db, query.cursor ?? '', limit + 1, request.mode, query.kind, query);
       const page = items.slice(0, limit);
       for (const asset of page) {
         if (asset.kind === 'audio' || (asset.width && asset.height)) continue;
@@ -113,9 +114,9 @@ function registerAssetLists(
   app.get<{ Querystring: api.LibraryQuery }>(
     '/api/v1/assets/count',
     { schema: { querystring: api.LibraryQuery } },
-    ({ query }) =>
-      db.prepare(librarySql('count(*) AS count', query.mode, query.favorites)).get({
-        mode: query.mode ?? null,
+    ({ query, mode }) =>
+      db.prepare(librarySql('count(*) AS count', mode, query.favorites)).get({
+        mode,
         kind: query.kind ?? null,
         favorites: Number(!!query.favorites),
         collection: query.collection_id ?? null,
@@ -127,12 +128,12 @@ function registerPreviews(app: FastifyInstance, db: Database.Database, previews:
   app.post<{ Body: api.PreviewBatch }>(
     '/api/v1/assets/previews',
     { schema: { body: api.PreviewBatch } },
-    async ({ body }) => {
+    async ({ body, mode }) => {
       const rows = db
-        .prepare<[string], { id: string; relative_path: string }>(
-          `SELECT id,relative_path FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND kind IN ('image','video') AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
+        .prepare<[string, string], { id: string; relative_path: string }>(
+          `SELECT id,relative_path FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw')=? AND kind IN ('image','video') AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
         )
-        .all(JSON.stringify(body.ids));
+        .all(JSON.stringify(body.ids), mode);
       const images: Record<string, string> = {};
       await Promise.all(
         rows.map(async (row) => {
@@ -149,7 +150,7 @@ function registerPreviews(app: FastifyInstance, db: Database.Database, previews:
   );
   app.get<Id & { Querystring: api.PreviewQuery }>(
     '/api/v1/assets/:id/preview',
-    { schema: { params: IdParams, querystring: api.PreviewQuery } },
+    { ...assetRoute, schema: { params: IdParams, querystring: api.PreviewQuery } },
     async (request, reply) => {
       const id = request.params.id;
       const row = db
@@ -193,7 +194,7 @@ export function registerLibrary(
   registerPreviews(app, db, previews);
   app.post<Id & { Body: api.FrameBody }>(
     '/api/v1/assets/:id/frames',
-    { schema: { params: IdParams, body: api.FrameBody } },
+    { ...assetRoute, schema: { params: IdParams, body: api.FrameBody } },
     (request, reply) =>
       jobs.serialize(() =>
         conflict(reply, 'frame_save_failed', () =>
@@ -201,7 +202,7 @@ export function registerLibrary(
         ),
       ),
   );
-  app.delete<Id>('/api/v1/assets/:id', (request, reply) =>
+  app.delete<Id>('/api/v1/assets/:id', assetRoute, (request, reply) =>
     jobs.serialize(() => deleteAsset(request.params.id, reply)),
   );
   function deleteAsset(id: string, reply: FastifyReply) {
@@ -247,7 +248,7 @@ export function registerLibrary(
       return reply.code(204).send();
     });
   }
-  app.get<Id>('/api/v1/assets/:id/content', (request, reply) => {
+  app.get<Id>('/api/v1/assets/:id/content', assetRoute, (request, reply) => {
     let row;
     try {
       row = media.get(request.params.id);
@@ -295,14 +296,14 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
     db.prepare<[string], api.AssetNote>('SELECT note,revision FROM asset_notes WHERE id=?').get(id);
   const missing = (reply: FastifyReply) =>
     reply.code(404).send({ error: { message: 'Media not found.' } });
-  app.get<Id>('/api/v1/notes/:id', (request, reply) =>
+  app.get<Id>('/api/v1/notes/:id', assetRoute, (request, reply) =>
     assetExists(request.params.id)
       ? (readNote(request.params.id) ?? { note: '', revision: 0 })
       : missing(reply),
   );
   app.put<Id & { Body: api.NoteBody }>(
     '/api/v1/notes/:id',
-    { schema: { params: IdParams, body: api.NoteBody } },
+    { ...assetRoute, schema: { params: IdParams, body: api.NoteBody } },
     (request, reply) => {
       const { id } = request.params,
         body = request.body;
@@ -334,7 +335,7 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
   app.get<{ Querystring: ModeQuery }>(
     '/api/v1/collections',
     { schema: { querystring: ModeQuery } },
-    organized((request) => ({ items: collections(db, request.query.mode ?? 'sfw') })),
+    organized((request) => ({ items: collections(db, request.mode) })),
   );
   app.post<{ Body: api.NewCollection }>(
     '/api/v1/collections',
@@ -353,7 +354,10 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
   );
   app.patch<Id & { Body: api.CollectionRename }>(
     '/api/v1/collections/:id',
-    { schema: { params: IdParams, body: api.CollectionRename } },
+    {
+      config: { resource: 'collections' },
+      schema: { params: IdParams, body: api.CollectionRename },
+    },
     organized((request) => {
       const id = request.params.id,
         current = collection(db, id);
@@ -364,17 +368,22 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
       return collection(db, id);
     }),
   );
-  app.delete<Id>('/api/v1/collections/:id', (request, reply) => {
-    db.prepare('DELETE FROM collections WHERE id=?').run(request.params.id);
-    return reply.code(204).send();
-  });
+  app.delete<Id>(
+    '/api/v1/collections/:id',
+    { config: { resource: 'collections' } },
+    (request, reply) => {
+      db.prepare('DELETE FROM collections WHERE id=?').run(request.params.id);
+      return reply.code(204).send();
+    },
+  );
   app.get<Id>(
     '/api/v1/assets/:id/organization',
+    assetRoute,
     organized((request) => assetOrganization(db, request.params.id)),
   );
   app.put<Id & { Body: api.FavoriteBody }>(
     '/api/v1/assets/:id/favorite',
-    { schema: { params: IdParams, body: api.FavoriteBody } },
+    { ...assetRoute, schema: { params: IdParams, body: api.FavoriteBody } },
     organized((request) => {
       const { id } = request.params,
         { favorite } = request.body;
@@ -386,17 +395,10 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
   );
   app.put<{ Params: api.MembershipParams; Body: api.MembershipBody }>(
     '/api/v1/assets/:id/collections/:collectionId',
-    { schema: { params: api.MembershipParams, body: api.MembershipBody } },
+    { ...assetRoute, schema: { params: api.MembershipParams, body: api.MembershipBody } },
     organized((request) => {
-      const { id, collectionId } = request.params,
-        item = assetOrganization(db, id),
-        target = collection(db, collectionId);
-      if (item.mode !== target.mode)
-        throw new OrganizationError(
-          409,
-          'collection_mode_mismatch',
-          'This file cannot be added to this collection.',
-        );
+      const { id, collectionId } = request.params;
+      assetOrganization(db, id);
       db.prepare(
         request.body.included
           ? 'INSERT OR IGNORE INTO collection_assets VALUES (?,?)'

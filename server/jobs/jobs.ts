@@ -65,7 +65,8 @@ export class Jobs {
   get = (id: string) => this.store.get(id);
   all = (ids?: string[]) => this.store.all(ids);
   open = (id: string) => this.store.open(id);
-  page = (limit: number, cursor?: string) => this.store.page(limit, cursor);
+  page = (limit: number, cursor?: string, mode?: GenerationRequest['mode']) =>
+    this.store.page(limit, cursor, mode);
   save = (job: Job) => this.store.save(job);
   isInFlight = (id: string) => this.store.isInFlight(id);
   publicJob = (job: Job) => this.recovery.publicJob(job);
@@ -179,7 +180,7 @@ export class Jobs {
     const { aspect, duration_seconds, size } = request.output;
     for (const ref of request.references ?? []) {
       const asset = this.media.get(ref.asset_id);
-      if (!asset || (request.mode === 'sfw' && asset.metadata.mode === 'nsfw'))
+      if (!asset || (asset.metadata.mode ?? 'sfw') !== request.mode)
         throw Error('This input is unavailable. Choose another image.');
       prepared.push(await prepareReference(this.media, ref, aspect, duration_seconds, size));
       const note = this.db

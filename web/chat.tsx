@@ -152,7 +152,7 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
         />
       </div>
       <ComposerBar
-        key={editing?.id}
+        key={editing?.id ?? chat?.id}
         editing={editing}
         onCancel={() => edit()}
         inputs={inputs}
@@ -207,7 +207,7 @@ function ComposerBar(props: BarProps) {
   const actions = useChatActions();
   const draftKey = `draft.${chatId ?? ''}`;
   const [text, setText] = useState(
-    () => editing?.text ?? (chatId ? remembered.get(draftKey) : unsaved),
+    () => editing?.text ?? (chatId ? (chat ? remembered.get(draftKey) : '') : unsaved),
   );
   const [local, setLocal] = useState({ reasoning: false });
   const { body, requests } = requestAttachments(chat, text);

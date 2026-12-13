@@ -177,7 +177,7 @@ export class LoraImports {
   }
   list(mode: 'sfw' | 'nsfw'): LoraImportActivity[] {
     return this.jobs
-      .filter((j) => mode === 'nsfw' || j.mode === 'sfw')
+      .filter((j) => j.mode === mode)
       .map((j) => ({
         id: j.id,
         name: j.name,
