@@ -92,7 +92,15 @@ export function volumeConstraint(
     }
   }
   const copy = new Float32Array(chart.length);
-  function seat(v: Float32Array, s: Shape, plane: number, root: Vector3, pressure?: number) {
+  function seat(
+    v: Float32Array,
+    s: Shape,
+    plane: number,
+    root: Vector3,
+    pressure?: number,
+    transfer = 0,
+    lateral = new Vector3(1, 0, 0),
+  ) {
     copy.set(v);
     const scale = s.height / 170;
     const coarse = pressure !== undefined;
@@ -110,6 +118,12 @@ export function volumeConstraint(
       // Only the perimeter can expand. Preserve the contact plane, central
       // attachment and the crease between the legs.
       const pad = load * Math.abs(side[i / 3]);
+      // Load transfers across the pelvis during a lean. Let the loaded
+      // pad spread outward and along the thigh before restoring its volume.
+      const shift = transfer * pad * scale * s.gluteSoft;
+      const forward = 0.014 * side[i / 3];
+      v[i] += shift * (0.021 * lateral.x - forward * lateral.z);
+      v[i + 2] += shift * (0.021 * lateral.z + forward * lateral.x);
       direction[i] = pad * Math.tanh((x - 0.068 * side[i / 3]) / 0.067);
       direction[i + 2] = pad * Math.tanh((z + 0.03) / 0.08);
     }
@@ -212,7 +226,23 @@ export function supportVolume(
     solver = volumeConstraint(chart, arrays.triangles, true);
     supports.set(chart, solver);
   }
-  solver.seat(v, shape, plane, rig.position('root'), seat === null ? supine : 1);
+  const root = rig.position('root');
+  const lateral = rig
+    .position('upperleg01.L')
+    .sub(rig.position('upperleg01.R'))
+    .setY(0)
+    .normalize();
+  const lean =
+    seat === null ? 0 : (rig.position('neck01').sub(root).dot(lateral) * 170) / shape.height;
+  solver.seat(
+    v,
+    shape,
+    plane,
+    root,
+    seat === null ? supine : 1,
+    MathUtils.clamp(lean * 3, -0.55, 0.55),
+    lateral,
+  );
 }
 
 // Close the waist cut with a fan about its moving centroid. Tetrahedra

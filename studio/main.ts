@@ -160,8 +160,7 @@ function reset() {
 function turn(value: (angles: number[]) => number[]) {
   const { state: s, rig } = app;
   s.edited = true;
-  const angles = rig.angles(s.pose, s.joint);
-  const updated = rig.setAngles(s.pose, s.joint, value(angles), s.limits);
+  const updated = rig.setAngles(s.pose, s.joint, value(rig.angles(s.pose, s.joint)), s.limits);
   s.pose = constrain(rig, updated, s.pins);
 }
 function togglePin(keys: string[]) {
@@ -174,6 +173,7 @@ function action(id: string) {
   if (s.lock && ['fit', 'focus', 'zoomIn', 'zoomOut'].includes(id))
     return message('Unlock the camera in Stage to change view');
   const actions: Record<string, () => void> = {
+    breathe: () => previewMotion(app, asset, stage, true),
     sway: () => previewMotion(app, asset, stage),
     undo: () => historyStep(back, forward),
     redo: () => historyStep(forward, back),

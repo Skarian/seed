@@ -171,3 +171,30 @@ export function inertia(
   }
   return motion;
 }
+
+// Excursions are tape changes in millimetres. Keep the posterior attachment
+// nearly still, with more of the expansion on the anterior abdominal wall.
+export function breathe(rig: Rig, v: Float32Array, waist = 0, ribs = (waist * 17) / 24) {
+  if (!waist && !ribs) return;
+  const { chart } = rig.prepared.asset;
+  const delta = new Vector3();
+  const frame = rig.nodes.spine02.getWorldQuaternion(new Quaternion());
+  for (let i = 0; i < chart.length; i += 3) {
+    const x = chart[i],
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < -0.055 || y > 0.5 || Math.abs(x) > 0.235) continue;
+    const flank = 1 - MathUtils.smoothstep(Math.abs(x), 0.148, 0.19);
+    const low = 1 - MathUtils.smoothstep(Math.abs(y - 0.105), 0.018, 0.16);
+    const high = 1 - MathUtils.smoothstep(Math.abs(y - 0.344), 0.03, 0.156);
+    const depth = Math.tanh((z - 0.005) / 0.091);
+    const step = flank * (waist * low + ribs * high) * 0.001;
+    delta
+      .set(0.155 * Math.tanh(x / 0.115), 0, depth * (depth > 0 ? 0.339 : 0.024))
+      .applyQuaternion(frame)
+      .multiplyScalar(step);
+    v[i] += delta.x;
+    v[i + 1] += delta.y;
+    v[i + 2] += delta.z;
+  }
+}

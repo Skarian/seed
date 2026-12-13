@@ -1,4 +1,5 @@
-import { inertia } from '../dynamics.ts';
+import { standingMeasures } from '../measure.ts';
+import { breathe, inertia } from '../dynamics.ts';
 import { asset, assertClear, sub } from './model.ts';
 import { library } from '../library.ts';
 import { compose, pinsFor, sway } from '../poses.ts';
@@ -386,4 +387,21 @@ await test('Upward acceleration compresses and releases the two sides symmetrica
   // displacement must be below one nanometre and rendering settled.
   assert.ok(history[100].length() < 1e-9);
   assert.equal(inertia(rig, { shape, pose, seated: false }, false, false, 1010).active, false);
+});
+
+await test('Breath follows waist tape excursions on both builds', () => {
+  for (const id of ['lineup3', 'lineup6']) {
+    const shape = applyBuild(defaults, id);
+    const { rig, prepared, mask } = prepare(asset, { shape });
+    const base = surface(prepared, rig, presetPose(), mask, shape, false);
+    const ref = standingMeasures(prepared, base);
+    for (const mm of [0, 6, 24, 41]) {
+      const vertices = base.vertices.slice();
+      breathe(rig, vertices, mm);
+      const { waist, arm } = standingMeasures(prepared, { ...base, vertices });
+      assert.ok(Math.abs(10 * (waist - ref.waist) - mm) < 1.5);
+      assert.equal(arm, ref.arm);
+      if (!mm) assert.deepEqual(vertices, base.vertices);
+    }
+  }
 });

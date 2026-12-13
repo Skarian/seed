@@ -127,6 +127,8 @@ try {
   await page.getByText('Motion preview is off while reduced motion is enabled').waitFor();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const originalPose = readStudy((await output('scene')).toString()).state.pose;
+  await action('breathe').tap();
+  await page.waitForTimeout(300);
   await action('sway').tap();
   await page.waitForTimeout(300);
   const during = readStudy((await output('scene')).toString()).state.pose;
