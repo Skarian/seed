@@ -1,3 +1,6 @@
+import { body, dials } from '../creator.ts';
+import { Type as S } from 'typebox';
+import { Check } from 'typebox/value';
 import { asset } from '../tests/model.ts';
 import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
@@ -263,18 +266,40 @@ function retarget(
   });
   return { poses, base, offset: start - first };
 }
+// Keep each offline viewer to five bodies to bound memory on mobile.
+const group = process.argv[2];
+let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
+if (group) {
+  if (!/^[FM][12]$/.test(group)) throw Error('Expected F1, F2, M1 or M2');
+  const preset = S.Object({
+    name: S.String({ pattern: '^[A-Za-z ]+$' }),
+    gender: S.Number(),
+    height: S.Number(),
+    values: S.Array(S.Number(), { minItems: dials.length, maxItems: dials.length }),
+  });
+  const options = builds.map((_, i) => {
+    const id = group[0] + String(i + 1 + 5 * (Number(group[1]) - 1)).padStart(2, '0');
+    const data: unknown = JSON.parse(fs.readFileSync('.local/creator/' + id + '.json', 'utf8'));
+    if (!Check(preset, data)) throw Error('Invalid character ' + id);
+    builds[i] = body(data.gender, data.height, data.values);
+    return '<option value="' + i + '">' + id + ' ' + data.name + '</option>';
+  });
+  html = html.replace(/(<select id="build"[^>]*>)[^]*?(?=<\/select)/, '$1' + options.join(''));
+}
 builds.forEach((params, idx) => {
-  const shape: Record<string, number> = {
-    ...defaults,
-    gender: 1,
-    shoulders: 0,
-    chest: 0,
-    arms: 0,
-    vShape: 0,
-    back: 0,
-    abdomen: 0.2,
-    ...params,
-  };
+  const shape: Record<string, number> = group
+    ? params
+    : {
+        ...defaults,
+        gender: 1,
+        shoulders: 0,
+        chest: 0,
+        arms: 0,
+        vShape: 0,
+        back: 0,
+        abdomen: 0.2,
+        ...params,
+      };
   const { prepared, rig, mask } = prepare(asset, { shape });
   const clips = [
     ['squat', '13_30', 1410, 1710, 0],
@@ -291,7 +316,7 @@ builds.forEach((params, idx) => {
     const lo = [Infinity, Infinity, Infinity],
       hi = lo.map((x) => -x),
       feet = [];
-    for (let i = offset; i < poses.length; i += name === 'jump' ? 1 : 5) {
+    for (let i = offset; i < poses.length; i += group ? 6 : name === 'jump' ? 1 : 5) {
       const { vertices } = surface(prepared, rig, poses[i], mask, shape, false);
       let low = Infinity;
       for (let j = 0; j < vertices.length; j++) {
@@ -321,8 +346,8 @@ const data = JSON.stringify(tracks, (_, v: unknown) => (typeof v === 'number' ? 
 const credits =
   '<template>CMU Graphics Lab Motion Capture Database, NSF EIA-0196217. BVH conversions by Bruce Hahne. https://github.com/una-dinosauria/cmu-mocap - 13_30, 90_17, 143_06, 09_01, 118_20</template>';
 fs.writeFileSync(
-  '.local/Forma-Orbit.html',
-  fs.readFileSync('studio/tools/orbit.html', 'utf8') +
+  '.local/Forma-Orbit' + (group ? '-' + group : '') + '.html',
+  html +
     credits +
     licenses +
     '<script type=module>' +

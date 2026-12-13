@@ -3,7 +3,7 @@ import { config, sanitize } from './character/kernel.ts';
 import { handPose, presetPose } from './character/posing.ts';
 import { surface } from './surface.ts';
 import { prepare } from './cast.ts';
-import type { Asset, Rig } from './types.ts';
+import type { Asset, Rig, Shape } from './types.ts';
 
 export const dials = [
   'Mass',
@@ -18,56 +18,63 @@ export const dials = [
   'Calves',
   'Leg length',
   'Arms',
+  'Body fat',
 ];
 // Centered controls span -1 to 1. Keep frame, muscle and tissue distribution independent.
-function body(gender: number, height: number, values: number[]) {
-  const [mass, tone, span, chest, waist, belly, hips, seat, thigh, calf, length, arms] = values;
-  const fat = Math.max(0, mass),
+export function body(gender: number, height: number, values: number[]): Shape {
+  const [mass, tone, span, chest, waist, belly, hips, seat, thigh, calf, length, arms, softness] =
+    values;
+  // Weight selects the base frame. Vary the thickness of the layer over
+  // muscle independently, even on a large frame.
+  const fat = Math.min(
+      1,
+      Math.max(0, 0.08 + 0.74 * mass + 0.39 * softness - 0.14 * Math.max(0, tone)),
+    ),
     strength = Math.max(0, tone);
   const curve = Math.max(0, chest) * gender;
   const shape = sanitize({
     ...config.defaults,
     gender,
     height,
-    weight: 0.49 + 0.54 * mass,
-    muscle: 0.48 + 0.5 * tone,
-    adipose: 0.65 * fat + 0.26 * fat ** 5,
-    relief: 0.35 + 0.25 * tone,
-    shoulders: 0.46 * span + 0.05 * strength - 0.045,
-    ribcage: 0.22 * span + 0.16 * mass + 0.08 * chest,
-    deltMass: 0.28 * tone + 0.1 * span,
-    back: 0.18 * tone + 0.07 * span,
-    latMass: 0.18 * tone,
-    chest: 0.27 * chest + 0.07 * tone,
-    pecMass: (1 - gender) * (0.33 * chest + 0.14 * tone),
+    weight: 0.46 + 0.54 * mass + 0.08 * softness,
+    muscle: 0.5 + 0.5 * tone,
+    adipose: fat,
+    relief: 0.49 + 0.48 * tone - 0.27 * softness,
+    shoulders: (span > 0 ? 0.61 : 0.19) * span + 0.02 * strength - 0.06,
+    ribcage: 0.36 * span + 0.16 * mass + 0.14 * chest,
+    deltMass: 0.38 * tone + 0.15 * span + 0.16 * strength,
+    back: 0.26 * tone + 0.08 * span,
+    latMass: 0.17 * tone + 0.075 * mass + 0.105 * span + 0.08 * strength,
+    chest: 0.46 * chest + 0.1 * tone,
+    pecMass: (1 - gender) * (0.44 * chest + 0.33 * tone),
     cupsize: gender * (0.55 + 0.55 * chest),
     projection: curve * 0.66,
     bustWidth: 0.32 * curve,
     firmness: 0.58 + 0.16 * tone - 0.16 * fat,
-    waist: 0.33 * waist - 0.07 + 0.05 * mass,
-    flank: 0.42 * waist + 0.11 * mass,
-    cinch: Math.max(0, -waist) * 0.46,
+    waist: (waist > 0 ? 0.49 : 0.19) * waist - 0.08 + 0.04 * mass,
+    flank: 0.46 * waist + 0.11 * mass,
+    cinch: Math.max(0, -waist) * 0.61,
     torsoDepth: 0.22 * belly + 0.16 * mass,
-    abdomen: 0.3 * belly + 0.09 * mass,
-    belly: Math.max(0, belly) * 0.6,
+    abdomen: 0.38 * belly + 0.09 * mass,
+    belly: Math.max(0, belly) * 0.72,
     roundBelly: Math.max(0, belly) * 0.38,
-    hips: 0.41 * hips + 0.07 * mass,
+    hips: 0.34 * hips + 0.085 * mass,
     outerHip: 0.35 * hips,
     highHip: 0.19 * hips,
-    glutes: 0.33 * seat + 0.07 * strength,
-    seatDepth: 0.5 * seat,
-    hipDepth: 0.41 * seat + 0.14 * mass,
-    thighs: 0.47 * thigh + 0.13 * mass,
-    quadMass: 0.22 * thigh + 0.13 * tone,
-    legFat: 0.35 * fat,
-    calves: 0.41 * calf + 0.12 + 0.07 * mass,
-    calfMass: 0.23 * calf + 0.08 * tone,
-    arms: 0.42 * arms + 0.09 * mass,
-    armFat: 0.27 * fat,
-    armMass: 0.42 * arms + 0.17 * tone,
-    foreMass: 0.19 * arms + 0.1 * tone,
-    legLength: 0.35 * length,
-    torsoLength: -0.21 * length,
+    glutes: (seat > 0 ? 0.32 : 0.3) * seat + 0.07 * strength,
+    seatDepth: (seat > 0 ? 0.56 : 0.35) * seat,
+    hipDepth: 0.64 * seat + 0.14 * mass,
+    thighs: 0.51 * thigh + 0.15 * mass,
+    quadMass: (thigh > 0 ? 0.64 : 0.4) * thigh + 0.24 * tone,
+    legFat: 0.28 * fat,
+    calves: 0.5 * calf + 0.15 + 0.11 * mass,
+    calfMass: 0.52 * calf + 0.14 * tone,
+    arms: 0.47 * arms + 0.1 * mass,
+    armFat: 0.28 * fat,
+    armMass: (arms > 0 ? 0.64 : 0.44) * arms + 0.26 * tone,
+    foreMass: 0.13 * arms + 0.06 * tone - 0.19 * fat,
+    legLength: (length > 0 ? 0.69 : 0.59) * length,
+    torsoLength: -0.32 * length,
     neck: 0.13 * mass + 0.14 * tone,
   });
   return {
@@ -78,7 +85,7 @@ function body(gender: number, height: number, values: number[]) {
     bustSoft: 0.58 - 0.16 * tone + 0.1 * fat,
   };
 }
-function fittingPose(rig: Rig, stance: number, reach: number, height: number) {
+function fittingPose(rig: Rig, stance: number, reach: number, height: number, clearance: number) {
   const pose = handPose(rig, handPose(rig, presetPose(), 'L', 'hanging'), 'R', 'hanging');
   // Register the front stance separately from body shape. The same ankle
   // and wrist targets apply to the neutral baseline and the fitted body.
@@ -90,7 +97,7 @@ function fittingPose(rig: Rig, stance: number, reach: number, height: number) {
   const armLength =
     rig.position('lowerarm01.L').distanceTo(shoulder) +
     rig.position('lowerarm01.L').distanceTo(rig.position('wrist.L'));
-  const spread = Math.min(0.52, Math.max(0.12, ((reach * height) / 200 - shoulder.x) / armLength));
+  const spread = Math.min(0.56, Math.max(0.015, ((reach * height) / 200 - shoulder.x) / armLength));
   for (const side of [-1, 1]) {
     const angle = side * inward;
     const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle);
@@ -111,7 +118,7 @@ function fittingPose(rig: Rig, stance: number, reach: number, height: number) {
         .sub(rig.position(key))
         .normalize();
       const target = new Vector3(
-        sign * [spread - 0.045, spread + 0.055, 0.025][i],
+        sign * [spread - 0.055 + clearance, spread + 0.082 - clearance, 0.28 * spread][i],
         -1,
         [0, 0.13, 0.03][i],
       ).normalize();
@@ -129,9 +136,31 @@ function fittingPose(rig: Rig, stance: number, reach: number, height: number) {
   }
   return rig.capture(pose, keys);
 }
+const underarm = [0.25, 0.28, 0.31, 0.34, 0.37];
 const levels = [
-  0.22, 0.31, 0.305, 0.35, 0.395, 0.445, 0.49, 0.605, 0.66, 0.77, 0.82, 0.26, 0.29, 0.35, 0.4, 0.45,
-  0.49, 0.59, 0.66, 0.77, 0.82,
+  0.22,
+  0.31,
+  0.305,
+  0.35,
+  0.395,
+  0.445,
+  0.49,
+  0.605,
+  0.66,
+  0.77,
+  0.82,
+  0.26,
+  0.29,
+  0.35,
+  0.4,
+  0.45,
+  0.49,
+  0.59,
+  0.66,
+  0.77,
+  0.82,
+  ...underarm,
+  ...underarm,
 ];
 export function sculpt(
   asset: Asset,
@@ -142,15 +171,25 @@ export function sculpt(
 ) {
   const shape = body(g, h, x);
   const { rig, prepared, mask } = prepare(asset, { shape });
-  const pose = fittingPose(rig, alignment.stance, alignment.reach, h);
+  const pose = fittingPose(
+    rig,
+    alignment.stance,
+    alignment.reach,
+    h,
+    0.32 * Math.max(0, shape.armFat + shape.arms + shape.flank * 0.45 - 0.59),
+  );
   const result = surface(prepared, rig, pose, mask, shape, false);
   const { vertices: v } = result;
   const arm = asset.dominant.map((k) => /arm|wrist|finger|metacarpal/.test(k));
   let bottom = Infinity,
-    top = -Infinity;
+    top = -Infinity,
+    near = -Infinity,
+    far = Infinity;
   for (let i = 1; i < v.length; i += 3) {
     bottom = Math.min(bottom, v[i]);
     top = Math.max(top, v[i]);
+    near = Math.max(near, v[i + 1]);
+    far = Math.min(far, v[i + 1]);
   }
   const H = top - bottom,
     pts = levels.map((f) => top - H * f),
@@ -166,14 +205,21 @@ export function sculpt(
     for (let j = 0; j < pts.length; j++) {
       const u = pts[j];
       if (y > u === z > u) continue;
-      if (j === 1 ? !arm[a / 3] : j > 1 && arm[a / 3]) continue;
+      const limb = arm[a / 3];
+      if (j >= 21 ? limb !== j < 26 : j === 1 ? !limb : j > 1 && limb) continue;
       const t = (u - y) / (z - y),
-        k = j >= 11 ? 2 : 0;
+        k = j >= 11 && j < 21 ? 2 : 0;
       const value = v[a + k] + (v[b + k] - v[a + k]) * t;
-      if ((j === 1 || (j >= 7 && j <= 10)) && value < 0) continue;
+      if ((j === 1 || j >= 21 || (j >= 7 && j <= 10)) && value < 0) continue;
       lo[j] = Math.min(lo[j], value);
       hi[j] = Math.max(hi[j], value);
     }
   }
-  return { result, pose, shape, profile: hi.map((p, j) => (p - lo[j]) / H) };
+  const profile = hi.slice(0, 21).map((p, j) => (p - lo[j]) / H);
+  const extra = underarm.flatMap((_, j) => [
+    (2 * hi[21 + j]) / H,
+    Math.max(0, lo[21 + j] - hi[26 + j]) / H,
+  ]);
+  for (let j = 11; j < 21; j++) extra.push((hi[j] + lo[j] - near - far) / (2 * H));
+  return { result, pose, shape, profile, extra };
 }

@@ -1,5 +1,5 @@
 import { surface } from './surface.ts';
-import { reliefScale, thighRelief, kneeRelief } from './light.ts';
+import { reliefScale, thighRelief, kneeRelief } from './relief.ts';
 import { smoothFolds, relaxSkin } from './strain.ts';
 import type { Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';

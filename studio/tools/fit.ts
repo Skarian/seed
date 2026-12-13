@@ -1,4 +1,4 @@
-﻿import { asset } from '../tests/model.ts';
+﻿import { asset, assertClear, sub } from '../tests/model.ts';
 import { dials, sculpt } from '../creator.ts';
 import { Matrix } from 'ml-matrix';
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ const schema = S.Record(
   S.String(),
   S.Array(
     S.Object({
+      extra: S.Array(S.Number()),
       stance: S.Number(),
       reach: S.Number(),
       box: S.Array(S.Number(), { minItems: 4, maxItems: 4 }),
@@ -47,7 +48,9 @@ const heights = [
 
 type Target = (number | null)[];
 function error(pred: number[], target: Target) {
-  return target.map((v, i) => (v == null ? 0 : pred[i] - v));
+  return target.map((v, i) =>
+    v == null ? 0 : (pred[i] - v) * (i < 21 ? 1 : i >= 31 ? 0.96 : i % 2 === 0 ? 0.88 : 0.55),
+  );
 }
 function score(pred: number[], target: Target) {
   return (
@@ -60,15 +63,42 @@ for (const [id, views] of Object.entries(targets)) {
   const g = Number(id.startsWith('F')),
     idx = +id.slice(1) - 1 + 10 * (1 - g),
     h = heights[idx];
-  const target = views[0].values.concat(views[1].values);
+  if (
+    views[0].extra.length !== 10 ||
+    views[1].extra.length !== 10 ||
+    views[2].extra.length !== 0 ||
+    views[0].values.length !== 11 ||
+    views[1].values.length !== 10 ||
+    views[2].values.length !== 11
+  )
+    throw Error('Invalid measurement count for ' + id);
+  const target = views[0].values.concat(views[1].values, views[0].extra, views[1].extra);
   const { stance, reach } = views[0];
-  const sample = (x: number[]) => sculpt(asset, g, h, x, { stance, reach }).profile;
+  const sample = (x: number[]) => {
+    const { profile, extra } = sculpt(asset, g, h, x, { stance, reach });
+    return profile.concat(extra);
+  };
   const neutral = dials.map(() => 0);
   const base = sample(neutral);
-  const lambda = 0.000023;
+  // Approximate tone from the art direction of each synthetic sheet. A
+  // silhouette alone cannot distinguish a muscular frame from a softer one.
+  const tone = [
+    0.32, -0.42, 0.85, -0.23, -0.45, 0.18, -0.48, 0.03, 0.74, 0.08, 0.78, -0.29, 0.34, 0.81, -0.15,
+    0.98, -0.05, -0.48, 0.65, 0.55,
+  ][idx];
+  const prior = neutral.slice();
+  prior[1] = tone;
+  prior[12] = [
+    0.08, -0.34, -0.35, 0.56, -0.19, 0.05, 0.48, -0.25, 0.13, -0.07, -0.45, 0.72, -0.51, -0.24, 0.1,
+    -0.55, 0.21, -0.33, 0.47, -0.27,
+  ][idx];
+  const penalty = neutral.map((_, i) => (i === 1 ? 0.0024 : i === 12 ? 0.00095 : 0.00004));
+  // Prefer editable headroom when two silhouettes fit almost equally well.
+  const edge = 0.000065;
+  const lambda = 0.00003;
   const cost = (a: number[], p: number[]) =>
     error(p, target).reduce((v, r) => v + Math.min(r * r, 0.03 * Math.abs(r)), 0) +
-    lambda * a.reduce((v, r) => v + r * r, 0);
+    a.reduce((v, r, i) => v + penalty[i] * (r - prior[i]) ** 2 + edge * r ** 8, 0);
   // The shape basis interpolates across muscle and mass anchors. Check a
   // second basin because similar widths can arise from very different builds.
   const refine = (seed: number[]) => {
@@ -85,11 +115,12 @@ for (const [id, views] of Object.entries(targets)) {
       const jt = new Matrix(cols);
       const A = jt
         .mmul(jt.transpose())
-        .add(Matrix.eye(x.length).mul(lambda * 1.5))
+        .add(Matrix.diag(x.map((v, i) => penalty[i] + 28 * edge * v ** 6)))
+        .add(Matrix.eye(x.length).mul(lambda * 0.5))
         .to2DArray();
       const b = jt
         .mmul(Matrix.columnVector(error(pred, target)))
-        .add(Matrix.columnVector(x).mul(lambda))
+        .add(Matrix.columnVector(x.map((v, i) => (v - prior[i]) * penalty[i] + 4 * edge * v ** 7)))
         .to1DArray();
       const inc = x.map(() => 0);
       for (let sweep = 0; sweep < 30; sweep++)
@@ -114,9 +145,12 @@ for (const [id, views] of Object.entries(targets)) {
     }
     return { x, pred, loss: cost(x, pred) };
   };
-  const first = refine(neutral);
+  const first = refine(prior);
   const second = refine(neutral.map((_, i) => (i === 0 ? 0.7 : i === 1 ? 0.85 : 0)));
   const { x, pred } = first.loss <= second.loss ? first : second;
+  const { result: mesh } = sculpt(asset, g, h, x, { stance, reach });
+  sub.update(mesh.vertices, mesh.settings);
+  assertClear('Body');
   const result = {
     id,
     name: names[idx],
@@ -125,17 +159,19 @@ for (const [id, views] of Object.entries(targets)) {
     reach,
     height: h,
     values: x,
-    target,
-    pred,
-    base,
+    target: target.slice(0, 21),
+    pred: pred.slice(0, 21),
+    base: base.slice(0, 21),
     back: views[2].values,
     boxes: views.map((v) => v.box),
   };
   console.log(
     id,
-    [score(base, target), score(pred, target), score(pred, views[2].values)].map((v) =>
-      (v * 100).toFixed(2),
-    ),
+    [
+      score(base, target.slice(0, 21)),
+      score(pred, target.slice(0, 21)),
+      score(pred, views[2].values),
+    ].map((v) => (v * 100).toFixed(2)),
     x.map((v) => Math.round(v * 100)).join(' '),
   );
   fs.writeFileSync('.local/creator/' + id + '.json', JSON.stringify(result));

@@ -1,6 +1,7 @@
 ﻿import * as T from 'three';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
+import { ambient, applyAmbient } from '../light.ts';
 import { sculpt, dials } from '../creator.ts';
 import { unpack } from '../character/kernel.ts';
 import meta from '../character/anny.json' with { type: 'json' };
@@ -17,7 +18,7 @@ const schema = S.Array(
     stance: S.Number(),
     reach: S.Number(),
     height: S.Number(),
-    values: nums,
+    values: S.Array(S.Number(), { minItems: dials.length, maxItems: dials.length }),
     target: score,
     back: score,
     boxes: S.Array(nums),
@@ -50,7 +51,12 @@ geo.setIndex(new T.BufferAttribute(new Uint32Array(sub.triangles), 1));
 geo.setAttribute('position', new T.BufferAttribute(sub.positions, 3));
 const mesh = new T.Mesh(
   geo,
-  new T.MeshStandardMaterial({ color: 0x88a4b8, roughness: 0.7, side: T.DoubleSide }),
+  new T.MeshStandardMaterial({
+    color: 0x88a4b8,
+    vertexColors: true,
+    roughness: 0.68,
+    side: T.DoubleSide,
+  }),
 );
 mesh.frustumCulled = false;
 scene.add(mesh);
@@ -101,10 +107,22 @@ function layout() {
 }
 new ResizeObserver(layout).observe(panel);
 photo.onload = draw;
-function refresh() {
+let shadeJob = 0;
+function refresh(dragging = false) {
   const entry = edits[idx];
   built = sculpt(asset, entry.gender, entry.height, entry.values, entry);
   const { result, profile } = built;
+  clearTimeout(shadeJob);
+  // Keep the previous shading during continuous input. Recompute once settled.
+  if (dragging) shadeJob = window.setTimeout(() => refresh(), 125);
+  else {
+    const occlusion = ambient(result.vertices, asset.arrays.triangles, entry.height / 170);
+    applyAmbient(
+      geo,
+      sub,
+      occlusion.map((v) => 0.48 + 0.52 * v),
+    );
+  }
   sub.update(result.vertices, result.settings);
   geo.attributes.position.needsUpdate = true;
   geo.computeVertexNormals();
@@ -132,7 +150,7 @@ function controls() {
     [4, 'Torso'],
     [7, 'Lower body'],
   ]);
-  for (const i of [0, 1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11]) {
+  for (const i of [0, 1, 2, 13, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11]) {
     const label = labels[i],
       section = sections.get(i);
     if (section) {
@@ -156,7 +174,7 @@ function controls() {
       else entry.height = slider.valueAsNumber;
       update();
       cancelAnimationFrame(job);
-      job = requestAnimationFrame(refresh);
+      job = requestAnimationFrame(() => refresh(true));
     };
     row.ondblclick = () => {
       slider.valueAsNumber = i ? 0 : roster[idx].height;

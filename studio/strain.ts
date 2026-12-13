@@ -171,6 +171,7 @@ export function separate(
   scale: number,
   support = 0,
   blend = 1,
+  closure = 0,
 ) {
   if (!band) return;
   up.normalize();
@@ -194,11 +195,20 @@ export function separate(
     const roll = support
       ? 0.4 * (excess + Math.sqrt(excess * excess + 0.00045 * scale * scale))
       : 0;
-    const rest = dy * 0.095 - roll;
+    // In adduction the soft sides of the axilla meet below the shoulder.
+    // Compress distances about the dividing plane, with a strictly positive
+    // slope so opposed surfaces stay ordered. Fade out above the elbow.
+    const contact =
+      closure *
+      Math.max(0, Math.min(1, (0.205 - depth / scale) / 0.04, (depth / scale - 0.055) / 0.04)) *
+      Math.exp(-(((depth / scale - 0.139) / 0.109) ** 2));
+    const rest = dy * 0.095 * (1 - 0.94 * contact) - roll;
     const delta = rest - signed;
-    if (delta * dy <= 0) continue;
+    if (delta * dy <= 0 && !contact) continue;
+    const carry = -signed * contact * Math.exp(-((signed / (0.056 * scale)) ** 2));
+    const shift = dy > 0 ? Math.max(carry, delta) : Math.min(carry, delta);
     const push =
-      Math.max(-0.115 * scale, Math.min(0.115 * scale, delta)) *
+      Math.max(-0.115 * scale, Math.min(0.115 * scale, shift)) *
       band[i + 2] *
       amount *
       Math.min(1, depth / (0.045 * scale));

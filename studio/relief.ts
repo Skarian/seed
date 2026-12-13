@@ -1,0 +1,195 @@
+import { Vector3 } from 'three';
+import type { Shape } from './types.ts';
+
+export function reliefScale(s: Shape) {
+  return (
+    (s.relief *
+      (0.29 + 0.95 * s.muscle) *
+      (1 - 0.77 * s.weight * (1 - 0.88 * s.muscle * s.relief)) *
+      (1 - 0.55 * s.adipose) *
+      s.height) /
+    170
+  );
+}
+const bell = (t: number) => Math.exp(-t * t);
+const ramp = (t: number) => Math.max(0, Math.min(1, t));
+export function kneeRelief(x: number, y: number, z: number) {
+  const knee = x - 0.143 + 0.09 * (y + 0.433);
+  const shin = ramp((z - 0.019) / 0.052) * bell(knee / 0.036);
+  const patella = shin * (0.011 * bell((y + 0.422) / 0.032) - 0.002 * bell((y + 0.461) / 0.019));
+  const tibia = shin * 0.003 * bell((y + 0.574) / 0.124) * bell(knee / 0.019);
+  const condyle =
+    0.0035 *
+    bell((Math.abs(knee) - 0.042) / 0.02) *
+    bell((y + 0.431) / 0.031) *
+    bell((z - 0.04) / 0.049);
+  // The medial calf head extends farther down the shin than the lateral head.
+  const rear = ramp((0.006 - z) / 0.04);
+  const calf = x - 0.15 + 0.096 * (y + 0.54);
+  const medial = bell((calf + 0.024) / 0.029) * bell((y + 0.582) / 0.105);
+  const lateral = bell((calf - 0.026) / 0.03) * bell((y + 0.552) / 0.092);
+  const hollow = bell(calf / 0.034) * bell((y + 0.414) / 0.039);
+  return patella + tibia + condyle + rear * (0.009 * medial + 0.006 * lateral - 0.004 * hollow);
+}
+export function thighRelief(x: number, y: number, z: number) {
+  return (
+    ramp((z + 0.01) / 0.09) *
+    (0.011 * bell((x - 0.119 + 0.044 * (y + 0.29)) / 0.048) * bell((y + 0.235) / 0.122) +
+      0.008 * bell((x - 0.089) / 0.032) * bell((y + 0.349) / 0.055) -
+      0.004 * bell((x - 0.075 + 0.14 * (y + 0.245)) / 0.02) * bell((y + 0.247) / 0.088))
+  );
+}
+// Sculpt in material space at the subdivided resolution. Store the relief
+// once, then follow the actual surface normals under twist and flexion.
+export function reliefMap(chart: Float32Array, indices: Uint32Array) {
+  const marks: number[] = [];
+  const active = new Uint8Array(chart.length / 3);
+  for (let i = 0; i < chart.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < -0.883 || y > 0.622 || x > 0.474) continue;
+    const front = ramp((z - 0.018) / 0.083),
+      rear = ramp((-z - 0.008) / 0.072);
+    const line = x - 0.043;
+    // Paired rectus bellies, obliques and the inguinal transition.
+    const wall = bell((y - 0.194) / 0.16) * bell(x / 0.118);
+    const abs =
+      bell((line + 0.008 * bell((y - 0.09) / 0.066)) / 0.041) *
+      (bell((y - 0.264 + line * 0.23) / 0.03) +
+        bell((y - 0.204 + line * 0.12) / 0.031) +
+        0.93 * bell((y - 0.144 - line * 0.09) / 0.032) +
+        0.66 * bell((y - 0.075 - line * 0.19) / 0.052));
+    const oblique = bell((x - 0.112 - 0.19 * (y - 0.18)) / 0.034) * bell((y - 0.174) / 0.106);
+    const hip = bell((y - 0.025 - 0.68 * (x - 0.072)) / 0.021) * bell((x - 0.12) / 0.057);
+    const abdomen =
+      front * (0.011 * abs + 0.008 * oblique - 0.004 * hip - 0.0035 * wall * bell(x / 0.014));
+    // A curved inferior border and central groove separate the pectorals.
+    const edge = 0.315 + 0.041 * bell((x - 0.175) / 0.055);
+    const pec =
+      front *
+      bell((x - 0.076) / 0.106) *
+      (0.018 * bell((y - 0.407) / 0.078) -
+        0.005 * bell((y - edge) / 0.019) -
+        0.012 * bell(x / 0.016) * bell((y - 0.39) / 0.078));
+    // The medial clavicle turns forward and drops at the sternal notch.
+    const arch =
+      0.478 + 0.085 * x + 0.005 * bell((x - 0.053) / 0.04) - 0.003 * bell((x - 0.114) / 0.027);
+    const collar =
+      front *
+      bell((x - 0.085) / 0.079) *
+      (0.008 * bell((y - arch) / 0.013) - 0.004 * bell((y - arch - 0.023) / 0.021));
+    const neck =
+      ramp((z - 0.003) / 0.032) *
+      bell((x - 0.025 - 0.285 * (y - 0.49)) / 0.012) *
+      bell((y - 0.532) / 0.049) *
+      0.0035;
+    const blade =
+      rear *
+      bell((x - 0.1) / 0.062) *
+      (0.005 * bell((y - 0.431 - 0.43 * (x - 0.078)) / 0.023) + 0.004 * bell((y - 0.384) / 0.055));
+    const spine =
+      rear *
+      bell((y - 0.292) / 0.219) *
+      (0.003 * bell((x - 0.033) / 0.028) - 0.0028 * bell(x / 0.016));
+    const sacrum = -rear * 0.003 * bell((x - 0.048) / 0.018) * bell((y - 0.015) / 0.022);
+    const crest =
+      front * 0.0045 * bell((x - 0.124) / 0.026) * bell((y - 0.046 - 0.55 * (x - 0.124)) / 0.028);
+    // The fold fades before the outer hip. Follow the posed surface
+    // normal so the lower pole rolls into the hamstring under flexion.
+    const seam = y + 0.132 - 0.031 * bell(x / 0.035) - 0.037 * bell((x - 0.169) / 0.056);
+    const seat =
+      rear *
+      (0.027 * bell((x - 0.072) / 0.069) * bell((seam - 0.05) / 0.069) -
+        0.016 * bell(seam / 0.014) * bell((x - 0.063) / 0.068) * ramp(x / 0.028) -
+        0.017 * bell(x / 0.019) * bell((y + 0.048) / 0.079) -
+        0.004 * bell((y - 0.09) / 0.078) * bell(x / 0.117));
+    const torso = seat + 1.26 * collar + neck + 1.34 * blade + 1.4 * spine + 1.42 * sacrum + crest;
+
+    const back =
+      rear *
+      (0.011 * bell((x - 0.047) / 0.037) * bell((y - 0.169) / 0.24) -
+        0.007 * bell(x / 0.021) * bell((y - 0.246) / 0.227) +
+        0.012 * bell((x - 0.112) / 0.061) * bell((y - 0.338) / 0.109));
+    const thigh = thighRelief(x, y, z);
+    // Bony landmarks remain visible at low muscle tone. Coordinates follow
+    // the neutral material chart, so changing limb length carries them along.
+    const ankle =
+      0.004 *
+      bell((Math.abs(x - 0.175) - 0.031) / 0.018) *
+      bell((y + 0.846 + 0.3 * (x - 0.175)) / 0.026) *
+      bell((z + 0.014) / 0.029);
+    const elbow =
+      0.005 * bell((x - 0.356) / 0.036) * bell((y - 0.257) / 0.032) * ramp((0.01 - z) / 0.03);
+    const socket = 0.004 * bell((x - 0.171) / 0.031) * bell((y - 0.499) / 0.027) * bell(z / 0.048);
+    const notch = 0.004 * bell(x / 0.019) * bell((y - 0.481) / 0.022) * front;
+    const bone = kneeRelief(x, y, z) + ankle + elbow + socket + torso - notch;
+    const radial = x - 0.218 + 0.89 * (y - 0.41);
+    const delt =
+      0.008 * bell((radial - 0.048) / 0.052) * bell((y - 0.427) / 0.077) * bell(z / 0.066);
+    const forearm =
+      0.005 * bell((x - 0.395) / 0.054) * bell((y - 0.217) / 0.055) * bell((z - 0.081) / 0.053);
+    // Follow the humerus, with the posterior muscle belly a little more proximal.
+    const along = 0.69 * (x - 0.175) + 0.724 * (0.455 - y);
+    const across = 0.724 * (x - 0.175) + 0.69 * (y - 0.455);
+    const biceps =
+      0.012 *
+      bell((along - 0.176) / 0.079) *
+      bell((across + 0.008) / 0.044) *
+      ramp((z - 0.002) / 0.035);
+    const triceps =
+      0.009 * bell((along - 0.148) / 0.086) * bell((across - 0.009) / 0.05) * ramp(-z / 0.037);
+    const insertion =
+      0.0035 * bell((along - 0.118) / 0.025) * bell((across - 0.04) / 0.035) * bell(z / 0.047);
+    const tone =
+      abdomen +
+      back +
+      thigh +
+      1.4 * delt +
+      forearm +
+      ramp((x - 0.188) / 0.042) * ramp((0.218 - along) / 0.065) * (biceps + triceps - insertion);
+    if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) < 0.000045) continue;
+    marks.push(i, tone, pec, bone);
+    active[i / 3] = 1;
+  }
+  const faces: number[] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i],
+      b = indices[i + 1],
+      c = indices[i + 2];
+    if (active[a] + active[b] + active[c]) faces.push(a * 3, b * 3, c * 3);
+  }
+  const normals = new Float32Array(chart.length);
+  return (v: Float32Array, s: Shape, thickness?: Float32Array) => {
+    const force = reliefScale(s);
+    const landmark = (s.height / 170) * (1 - 0.45 * s.weight - 0.28 * s.adipose);
+    const flat = 1 - ramp((s.cupsize - 0.45) * 2 + s.gender * 0.76 + s.projection);
+    const height = (i: number) =>
+      force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3];
+    if (thickness) {
+      for (let i = 0; i < marks.length; i += 4) thickness[marks[i] / 3] = Math.max(0, height(i));
+      return;
+    }
+    normals.fill(0);
+    const a = new Vector3(),
+      b = new Vector3(),
+      c = new Vector3();
+    for (let i = 0; i < faces.length; i += 3) {
+      a.fromArray(v, faces[i]);
+      b.fromArray(v, faces[i + 1]);
+      c.fromArray(v, faces[i + 2]);
+      b.sub(a).cross(c.sub(a));
+      for (let k = 0; k < 3; k++) {
+        const j = faces[i + k];
+        normals[j] += b.x;
+        normals[j + 1] += b.y;
+        normals[j + 2] += b.z;
+      }
+    }
+    for (let i = 0; i < marks.length; i += 4) {
+      const j = marks[i];
+      const d = height(i);
+      a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
+    }
+  };
+}

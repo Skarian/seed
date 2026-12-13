@@ -7,7 +7,7 @@ import {
 } from './volume.ts';
 import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
-import { reliefMap } from './light.ts';
+import { reliefMap } from './relief.ts';
 import { settle, tissueMasks, fitNavel } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
@@ -225,7 +225,6 @@ export function surface(
   const inverted = smooth(0.28, 0.95, chestNormal.y);
   layers[2].multiplyScalar(support * (1 - 0.34 * inverted));
   outward.multiplyScalar(1 - 0.3 * inverted);
-  const { chestProfile } = prepared;
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
     const stretch = masks[j + 3] * (shape.headSize - 1);
@@ -233,13 +232,13 @@ export function surface(
     v[i + 1] += (v[i + 1] - head.y) * stretch;
     v[i + 2] += (v[i + 2] - head.z) * stretch;
     for (let k = 0; k < 3; k++) {
-      const w = k === 2 ? chestProfile[i] : masks[j + k];
+      const w = k === 2 ? prepared.chestProfile[i] : masks[j + k];
       v[i] += layers[k].x * w;
       v[i + 1] += layers[k].y * w;
       v[i + 2] += layers[k].z * w;
       motion?.displace(v, i, k, w);
     }
-    const flow = chestProfile[i] * Math.tanh(prepared.asset.chart[i] / 0.063);
+    const flow = prepared.chestProfile[i] * Math.tanh(prepared.asset.chart[i] / 0.063);
     v[i] += outward.x * flow;
     v[i + 1] += outward.y * flow;
     v[i + 2] += outward.z * flow;
@@ -257,13 +256,12 @@ export function surface(
   supportVolume(rig, v, shape, seat, bottom, supine);
   inspect?.('support', v);
   for (const side of ['L', 'R']) {
-    const humerus = 'upperarm01.' + side;
-    const pivot = rig.position(humerus);
+    const pivot = rig.position('upperarm01.' + side);
     const clavicle = rig.position('clavicle.' + side);
     const inward = clavicle.clone().sub(pivot).normalize();
     const down = root.clone().sub(clavicle).normalize();
-    const arm = rig.position('lowerarm01.' + side);
-    arm.sub(pivot).normalize();
+    const elbow = rig.position('lowerarm01.' + side);
+    const arm = elbow.sub(pivot).normalize();
     flexArm(v, rig, side, factor);
     const angle = arm.dot(down);
     if (angle > 0.32) {
@@ -273,13 +271,16 @@ export function surface(
       normal.addScaledVector(spread, Math.max(0.34, 0.68 - normal.dot(spread)));
       separate(
         v,
-        prepared.crease.get(humerus),
+        prepared.crease.get('upperarm01.' + side),
         pivot.clone().addScaledVector(spread, 0.032 * factor),
         axis.clone().add(normal),
         axis.sub(normal),
         factor,
         0,
         smooth(0.32, 0.53, angle),
+        smooth(0.65, 0.91, angle) *
+          smooth(1, 0.45, shape.latMass) *
+          (0.7 + 0.14 * shape.adipose + 0.08 * shape.muscle),
       );
     }
     const hip = 'upperleg01.' + side,

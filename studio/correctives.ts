@@ -1,4 +1,4 @@
-import { reliefMap } from './light.ts';
+import { reliefMap } from './relief.ts';
 import { relaxSkin } from './strain.ts';
 import { Vector3, Quaternion } from 'three';
 import type { Prepared, Rig, Shape } from './types.ts';
