@@ -6,6 +6,7 @@ import { surface } from '../surface.ts';
 import { library } from '../library.ts';
 import { asset, sub, enclosed, assertClear } from './model.ts';
 import { body, sculpt, dials } from '../creator.ts';
+import { landmarks, posterior } from '../tools/profile.ts';
 import { initial, readStudy } from '../study.ts';
 for (const gender of [0, 1]) {
   await test('Character Lab dial endpoints and study round trip, frame ' + gender, () => {
@@ -121,4 +122,27 @@ await test('Upper fullness and seat elevation redistribute the profile independe
     soft = profile('Fullness', -1);
   assert.ok(full[2] - soft[2] > full[5] - soft[5]);
   assert.ok(full[2] > soft[2] + 0.006);
+});
+
+await test('The glute fold moves independently of peak height on a full thigh', () => {
+  const x = dials.map(() => 0);
+  x[6] = 0.58;
+  x[7] = 1;
+  x[8] = 1;
+  const measure = (height: number, fullness: number) => {
+    x[dials.indexOf('Lower fullness')] = fullness;
+    x[dials.indexOf('Fold height')] = height;
+    const { result } = sculpt(asset, 1, 169, x, { stance: 0.165, reach: 0.35 });
+    sub.update(result.vertices, result.settings);
+    assertClear('Body');
+    return landmarks(posterior(sub.positions, sub.triangles));
+  };
+  const low = measure(-1, 0),
+    high = measure(1, 0);
+  assert.ok(low.fold - high.fold >= 7);
+  assert.ok(Math.abs(low.peak - high.peak) <= 4);
+  const lean = measure(0, -1),
+    full = measure(0, 1);
+  assert.ok(full.edge[low.fold - 6] > lean.edge[low.fold - 6] + 1);
+  assert.ok(Math.abs(full.fold - lean.fold) <= 4);
 });

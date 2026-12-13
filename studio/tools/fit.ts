@@ -1,9 +1,10 @@
 ﻿import { asset, assertClear, sub } from '../tests/model.ts';
-import { dials, sculpt } from '../creator.ts';
+import { dials, sculpt, foldOffset } from '../creator.ts';
 import { Matrix } from 'ml-matrix';
 import fs from 'node:fs';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
+import { landmarks, posterior } from './profile.ts';
 import { lineup } from './lineup.ts';
 const wave = process.argv.includes('--wave2');
 const folder = wave ? '.local/wave2/' : '.local/creator/';
@@ -11,6 +12,7 @@ const schema = S.Record(
   S.String(),
   S.Array(
     S.Object({
+      rear: S.Optional(S.Array(S.Number(), { minItems: 111, maxItems: 111 })),
       outline: S.Optional(S.Array(S.Number(), { minItems: 32, maxItems: 32 })),
       extra: S.Array(S.Number()),
       stance: S.Number(),
@@ -151,6 +153,8 @@ for (const [id, views] of Object.entries(targets)) {
   penalty[18] = 0.00024;
   penalty[19] = 0.00022;
   penalty[20] = 0.00014;
+  penalty[21] = 0.00012;
+  penalty[22] = 0.00009;
   // Prefer editable headroom when two silhouettes fit almost equally well.
   const edge = 0.000065;
   const lambda = 0.00003;
@@ -207,6 +211,59 @@ for (const [id, views] of Object.entries(targets)) {
   const first = refine(prior);
   const second = refine(neutral.map((_, i) => (i === 0 ? 0.7 : i === 1 ? 0.85 : 0)));
   const { x } = first.loss <= second.loss ? first : second;
+  // Resolve local curvature on the final subdivided surface. Only these
+  // two controls may change here, keeping the upper fit and posture fixed.
+  if (views[1].rear) {
+    const reference = landmarks(views[1].rear);
+    let best = Infinity,
+      maxTurn = Infinity;
+    const trial = (fullness: number, fold: number) => {
+      if (Math.abs(fullness) > 1 || Math.abs(fold) > 1) return;
+      const next = x.slice();
+      next[21] = fullness;
+      next[22] = fold;
+      const { result } = sculpt(asset, g, h, next, { stance, reach });
+      sub.update(result.vertices, result.settings);
+      const shape = landmarks(posterior(sub.positions, sub.triangles));
+      const turn = Math.abs(shape.fold - reference.fold);
+      if (turn > maxTurn) return;
+      let loss = 0;
+      for (let j = reference.peak - 6; j <= reference.fold + 10; j++) {
+        loss +=
+          (shape.edge[j] - reference.edge[j]) ** 2 +
+          28 * (shape.slope[j] - reference.slope[j]) ** 2;
+      }
+      loss +=
+        7 * turn ** 2 + 1.5 * (shape.peak - reference.peak) ** 2 + 5 * (fullness ** 2 + fold ** 2);
+      if (loss < best) {
+        if (!Number.isFinite(best)) maxTurn = turn;
+        best = loss;
+        x[21] = fullness;
+        x[22] = fold;
+      }
+    };
+    // Include the unshifted attachment as a baseline. A smaller area
+    // residual cannot buy a turn regression relative to the baseline.
+    const offset = foldOffset(x);
+    const seed = x.slice();
+    trial(0, offset / (1 + offset));
+    trial(seed[21], seed[22]);
+    for (const step of [0.5, 0.25, 0.125, 0.0625]) {
+      const baseFull = x[21],
+        baseFold = x[22];
+      for (const [a, b] of [
+        [-1, -1],
+        [-1, 0],
+        [-1, 1],
+        [0, -1],
+        [0, 1],
+        [1, -1],
+        [1, 0],
+        [1, 1],
+      ])
+        trial(baseFull + a * step, baseFold + b * step);
+    }
+  }
   // Keep the fitted shape. If the arms collide, open both elbows in
   // small increments while keeping the same wrist target.
   let elbow = 0;

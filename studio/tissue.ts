@@ -157,12 +157,8 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
     v[i] += side * dx * correction;
     // Spread high fullness over the ascending slope, away from the apex.
     const rise = falloff((dy / height - 0.83) / 1.14) * falloff(dx / (1.4 * span));
-    const fill =
-      (0.037 * ease(s.upperPole) + 0.034 * drive) *
-      strength *
-      border *
-      rise *
-      ease(dz / depth + 0.86);
+    const amount = 0.037 * ease(s.upperPole) + 0.034 * drive;
+    const fill = amount * strength * border * rise * ease(dz / depth + 0.86);
     v[i + 1] -= dz * correction + fill;
     v[i + 2] += dy * correction;
   }
@@ -236,7 +232,14 @@ function seat(v: Float64Array, i: number, s: Shape, x: number, y: number, z: num
   const iliac = falloff((x - 0.12) / 0.105) * falloff((y - 0.014) / 0.126);
   const thigh = falloff((x - 0.123) / 0.096) * falloff((y + 0.154) / 0.115);
   v[i + 1] += w * (rear + volume * (0.017 * iliac + 0.05 * thigh));
-  v[i + 2] += w * (0.051 * volume * roll * h + 0.032 * s.seatLift);
+  // Move the fold along the posterior thigh, fading out before the cleft
+  // and the lateral seam. Follow the slope so the apex stays in place.
+  const pad = ease((x - 0.022) / 0.055) * ease((0.202 - x) / 0.065) * ease(-z / 0.046);
+  const travel = s.foldHeight * (s.foldHeight > 0 ? 0.52 : 1);
+  const fold = pad * travel * ease((-y - 0.018) / 0.093) * ease((y + 0.28) / 0.133);
+  const fullness = pad * s.seatFullness * falloff((y + 0.097) / 0.085);
+  v[i + 1] += 0.04 * fold + 0.026 * fullness;
+  v[i + 2] += 0.071 * fold + w * (0.051 * volume * roll * h + 0.032 * s.seatLift);
 }
 export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
   const { chart } = asset;

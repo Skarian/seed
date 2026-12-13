@@ -27,7 +27,14 @@ export const dials = [
   'Fullness',
   'Hip shift',
   'Knee bend',
+  'Lower fullness',
+  'Fold height',
 ];
+// Larger seats with thick thighs need a longer transition. The correction
+// fades toward both limits so the artist still has the full travel.
+export function foldOffset(values: number[]) {
+  return 0.76 * Math.max(0, values[7]) * Math.max(0, values[8]);
+}
 // Centered controls span -1 to 1. Keep frame, muscle and tissue distribution independent.
 export function body(gender: number, height: number, values: number[]): Shape {
   const [
@@ -51,6 +58,8 @@ export function body(gender: number, height: number, values: number[]): Shape {
     elevation = 0,
     fullnessDial = 0,
   ] = values;
+  const lower = values[21] ?? 0,
+    fold = values[22] ?? 0;
   // Weight selects the base frame. Vary the thickness of the layer over
   // muscle independently, even on a large frame.
   const fat = Math.min(
@@ -95,6 +104,8 @@ export function body(gender: number, height: number, values: number[]): Shape {
     highHip: 0.16 * hips - 0.065 * breadth + 0.29 * curveHip,
     glutes: (seat > 0 ? 0.32 : 0.3) * seat + 0.07 * strength,
     seatDepth: (seat > 0 ? 0.64 : 0.35) * seat,
+    seatFullness: lower,
+    foldHeight: fold - (1 - Math.abs(fold)) * foldOffset(values),
     seatLift:
       0.28 * gender +
       0.15 * curveHip +

@@ -95,7 +95,7 @@ const region = [
   [0, 1, 2, 13, 17],
   [3, 12, 4, 14, 15],
   [5, 6, 7, 8, 16],
-  [9, 10, 11, 18, 20, 21],
+  [9, 10, 11, 18, 22, 23, 20, 21],
 ];
 const zoom = $('#zoom', HTMLInputElement);
 let built: ReturnType<typeof sculpt>;
@@ -184,7 +184,7 @@ function controls() {
   labels[15] = entry.gender ? 'Lift' : 'Upper back';
   const indices = region[zone];
   for (const i of entry.gender && zone === 1 ? [...indices, 19] : indices) {
-    if (mode.value && i >= 20) continue;
+    if (mode.value && (i === 20 || i === 21)) continue;
     const label = labels[i];
     const row = document.createElement('label'),
       slider = document.createElement('input'),
