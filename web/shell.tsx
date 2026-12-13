@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
-import { useStore } from './store.js';
+import { reopenDrawer, useStore } from './store.js';
 import { useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
 import { useMediaQuery, Spinner, Badge, CheckIcon, IconButton, cx, icons } from './ui.js';
@@ -44,6 +44,8 @@ function Brand() {
   const setAlternate = useStore((state) => state.setAlternate);
   const press = useLongPress(800, () => setAlternate(!useStore.getState().alternate));
   const holdKey = (event: React.KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
+  // A key released after the switch reloads the page was not pressed on this page.
+  const keyDown = useRef(false);
   return (
     <button
       type="button"
@@ -57,11 +59,14 @@ function Brand() {
       onKeyDown={(event) => {
         if (!holdKey(event)) return;
         event.preventDefault();
-        if (!event.repeat) press.start(0, 0);
+        if (event.repeat) return;
+        keyDown.current = true;
+        press.start(0, 0);
       }}
       onKeyUp={(event) => {
-        if (!holdKey(event)) return;
+        if (!holdKey(event) || !keyDown.current) return;
         event.preventDefault();
+        keyDown.current = false;
         press.cancel();
         if (!press.held.current) navigate('/');
       }}
@@ -254,7 +259,7 @@ export function Shell() {
   });
   const wide = useMediaQuery('(min-width: 1100px)');
   // Remembers the layout it was opened in, so crossing the breakpoint closes it.
-  const [drawerState, setDrawerState] = useState({ open: false, wide });
+  const [drawerState, setDrawerState] = useState({ open: reopenDrawer, wide });
   const drawer = drawerState.open && drawerState.wide === wide;
   const setDrawer = (open: boolean) => setDrawerState({ open, wide });
   const toggle = useRef<HTMLButtonElement>(null);

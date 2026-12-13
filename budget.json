@@ -1,7 +1,7 @@
 {
   "web": {
     "files": 56,
-    "lines": 14655
+    "lines": 14672
   },
   "server": {
     "files": 80,
@@ -17,7 +17,7 @@
   },
   "tests": {
     "files": 85,
-    "lines": 20947
+    "lines": 20948
   },
   "scripts": {
     "files": 9,

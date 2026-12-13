@@ -42,11 +42,12 @@ test('switching modes restores the chat for that mode', async ({ page }) => {
   await send(page, 'A mountain lake at dawn please');
   await expect(page).toHaveURL(/chat\?chat=/);
   const original = page.url();
-  // Switching reloads the page, which closes the phone drawer.
+  // Switching reloads the page and keeps the phone drawer open.
   const logo = async () => (await sidebar(page)).getByRole('button', { name: 'Seed', exact: true });
   let reload = page.waitForEvent('load');
   await (await logo()).click({ delay: 1000 });
   await reload;
+  await expect(page.getByRole('button', { name: 'Seed', exact: true })).toBeVisible();
   await expect(await logo()).toContainText('🌶️');
   await expect(page).toHaveURL(/\/chat$/);
   await page.goto('/');
