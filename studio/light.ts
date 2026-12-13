@@ -247,3 +247,42 @@ export function groundShadow() {
     },
   };
 }
+
+// Integrate a circular studio light into the nine diffuse probe coefficients.
+// A small direct component retains the highlight of the sculpt material.
+export function sculptLights(
+  scene: T.Scene,
+  button: HTMLElement,
+  draw: () => void,
+  lights: [number, number, number, number, number][],
+) {
+  const sh = new T.SphericalHarmonics3();
+  const basis = Array<number>(9).fill(0);
+  const direct: T.DirectionalLight[] = [];
+  for (const [x, y, z, power, color] of lights) {
+    const light = new T.DirectionalLight(color, power * 0.12);
+    light.position.set(x, y, z).normalize();
+    scene.add(light);
+    direct.push(light);
+    T.SphericalHarmonics3.getBasisAt(light.position, basis);
+    const tint = new T.Vector3().setFromColor(light.color);
+    const cos = 0.79;
+    const average = (1 + cos) * 0.5;
+    sh.coefficients.forEach((c, i) => {
+      const attenuation = i === 0 ? 1 : i < 4 ? average : cos * average;
+      c.addScaledVector(tint, (power * 0.88 * basis[i] * attenuation) / average);
+    });
+  }
+  const probe = new T.LightProbe(sh);
+  scene.add(probe);
+  button.onclick = () => {
+    const soft = probe.intensity === 0;
+    probe.intensity = Number(soft);
+    direct.forEach((light, i) => {
+      light.intensity = lights[i][3] * (soft ? 0.12 : 1);
+    });
+    button.textContent = soft ? 'Soft light' : 'Hard light';
+    button.setAttribute('aria-pressed', String(soft));
+    draw();
+  };
+}

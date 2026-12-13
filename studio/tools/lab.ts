@@ -2,7 +2,7 @@ import { gestures } from './gestures.ts';
 import * as T from 'three';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
-import { ambient, applyAmbient } from '../light.ts';
+import { ambient, applyAmbient, sculptLights } from '../light.ts';
 import { sculpt, dials } from '../creator.ts';
 import { unpack } from '../character/kernel.ts';
 import meta from '../character/anny.json' with { type: 'json' };
@@ -74,15 +74,11 @@ const mesh = new T.Mesh(
 mesh.frustumCulled = false;
 scene.add(mesh);
 scene.add(new T.HemisphereLight(0xf5f8ff, 0xa19791, 1.16));
-for (const [x, y, z, p, col] of [
+sculptLights(scene, $('#lighting'), draw, [
   [-2.3, 3, 2, 2.85, 0xfff6ea],
   [2, 2, -2, 1.85, 0xd5edff],
   [-2, 1, -1, 0.8, 0x9fd5fa],
-]) {
-  const light = new T.DirectionalLight(col, p);
-  light.position.set(x, y, z);
-  scene.add(light);
-}
+]);
 let idx = 0,
   view = 0,
   yaw = 0,

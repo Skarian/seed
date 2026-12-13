@@ -617,6 +617,19 @@
           display: none;
         }
       }
+      #lighting {
+        position: absolute;
+        bottom: 8px;
+        right: 8px;
+        z-index: 2;
+        font-size: 12px;
+        min-height: 36px;
+        background: #12202cdb;
+        color: #ecf6fa;
+        border: 1px solid #ffffff40;
+        border-radius: 9px;
+        padding: 6px 10px;
+      }
     </style>
   </head>
   <body>
@@ -647,7 +660,11 @@
             <div id="cut"><img id="photo" alt="Swimwear reference" /></div>
             <small>Reference</small>
           </div>
-          <div id="render"><small>Sculpt</small></div>
+          <div id="render">
+            <button id="lighting" aria-pressed="true" title="Toggle soft and hard lighting">
+              Soft light</button
+            ><small>Sculpt</small>
+          </div>
         </section>
         <div class="tools">
           <select id="pose" aria-label="Preview pose">

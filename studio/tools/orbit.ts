@@ -1,3 +1,4 @@
+import { sculptLights } from '../light.ts';
 import { gestures } from './gestures.ts';
 import * as T from 'three';
 import { prepare } from '../cast.ts';
@@ -47,18 +48,12 @@ const mesh = new T.Mesh(
 );
 mesh.frustumCulled = false;
 scene.add(mesh);
-const light = new T.Group();
-scene.add(light);
-light.add(new T.HemisphereLight(0xe8f5ff, 0x907978, 1.26));
-for (const [a, h, z, p, col] of [
+scene.add(new T.HemisphereLight(0xe8f5ff, 0x907978, 1.26));
+sculptLights(scene, $('lighting'), draw, [
   [-1, 3, 2, 2.6, 0xfff3df],
   [2, 2, -2, 2.1, 0xc2eaff],
   [-2, 1, -1, 0.8, 0x87caf4],
-]) {
-  const l = new T.DirectionalLight(col, p);
-  l.position.set(a, h, z);
-  light.add(l);
-}
+]);
 let key = '',
   model: ReturnType<typeof prepare>,
   track: Static<typeof clip>,

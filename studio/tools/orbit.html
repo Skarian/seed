@@ -120,6 +120,19 @@
       flex-basis: 100%;
     }
   }
+  #lighting {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    z-index: 2;
+    font-size: 12px;
+    min-height: 36px;
+    background: #12202cdb;
+    color: #ecf6fa;
+    border: 1px solid #ffffff40;
+    border-radius: 9px;
+    padding: 6px 10px;
+  }
 </style>
 <header>
   <strong>FORMA</strong
@@ -137,7 +150,12 @@
     <option value="leap">Forward leap</option></select
   ><small>Drag to orbit · Pinch or scroll to zoom</small>
 </header>
-<div id="view"><div id="loading">Preparing motion studies…</div></div>
+<div id="view">
+  <button id="lighting" aria-pressed="true" title="Toggle soft and hard lighting">
+    Soft light
+  </button>
+  <div id="loading">Preparing motion studies…</div>
+</div>
 <nav>
   <button data-angle="0">Front</button><button data-angle="-35">¾</button
   ><button data-angle="-90">Side</button><button data-angle="180">Back</button
