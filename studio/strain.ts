@@ -73,93 +73,6 @@ export function relaxSkin(v: Float32Array, { edges, asset }: Prepared, tolerance
   }
 }
 
-// Rest-chart weights and the shorter refinement list are shared across
-// builds. Extra iterations only revisit the shoulder and hip creases.
-const foldCache = new WeakMap<
-  Uint32Array,
-  { refine: Float32Array; limits: Float32Array; general: Uint32Array; deep: Uint32Array }
->();
-export function smoothFolds(v: Float32Array, { folds: rows, chart }: Prepared['asset']) {
-  let stencil = foldCache.get(rows);
-  if (!stencil) {
-    const limits = new Float32Array(chart.length / 3),
-      refine = new Float32Array(limits.length),
-      general = [],
-      deep = [];
-    for (let i = 0; i < rows.length;) {
-      const a = rows[i],
-        n = rows[i + 1];
-      const axilla = Math.max(
-        0,
-        1 -
-          ((Math.abs(chart[a]) - 0.163) / 0.081) ** 2 -
-          ((chart[a + 1] - 0.394) / 0.096) ** 2 -
-          ((chart[a + 2] + 0.004) / 0.143) ** 2,
-      );
-      const lap =
-        Math.max(0, 1 - ((chart[a + 1] - 0.018) / 0.211) ** 2 - (chart[a] / 0.219) ** 2) *
-        Math.min(1, Math.max(0, chart[a + 2] / 0.049));
-      const cleft = Math.max(
-        0,
-        1 -
-          (chart[a] / 0.035) ** 2 -
-          ((chart[a + 1] + 0.109) / 0.052) ** 2 -
-          ((chart[a + 2] + 0.028) / 0.05) ** 2,
-      );
-      const inguinal = Math.max(
-        0,
-        1 -
-          ((Math.abs(chart[a]) - 0.049) / 0.095) ** 2 -
-          ((chart[a + 1] + 0.108) / 0.092) ** 2 -
-          ((chart[a + 2] - 0.072) / 0.092) ** 2,
-      );
-      refine[a / 3] = Math.min(1, axilla * 3 + inguinal ** 2);
-      general.push(i);
-      if (axilla || inguinal) deep.push(i);
-      i += n + 2;
-      limits[a / 3] =
-        (1 - inguinal) ** 5 *
-        (1 - cleft) ** 4 *
-        n *
-        (Math.abs(chart[a]) > 0.425 ? 0.003 : 0.016) *
-        (1 - axilla) ** 7 *
-        (1 - lap) ** 5;
-    }
-    stencil = { refine, limits, general: new Uint32Array(general), deep: new Uint32Array(deep) };
-    foldCache.set(rows, stencil);
-  }
-  for (let pass = 0; pass < 18; pass++) {
-    const list = pass < 6 ? stencil.general : stencil.deep;
-    for (let k = 0; k < list.length; k++) {
-      let i = list[k];
-      const a = rows[i++],
-        n = rows[i++];
-      let dx = 0,
-        dy = 0,
-        dz = 0,
-        sq = 0;
-      for (let j = 0; j < n; j++) {
-        const b = rows[i++],
-          x = v[b] - v[a],
-          y = v[b + 1] - v[a + 1],
-          z = v[b + 2] - v[a + 2];
-        dx += x;
-        dy += y;
-        dz += z;
-        sq += x * x + y * y + z * z;
-      }
-      const delta = dx * dx + dy * dy + dz * dz;
-      const limit = sq * stencil.limits[a / 3];
-      if (delta <= limit) continue;
-      const w =
-        ((pass < 6 ? 1 : stencil.refine[a / 3]) * (0.72 * (1 - Math.sqrt(limit / delta)))) / n;
-      v[a] += w * dx;
-      v[a + 1] += w * dy;
-      v[a + 2] += w * dz;
-    }
-  }
-}
-
 // As a joint folds, keep the two sides of the inside crease in their
 // original order along the bisector. Only compress the inward-facing arc.
 export function separate(
@@ -221,7 +134,7 @@ export function separate(
 // A plane following corresponding points on both femurs separates inner
 // thigh tissue. Blend out towards the perineum and knee. This leaves the
 // pose and skeleton untouched when an artist brings the legs together.
-export function innerThighs(v: Float32Array, rig: Rig, scale: number) {
+export function innerThighs(v: Float32Array, rig: Rig, scale: number, clearanceOnly = false) {
   const { chart, dominant } = rig.prepared.asset;
   const left = rig.position('upperleg01.L');
   const right = rig.position('upperleg01.R');
@@ -257,7 +170,9 @@ export function innerThighs(v: Float32Array, rig: Rig, scale: number) {
     // Add adductor volume before limiting against the opposite leg.
     const inner = 1 - MathUtils.smoothstep(Math.abs(chart[i]), 0, 0.101);
     const attachment = MathUtils.smoothstep(t, 0.25 - 0.14 * close, 0.38 - 0.13 * close);
-    const fullness = attachment * mass * inner * Math.exp(-(((t - 0.385) / 0.29) ** 2));
+    const fullness = clearanceOnly
+      ? 0
+      : attachment * mass * inner * Math.exp(-(((t - 0.385) / 0.29) ** 2));
     const free = gap - fullness;
     const lift = 0.5 * (Math.sqrt(free * free + 0.000048 * scale * scale) - free) - fullness;
     const shift = lift * blend * blend * (3 - 2 * blend) * inverse;
@@ -326,102 +241,5 @@ export function chestContact(v: Float32Array, rig: Rig, scale: number) {
     v[i] += normal.x * push;
     v[i + 1] += normal.y * push;
     v[i + 2] += normal.z * push;
-  }
-}
-
-const lapStencils = new WeakMap<Float32Array, number[]>();
-export function fairLap(
-  v: Float32Array,
-  rig: Rig,
-  size: number,
-  front: Vector3,
-  up: Vector3,
-  pressure: number,
-) {
-  const { chart } = rig.prepared.asset;
-  const p = new Vector3();
-  const ramp = (x: number) => {
-    const t = Math.max(0, Math.min(x, 1));
-    return t * t * (3 - 2 * t);
-  };
-  // Smooth across the closely spaced navel loops by physical distance.
-  // A one-ring average alone leaves a narrow ridge above a deep fold.
-
-  if (!pressure) return;
-  let rows = lapStencils.get(chart);
-  if (!rows) {
-    rows = [];
-    const frontWall: number[] = [];
-    for (let i = 0; i < v.length; i += 3) {
-      if (
-        chart[i + 1] > -0.055 &&
-        chart[i + 1] < 0.277 &&
-        chart[i + 2] > 0.025 &&
-        Math.abs(chart[i]) < 0.19
-      )
-        frontWall.push(i);
-    }
-    // The navel has much denser topology than the surrounding wall. Weight
-    // the kernel by surface area so the fold follows the whole patch.
-    const area = new Float32Array(chart.length / 3);
-    const { pairs, adjacent } = rig.prepared.asset;
-    for (const i of frontWall) {
-      const links = adjacent[i / 3];
-      let distance = 0;
-      for (const link of links) {
-        const j = pairs[link] + pairs[link + 1] - i;
-        distance +=
-          (chart[i] - chart[j]) ** 2 +
-          (chart[i + 1] - chart[j + 1]) ** 2 +
-          (chart[i + 2] - chart[j + 2]) ** 2;
-      }
-      area[i / 3] = distance / links.length;
-    }
-    for (const i of frontWall) {
-      const w =
-        ramp((0.155 - Math.abs(chart[i])) / 0.066) *
-        ramp((0.142 - Math.abs(chart[i + 1] - 0.112)) / 0.064);
-      if (!w) continue;
-      const start = rows.length;
-      rows.push(i, w, 0, 0);
-      let total = 0;
-      for (const j of frontWall) {
-        const sq =
-          (chart[i] - chart[j]) ** 2 +
-          (chart[i + 1] - chart[j + 1]) ** 2 +
-          (chart[i + 2] - chart[j + 2]) ** 2;
-        if (sq > 0.0081) continue;
-        const weight = area[j / 3] * (1 - sq / 0.0081) ** 3;
-        rows.push(j, weight);
-        total += weight;
-      }
-      rows[start + 2] = rows.length;
-      rows[start + 3] = 1 / total;
-    }
-    lapStencils.set(chart, rows);
-  }
-  const body = rig.prepared.model.settings;
-  const mass = Math.min(1, 0.48 * body.adipose + 0.6 * body.lowerFold + body.roundBelly);
-  const copy = v.slice();
-  for (let k = 0; k < rows.length;) {
-    const i = rows[k++],
-      w = pressure * rows[k++],
-      end = rows[k++],
-      inv = rows[k++];
-    p.set(0, 0, 0);
-    while (k < end) {
-      const j = rows[k++],
-        weight = rows[k++];
-      p.x += copy[j] * weight;
-      p.y += copy[j + 1] * weight;
-      p.z += copy[j + 2] * weight;
-    }
-    p.multiplyScalar(inv);
-    const roll =
-      mass * size * Math.exp(-((chart[i] / 0.129) ** 2) - ((chart[i + 1] - 0.18) / 0.117) ** 2);
-    p.addScaledVector(front, 0.034 * roll).addScaledVector(up, 0.021 * roll);
-    v[i] += w * (p.x - v[i]);
-    v[i + 1] += w * (p.y - v[i + 1]);
-    v[i + 2] += w * (p.z - v[i + 2]);
   }
 }

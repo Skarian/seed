@@ -35,8 +35,35 @@ export function thighRelief(x: number, y: number, z: number) {
   return (
     ramp((z + 0.01) / 0.09) *
     (0.011 * bell((x - 0.119 + 0.044 * (y + 0.29)) / 0.048) * bell((y + 0.235) / 0.122) +
-      0.008 * bell((x - 0.089) / 0.032) * bell((y + 0.349) / 0.055) -
+      0.007 * bell((x - 0.17 + 0.085 * (y + 0.28)) / 0.034) * bell((y + 0.251) / 0.108) +
+      0.009 * bell((x - 0.089) / 0.032) * bell((y + 0.349) / 0.055) -
       0.004 * bell((x - 0.075 + 0.14 * (y + 0.245)) / 0.02) * bell((y + 0.247) / 0.088))
+  );
+}
+function armRelief(x: number, y: number, z: number, front: number) {
+  const radial = x - 0.218 + 0.89 * (y - 0.41);
+  const delt = 0.008 * bell((radial - 0.048) / 0.052) * bell((y - 0.427) / 0.077) * bell(z / 0.066);
+  const forearm =
+    0.005 * bell((x - 0.395) / 0.054) * bell((y - 0.217) / 0.055) * bell((z - 0.081) / 0.053);
+  // Follow the humerus, with the posterior muscle belly a little more proximal.
+  const along = 0.69 * (x - 0.175) + 0.724 * (0.455 - y);
+  const across = 0.724 * (x - 0.175) + 0.69 * (y - 0.455);
+  const biceps =
+    0.012 *
+    bell((along - 0.165) / 0.081) *
+    bell((across + 0.008) / 0.05) *
+    ramp((z - 0.002) / 0.046);
+  const triceps =
+    0.009 * bell((along - 0.148) / 0.086) * bell((across - 0.009) / 0.05) * ramp(-z / 0.037);
+  const insertion =
+    0.0035 * bell((along - 0.118) / 0.025) * bell((across - 0.04) / 0.035) * bell(z / 0.047);
+  // Deltopectoral groove follows the oblique anterior cap border.
+  const groove = front * bell((x - 0.171 + 0.44 * (y - 0.436)) / 0.018) * bell((y - 0.445) / 0.049);
+  return (
+    1.4 * delt -
+    0.006 * groove +
+    forearm +
+    ramp((x - 0.188) / 0.042) * ramp((0.218 - along) / 0.065) * (biceps + triceps - insertion)
   );
 }
 // Sculpt in material space at the subdivided resolution. Store the relief
@@ -56,22 +83,22 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const wall = bell((y - 0.194) / 0.16) * bell(x / 0.118);
     const abs =
       bell((line + 0.008 * bell((y - 0.09) / 0.066)) / 0.041) *
-      (bell((y - 0.264 + line * 0.23) / 0.03) +
-        bell((y - 0.204 + line * 0.12) / 0.031) +
-        0.93 * bell((y - 0.144 - line * 0.09) / 0.032) +
+      (bell((y - 0.264 + line * 0.23) / 0.026) +
+        bell((y - 0.204 + line * 0.12) / 0.027) +
+        0.93 * bell((y - 0.144 - line * 0.09) / 0.028) +
         0.66 * bell((y - 0.075 - line * 0.19) / 0.052));
     const oblique = bell((x - 0.112 - 0.19 * (y - 0.18)) / 0.034) * bell((y - 0.174) / 0.106);
     const hip = bell((y - 0.025 - 0.68 * (x - 0.072)) / 0.021) * bell((x - 0.12) / 0.057);
     const abdomen =
-      front * (0.011 * abs + 0.008 * oblique - 0.004 * hip - 0.0035 * wall * bell(x / 0.014));
+      front * (0.013 * abs + 0.009 * oblique - 0.004 * hip - 0.0035 * wall * bell(x / 0.014));
     // A curved inferior border and central groove separate the pectorals.
     const edge = 0.315 + 0.041 * bell((x - 0.175) / 0.055);
     const pec =
       front *
       bell((x - 0.076) / 0.106) *
-      (0.018 * bell((y - 0.407) / 0.078) -
-        0.005 * bell((y - edge) / 0.019) -
-        0.012 * bell(x / 0.016) * bell((y - 0.39) / 0.078));
+      (0.022 * bell((y - 0.395) / 0.073) -
+        0.006 * bell((y - edge) / 0.016) -
+        0.014 * bell(x / 0.014) * bell((y - 0.39) / 0.078));
     // The medial clavicle turns forward and drops at the sternal notch.
     const arch =
       0.478 + 0.085 * x + 0.005 * bell((x - 0.053) / 0.04) - 0.003 * bell((x - 0.114) / 0.027);
@@ -100,7 +127,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const seam = y + 0.132 - 0.031 * bell(x / 0.035) - 0.037 * bell((x - 0.169) / 0.056);
     const seat =
       rear *
-      (0.027 * bell((x - 0.072) / 0.069) * bell((seam - 0.05) / 0.069) -
+      (0.021 * bell((x - 0.072) / 0.069) * bell((seam - 0.05) / 0.069) -
         0.016 * bell(seam / 0.014) * bell((x - 0.063) / 0.068) * ramp(x / 0.028) -
         0.017 * bell(x / 0.019) * bell((y + 0.048) / 0.079) -
         0.004 * bell((y - 0.09) / 0.078) * bell(x / 0.117));
@@ -124,30 +151,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const socket = 0.004 * bell((x - 0.171) / 0.031) * bell((y - 0.499) / 0.027) * bell(z / 0.048);
     const notch = 0.004 * bell(x / 0.019) * bell((y - 0.481) / 0.022) * front;
     const bone = kneeRelief(x, y, z) + ankle + elbow + socket + torso - notch;
-    const radial = x - 0.218 + 0.89 * (y - 0.41);
-    const delt =
-      0.008 * bell((radial - 0.048) / 0.052) * bell((y - 0.427) / 0.077) * bell(z / 0.066);
-    const forearm =
-      0.005 * bell((x - 0.395) / 0.054) * bell((y - 0.217) / 0.055) * bell((z - 0.081) / 0.053);
-    // Follow the humerus, with the posterior muscle belly a little more proximal.
-    const along = 0.69 * (x - 0.175) + 0.724 * (0.455 - y);
-    const across = 0.724 * (x - 0.175) + 0.69 * (y - 0.455);
-    const biceps =
-      0.012 *
-      bell((along - 0.176) / 0.079) *
-      bell((across + 0.008) / 0.044) *
-      ramp((z - 0.002) / 0.035);
-    const triceps =
-      0.009 * bell((along - 0.148) / 0.086) * bell((across - 0.009) / 0.05) * ramp(-z / 0.037);
-    const insertion =
-      0.0035 * bell((along - 0.118) / 0.025) * bell((across - 0.04) / 0.035) * bell(z / 0.047);
-    const tone =
-      abdomen +
-      back +
-      thigh +
-      1.4 * delt +
-      forearm +
-      ramp((x - 0.188) / 0.042) * ramp((0.218 - along) / 0.065) * (biceps + triceps - insertion);
+    const tone = abdomen + back + thigh + armRelief(x, y, z, front);
     if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) < 0.000045) continue;
     marks.push(i, tone, pec, bone);
     active[i / 3] = 1;

@@ -31,6 +31,9 @@ export function body(gender: number, height: number, values: number[]): Shape {
       Math.max(0, 0.08 + 0.74 * mass + 0.39 * softness - 0.14 * Math.max(0, tone)),
     ),
     strength = Math.max(0, tone);
+  // Grade the flank into a wider pelvis. Preserve the independent waist trim.
+  const breadth = Math.max(0, hips) ** 2;
+  const fullness = gender * (1 + Math.min(0, chest));
   const curve = Math.max(0, chest) * gender;
   const shape = sanitize({
     ...config.defaults,
@@ -47,23 +50,26 @@ export function body(gender: number, height: number, values: number[]): Shape {
     latMass: 0.17 * tone + 0.075 * mass + 0.105 * span + 0.08 * strength,
     chest: 0.46 * chest + 0.1 * tone,
     pecMass: (1 - gender) * (0.44 * chest + 0.33 * tone),
-    cupsize: gender * (0.55 + 0.55 * chest),
-    projection: curve * 0.66,
-    bustWidth: 0.32 * curve,
+    cupsize: gender * (0.61 + 0.61 * chest),
+    projection: 0.07 * fullness + curve * 0.61,
+    upperPole: 0.79 * fullness,
+    bustLift: 0.31 * fullness,
+    bustWidth: (0.49 + 0.18 * fat) * fullness + 0.32 * curve,
     firmness: 0.58 + 0.16 * tone - 0.16 * fat,
-    waist: (waist > 0 ? 0.49 : 0.19) * waist - 0.08 + 0.04 * mass,
-    flank: 0.46 * waist + 0.11 * mass,
-    cinch: Math.max(0, -waist) * 0.61,
-    torsoDepth: 0.22 * belly + 0.16 * mass,
+    waist: (waist > 0 ? 0.49 : 0.19) * waist - 0.08 + 0.04 * mass + 0.105 * breadth,
+    flank: 0.46 * waist + 0.11 * mass + 0.21 * breadth,
+    cinch: Math.max(0, -waist) * (0.61 - 0.14 * breadth),
+    torsoDepth: 0.22 * belly + 0.16 * mass + 0.068 * breadth,
     abdomen: 0.38 * belly + 0.09 * mass,
     belly: Math.max(0, belly) * 0.72,
     roundBelly: Math.max(0, belly) * 0.38,
     hips: 0.34 * hips + 0.085 * mass,
     outerHip: 0.35 * hips,
-    highHip: 0.19 * hips,
+    highHip: 0.19 * hips + 0.065 * breadth,
     glutes: (seat > 0 ? 0.32 : 0.3) * seat + 0.07 * strength,
-    seatDepth: (seat > 0 ? 0.56 : 0.35) * seat,
-    hipDepth: 0.64 * seat + 0.14 * mass,
+    seatDepth: (seat > 0 ? 0.43 : 0.35) * seat,
+    hipDepth: 0.64 * seat + 0.14 * mass + 0.06 * breadth,
+    thighMuscle: 0.13 * strength + 0.06 * Math.max(0, seat),
     thighs: 0.51 * thigh + 0.15 * mass,
     quadMass: (thigh > 0 ? 0.64 : 0.4) * thigh + 0.24 * tone,
     legFat: 0.28 * fat,
@@ -120,7 +126,7 @@ function fittingPose(rig: Rig, stance: number, reach: number, height: number, cl
       const target = new Vector3(
         sign * [spread - 0.055 + clearance, spread + 0.082 - clearance, 0.28 * spread][i],
         -1,
-        [0, 0.13, 0.03][i],
+        [0.064, 0.082, 0.03][i],
       ).normalize();
       const q = new Quaternion()
         .setFromUnitVectors(axis, target)
@@ -176,7 +182,8 @@ export function sculpt(
     alignment.stance,
     alignment.reach,
     h,
-    0.32 * Math.max(0, shape.armFat + shape.arms + shape.flank * 0.45 - 0.59),
+    0.32 * Math.max(0, shape.armFat + shape.arms + shape.flank * 0.45 - 0.59) +
+      0.09 * Math.max(0, shape.adipose - 0.58),
   );
   const result = surface(prepared, rig, pose, mask, shape, false);
   const { vertices: v } = result;

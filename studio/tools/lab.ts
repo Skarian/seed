@@ -60,9 +60,9 @@ const mesh = new T.Mesh(
 );
 mesh.frustumCulled = false;
 scene.add(mesh);
-scene.add(new T.HemisphereLight(0xf5f8ff, 0xa19791, 1.3));
+scene.add(new T.HemisphereLight(0xf5f8ff, 0xa19791, 1.16));
 for (const [x, y, z, p, col] of [
-  [-1, 3, 2, 2.45, 0xfff6ea],
+  [-2.3, 3, 2, 2.85, 0xfff6ea],
   [2, 2, -2, 1.85, 0xd5edff],
   [-2, 1, -1, 0.8, 0x9fd5fa],
 ]) {

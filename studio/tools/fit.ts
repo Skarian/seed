@@ -72,7 +72,21 @@ for (const [id, views] of Object.entries(targets)) {
     views[2].values.length !== 11
   )
     throw Error('Invalid measurement count for ' + id);
-  const target = views[0].values.concat(views[1].values, views[0].extra, views[1].extra);
+  const measured = views[0].values.concat(views[1].values, views[0].extra, views[1].extra);
+  // Art direction for the swimwear studies. Add fullness only on the
+  // anterior surface. Leave the measured back and reported errors intact.
+  const target = measured.slice();
+  if (g) {
+    for (const [level, depth] of [
+      [11, 0.004],
+      [12, 0.007],
+    ]) {
+      const width = measured[level],
+        center = measured[level + 20];
+      if (width != null) target[level] = width + depth;
+      if (center != null) target[level + 20] = center + depth / 2;
+    }
+  }
   const { stance, reach } = views[0];
   const sample = (x: number[]) => {
     const { profile, extra } = sculpt(asset, g, h, x, { stance, reach });
@@ -88,11 +102,17 @@ for (const [id, views] of Object.entries(targets)) {
   ][idx];
   const prior = neutral.slice();
   prior[1] = tone;
+  // The front width is usually occluded by the arms. Use a soft size
+  // estimate from each sheet alongside the measured profile.
+  if (g) prior[3] = [0.28, 0.06, 0.22, 0.51, 0.04, 0.49, 0.22, 0.17, 0.32, 0.76][idx];
   prior[12] = [
     0.08, -0.34, -0.35, 0.56, -0.19, 0.05, 0.48, -0.25, 0.13, -0.07, -0.45, 0.72, -0.51, -0.24, 0.1,
     -0.55, 0.21, -0.33, 0.47, -0.27,
   ][idx];
-  const penalty = neutral.map((_, i) => (i === 1 ? 0.0024 : i === 12 ? 0.00095 : 0.00004));
+  const penalty: number[] = neutral.map((_, i) =>
+    i === 1 ? 0.0024 : i === 12 ? 0.00095 : 0.00004,
+  );
+  if (g) penalty[3] = 0.0019;
   // Prefer editable headroom when two silhouettes fit almost equally well.
   const edge = 0.000065;
   const lambda = 0.00003;
@@ -159,7 +179,7 @@ for (const [id, views] of Object.entries(targets)) {
     reach,
     height: h,
     values: x,
-    target: target.slice(0, 21),
+    target: measured.slice(0, 21),
     pred: pred.slice(0, 21),
     base: base.slice(0, 21),
     back: views[2].values,
@@ -168,8 +188,8 @@ for (const [id, views] of Object.entries(targets)) {
   console.log(
     id,
     [
-      score(base, target.slice(0, 21)),
-      score(pred, target.slice(0, 21)),
+      score(base, measured.slice(0, 21)),
+      score(pred, measured.slice(0, 21)),
       score(pred, views[2].values),
     ].map((v) => (v * 100).toFixed(2)),
     x.map((v) => Math.round(v * 100)).join(' '),

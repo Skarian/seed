@@ -8,19 +8,13 @@ import {
 import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
 import { reliefMap } from './relief.ts';
+import { smoothFolds, shapeFolds, tuck } from './folds.ts';
 import { settle, tissueMasks, fitNavel } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
-import {
-  relaxSkin,
-  skinEdges,
-  smoothFolds,
-  separate,
-  innerThighs,
-  chestContact,
-} from './strain.ts';
+import { relaxSkin, skinEdges, separate, innerThighs, chestContact } from './strain.ts';
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -198,8 +192,8 @@ export function surface(
   inspect?.('skin', v);
   const anchor = v.slice();
   rig.apply(pose);
-  const head = rig.position('head');
-  const root = rig.position('root');
+  const head = rig.position('head'),
+    root = rig.position('root');
   const factor = shape.height / 170;
   const fullness =
     shape.gender * shape.cupsize + 0.68 * shape.projection + Math.max(0, shape.cupsize - 0.5);
@@ -248,22 +242,20 @@ export function surface(
   for (let i = 0, j = 1; i < v.length; i += 3, j += 4)
     if (masks[j] > 0.18) bottom = Math.min(bottom, v[i + 1]);
   inspect?.('gravity', v);
-  const supine = smooth(0.7, 0.98, chestNormal.y);
   const seat =
     seated && Number.isFinite(bottom)
       ? bottom + factor * (0.006 + 0.026 * shape.gluteSoft) + supportOffset
       : null;
-  supportVolume(rig, v, shape, seat, bottom, supine);
+  supportVolume(rig, v, shape, seat, bottom, smooth(0.7, 0.98, chestNormal.y));
   inspect?.('support', v);
   for (const side of ['L', 'R']) {
     const pivot = rig.position('upperarm01.' + side);
     const clavicle = rig.position('clavicle.' + side);
     const inward = clavicle.clone().sub(pivot).normalize();
     const down = root.clone().sub(clavicle).normalize();
-    const elbow = rig.position('lowerarm01.' + side);
-    const arm = elbow.sub(pivot).normalize();
+    const arm = rig.position('lowerarm01.' + side);
     flexArm(v, rig, side, factor);
-    const angle = arm.dot(down);
+    const angle = arm.sub(pivot).normalize().dot(down);
     if (angle > 0.32) {
       const spread = inward.addScaledVector(down, -inward.dot(down)).normalize();
       const axis = arm.clone().add(down).normalize();
@@ -317,13 +309,15 @@ export function surface(
   chestContact(v, rig, factor);
   inspect?.('folds', v);
   anchor.set(v);
-  smoothFolds(v, prepared.asset);
+  smoothFolds(v, prepared.asset, rig);
   conserveTissue(rig, anchor, v, masks, factor, 'folds');
   inspect?.('cleanup', v);
   unfold(prepared, v);
   fitNavel(v, prepared.asset.chart, factor);
   const settled = supportHand(v, rig, partner, masks, shape, seat);
+  shapeFolds(v, rig, factor);
   recoverVolume(rig, v, seat);
+  tuck(v, rig, factor, true);
   relaxSkin(v, prepared, 1.35);
   return {
     ...result,

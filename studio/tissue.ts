@@ -155,7 +155,10 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
     const w = strength * transition * border * (0.95 - (0.81 - 0.16 * s.upperPole) * top);
     const correction = w * (1 / Math.max(0.52, ratio) - 1);
     v[i] += side * dx * correction;
-    v[i + 1] -= dz * correction;
+    // Spread high fullness over the ascending slope, away from the apex.
+    const rise = falloff((dy / height - 0.62) / 0.87) * falloff(dx / (1.3 * span));
+    const fill = 0.018 * ease(s.upperPole) * strength * border * rise * ease(dz / depth + 0.45);
+    v[i + 1] -= dz * correction + fill;
     v[i + 2] += dy * correction;
   }
 }

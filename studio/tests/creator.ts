@@ -16,6 +16,24 @@ for (const gender of [0, 1]) {
     assert.equal(extra.length, 20);
     const open = sculpt(asset, gender, 170, neutral, { ...alignment, reach: 0.5 });
     assert.ok(open.extra[7] > extra[7]);
+    const wider = neutral.slice();
+    wider[6] = 0.5;
+    const mid = sculpt(asset, gender, 170, wider, alignment).profile;
+    wider[6] = 1;
+    const broad = sculpt(asset, gender, 170, wider, alignment).profile;
+    assert.ok(broad[6] > mid[6] && mid[6] > profile[6]);
+    assert.ok(broad[4] > mid[4] && mid[4] > profile[4]);
+    wider[4] = -1;
+    assert.ok(sculpt(asset, gender, 170, wider, alignment).profile[4] < broad[4]);
+    if (gender) {
+      const chest = neutral.slice();
+      chest[3] = -1;
+      const flat = sculpt(asset, gender, 170, chest, alignment);
+      chest[3] = 0.6;
+      const full = sculpt(asset, gender, 170, chest, alignment);
+      for (const j of [11, 12])
+        assert.ok(flat.profile[j] < profile[j] && profile[j] < full.profile[j]);
+    }
     const athlete = neutral.slice();
     athlete[0] = 0.76;
     athlete[1] = 0.85;

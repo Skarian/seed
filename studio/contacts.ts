@@ -1,4 +1,5 @@
-import { fairLap, separate } from './strain.ts';
+import { fairLap, tuck } from './folds.ts';
+import { separate } from './strain.ts';
 import type { Prepared, Evaluated, Rig, Pose, Shape, Pins } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { CHAINS, evaluatePose } from './character/posing.ts';
@@ -379,4 +380,5 @@ export function rollHip(v: Float32Array, rig: Rig, size: number) {
   }
 
   fairLap(v, rig, size, front, up, Math.max(legs[0].t, legs[1].t));
+  tuck(v, rig, size);
 }
