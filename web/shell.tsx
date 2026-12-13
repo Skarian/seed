@@ -44,6 +44,8 @@ function Brand() {
   const setAlternate = useStore((state) => state.setAlternate);
   const press = useLongPress(800, () => setAlternate(!useStore.getState().alternate));
   const holdKey = (event: React.KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
+  // A key released after the switch reloads the page was not pressed on this page.
+  const keyDown = useRef(false);
   return (
     <button
       type="button"
@@ -57,11 +59,14 @@ function Brand() {
       onKeyDown={(event) => {
         if (!holdKey(event)) return;
         event.preventDefault();
-        if (!event.repeat) press.start(0, 0);
+        if (event.repeat) return;
+        keyDown.current = true;
+        press.start(0, 0);
       }}
       onKeyUp={(event) => {
-        if (!holdKey(event)) return;
+        if (!holdKey(event) || !keyDown.current) return;
         event.preventDefault();
+        keyDown.current = false;
         press.cancel();
         if (!press.held.current) navigate('/');
       }}
