@@ -333,15 +333,11 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
       y = chart[i + 1],
       z = chart[i + 2];
     if (y < 0.21 || y > 0.497 || z < 0.019 || x > 0.204) continue;
-    const patch =
-      strength *
-      ease((y - 0.21) / 0.08) *
-      ease((0.497 - y) / 0.09) *
-      ease((z - 0.019) / 0.06) *
-      ease((0.204 - x) / 0.054);
+    const band = strength * ease((y - 0.21) / 0.08) * ease((0.497 - y) / 0.09);
+    const patch = band * ease((z - 0.019) / 0.06) * ease((0.204 - x) / 0.054);
     weight[i] = patch * (0.28 + 0.72 * ease(x / 0.048));
-    const outer = patch * ease((x - 0.041) / 0.069) * falloff((y - 0.342) / 0.12);
-    v[i] += Math.sign(chart[i]) * outer * (0.005 + 0.008 * s.adipose + 0.02 * s.bustArc);
+    const outer = patch * ease((x - 0.041) / 0.069) * falloff((y - 0.356) / 0.142);
+    v[i] += Math.sign(chart[i]) * outer * (0.004 + 0.008 * s.adipose + 0.017 * s.bustArc);
   }
 
   roundChest(asset, v, work, weight);
@@ -383,12 +379,19 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
 
       // A depth-dependent shear draws the free surface inward. The lateral
       // root stays fixed and the midline remains ordered at full support.
-      const guide = s.bustGuide * weight[i] * ease(((dz * (1 + delta)) / depth + 0.08) / 0.98);
+      const guide = s.bustGuide * weight[i] * ease(((dz * (1 + delta)) / depth + 0.24) / 0.85);
       const offset = guide * (guide > 0 ? 0.041 : 0.017);
       v[i] += side * dx * delta;
       v[i] -= offset * Math.tanh(v[i] / 0.055);
-      v[i + 1] -= dz * delta;
-      v[i + 2] += dy * delta;
+
+      // Carry the lateral attachment up toward the anterior axillary fold.
+      // The hanging pole turns inward below it rather than flaring into the arm.
+      const lateral = weight[i] * ease(dx / (radius * 0.94));
+      const tail = lateral * falloff((dy / radius - 0.64) / 1.2);
+      const returnArc = lateral * ease((0.15 - dy / radius) / 0.92);
+      v[i] += side * (0.011 * tail - 0.006 * returnArc);
+      v[i + 1] -= dz * delta + 0.003 * tail;
+      v[i + 2] += dy * delta + 0.003 * returnArc;
     }
   }
 }

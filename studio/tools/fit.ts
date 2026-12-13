@@ -300,17 +300,18 @@ for (const [id, views] of Object.entries(targets)) {
     let best = Infinity,
       peakLimit = Infinity,
       foldLimit = Infinity;
-    const evaluate = (index: number, value: number) => {
-      if (Math.abs(value) > 1) return;
+    const evaluate = (index: number, value: number, paired = index, other = value) => {
+      if (Math.abs(value) > 1 || Math.abs(other) > 1) return;
       const next = x.slice();
       next[index] = value;
+      next[paired] = other;
       const { result } = sculpt(asset, g, h, next, { stance, reach });
       sub.update(result.vertices, result.settings);
       const profile = landmarks(silhouette(sub.positions, sub.triangles, 'chest'));
       const peak = Math.abs(profile.peak - ref.peak),
         fold = Math.abs(profile.fold - ref.fold);
       if (peak > peakLimit || fold > foldLimit) return;
-      let loss = 28 * peak ** 2 + 48 * fold ** 2;
+      let loss = 48 * peak ** 2 + 48 * fold ** 2;
       for (let j = 0; j <= 90; j++) {
         const distance = profile.edge[j] - ref.edge[j];
         loss +=
@@ -320,12 +321,11 @@ for (const [id, views] of Object.entries(targets)) {
       if (views[0].front && views[0].diagonal) {
         const sections = chestSections(asset, result.vertices);
         for (const key of ['front', 'diagonal'] as const) {
-          const measures = views[0][key];
-          if (!measures) continue;
+          const measures = views[0][key] ?? [];
           for (const [j, measure] of measures.entries()) {
             if (measure == null) continue;
             const residual = Math.abs(measure - sections[key][j]);
-            loss += (key === 'front' ? 4 : 2.4) * residual * Math.min(5, residual);
+            loss += (key === 'front' ? 5 : 3.4) * residual * Math.min(5, residual);
           }
         }
       }
@@ -342,22 +342,33 @@ for (const [id, views] of Object.entries(targets)) {
       }
       best = loss;
       x[index] = value;
+      x[paired] = other;
     };
     evaluate(23, x[23]);
-    for (const step of [0.43, 0.25, 0.16, 0.12, 0.09, 0.05, 0.03]) {
-      for (const index of [
-        28,
-        25,
-        23,
-        24,
-        13,
-        18,
-        14,
-        ...(views[0].front && views[0].diagonal ? [29, 30, 26, 27, 3] : []),
-      ]) {
+    for (const step of [0.43, 0.25, 0.16, 0.12, 0.09, 0.05, 0.03, 0.015]) {
+      const indices = [28, 25, 23, 24, 13, 18, 14];
+      if (views[0].front && views[0].diagonal) indices.push(29, 30, 26, 27, 3);
+      for (const index of indices) {
         const current = x[index];
         evaluate(index, current - step);
         evaluate(index, current + step);
+      }
+      if (!views[0].front || !views[0].diagonal) continue;
+      // Paired steps can preserve a landmark that either dial alone moves.
+      for (const [a, b] of [
+        [29, 30],
+        [13, 18],
+        [23, 25],
+        [24, 28],
+        [26, 27],
+        [3, 13],
+      ]) {
+        const u = x[a],
+          v = x[b];
+        evaluate(a, u - step, b, v - step);
+        evaluate(a, u - step, b, v + step);
+        evaluate(a, u + step, b, v - step);
+        evaluate(a, u + step, b, v + step);
       }
     }
   }

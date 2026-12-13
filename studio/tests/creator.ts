@@ -188,3 +188,27 @@ await test('Outer fullness changes frontal and oblique support without shifting 
   assert.ok(Math.max(...outward.diagonal) - Math.max(...inward.diagonal) > 5);
   assert.ok(Math.abs(inward.peak - outward.peak) <= 2);
 });
+
+await test('Inward support keeps the upper attachment and lower fold stable across body masses', () => {
+  for (const mass of [-0.55, 0.1, 0.85]) {
+    const x = dials.map(() => 0);
+    x[0] = mass;
+    x[3] = 0.62;
+    x[29] = 0.75;
+    const sweep = [-1, -0.5, 0, 0.5, 1].map((support) => {
+      x[30] = support;
+      const { result } = sculpt(asset, 1, 170, x, { stance: 0.19, reach: 0.38 });
+      sub.update(result.vertices, result.settings);
+      assertClear('Body');
+      const { front, diagonal } = chestSections(asset, result.vertices);
+      const { peak, fold } = landmarks(silhouette(sub.positions, sub.triangles, 'chest'));
+      return { upper: front[4], reach: Math.max(...diagonal), peak, fold };
+    });
+    for (const [i, point] of sweep.entries()) {
+      if (i) assert.ok(point.reach < sweep[i - 1].reach);
+      assert.ok(Math.abs(point.upper - sweep[0].upper) < 1);
+      assert.ok(Math.abs(point.peak - sweep[0].peak) <= 1);
+      assert.ok(Math.abs(point.fold - sweep[0].fold) <= 1);
+    }
+  }
+});
