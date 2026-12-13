@@ -2,6 +2,7 @@ import type { PoolSnapshot } from '../../shared/contracts/pool.js';
 import { test, expect } from './support/seed.js';
 import {
   clickInSidebar,
+  closeSidebar,
   expectPhoneLayout,
   expectWorkerStatus,
   openWorkers,
@@ -266,6 +267,7 @@ test.describe('without a Vast key', () => {
     await expect(dialog.getByRole('checkbox', { name: /RTX PRO 6000/ })).toBeChecked();
     await dialog.getByRole('button', { name: 'Close GPU workers' }).click();
     await clickInSidebar(page, 'Seed');
+    await closeSidebar(page);
     await expect(prompt(page)).toHaveValue('A lighthouse in fog');
   });
 });
