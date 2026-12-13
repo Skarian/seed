@@ -55,22 +55,9 @@ export function Chat({ chatId }: { chatId?: string }) {
 }
 
 type TimelineProps = React.ComponentProps<typeof Timeline>;
-function Conversation(
-  props: Omit<TimelineProps, 'chat'> & { chat?: ChatDetails; loading: boolean },
-) {
-  const { chat } = props;
-  if (props.loading) return <Spinner label="Loading chat" />;
-  if (chat && (chat.messages.length || chat.groups.length || chat.activity === 'thinking'))
-    return <Timeline {...props} chat={chat} />;
-  return (
-    <div className="grid min-h-[40dvh] place-content-center text-center">
-      <h2 className="text-2xl font-semibold tracking-[-0.025em]">What shall we create today?</h2>
-      <p className="mx-auto mt-2 max-w-md text-muted">
-        Describe a film or a set of images. The assistant prepares each request, and nothing runs
-        until you approve it.
-      </p>
-    </div>
-  );
+function isWelcome(id?: string, chat?: ChatDetails) {
+  if (!chat) return !id;
+  return !chat.messages.length && !chat.groups.length && !chat.partial && chat.activity === 'idle';
 }
 
 function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof useChat> }) {
@@ -126,30 +113,52 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
   const history = useRef<HTMLDivElement>(null);
   const follow = useFollow(
     history,
-    JSON.stringify([chat?.version, chat?.partial?.length, chat?.jobs.map((job) => job.state)]),
+    JSON.stringify(chat && [chat.version, chat.partial?.length, chat.jobs.map((job) => job.state)]),
   );
-  const open = (ids: string[], initial: string) => setPreview({ ids, initial });
+  const handlers: Pick<TimelineProps, 'onOpen' | 'onReview'> = {
+    onOpen: (ids, initial) => setPreview({ ids, initial }),
+    onReview: (card, revision) => setReview({ card, revision }),
+  };
+  const welcome = isWelcome(chatId, chat);
   const mention = (card: string) =>
     chat && composer.current?.insert(`${requestToken(chat, card)} `);
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[800px] flex-col px-4 wide:min-h-dvh sm:px-6">
+    <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[800px] flex-col justify-center px-4 wide:min-h-dvh sm:px-6">
       <h1 className="sr-only">{chat?.title ?? 'New chat'}</h1>
       <div
         ref={history}
         aria-live="polite"
         aria-label="Chat history"
         tabIndex={0}
-        className="flex-1 py-6 outline-none wide:pt-10"
+        className={
+          welcome
+            ? 'flex flex-1 flex-col items-center justify-center gap-5 pt-4 wide:flex-none pb-2 text-center outline-none [@media(max-height:500px)]:gap-2 [@media(max-height:500px)]:pb-0'
+            : 'flex-1 py-6 outline-none wide:pt-10'
+        }
       >
-        <Conversation
-          chat={chat}
-          editing={editing?.id}
-          onEdit={edit}
-          loading={!!chatId && !chat}
-          onReview={(card, revision) => setReview({ card, revision })}
-          onMention={mention}
-          onOpen={open}
-        />
+        {welcome ? (
+          <>
+            <span
+              aria-hidden="true"
+              className="text-[48px] leading-none text-accent-ink sm:text-[54px] [@media(max-height:500px)]:text-[32px]"
+            >
+              ✧
+            </span>
+            <h2 className="max-w-[350px] font-[Georgia,'Times_New_Roman',serif] text-[30px] font-normal leading-[1.2] tracking-[-0.8px] sm:max-w-none sm:text-[clamp(30px,3.5vw,42px)] [@media(max-height:500px)]:text-[26px]">
+              What shall we create today?
+            </h2>
+          </>
+        ) : chat ? (
+          <Timeline
+            chat={chat}
+            editing={editing?.id}
+            onEdit={edit}
+            {...handlers}
+            onMention={mention}
+          />
+        ) : (
+          <Spinner label="Loading chat" />
+        )}
       </div>
       <ComposerBar
         key={editing?.id ?? chat?.id}
@@ -160,8 +169,7 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
         chatId={chatId}
         composer={composer}
         draft={editing ? { ...draft, pending: false, branch: undefined } : draft}
-        onReview={(card) => setReview({ card })}
-        onOpen={open}
+        {...handlers}
         onSent={follow}
         connection={connection}
       />
@@ -187,7 +195,7 @@ const commands: Choice[] = workflowIds.map((id) => ({
   detail: `/${id}`,
 }));
 
-type BarProps = {
+type BarProps = Pick<TimelineProps, 'onOpen' | 'onReview'> & {
   inputs: ReturnType<typeof useInputs>;
   editing?: ChatMessage & { token: string };
   onCancel: () => void;
@@ -195,8 +203,6 @@ type BarProps = {
   chatId?: string;
   composer: React.RefObject<ComposerHandle | null>;
   draft: ReturnType<typeof useBranchDraft>;
-  onReview: (card: string) => void;
-  onOpen: (ids: string[], initial: string) => void;
   onSent: () => void;
   connection: { state: Connection; reconnect: () => void };
 };
@@ -318,7 +324,7 @@ function ComposerBar(props: BarProps) {
           mentions={mentions.choices}
           onSubmit={submit}
           onFiles={(files) => !send.busy && void inputs.add(files)}
-          placeholder="What do you want to make?"
+          placeholder="Ask anything. @ media, / workflows"
         />
         <Actions connection={connection} send={send} error={error} ready={ready}>
           <Button
