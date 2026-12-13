@@ -8,11 +8,12 @@ import path from 'node:path';
 import { createApp } from '../../../server/app/http.js';
 import { credential } from '../../../server/core/credential-store.js';
 import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
-import type { OffersResponse } from '../../../shared/contracts/pool.js';
+import type { LocalSetupService } from '../../../server/local/setup.js';
+import type { LocalSetupStatus, OffersResponse } from '../../../shared/contracts/pool.js';
 import { Jobs } from '../../../server/jobs/jobs.js';
 import { Previews } from '../../../server/library/previews.js';
 import { fixtureMedia } from './fixture-media.js';
-import { fakeGpu, fakeLocalSetup } from './fake-gpu.js';
+import { fakeGpu } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
 
 /** The fake cloud's scenario per profile, for steps that never reach a fake service. */
@@ -78,10 +79,10 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
   if (options.liveChat) allowed.add('openrouter.ai');
   writeFileSync(path.join(paths.config, 'credentials.json'), JSON.stringify(keys));
   // A provider without a saved key offers nothing, as the real ones do.
-  const gpu = await fakeGpu((provider) =>
+  const local = fakeLocalSetup();
+  const gpu = await fakeGpu(paths, local.control.status, (provider) =>
     Boolean(credential(paths, provider === 'vast' ? 'vastApiKey' : 'runpodApiKey', {})),
   );
-  const local = fakeLocalSetup();
   scenarios.set(paths.data, gpu.scenario);
   const chat = fakeChat();
   const port = options.port ?? (await freePort());
@@ -95,6 +96,7 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       poolDependencies: gpu.dependencies,
       providerFetch,
       localSetup: local.setup,
+      localRuntime: gpu.runtime,
       ...(options.liveChat ? {} : { chatFetch: chat.fetch }),
     });
     await app.listen({ host: '127.0.0.1', port });
@@ -229,4 +231,46 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     },
   };
+}
+
+const gib = 1024 ** 3;
+
+/** This PC's setup. Tests move it along by changing `status` mid-journey. */
+function fakeLocalSetup() {
+  const status: LocalSetupStatus = {
+    supported: true,
+    installed: false,
+    state: 'idle',
+    phase: 'Not set up',
+    disk_free_bytes: 500 * gib,
+    required_additional_bytes: 120 * gib,
+    bytes_done: 0,
+    bytes_total: 84 * gib,
+    files_done: 0,
+    files_total: 6,
+  };
+  const control = { status, unreadable: false };
+  const setup: LocalSetupService = {
+    status: async () => {
+      if (control.unreadable) throw Error('The local installation directory cannot be read.');
+      return { ...status };
+    },
+    start: async () => {
+      Object.assign(status, { state: 'running', phase: 'Installing native runtime' });
+      delete status.error;
+      return { ...status };
+    },
+    cleanup: async () => {
+      Object.assign(status, {
+        installed: false,
+        state: 'idle',
+        phase: 'Local files removed',
+        bytes_done: 0,
+        files_done: 0,
+      });
+      return { ...status };
+    },
+    close: async () => {},
+  };
+  return { setup, control };
 }
