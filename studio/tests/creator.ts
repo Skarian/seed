@@ -6,7 +6,7 @@ import { surface } from '../surface.ts';
 import { library } from '../library.ts';
 import { asset, sub, enclosed, assertClear } from './model.ts';
 import { body, sculpt, dials } from '../creator.ts';
-import { landmarks, silhouette } from '../tools/profile.ts';
+import { chestSections, landmarks, silhouette } from '../tools/profile.ts';
 import { initial, readStudy } from '../study.ts';
 for (const gender of [0, 1]) {
   await test('Character Lab dial endpoints and study round trip, frame ' + gender, () => {
@@ -164,4 +164,27 @@ await test('Bust controls place the apex and fold independently and fill the low
   assert.ok(low.fold > high.fold + 5);
   assert.ok(Math.abs(low.peak - high.peak) <= 2);
   assert.ok(sample(28, 1).edge[70] > sample(28, -1).edge[70] + 4);
+});
+
+await test('Outer fullness changes frontal and oblique support without shifting the apex', () => {
+  const sample = (arc: number, guide = 0) => {
+    const x = dials.map(() => 0);
+    x[3] = 0.35;
+    x[29] = arc;
+    x[30] = guide;
+    const { result } = sculpt(asset, 1, 170, x, { stance: 0.155, reach: 0.34 });
+    sub.update(result.vertices, result.settings);
+    assertClear('Body');
+    const sections = chestSections(asset, result.vertices);
+    return { ...sections, ...landmarks(silhouette(sub.positions, sub.triangles, 'chest')) };
+  };
+  const narrow = sample(-1),
+    wide = sample(1);
+  assert.ok(Math.max(...wide.front) > Math.max(...narrow.front) + 1);
+  assert.ok(Math.max(...wide.diagonal) > Math.max(...narrow.diagonal) + 1);
+  assert.ok(Math.abs(wide.peak - narrow.peak) <= 2);
+  const inward = sample(0, 1),
+    outward = sample(0, -1);
+  assert.ok(Math.max(...outward.diagonal) - Math.max(...inward.diagonal) > 5);
+  assert.ok(Math.abs(inward.peak - outward.peak) <= 2);
 });

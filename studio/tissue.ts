@@ -1,4 +1,5 @@
-import { Matrix, pseudoInverse } from 'ml-matrix';
+import { roundChest } from './strain.ts';
+
 import { Vector3 } from 'three';
 import type { Asset, Shape } from './types.ts';
 
@@ -320,6 +321,76 @@ export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
   refineProfile(asset, v, s, 1);
   refineProfile(asset, v, s, -1);
   spacing(asset, v, s);
+  shapeChest(asset, v, s, work);
+}
+function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array) {
+  const { chart } = asset;
+  const strength = s.gender * ease((s.cupsize + 0.48 * s.projection - 0.18) / 0.48);
+  if (!strength) return;
+  const weight = new Float64Array(v.length);
+  for (let i = 0; i < v.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < 0.21 || y > 0.497 || z < 0.019 || x > 0.204) continue;
+    const patch =
+      strength *
+      ease((y - 0.21) / 0.08) *
+      ease((0.497 - y) / 0.09) *
+      ease((z - 0.019) / 0.06) *
+      ease((0.204 - x) / 0.054);
+    weight[i] = patch * (0.28 + 0.72 * ease(x / 0.048));
+    const outer = patch * ease((x - 0.041) / 0.069) * falloff((y - 0.342) / 0.12);
+    v[i] += Math.sign(chart[i]) * outer * (0.005 + 0.008 * s.adipose + 0.02 * s.bustArc);
+  }
+
+  roundChest(asset, v, work, weight);
+  for (const side of [-1, 1]) {
+    const tip = new Vector3();
+    let mass = 0;
+    for (let i = 0; i < v.length; i += 3) {
+      if (!weight[i] || side * chart[i] < 0.04 || chart[i + 1] < 0.314 || chart[i + 1] > 0.385)
+        continue;
+      const q = Math.exp(-v[i + 1] / 0.005) * weight[i];
+      mass += q;
+      tip.set(0, tip.y - q * v[i + 1], tip.z + q * v[i + 2]);
+    }
+    if (!mass) continue;
+    tip.divideScalar(mass);
+    // Fit the two sides independently. Preserve the sternum and fade the
+    // lower radius change out above the apex.
+    const radius = 0.067 + 0.016 * s.adipose + 0.015 * s.projection + 0.007 * s.bustWidth;
+    const depth = radius * 0.91;
+    const center = 0.076 + 0.01 * s.adipose + 0.006 * s.bustGap;
+    for (let i = 0; i < v.length; i += 3) {
+      if (!weight[i] || side * chart[i] <= 0) continue;
+      const dx = side * v[i] - center,
+        dy = v[i + 2] - tip.z - 0.015;
+      const dz = -v[i + 1] - tip.y + depth + 0.012;
+      const above = ease(dy / radius);
+      const r = Math.hypot(
+        dx / (radius + 0.003 + 0.016 * s.bustArc),
+        dy / (radius * (1.0 - 0.19 * s.bustFold * ease(-dy / radius) + 0.13 * above)),
+        dz / depth,
+      );
+      const w =
+        ease(weight[i] * 2) *
+        ease((dz / depth + 1.0) / 0.79) *
+        ease((2.08 - r) / 0.74) *
+        (1 - 0.2 * above) *
+        ease((side * v[i]) / 0.032);
+      const delta = w * (1 / Math.max(0.58, r) - 1);
+
+      // A depth-dependent shear draws the free surface inward. The lateral
+      // root stays fixed and the midline remains ordered at full support.
+      const guide = s.bustGuide * weight[i] * ease(((dz * (1 + delta)) / depth + 0.08) / 0.98);
+      const offset = guide * (guide > 0 ? 0.041 : 0.017);
+      v[i] += side * dx * delta;
+      v[i] -= offset * Math.tanh(v[i] / 0.055);
+      v[i + 1] -= dz * delta;
+      v[i + 2] += dy * delta;
+    }
+  }
 }
 
 // The authored finger influences switch very sharply at the knuckles.
@@ -367,64 +438,4 @@ export function fingerWeights(asset: Asset, v: Float64Array, heads: Float64Array
     weights.set([total * (1 - proximal), total * (proximal - distal), total * distal], next);
   }
   return { boneIndices, weights };
-}
-
-// Fit a local quadratic to the surrounding abdominal wall. The central
-// loops are deliberately excluded from the fit, so a compressed fold
-// cannot flip the normal that defines the direction of the recess.
-const navelFits = new WeakMap<
-  Float32Array,
-  { support: number[]; basis: number[][]; patch: number[][] }
->();
-export function fitNavel(v: Float32Array, chart: Float32Array, scale: number) {
-  let fit = navelFits.get(chart);
-  if (!fit) {
-    const support: number[] = [],
-      rows: number[][] = [],
-      patch: number[][] = [];
-    for (let i = 0; i < chart.length; i += 3) {
-      const x = chart[i] / 0.078,
-        y = (chart[i + 1] - 0.14) / 0.083;
-      const r = Math.hypot(x, y);
-      if (r > 1.18 || chart[i + 2] < 0.06) continue;
-      const row = [1, x, y, x * x, x * y, y * y];
-      if (r > 0.345) {
-        support.push(i);
-        rows.push(row);
-      }
-      if (r >= 1) continue;
-      const depth = Math.exp(-((x / 0.124) ** 2) - (y / 0.177) ** 2);
-      patch.push([i, ease((1 - r) / 0.55), depth, ...row]);
-    }
-    fit = { support, basis: pseudoInverse(new Matrix(rows)).to2DArray(), patch };
-    navelFits.set(chart, fit);
-  }
-  const { support, basis, patch } = fit;
-  const controls = basis.map((row) => {
-    const p = new Vector3();
-    for (const [j, i] of support.entries()) {
-      p.x += row[j] * v[i];
-      p.y += row[j] * v[i + 1];
-      p.z += row[j] * v[i + 2];
-    }
-    return p;
-  });
-  const normal = controls[1].clone().cross(controls[2]).normalize();
-  // Compensate for a convex wall bowing outward across the local rim.
-  const bow = Math.max(0, -0.024 * (controls[3].dot(normal) + controls[5].dot(normal)));
-  const depth = Math.min(
-    0.008 * scale + 0.9 * bow,
-    0.0115 * scale,
-    0.18 * controls[1].length(),
-    0.21 * controls[2].length(),
-  );
-  const p = new Vector3();
-  for (const row of patch) {
-    const [i, w, indent] = row;
-    p.copy(normal).multiplyScalar(-depth * indent);
-    for (let j = 0; j < 6; j++) p.addScaledVector(controls[j], row[3 + j]);
-    v[i] += w * (p.x - v[i]);
-    v[i + 1] += w * (p.y - v[i + 1]);
-    v[i + 2] += w * (p.z - v[i + 2]);
-  }
 }

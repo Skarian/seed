@@ -35,6 +35,8 @@ export const dials = [
   'Base width',
   'Spacing',
   'Chest wall',
+  'Outer fullness',
+  'Inward support',
 ];
 // Larger seats with thick thighs need a longer transition. The correction
 // fades toward both limits so the artist still has the full travel.
@@ -64,8 +66,18 @@ export function body(gender: number, height: number, values: number[]): Shape {
     elevation = 0,
     fullnessDial = 0,
   ] = values;
-  const [lower = 0, fold = 0, root = 0, pole = 0, under = 0, width = 0, spacing = 0, wall = 0] =
-    values.slice(21);
+  const [
+    lower = 0,
+    fold = 0,
+    root = 0,
+    pole = 0,
+    under = 0,
+    width = 0,
+    spacing = 0,
+    wall = 0,
+    arc = 0,
+    guide = 0,
+  ] = values.slice(21);
   // Weight selects the base frame. Vary the thickness of the layer over
   // muscle independently, even on a large frame.
   const fat = Math.min(
@@ -101,9 +113,11 @@ export function body(gender: number, height: number, values: number[]): Shape {
     lowerPole: pole * fullness,
     bustFold: under * fullness,
     bustWidth: (0.48 + 0.21 * fat + 0.17 * lift + 0.51 * width) * fullness + 0.32 * curve,
+    bustGuide: guide * fullness,
+    bustArc: arc * fullness,
     bustGap: spacing * fullness,
     firmness: 0.58 + 0.16 * tone - 0.16 * fat + 0.27 * tension,
-    waist: (waist > 0 ? 0.49 : 0.19) * waist - 0.08 + 0.04 * mass + 0.105 * breadth,
+    waist: 0.19 * waist + 0.3 * Math.max(0, waist) - 0.08 + 0.04 * mass + 0.105 * breadth,
     flank: 0.46 * waist + 0.11 * mass + 0.21 * breadth,
     cinch: Math.max(0, -waist) * (0.8 - 0.14 * breadth),
     torsoDepth: 0.22 * belly + 0.16 * mass + 0.068 * breadth,
@@ -114,7 +128,7 @@ export function body(gender: number, height: number, values: number[]): Shape {
     outerHip: 0.42 * hips - 0.12 * curveHip,
     highHip: 0.16 * hips - 0.065 * breadth + 0.29 * curveHip,
     glutes: 0.3 * seat + 0.02 * Math.max(0, seat) + 0.07 * strength,
-    seatDepth: (seat > 0 ? 0.64 : 0.35) * seat,
+    seatDepth: 0.35 * seat + 0.29 * Math.max(0, seat),
     seatFullness: lower,
     foldHeight: fold - (1 - Math.abs(fold)) * foldOffset(values),
     seatLift:

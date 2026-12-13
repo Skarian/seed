@@ -202,8 +202,9 @@ function loop(t: number) {
   }
   requestAnimationFrame(loop);
 }
-if (/^#[0-4]$/.test(location.hash))
-  select('#build', HTMLSelectElement).value = location.hash.slice(1);
+const choice = select('#build', HTMLSelectElement);
+if (/^#[0-4]$/.test(location.hash) && Number(location.hash.slice(1)) < choice.length)
+  choice.value = location.hash.slice(1);
 show(0);
 play(playing);
 $('loading').remove();

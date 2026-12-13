@@ -1,3 +1,53 @@
+import type { Asset } from '../types.ts';
+
+// Horizontal support at the front and oblique camera angles. Exclude
+// arms from the tissue measurement but keep them in the framing bounds.
+export function chestSections(asset: Asset, v: Float32Array) {
+  let top = -Infinity,
+    bottom = Infinity,
+    near = -Infinity,
+    far = Infinity;
+  for (let i = 0; i < v.length; i += 3) {
+    top = Math.max(top, v[i + 1]);
+    bottom = Math.min(bottom, v[i + 1]);
+    const d = v[i + 2] - v[i];
+    near = Math.max(near, d);
+    far = Math.min(far, d);
+  }
+  const scale = 500 / (top - bottom);
+  const front = Array<number>(41).fill(0),
+    diagonal = front.slice();
+  const { pairs, dominant } = asset;
+  for (let i = 0; i < pairs.length; i += 3) {
+    const a = pairs[i],
+      b = pairs[i + 1];
+    const y = (top - v[a + 1]) * scale - 120,
+      z = (top - v[b + 1]) * scale - 120;
+    if (
+      Math.min(y, z) > 40 ||
+      Math.max(y, z) < 0 ||
+      y === z ||
+      /arm|wrist/.test(dominant[a / 3]) ||
+      /arm|wrist/.test(dominant[b / 3])
+    )
+      continue;
+    for (
+      let row = Math.max(0, Math.ceil(Math.min(y, z)));
+      row <= Math.min(40, Math.max(y, z));
+      row++
+    ) {
+      const t = (row - y) / (z - y);
+      const x = v[a] + t * (v[b] - v[a]);
+      const depth = v[a + 2] + t * (v[b + 2] - v[a + 2]);
+      front[row] = Math.max(front[row], Math.abs(x) * scale);
+      diagonal[row] = Math.max(
+        diagonal[row],
+        (depth - x - (near + far) / 2) * scale * Math.SQRT1_2,
+      );
+    }
+  }
+  return { front, diagonal };
+}
 // Sample at 0.2% height intervals on the subdivided surface. Measure the
 // chest from 18-36% of standing height and the seat from 38-60%.
 export function silhouette(v: Float32Array, faces: ArrayLike<number>, region: 'seat' | 'chest') {

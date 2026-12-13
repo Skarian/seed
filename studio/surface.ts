@@ -9,12 +9,20 @@ import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
 import { reliefMap } from './relief.ts';
 import { smoothFolds, shapeFolds, tuck } from './folds.ts';
-import { tissueMasks, fitNavel } from './tissue.ts';
+import { tissueMasks } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
 import { Vector3, Quaternion } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
-import { settle, relaxSkin, skinEdges, separate, innerThighs, chestContact } from './strain.ts';
+import {
+  fitNavel,
+  settle,
+  relaxSkin,
+  skinEdges,
+  separate,
+  innerThighs,
+  chestContact,
+} from './strain.ts';
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -210,16 +218,13 @@ export function surface(
   const chestNormal = new Vector3(0, 0, 1).applyQuaternion(thorax);
   const load = Math.max(0, -layers[2].dot(chestNormal));
   layers[2].addScaledVector(chestNormal, 0.76 * load);
-  const outward = new Vector3(1, 0, 0)
-    .applyQuaternion(thorax)
-    .multiplyScalar(load * 0.51 + 0.078 * travel * factor);
-  // When inverted, gravity and the rest-pose compensation can add up.
-  // Limit their combined pull before distributing it over the surface.
+  const outward = new Vector3(1, 0, 0).applyQuaternion(thorax);
+  outward.multiplyScalar(load * 0.51 + 0.078 * travel * factor);
+  // Limit combined gravity and rest-pose compensation when inverted.
   const support = 1 / Math.sqrt(1 + (layers[2].length() / (0.032 * factor)) ** 2);
   const inverted = smooth(0.28, 0.95, chestNormal.y);
   layers[2].multiplyScalar(support * (1 - 0.34 * inverted));
   outward.multiplyScalar(1 - 0.3 * inverted);
-  let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
     const stretch = masks[j + 3] * (shape.headSize - 1);
     v[i] += (v[i] - head.x) * stretch;
@@ -239,6 +244,7 @@ export function surface(
   }
   settle(v, anchor, prepared.patch);
   conserveTissue(rig, anchor, v, masks, factor);
+  let bottom = Infinity;
   for (let i = 0, j = 1; i < v.length; i += 3, j += 4)
     if (masks[j] > 0.18) bottom = Math.min(bottom, v[i + 1]);
   inspect?.('gravity', v);
@@ -273,6 +279,7 @@ export function surface(
         smooth(0.65, 0.91, angle) *
           smooth(1, 0.45, shape.latMass) *
           (0.7 + 0.14 * shape.adipose + 0.08 * shape.muscle),
+        shape.gender * smooth(0.21, 0.57, shape.cupsize),
       );
     }
     const hip = 'upperleg01.' + side,

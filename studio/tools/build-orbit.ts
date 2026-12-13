@@ -272,7 +272,9 @@ const group = process.argv[2];
 let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
 if (group) {
   const wave = /^W[1-4]$/.test(group);
-  if (!wave && !/^[FM][12]$/.test(group)) throw Error('Invalid orbit group');
+  const angles = /^A[1-5]$/.test(group);
+  if (group === 'A5') builds.length = 2;
+  if (!angles && !wave && !/^[FM][12]$/.test(group)) throw Error('Invalid orbit group');
   const preset = S.Object({
     name: S.String({ pattern: '^[A-Za-z ]+$' }),
     gender: S.Number(),
@@ -280,11 +282,16 @@ if (group) {
     values: S.Array(S.Number(), { minItems: 13, maxItems: dials.length }),
   });
   const options = builds.map((_, i) => {
-    const id = wave
-      ? lineup[5 * (Number(group[1]) - 1) + i].id
-      : group[0] + String(i + 1 + 5 * (Number(group[1]) - 1)).padStart(2, '0');
+    const id = angles
+      ? 'F' + (31 + 5 * (Number(group[1]) - 1) + i)
+      : wave
+        ? lineup[5 * (Number(group[1]) - 1) + i].id
+        : group[0] + String(i + 1 + 5 * (Number(group[1]) - 1)).padStart(2, '0');
     const data: unknown = JSON.parse(
-      fs.readFileSync((wave ? '.local/wave2/' : '.local/creator/') + id + '.json', 'utf8'),
+      fs.readFileSync(
+        (angles ? '.local/angles/' : wave ? '.local/wave2/' : '.local/creator/') + id + '.json',
+        'utf8',
+      ),
     );
     if (!Check(preset, data)) throw Error('Invalid character ' + id);
     builds[i] = body(data.gender, data.height, data.values);

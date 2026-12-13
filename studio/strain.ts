@@ -1,3 +1,4 @@
+import { Matrix, pseudoInverse } from 'ml-matrix';
 import { Vector3, Quaternion, MathUtils } from 'three';
 import type { Prepared, Rig } from './types.ts';
 // Precompute rest lengths for the skin around shoulders, hips and other folds.
@@ -85,6 +86,7 @@ export function separate(
   support = 0,
   blend = 1,
   closure = 0,
+  wrap = 0,
 ) {
   if (!band) return;
   up.normalize();
@@ -93,6 +95,9 @@ export function separate(
   if (!amount) return;
   const along = up.clone().sub(down).normalize(),
     inside = up.add(down).normalize();
+  // The axillary separator only spans the arm. Tissue in front of the
+  // humerus must remain free to wrap around the rib cage.
+  const across = new Vector3().crossVectors(along, inside);
   for (let i = 0; i < band.length; i += 3) {
     const a = band[i],
       dy = band[i + 1];
@@ -120,7 +125,10 @@ export function separate(
     if (delta * dy <= 0 && !contact) continue;
     const carry = -signed * contact * Math.exp(-((signed / (0.056 * scale)) ** 2));
     const shift = dy > 0 ? Math.max(carry, delta) : Math.min(carry, delta);
+    const distance = Math.abs(x * across.x + y * across.y + z * across.z) / scale;
+    const local = closure && dy > 0 ? 1 - wrap * MathUtils.smoothstep(distance, 0.055, 0.105) : 1;
     const push =
+      local *
       Math.max(-0.115 * scale, Math.min(0.115 * scale, shift)) *
       band[i + 2] *
       amount *
@@ -268,5 +276,116 @@ export function settle(v: Float32Array, rest: Float32Array, patch: Float32Array)
         v[b + k] += delta * (1 - share);
       }
     }
+  }
+}
+
+// Relax the mobile surface after shaping. Integrating depth against projected
+// triangle area makes the volume linear in depth for a fixed footprint.
+export function roundChest(
+  asset: Prepared['asset'],
+  v: Float64Array,
+  work: Float64Array,
+  weight: Float64Array,
+) {
+  const {
+    folds,
+    arrays: { triangles },
+  } = asset;
+  const before = v.slice();
+  work.set(v);
+  for (let pass = 0; pass < 4; pass++) {
+    for (let j = 0; j < folds.length;) {
+      const i = folds[j++],
+        n = folds[j++];
+      if (!weight[i]) {
+        j += n;
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        let sum = 0;
+        for (let a = j; a < j + n; a++) sum += v[folds[a] + k];
+        work[i + k] = v[i + k] + 0.64 * weight[i] * (sum / n - v[i + k]);
+      }
+      j += n;
+    }
+    v.set(work);
+  }
+  let loss = 0,
+    area = 0;
+  for (let t = 0; t < triangles.length; t += 3) {
+    const a = 3 * triangles[t],
+      b = 3 * triangles[t + 1],
+      c = 3 * triangles[t + 2];
+    const w = weight[a] + weight[b] + weight[c];
+    if (!w) continue;
+    const proj = (p: Float64Array) =>
+      (p[b] - p[a]) * (p[c + 2] - p[a + 2]) - (p[c] - p[a]) * (p[b + 2] - p[a + 2]);
+    const d = proj(v);
+    area += w * d;
+    loss +=
+      proj(before) * (before[a + 1] + before[b + 1] + before[c + 1]) -
+      d * (v[a + 1] + v[b + 1] + v[c + 1]);
+  }
+  if (Math.abs(area) < 1e-8) return;
+  const fill = MathUtils.clamp(loss / area, -0.012, 0.012);
+  for (let i = 0; i < v.length; i += 3) v[i + 1] += fill * weight[i];
+}
+// Fit a local quadratic to the surrounding abdominal wall. The central
+// loops are deliberately excluded from the fit, so a compressed fold
+// cannot flip the normal that defines the direction of the recess.
+const navelFits = new WeakMap<
+  Float32Array,
+  { support: number[]; basis: number[][]; patch: number[][] }
+>();
+export function fitNavel(v: Float32Array, chart: Float32Array, scale: number) {
+  let fit = navelFits.get(chart);
+  if (!fit) {
+    const support: number[] = [],
+      rows: number[][] = [],
+      patch: number[][] = [];
+    for (let i = 0; i < chart.length; i += 3) {
+      const x = chart[i] / 0.078,
+        y = (chart[i + 1] - 0.14) / 0.083;
+      const r = Math.hypot(x, y);
+      if (r > 1.18 || chart[i + 2] < 0.06) continue;
+      const row = [1, x, y, x * x, x * y, y * y];
+      if (r > 0.345) {
+        support.push(i);
+        rows.push(row);
+      }
+      if (r >= 1) continue;
+      const depth = Math.exp(-((x / 0.124) ** 2) - (y / 0.177) ** 2);
+      patch.push([i, MathUtils.smoothstep(1 - r, 0, 0.55), depth, ...row]);
+    }
+    fit = { support, basis: pseudoInverse(new Matrix(rows)).to2DArray(), patch };
+    navelFits.set(chart, fit);
+  }
+  const { support, basis, patch } = fit;
+  const controls = basis.map((row) => {
+    const p = new Vector3();
+    for (const [j, i] of support.entries()) {
+      p.x += row[j] * v[i];
+      p.y += row[j] * v[i + 1];
+      p.z += row[j] * v[i + 2];
+    }
+    return p;
+  });
+  const normal = controls[1].clone().cross(controls[2]).normalize();
+  // Compensate for a convex wall bowing outward across the local rim.
+  const bow = Math.max(0, -0.024 * (controls[3].dot(normal) + controls[5].dot(normal)));
+  const depth = Math.min(
+    0.008 * scale + 0.9 * bow,
+    0.0115 * scale,
+    0.18 * controls[1].length(),
+    0.21 * controls[2].length(),
+  );
+  const p = new Vector3();
+  for (const row of patch) {
+    const [i, w, indent] = row;
+    p.copy(normal).multiplyScalar(-depth * indent);
+    for (let j = 0; j < 6; j++) p.addScaledVector(controls[j], row[3 + j]);
+    v[i] += w * (p.x - v[i]);
+    v[i + 1] += w * (p.y - v[i + 1]);
+    v[i + 2] += w * (p.z - v[i + 2]);
   }
 }

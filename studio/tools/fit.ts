@@ -4,14 +4,35 @@ import { Matrix } from 'ml-matrix';
 import fs from 'node:fs';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
-import { landmarks, silhouette } from './profile.ts';
+import { chestSections, landmarks, silhouette } from './profile.ts';
 import { lineup } from './lineup.ts';
 const wave = process.argv.includes('--wave2');
-const folder = wave ? '.local/wave2/' : '.local/creator/';
+const angles = process.argv.includes('--angles');
+const folder = angles ? '.local/angles/' : wave ? '.local/wave2/' : '.local/creator/';
 const schema = S.Record(
   S.String(),
   S.Array(
     S.Object({
+      study: S.Optional(
+        S.Object({
+          name: S.String(),
+          height: S.Number(),
+          muscle: S.Number(),
+          fat: S.Number(),
+          evaluation: S.Boolean(),
+          seed: S.Array(S.Number({ minimum: -1, maximum: 1 }), {
+            minItems: dials.length,
+            maxItems: dials.length,
+          }),
+        }),
+      ),
+      angles: S.Optional(
+        S.Array(S.Array(S.Number(), { minItems: 4, maxItems: 4 }), { minItems: 2, maxItems: 2 }),
+      ),
+      front: S.Optional(S.Array(S.Union([S.Number(), S.Null()]), { minItems: 41, maxItems: 41 })),
+      diagonal: S.Optional(
+        S.Array(S.Union([S.Number(), S.Null()]), { minItems: 41, maxItems: 41 }),
+      ),
       chest: S.Optional(S.Array(S.Number(), { minItems: 91, maxItems: 91 })),
       rear: S.Optional(S.Array(S.Number(), { minItems: 111, maxItems: 111 })),
       outline: S.Optional(S.Array(S.Number(), { minItems: 32, maxItems: 32 })),
@@ -82,8 +103,10 @@ function score(pred: number[], target: Target) {
   );
 }
 for (const [id, views] of Object.entries(targets)) {
-  const study = wave ? lineup.find((x) => x.id === id) : undefined;
-  if (wave ? !study : !/^[FM](0[1-9]|10)$/.test(id)) throw Error('Invalid subject');
+  if (angles && process.argv.length > 3 && !process.argv.includes(id)) continue;
+  const study = angles ? views[0].study : wave ? lineup.find((x) => x.id === id) : undefined;
+  if (angles ? !study || !/^F[0-9]{2}$/.test(id) : wave ? !study : !/^[FM](0[1-9]|10)$/.test(id))
+    throw Error('Invalid subject');
   const g = Number(id.startsWith('F')),
     idx = +id.slice(1) - 1 + 10 * (1 - g),
     h = study?.height ?? heights[idx];
@@ -112,7 +135,8 @@ for (const [id, views] of Object.entries(targets)) {
       if (center != null) target[level + 20] = center + depth / 2;
     }
   }
-  const { stance, reach } = views[0];
+  const { reach } = views[0];
+  let stance = views[0].stance;
   const sample = (x: number[]) => {
     const { profile, extra, outline } = sculpt(asset, g, h, x, { stance, reach });
     return profile.concat(extra, views[1].outline ? outline : []);
@@ -209,12 +233,15 @@ for (const [id, views] of Object.entries(targets)) {
     }
     return { x, pred, loss: cost(x, pred) };
   };
-  const first = refine(prior);
-  const second = refine(neutral.map((_, i) => (i === 0 ? 0.7 : i === 1 ? 0.85 : 0)));
+  const seedValues = views[0].study?.seed;
+  const first = seedValues ? { x: seedValues.slice(), loss: 0 } : refine(prior);
+  const second = seedValues
+    ? first
+    : refine(neutral.map((_, i) => (i === 0 ? 0.7 : i === 1 ? 0.85 : 0)));
   const { x } = first.loss <= second.loss ? first : second;
   // Resolve local curvature on the final subdivided surface. Only these
   // two controls may change here, keeping the upper fit and posture fixed.
-  if (views[1].rear) {
+  if (!seedValues && views[1].rear) {
     const reference = landmarks(views[1].rear);
     let best = Infinity,
       maxTurn = Infinity;
@@ -283,13 +310,31 @@ for (const [id, views] of Object.entries(targets)) {
       const peak = Math.abs(profile.peak - ref.peak),
         fold = Math.abs(profile.fold - ref.fold);
       if (peak > peakLimit || fold > foldLimit) return;
-      let loss = 8 * peak ** 2 + 15 * fold ** 2;
-      for (let j = 9; j <= Math.min(89, ref.fold + 7); j++) {
+      let loss = 28 * peak ** 2 + 48 * fold ** 2;
+      for (let j = 0; j <= 90; j++) {
         const distance = profile.edge[j] - ref.edge[j];
         loss +=
-          (j < ref.peak ? 1 : 2.1) * (distance ** 2 + 24 * (profile.slope[j] - ref.slope[j]) ** 2);
+          (j < ref.peak ? 1.5 : 2.1) *
+          (distance ** 2 + 24 * (profile.slope[j] - ref.slope[j]) ** 2);
       }
-      loss += next.reduce((sum, v, i) => sum + 5 * (v - original[i]) ** 2, 0);
+      if (views[0].front && views[0].diagonal) {
+        const sections = chestSections(asset, result.vertices);
+        for (const key of ['front', 'diagonal'] as const) {
+          const measures = views[0][key];
+          if (!measures) continue;
+          for (const [j, measure] of measures.entries()) {
+            if (measure == null) continue;
+            const residual = Math.abs(measure - sections[key][j]);
+            loss += (key === 'front' ? 4 : 2.4) * residual * Math.min(5, residual);
+          }
+        }
+      }
+      loss +=
+        60 * next[30] ** 2 +
+        185 * next[27] ** 2 +
+        35 * next[26] ** 2 +
+        1800 * (next[3] - original[3]) ** 2;
+      loss += next.reduce((sum, v, i) => sum + 14 * (v - original[i]) ** 2 + 35 * v ** 8, 0);
       if (loss >= best) return;
       if (!Number.isFinite(best)) {
         peakLimit = Math.max(peak, 1);
@@ -299,16 +344,24 @@ for (const [id, views] of Object.entries(targets)) {
       x[index] = value;
     };
     evaluate(23, x[23]);
-    for (const step of [0.43, 0.25, 0.16, 0.09, 0.05]) {
-      for (const index of [28, 25, 23, 24, 13, 18, 14]) {
+    for (const step of [0.43, 0.25, 0.16, 0.12, 0.09, 0.05, 0.03]) {
+      for (const index of [
+        28,
+        25,
+        23,
+        24,
+        13,
+        18,
+        14,
+        ...(views[0].front && views[0].diagonal ? [29, 30, 26, 27, 3] : []),
+      ]) {
         const current = x[index];
         evaluate(index, current - step);
         evaluate(index, current + step);
       }
     }
   }
-  // Keep the fitted shape. If the arms collide, open both elbows in
-  // small increments while keeping the same wrist target.
+  // Resolve contacts at the midline below the pelvis by widening the stance.
   let elbow = 0;
   let pred: number[];
   for (;;) {
@@ -319,9 +372,14 @@ for (const [id, views] of Object.entries(targets)) {
       pred = profile;
       break;
     } catch (issue) {
-      if (!(issue instanceof Error) || !issue.message.includes('Body crossing') || elbow >= 0.18)
-        throw issue;
-      elbow += 0.02;
+      const hit = issue instanceof Error && /^Body crossing at (\d+)/.exec(issue.message);
+      if (!hit) throw issue;
+      const k = Number(hit[1]);
+      const legs =
+        Math.abs(sub.positions[k]) < (0.06 * h) / 170 && sub.positions[k + 1] < (0.94 * h) / 170;
+      if (legs ? stance >= 0.2 : elbow >= 0.18) throw issue;
+      if (legs) stance += 0.01;
+      else elbow += 0.02;
     }
   }
 
@@ -339,7 +397,7 @@ for (const [id, views] of Object.entries(targets)) {
     pred: pred.slice(0, 21),
     base: base.slice(0, 21),
     back: views[2].values,
-    boxes: views.map((v) => v.box),
+    boxes: views.map((v) => v.box).concat(views[0].angles ?? []),
   };
   console.log(
     id,

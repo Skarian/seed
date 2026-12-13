@@ -631,7 +631,13 @@
             <small id="id"></small><span id="name"></span><small id="sample"></small>
           </div>
           <nav>
-            <button data-view="0">Front</button><button data-view="1">Side</button
+            <select hidden id="angle" aria-label="Camera angle">
+              <option value="0">Front</option>
+              <option value="3">Front 45&deg;</option>
+              <option value="1">Side</option>
+              <option value="4">Rear 45&deg;</option>
+              <option value="2">Back</option></select
+            ><button data-view="0">Front</button><button data-view="1">Side</button
             ><button data-view="2">Back</button><button id="overlay">Overlay</button
             ><button id="solo">3D</button>
           </nav>

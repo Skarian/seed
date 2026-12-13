@@ -33,9 +33,12 @@ const schema = S.Array(
 );
 const input: unknown = JSON.parse($('#data').textContent ?? '');
 if (!Check(schema, input)) throw Error('Invalid lineup');
-for (const row of input) while (row.values.length < dials.length) row.values.push(0);
+for (const row of input) {
+  row.photo = $('#photo-' + row.photo).textContent ?? '';
+  while (row.values.length < dials.length) row.values.push(0);
+}
 const roster = input,
-  edits = structuredClone(roster);
+  edits = structuredClone(input);
 const mode = $('#pose', HTMLSelectElement);
 for (const item of library)
   if (!item.seat && !item.floor) mode.add(new Option(item.name, item.name));
@@ -96,7 +99,7 @@ const region = [
   [3, 12, 4, 14, 15],
   [5, 6, 7, 8, 16],
   [9, 10, 11, 18, 22, 23, 20, 21],
-  [4, 14, 15, 19, 25, 24, 26, 27, 28, 29],
+  [4, 14, 15, 19, 25, 24, 26, 27, 28, 29, 30, 31],
 ];
 const zoom = $('#zoom', HTMLInputElement);
 let built: ReturnType<typeof sculpt>;
@@ -142,10 +145,9 @@ function refresh(dragging = false) {
   built = sculpt(asset, entry.gender, entry.height, entry.values, entry);
   const active = library.find((x) => x.name === mode.value);
   if (active) {
-    const { shape } = built;
-    const { prepared, rig, mask } = prepare(asset, { shape });
-    built.pose = compose(prepared, active, shape, mask);
-    built.result = surface(prepared, rig, built.pose, mask, shape, false);
+    const { prepared, rig, mask } = prepare(asset, built);
+    built.pose = compose(prepared, active, built.shape, mask);
+    built.result = surface(prepared, rig, built.pose, mask, built.shape, false);
   }
   const { result, profile } = built;
   clearTimeout(shadeJob);
@@ -221,12 +223,20 @@ function controls() {
     update();
   }
 }
-function face(n: number) {
+const angle = $('#angle', HTMLSelectElement);
+angle.onchange = () => face(Number(angle.value));
+$('#men').hidden = !roster.some((x) => !x.gender);
+function face(request: number) {
+  angle.hidden = edits[idx].boxes.length !== 5;
+  const n = angle.hidden && request > 2 ? 0 : request;
+  angle.value = String(n);
   pitch = 0;
   view = n;
-  yaw = [0, Math.PI / 2, Math.PI][n];
-  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-view]'))
+  yaw = [0, Math.PI / 2, Math.PI, Math.PI / 4, (3 * Math.PI) / 4][n];
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-view]')) {
+    b.hidden = !angle.hidden;
     b.classList.toggle('active', Number(b.dataset.view) === n);
+  }
   draw();
 }
 function choose(i: number) {
@@ -237,7 +247,8 @@ function choose(i: number) {
   $('#sample').textContent = entry.evaluation ? 'Evaluation' : 'Study';
   const clip = $('#motion', HTMLAnchorElement);
   clip.hidden = entry.evaluation === undefined;
-  clip.href = 'Forma-Orbit-W' + (1 + Math.floor(idx / 5)) + '.html#' + (idx % 5);
+  const series = entry.boxes.length === 5 ? 'A' : 'W';
+  clip.href = `Forma-Orbit-${series}${1 + Math.floor(idx / 5)}.html#${idx % 5}`;
   $('[data-zone="4"]').hidden = !entry.gender;
   if (!entry.gender && zone === 4) selectZone(1, true);
   photo.src = entry.photo;
@@ -248,8 +259,8 @@ function choose(i: number) {
   face(view);
 }
 function group(g: number) {
-  $('#women').classList.toggle('active', g === 1);
-  $('#men').classList.toggle('active', g === 0);
+  $('#women').classList.toggle('active', !!g);
+  $('#men').classList.toggle('active', !g);
   const strip = $('#strip');
   strip.replaceChildren();
   for (const [i, entry] of roster.entries()) {
@@ -265,7 +276,7 @@ function group(g: number) {
         unit = 100 / ((bottom - t) * 0.23);
       img.style.width = unit * img.naturalWidth + '%';
       img.style.left = 50 - (l + right) * 0.5 * unit + '%';
-      img.style.top = '0';
+      img.style.top = (-t * unit * b.clientWidth) / 100 + 'px';
     };
     img.src = entry.photo;
     b.append(img, tag);
@@ -318,8 +329,7 @@ mode.onchange = () => {
   $('#solo').classList.toggle('active', !!mode.value);
   $('#overlay').classList.remove('active');
   zoom.valueAsNumber = 1;
-  focus = 0;
-  pitch = 0;
+  focus = pitch = 0;
   refresh();
   layout();
 };
@@ -328,14 +338,14 @@ zoom.oninput = () => {
   draw();
 };
 $('#spin').onclick = () => {
-  const button = $('#spin');
+  $('#spin').classList.toggle('active', !spin);
   if (spin) {
     cancelAnimationFrame(spin);
     spin = 0;
-    button.classList.remove('active');
+
     return;
   }
-  button.classList.add('active');
+
   let last = performance.now();
   function turn(t: number) {
     yaw += Math.min(64, t - last) * 0.0006;
@@ -349,9 +359,7 @@ $('#finish', HTMLSelectElement).onchange = () => {
   mesh.material.color.set('#' + $('#finish', HTMLSelectElement).value);
   draw();
 };
-el.addEventListener('pointerdown', () => {
-  if (spin) $('#spin').click();
-});
+el.onpointerdown = () => spin && $('#spin').click();
 gestures(
   el,
   zoom,
@@ -369,12 +377,8 @@ gestures(
   },
 );
 $('#sheet').onclick = () => {
-  const popup = window.open();
-  if (!popup) return;
-  const img = popup.document.createElement('img');
-  img.src = edits[idx].photo;
-  img.style.maxWidth = '100%';
-  popup.document.body.append(img);
+  const img = Object.assign(new Image(), { src: photo.src, style: 'max-width:100%' });
+  window.open()?.document.body.append(img);
 };
 $('#save').onclick = () => {
   cancelAnimationFrame(job);
