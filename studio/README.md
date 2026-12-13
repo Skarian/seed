@@ -59,6 +59,19 @@ Use the focus icon next to a region menu, then Front, three-quarter, Side and Ba
 - In Midsection, Overall fullness redistributes mass across the torso and limbs. Lower fullness and Round volume target the abdomen. Try Seated and Lunge after making a change.
 - In Definition, Muscle relief adjusts detail at the final subdivision level. The upper arms also respond to elbow flexion. Try the Bodybuilder and Titan builds in Sprint.
 
+## Character Lab
+
+This standalone experiment uses the studio mesh and exports editable Forma studies. Extract the local reference pack into `.local/creator/` at the repository root. It contains twenty synthetic adult turnaround PNGs (`F01` through `F10` and `M01` through `M10`) plus `targets.json`. No reference images or generated pages are bundled with Seed.
+
+```sh
+node studio/tools/fit.ts
+node studio/tools/build-creator.ts
+```
+
+Open `.local/Forma-Creator.html`. Compare each fit to the neutral starting shape, review the overlay in three views, and drag the mesh to orbit. Edits persist while switching models in the open page. Export downloads the selected character as a JSON study for the pose studio.
+
+The same twelve controls drive every body. Height is an artistic estimate in centimetres. Each plate supplies three bounding boxes in pixels and widths divided by standing height. Front and rear samples cover the shoulders, upper arm, five torso and hip levels, and four leg levels. The profile supplies ten depths. A null sample indicates an obscured section. The front ankle and wrist spans register the stance for both the neutral and fitted mesh. The solver tries neutral and muscular starting points and minimizes a regularized residual over front and profile measurements. The back is reserved for comparison. The on-screen errors are mean absolute section differences as a percentage of standing height, before subdivision. They cannot establish body composition, joint positions, depth behind clothing or identity. The views of one generated person can disagree.
+
 ## Offline motion viewer
 
 Place the [CMU BVH conversions](https://github.com/una-dinosauria/cmu-mocap) named `09_01.bvh`, `13_30.bvh`, `90_17.bvh`, `118_20.bvh` and `143_06.bvh` under `.local/` at the repository root. Run `node studio/tools/build-orbit.ts` from that root after installing the studio dependencies. Open `.local/Forma-Orbit.html` locally. Keep the generated file and input clips out of Git.

@@ -1,0 +1,452 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Forma / Character Lab</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #151719;
+        color: #f4f3ee;
+        font:
+          15px system-ui,
+          sans-serif;
+        --gold: #ffcb62;
+        --line: #393c3e;
+        --sub: #adb3b6;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button,
+      select {
+        border: 1px solid var(--line);
+        background: none;
+        padding: 9px 14px;
+        border-radius: 5px;
+        font-weight: 550;
+      }
+      button:hover,
+      button.active {
+        color: var(--gold);
+        border-color: var(--gold);
+      }
+      .solid {
+        background: var(--gold);
+        color: #191a1c;
+        border: 0;
+      }
+      .solid:hover {
+        color: #141619;
+        background: #ffde98;
+      }
+      header,
+      nav,
+      footer,
+      .row,
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      header {
+        padding: 15px 24px;
+        border-bottom: 1px solid var(--line);
+      }
+      header strong {
+        letter-spacing: 4px;
+        font-size: 19px;
+      }
+      header i {
+        width: 18px;
+        height: 20px;
+        background: linear-gradient(0deg, var(--gold) 42%, transparent 42% 55%, var(--gold) 55%);
+        transform: skew(-23deg);
+      }
+      small,
+      .micro,
+      output {
+        font:
+          600 12px ui-monospace,
+          Consolas,
+          monospace;
+        letter-spacing: 1.3px;
+        text-transform: uppercase;
+        color: var(--sub);
+      }
+      header small {
+        border-left: 1px solid #555;
+        padding-left: 18px;
+        margin-left: 8px;
+      }
+      #save {
+        margin-left: auto;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 355px;
+        flex: 1;
+        min-height: 0;
+      }
+      article {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      .bar {
+        padding: 13px 20px;
+        justify-content: space-between;
+      }
+      #name {
+        font-size: 22px;
+        font-weight: 650;
+        letter-spacing: -0.6px;
+      }
+      #id,
+      output {
+        color: var(--gold);
+      }
+      #stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        background: #e9e8e4;
+        display: flex;
+        overflow: hidden;
+        color: #393d42;
+      }
+      #stage > div {
+        position: relative;
+        flex: 1;
+        overflow: hidden;
+      }
+      #ref {
+        background: white;
+        border-right: 1px solid #c8c7c4;
+      }
+      #stage small {
+        position: absolute;
+        top: 12px;
+        left: 16px;
+        color: #63696e;
+        font-size: 11px;
+        pointer-events: none;
+      }
+      #render {
+        background: radial-gradient(ellipse at center, #fcfbf9, #d7d7d4);
+      }
+      #render canvas {
+        position: absolute;
+        touch-action: none;
+        cursor: grab;
+      }
+      #cut {
+        position: absolute;
+        overflow: hidden;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+      }
+      img {
+        position: absolute;
+        user-select: none;
+        pointer-events: none;
+      }
+      #stage.overlay #render {
+        position: absolute;
+        inset: 0;
+        background: none;
+        opacity: 0.51;
+      }
+      #stage.overlay #ref {
+        border: none;
+      }
+      #stage.overlay #render small {
+        left: auto;
+        right: 12px;
+      }
+      .bar a {
+        color: var(--sub);
+        font-size: 13px;
+      }
+      footer {
+        padding: 12px 20px;
+        justify-content: space-between;
+      }
+      #strip {
+        display: flex;
+        gap: 7px;
+        padding: 0 20px 18px;
+        overflow-x: auto;
+      }
+      #strip button {
+        flex: 1;
+        min-width: 54px;
+        height: 82px;
+        position: relative;
+        overflow: hidden;
+        background: #eae9e7;
+        border: 2px solid transparent;
+        opacity: 0.68;
+      }
+      #strip button.active,
+      #strip button:hover {
+        opacity: 1;
+        border-color: var(--gold);
+      }
+      #strip span {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        font: 11px monospace;
+        background: #141618;
+        color: white;
+        padding: 3px 5px;
+      }
+      #strip .active span {
+        color: #17191b;
+        background: var(--gold);
+      }
+      aside {
+        min-height: 0;
+        overflow: auto;
+        background: #202326;
+        border-left: 1px solid var(--line);
+        padding: 22px;
+        scrollbar-width: thin;
+      }
+      h2 {
+        margin: 0;
+        font-size: 21px;
+        letter-spacing: -0.5px;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .row button {
+        font-size: 13px;
+      }
+      #sliders label {
+        display: grid;
+        grid-template-columns: 95px 1fr 42px;
+        align-items: center;
+        min-height: 36px;
+        font-size: 14px;
+        gap: 6px;
+      }
+      input {
+        width: 100%;
+        margin: 0;
+        min-width: 0;
+        accent-color: var(--gold);
+        height: 21px;
+      }
+      output {
+        text-align: right;
+        letter-spacing: 0;
+      }
+      h3 {
+        border-top: 1px solid #404346;
+        padding-top: 11px;
+        margin: 11px 0 4px;
+      }
+      .metric {
+        padding: 10px 0 0;
+        margin-top: 12px;
+        border-top: 1px solid #404346;
+      }
+      .scores {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .scores small {
+        font-size: 10px;
+        letter-spacing: 0.5px;
+      }
+      .scores .row {
+        gap: 5px;
+      }
+      .metric:first-of-type {
+        padding-bottom: 0;
+      }
+      .metric b {
+        font: 16px monospace;
+        color: #e8eee9;
+      }
+      p {
+        font-size: 13px;
+        color: #bec3c6;
+        line-height: 1.45;
+        margin: 8px 0 0;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: #171a1d;
+        color: #ffcb62;
+        font-size: 20px;
+      }
+      #sheet {
+        font-size: 13px;
+      }
+      #stage.solo #ref {
+        display: none;
+      }
+      #stage.solo #render {
+        opacity: 1;
+        background: radial-gradient(ellipse at center, #fcfbf9, #d7d7d4);
+      }
+      @media (max-width: 1050px) {
+        main {
+          grid-template-columns: minmax(0, 1fr) 305px;
+        }
+        aside {
+          padding: 14px;
+        }
+        button {
+          padding: 8px 10px;
+        }
+        nav {
+          gap: 5px;
+        }
+        .bar,
+        footer {
+          padding: 10px;
+        }
+        #strip {
+          padding: 0 10px 10px;
+        }
+        #strip button {
+          height: 65px;
+          min-width: 44px;
+        }
+        #hint {
+          display: none;
+        }
+      }
+      @media (max-width: 790px) {
+        header {
+          padding: 8px 12px;
+        }
+        header small,
+        #id {
+          display: none;
+        }
+        main {
+          display: flex;
+          flex-direction: column;
+        }
+        article {
+          height: 62%;
+          flex-shrink: 0;
+        }
+        aside {
+          flex: 1;
+          padding: 12px 18px;
+        }
+        #strip button {
+          height: 44px;
+          min-width: 42px;
+        }
+        #strip {
+          gap: 4px;
+          padding-bottom: 6px;
+        }
+        button {
+          font-size: 12px;
+          padding: 7px;
+        }
+        #name {
+          font-size: 17px;
+        }
+        #stage small {
+          font-size: 9px;
+          left: 6px;
+          top: 5px;
+        }
+        .bar,
+        footer {
+          padding: 6px 10px;
+        }
+        #sliders label {
+          min-height: 43px;
+        }
+        .bar nav {
+          gap: 3px;
+        }
+        .bar a {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <i></i><strong>FORMA</strong><small>Character lab</small
+      ><button id="save" class="solid">Export to studio ↗</button>
+    </header>
+    <main>
+      <article>
+        <div class="bar">
+          <div class="row"><small id="id"></small><span id="name"></span></div>
+          <nav>
+            <button data-view="0">Front</button><button data-view="1">Side</button
+            ><button data-view="2">Back</button><button id="overlay">Overlay</button
+            ><button id="solo">3D</button>
+          </nav>
+        </div>
+        <section id="stage">
+          <div id="ref">
+            <div id="cut"><img id="photo" alt="Swimwear reference" /></div>
+            <small>Reference</small>
+          </div>
+          <div id="render"><small>Live mesh</small></div>
+        </section>
+        <footer>
+          <nav><button id="women">Women</button><button id="men">Men</button></nav>
+          <small id="hint">Drag to orbit</small><button id="sheet">Full sheet ↗</button>
+        </footer>
+        <div id="strip"></div>
+      </article>
+      <aside>
+        <div class="row">
+          <h2>Body</h2>
+          <button id="base">Neutral</button><button id="reset">Restore fit</button>
+        </div>
+
+        <div class="metric">
+          <div class="scores">
+            <div class="row"><small>Fit error</small><b id="fit"></b></div>
+            <div class="row"><small>Back error</small><b id="back"></b></div>
+          </div>
+        </div>
+        <div id="sliders"></div>
+        <div class="metric">
+          <p>
+            Mean width or depth error as a share of figure height. Lower is closer. Back widths are
+            excluded from fitting. Hair, stance and swimwear affect the measurements.
+          </p>
+          <p>
+            Height is estimated. Drag the model to rotate it. Double-tap a dial label to center.
+          </p>
+        </div>
+      </aside>
+    </main>
+    <div id="loading">Preparing the lineup…</div>
+  </body>
+</html>

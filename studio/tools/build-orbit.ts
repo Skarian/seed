@@ -7,7 +7,7 @@ import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js';
 import { Vector3 as V, Quaternion as Q, AnimationMixer, LoopOnce, Matrix4 } from 'three';
 import { handPose } from '../character/posing.ts';
 import { surface } from '../surface.ts';
-import { build } from 'vite';
+import { bundle } from './bundle.ts';
 import { gzipSync } from 'node:zlib';
 // Run from the repository root. Only the local HTML contains clip data.
 const tracks: Record<string, unknown> = {};
@@ -316,38 +316,16 @@ builds.forEach((params, idx) => {
     };
   });
 });
-const output = await build({
-  configFile: false,
-  build: {
-    write: false,
-    lib: { entry: 'studio/tools/orbit.ts', formats: ['es'], fileName: 'orbit' },
-    minify: true,
-    target: 'es2022',
-  },
-});
-const result = Array.isArray(output) ? output[0] : output;
-if (!('output' in result)) throw Error('Expected bundled player');
-const code = result.output[0].code;
+const { script, licenses } = await bundle('orbit');
 const data = JSON.stringify(tracks, (_, v: unknown) => (typeof v === 'number' ? +v.toFixed(7) : v));
-const script = code
-  .replace('BINARY_HERE', fs.readFileSync('studio/public/character/anny.bin.gz').toString('base64'))
-  .replace('POSES_HERE', gzipSync(data).toString('base64'));
-const read = (file: string) => fs.readFileSync(file, 'utf8');
-const dir = 'studio/public/licenses/';
-const notes = ['studio/THIRD_PARTY.md', ...fs.readdirSync(dir).map((n) => dir + n)]
-  .map(read)
-  .join('\n')
-  .replaceAll('&', '&amp;')
-  .replaceAll('<', '&lt;');
 const credits =
   '<template>CMU Graphics Lab Motion Capture Database, NSF EIA-0196217. BVH conversions by Bruce Hahne. https://github.com/una-dinosauria/cmu-mocap - 13_30, 90_17, 143_06, 09_01, 118_20</template>';
 fs.writeFileSync(
   '.local/Forma-Orbit.html',
-  read('studio/tools/orbit.html') +
+  fs.readFileSync('studio/tools/orbit.html', 'utf8') +
     credits +
-    '<template id="licenses"><pre>' +
-    notes +
-    '</pre></template><script type=module>' +
-    script +
+    licenses +
+    '<script type=module>' +
+    script.replace('POSES_HERE', gzipSync(data).toString('base64')) +
     '</script>',
 );
