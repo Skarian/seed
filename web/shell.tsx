@@ -3,18 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
 import { useStore } from './store.js';
-import { Menu, useLongPress } from './overlays.js';
+import { useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
-import {
-  useMediaQuery,
-  Spinner,
-  Badge,
-  CheckIcon,
-  ChevronIcon,
-  IconButton,
-  cx,
-  icons,
-} from './ui.js';
+import { useMediaQuery, Spinner, Badge, CheckIcon, IconButton, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
 import { Admin } from './admin.js';
 
@@ -43,27 +34,23 @@ function useViewportHeight() {
 }
 
 const pages = [
-  { page: 'chat', path: '/chat', label: 'Chat', hint: 'Create with an assistant' },
-  { page: 'generate', path: '/', label: 'Generate', hint: 'Build a request directly' },
-  { page: 'library', path: '/library', label: 'Library', hint: 'Browse your media' },
+  { page: 'chat', path: '/chat', label: 'Chat' },
+  { page: 'generate', path: '/', label: 'Generate' },
+  { page: 'library', path: '/library', label: 'Library' },
 ] as const;
 
-/** Click opens the workspace menu; holding it for 800 ms toggles the alternate mode instead. */
-function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
+function Brand({ go }: { go: (path: string) => void }) {
   const alternate = useStore((state) => state.alternate);
   const setAlternate = useStore((state) => state.setAlternate);
-  const [open, setOpen] = useState(false);
   const press = useLongPress(800, () => setAlternate(!useStore.getState().alternate));
-  const toggle = () => !press.held.current && setOpen((value) => !value);
   const holdKey = (event: React.KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
-  const trigger = (
+  return (
     <button
       type="button"
       aria-label="Seed"
       className="flex h-10 min-w-0 flex-1 select-none items-center gap-2.5 rounded-md px-1.5 text-left transition-colors [-webkit-touch-callout:none] hover:bg-hover"
       {...press.handlers}
       onPointerDown={(event) => {
-        event.preventDefault(); // Radix would open the menu on press; we open on release.
         if (event.isPrimary && event.button === 0) press.start(event.clientX, event.clientY);
       }}
       onContextMenu={(event) => event.preventDefault()}
@@ -76,36 +63,15 @@ function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
         if (!holdKey(event)) return;
         event.preventDefault();
         press.cancel();
-        toggle();
+        if (!press.held.current) go('/');
       }}
-      onClick={toggle}
+      onClick={() => go('/')}
     >
       <span className="grid size-7 place-items-center rounded-[7px] bg-accent-soft text-accent-ink">
-        {icons.seed}
+        {alternate ? '🌶️' : icons.seed}
       </span>
       <span className="flex-1 text-[15px] font-semibold tracking-[-0.02em]">seed</span>
-      <ChevronIcon className="text-subtle" />
     </button>
-  );
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
-      <Menu
-        open={open}
-        onOpenChange={setOpen}
-        trigger={trigger}
-        items={pages.map((item) => ({
-          label: item.label,
-          hint: item.hint,
-          checked: route.page === item.page,
-          onSelect: () => go(item.path),
-        }))}
-      />
-      {alternate && (
-        <IconButton label="Return to Seed" onClick={() => setAlternate(false)}>
-          🌶️
-        </IconButton>
-      )}
-    </div>
   );
 }
 
@@ -179,7 +145,7 @@ function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarPr
   return (
     <div className="flex h-full flex-col bg-panel">
       <div className="flex items-center gap-1 px-2 pb-2 pt-3">
-        <Brand route={route} go={go} />
+        <Brand go={go} />
         {drawer && (
           <Drawer.Close asChild>
             <IconButton label="Close sidebar">{icons.close}</IconButton>

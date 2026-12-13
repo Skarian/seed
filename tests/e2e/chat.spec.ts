@@ -40,12 +40,15 @@ test('switching modes restores the chat for that mode', async ({ page }) => {
   await send(page, 'A mountain lake at dawn please');
   await expect(page).toHaveURL(/chat\?chat=/);
   const original = page.url();
-  const side = await sidebar(page);
-  await side.getByRole('button', { name: 'Seed', exact: true }).click({ delay: 1000 });
+  const logo = (await sidebar(page)).getByRole('button', { name: 'Seed', exact: true });
+  await logo.click({ delay: 1000 });
+  await expect(logo).toContainText('🌶️');
   await expect(page).toHaveURL(/\/chat$/);
   await page.goto(original);
   await expect(page.getByRole('heading', { name: 'What shall we create today?' })).toBeVisible();
-  await clickInSidebar(page, 'Return to Seed');
+  await sidebar(page);
+  await logo.press('Enter', { delay: 1000 });
+  await expect(logo).not.toContainText('🌶️');
   await expect(page).toHaveURL(original);
 });
 

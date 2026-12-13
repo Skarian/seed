@@ -1,13 +1,7 @@
 import type { JobRecord } from '../../shared/contracts/jobs.js';
 import type { Route } from '@playwright/test';
 import { test, expect } from './support/seed.js';
-import {
-  clickInSidebar,
-  expectPhoneLayout,
-  expectWorkerStatus,
-  prompt,
-  sidebar,
-} from './support/ui.js';
+import { clickInSidebar, expectPhoneLayout, expectWorkerStatus, prompt } from './support/ui.js';
 
 test('a screen that crashes offers Reload and Generate, and reports the failure', async ({
   page,
@@ -109,9 +103,9 @@ test('pages have their own addresses and history', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
-  await (await sidebar(page)).getByRole('button', { name: 'Seed' }).click();
-  await page.getByRole('menuitem', { name: /Chat/ }).click();
-  await expect(page).toHaveURL(/\/chat/);
+  await clickInSidebar(page, 'Seed');
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('button', { name: 'Close sidebar' })).toBeHidden();
 });
 
 test('a reload keeps the page and section', async ({ page }) => {
