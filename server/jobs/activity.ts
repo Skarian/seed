@@ -14,20 +14,13 @@ import {
 export class Activity {
   private cleared = new Map<Mode, ClearedActivity>();
   private paths: StudioPaths;
-  constructor(paths: StudioPaths, jobs: Pick<Jobs, 'all'>, imports: Pick<LoraImports, 'list'>) {
+  constructor(paths: StudioPaths) {
     this.paths = paths;
+    // Every mode starts from the original shared file, whose markers only match its own work.
+    const read = (mode: Mode) =>
+      readJson(this.file(mode), 'Cannot read cleared activity.', ClearedActivity);
     for (const mode of Mode.enum)
-      this.cleared.set(
-        mode,
-        readJson(this.file(mode), 'Cannot read cleared activity.', ClearedActivity) ??
-          emptyClearedActivity(),
-      );
-    // The original file can contain clear markers for work from any mode.
-    const legacy = this.snapshot();
-    for (const job of jobs.all(Object.keys(legacy.jobs)))
-      if (job.request.mode !== 'sfw') delete legacy.jobs[job.id];
-    const own = new Set(imports.list('sfw').map((job) => job.id));
-    for (const id of Object.keys(legacy.imports)) if (!own.has(id)) delete legacy.imports[id];
+      this.cleared.set(mode, read(mode) ?? read('sfw') ?? emptyClearedActivity());
   }
   private file(mode: Mode) {
     return path.join(

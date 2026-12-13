@@ -186,7 +186,7 @@ export async function createApp(options: {
     if (!options.poolDependencies) pool.local = new LocalWorker(db, paths, { diagnostics });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
-    const activity = new Activity(paths, jobs, imports);
+    const activity = new Activity(paths);
     const chats = new Chats(db, paths, jobs, options.chatFetch);
     const sweepCaches = () =>
       sweepMediaCaches(db, paths, jobs, (failure) =>

@@ -4,7 +4,7 @@ import { checked } from './jobs-fixture.js';
 import { Submission } from '../shared/contracts/jobs.js';
 import { ChatView } from '../shared/contracts/chat.js';
 import { afterEach, expect, it } from 'vitest';
-import { rmSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { rmSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { Activity } from '../server/jobs/activity.js';
 import type { Job } from '../server/jobs/store.js';
@@ -83,7 +83,7 @@ function fixture() {
     imports,
     workers,
     sources,
-    activity: new Activity(paths, sources[0], sources[1]),
+    activity: new Activity(paths),
   };
 }
 it('persists cleared finished entries while preserving active work, recovery, other modes and original records', () => {
@@ -94,20 +94,12 @@ it('persists cleared finished entries while preserving active work, recovery, ot
   expect(Object.keys(cleared.imports)).toEqual(['import-0', 'import-1']);
   expect(Object.keys(cleared.workers)).toEqual(['worker-0']);
   expect(JSON.stringify([f.jobs, f.imports, f.workers])).toBe(original);
-  writeFileSync(
-    path.join(f.paths.config, 'activity-cleared.json'),
-    JSON.stringify({
-      ...cleared,
-      jobs: { ...cleared.jobs, private: 'old' },
-      imports: { ...cleared.imports, unavailable: 'old' },
-    }),
-  );
-  expect(new Activity(f.paths, f.sources[0], f.sources[1]).snapshot()).toEqual(cleared);
+  expect(new Activity(f.paths).snapshot()).toEqual(cleared);
   expect(f.jobs.filter((j) => visibleActivityJob(j, cleared)).map((j) => j.id)).toContain(
     'save-recovery',
   );
   f.activity.clear('nsfw', ...f.sources);
-  expect(new Activity(f.paths, f.sources[0], f.sources[1]).snapshot()).toEqual(cleared);
+  expect(new Activity(f.paths).snapshot()).toEqual(cleared);
 });
 it('shows new events and updated or retried records after a clear', () => {
   const f = fixture(),
