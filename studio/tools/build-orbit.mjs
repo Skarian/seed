@@ -1,0 +1,338 @@
+import { asset } from '../tests/model.ts';
+import { prepare } from '../cast.ts';
+import { defaults } from '../panel.ts';
+
+import fs from 'node:fs';
+import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js';
+import { Vector3 as V, Quaternion as Q, AnimationMixer, LoopOnce, Matrix4 } from 'three';
+import { handPose } from '../character/posing.ts';
+import { surface } from '../surface.ts';
+import { build } from 'vite';
+import { gzipSync } from 'node:zlib';
+// Run from the repository root. Only the local HTML contains clip data.
+const tracks = {};
+for (const [idx, params] of [
+  {
+    height: 163,
+    weight: 0.44,
+    muscle: 0.52,
+    cupsize: 0.93,
+    projection: 0.38,
+    bustWidth: 0.18,
+    firmness: 0.56,
+    bustSoft: 0.6,
+    hips: 0.25,
+    thighs: 0.25,
+    shoulders: -0.06,
+  },
+  {
+    height: 178,
+    weight: 0.53,
+    muscle: 0.78,
+    cupsize: 1,
+    projection: 0.41,
+    bustWidth: 0.31,
+    firmness: 0.75,
+    bustSoft: 0.42,
+    shoulders: 0.32,
+    ribcage: 0.23,
+    arms: 0.18,
+    thighs: 0.33,
+  },
+  {
+    height: 169,
+    weight: 0.71,
+    muscle: 0.38,
+    cupsize: 1,
+    projection: 0.56,
+    bustWidth: 0.46,
+    firmness: 0.36,
+    bustSoft: 0.8,
+    hips: 0.48,
+    thighs: 0.48,
+    glutes: 0.39,
+    adipose: 0.17,
+    belly: 0.16,
+  },
+  {
+    height: 174,
+    weight: 0.86,
+    muscle: 0.39,
+    cupsize: 1,
+    projection: 0.61,
+    bustWidth: 0.57,
+    firmness: 0.44,
+    bustSoft: 0.72,
+    hips: 0.42,
+    thighs: 0.46,
+    armFat: 0.23,
+    adipose: 0.37,
+    belly: 0.31,
+    waist: 0.23,
+    ribcage: 0.26,
+  },
+  {
+    height: 168,
+    weight: 0.5,
+    muscle: 0.58,
+    cupsize: 1,
+    projection: 0.88,
+    bustWidth: 0.26,
+    upperPole: 0.64,
+    bustLift: 0.32,
+    firmness: 0.9,
+    bustSoft: 0.38,
+    hips: 0.3,
+    glutes: 0.31,
+    cinch: 0.2,
+  },
+].entries()) {
+  const shape = {
+    ...defaults,
+    gender: 1,
+    shoulders: 0,
+    chest: 0,
+    arms: 0,
+    vShape: 0,
+    back: 0,
+    abdomen: 0.2,
+    ...params,
+  };
+  const { prepared, rig, mask } = prepare(asset, { shape });
+  const raw = { version: 1, rotations: {}, position: [0, 0, 0] };
+  rig.apply(raw);
+  const rest = (k) => rig.position(k);
+  const read = (name) => {
+    const { skeleton, clip } = new BVHLoader().parse(
+      fs.readFileSync('.local/' + name + '.bvh', 'utf8').replace(/^\uFEFF/, ''),
+    );
+    const root = skeleton.bones[0],
+      m = new AnimationMixer(root),
+      action = m.clipAction(clip);
+    action.setLoop(LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.play();
+    const at = (i) => {
+      m.setTime(i / 120);
+      root.updateMatrixWorld(true);
+    };
+    const p = (k) => skeleton.getBoneByName(k).getWorldPosition(new V());
+    return { p, at, skeleton };
+  };
+
+  const Y = new V(0, 1, 0),
+    X = new V(1, 0, 0);
+  const world = (k) => rig.nodes[k].getWorldQuaternion(new Q());
+  const length =
+    rest('upperleg01.L').distanceTo(rest('lowerleg01.L')) +
+    rest('lowerleg01.L').distanceTo(rest('foot.L'));
+  const getBasis = (x, y) => {
+    x.normalize();
+    const z = new V().crossVectors(x, y).normalize();
+    return new Q().setFromRotationMatrix(new Matrix4().makeBasis(x, z.clone().cross(x), z));
+  };
+
+  for (const [name, n, start, end, turn] of [
+    ['squat', '13_30', 1410, 1710, 0],
+    ['fall', '90_17', 244, 556, 0],
+    ['jump', '143_06', 52, 364, Math.PI],
+    ['run', '09_01', 5, 145, 0],
+    ['leap', '118_20', 131, 431, 0],
+  ]) {
+    const grounded = name === 'squat' || name === 'fall';
+    const grip = name === 'run' ? 'fist' : 'relaxed';
+    const base = handPose(rig, handPose(rig, raw, 'L', grip), 'R', grip);
+    const { at, p, skeleton } = read(n);
+    const id = name + idx;
+
+    const orient = new Q().setFromAxisAngle(Y, turn);
+    const get = (k) => p(k).applyQuaternion(orient);
+    at(4);
+    const distance = (a, b) => get(a).distanceTo(get(b));
+    const scale = length / (distance('LeftUpLeg', 'LeftLeg') + distance('LeftLeg', 'LeftFoot'));
+    const center = () => get('LeftUpLeg').lerp(get('RightUpLeg'), 0.5);
+    const origin = center().setY(0);
+    const poses = [];
+    for (let i = grounded ? start - 90 : 1; i < end; i++) {
+      at(i);
+      rig.apply(base);
+      const rotate = (k, q) => {
+        const a = rig.nodes[k];
+        a.quaternion.copy((a.parent?.getWorldQuaternion(new Q()) ?? new Q()).invert().multiply(q));
+        a.updateMatrixWorld(true);
+      };
+      const aim = (k, child, target) => {
+        const q = new Q().setFromUnitVectors(
+          rest(child).sub(rest(k)).normalize(),
+          target.normalize(),
+        );
+        rotate(k, q.multiply(world(k)));
+      };
+      const hips = orient.clone().multiply(skeleton.bones[0].quaternion);
+      rotate('root', hips);
+      const up = get('Neck1').sub(center());
+      const chest = getBasis(get('LeftArm').sub(get('RightArm')), up);
+      rotate('spine05', hips.clone().slerp(chest, 0.32));
+      rotate('spine03', hips.clone().slerp(chest, 0.7));
+      rotate('spine01', chest);
+      rotate(
+        'neck01',
+        chest
+          .clone()
+          .slerp(
+            orient.clone().multiply(skeleton.getBoneByName('Head').getWorldQuaternion(new Q())),
+            0.68,
+          ),
+      );
+      for (const [s, k] of [
+        ['.L', 'Left'],
+        ['.R', 'Right'],
+      ]) {
+        const dir = (a, b) => get(k + b).sub(get(k + a));
+        aim('upperleg01' + s, 'lowerleg01' + s, dir('UpLeg', 'Leg'));
+        aim('lowerleg01' + s, 'foot' + s, dir('Leg', 'Foot'));
+        const foot = dir('Foot', 'ToeBase').normalize();
+        const side = new V().crossVectors(Y, foot);
+        if (grounded) {
+          const transverse = X.clone().applyQuaternion(hips);
+          transverse.addScaledVector(foot, -foot.dot(transverse)).normalize();
+          side
+            .lerp(transverse, Math.max(0, 1 - side.length() / 0.77) ** 2 * 0.95 + 0.05)
+            .normalize();
+        } else side.normalize();
+        const q = getBasis(side, foot.clone().cross(side));
+        rotate('foot' + s, q.multiply(new Q().setFromAxisAngle(X, -0.28)));
+        const v = dir('Arm', 'ForeArm'),
+          w = dir('ForeArm', 'Hand');
+        v.x += (s === '.L' ? 1 : -1) * 0.2;
+        aim('upperarm01' + s, 'lowerarm01' + s, v);
+        aim('lowerarm01' + s, 'wrist' + s, w);
+        const outward = s === '.L' ? 1 : -1;
+        const pivot = rest('upperarm01' + s);
+        const upper = 'upperarm01' + s;
+        for (let pass = 0; pass < 3; pass++) {
+          let correction = 0;
+          for (const digit of ['wrist', 'finger3-1', 'finger2-3', 'finger4-3']) {
+            const pt = rest(digit + s),
+              local = pt.clone().sub(rest('root')).applyQuaternion(hips.clone().invert());
+            const high = Math.min(1, Math.max(0, (local.y - 0.12) / 0.15));
+            const xrad = ((0.253 - 0.026 * high) * shape.height) / 165;
+            const zrad = ((0.215 + 0.072 * high) * shape.height) / 165;
+            const goal = xrad * Math.sqrt(Math.max(0, 1 - ((local.z - 0.036) / zrad) ** 2));
+            correction = Math.max(
+              correction,
+              Math.min(0.09, goal - local.x * outward) *
+                Math.min(1, Math.max(0, (0.55 - local.y) / 0.1)),
+            );
+          }
+          if (correction < 0.001) break;
+          const wrist = rest('wrist' + s).sub(pivot);
+          rotate(
+            upper,
+            new Q()
+              .setFromUnitVectors(
+                wrist.clone().normalize(),
+                wrist.add(new V(outward * correction, 0, 0)).normalize(),
+              )
+              .multiply(world(upper)),
+          );
+        }
+      }
+      let pose = rig.capture(base, [
+        'root',
+        'spine05',
+        'spine03',
+        'spine01',
+        'neck01',
+        ...['.L', '.R'].flatMap((s) =>
+          ['upperleg01', 'lowerleg01', 'foot', 'upperarm01', 'lowerarm01'].map((x) => x + s),
+        ),
+      ]);
+      const pos = center()
+        .sub(origin)
+        .multiplyScalar(scale)
+        .sub(rig.position('upperleg01.L').lerp(rig.position('upperleg01.R'), 0.5));
+      pose.position = pos.toArray();
+      if (name === 'squat' && i >= start + 32) {
+        const mix = Math.min(1, (i - start - 32) / 35);
+        rig.apply(pose);
+        for (const s of ['.L', '.R']) {
+          const key = 'foot' + s;
+          const current = rest(key);
+          const locked = new V(
+            ((s === '.L' ? 0.1 : -0.235) * shape.height) / 165,
+            (0.084 * shape.height) / 165,
+            (-0.085 * shape.height) / 165,
+          );
+          const goal = current.clone().lerp(locked, mix * mix * (3 - 2 * mix));
+          const pole = rest('lowerleg01' + s);
+          pose = rig.reach(pose, key, goal, pole);
+          rig.apply(pose);
+        }
+      }
+
+      poses.push(pose);
+    }
+    // Frame the entire clip once so the camera never absorbs the jump.
+    const offset = start - (grounded ? start - 90 : 1);
+    const lo = [Infinity, Infinity, Infinity],
+      hi = lo.map((x) => -x),
+      feet = [];
+    for (let i = offset; i < poses.length; i += name === 'jump' ? 1 : 5) {
+      const { vertices } = surface(prepared, rig, poses[i], mask, shape, false);
+      let low = Infinity;
+      for (let j = 0; j < vertices.length; j++) {
+        const d = j % 3;
+        lo[d] = Math.min(lo[d], vertices[j]);
+        hi[d] = Math.max(hi[d], vertices[j]);
+        if (d === 1) low = Math.min(low, vertices[j]);
+      }
+      feet.push(low);
+    }
+    for (const pose of poses) {
+      pose.rotations = Object.fromEntries(
+        Object.entries(pose.rotations).filter(([k]) => !k.startsWith('finger')),
+      );
+    }
+    tracks[id] = {
+      shape,
+      base: base.rotations,
+      poses,
+      offset,
+      bounds: { lo, hi, ground: feet.sort((a, b) => a - b)[Math.floor(feet.length * 0.15)] },
+    };
+  }
+}
+const output = await build({
+  configFile: false,
+  build: {
+    write: false,
+    lib: { entry: 'studio/tools/orbit.mjs', formats: ['es'], fileName: 'orbit' },
+    minify: true,
+    target: 'es2022',
+  },
+});
+const code = (output[0] ?? output).output[0].code;
+const data = JSON.stringify(tracks, (_, v) => (typeof v === 'number' ? +v.toFixed(7) : v));
+const script = code
+  .replace('BINARY_HERE', fs.readFileSync('studio/public/character/anny.bin.gz').toString('base64'))
+  .replace('POSES_HERE', gzipSync(data).toString('base64'));
+const read = (file) => fs.readFileSync(file, 'utf8');
+const dir = 'studio/public/licenses/';
+const notes = ['studio/THIRD_PARTY.md', ...fs.readdirSync(dir).map((n) => dir + n)]
+  .map(read)
+  .join('\n')
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;');
+const credits =
+  '<template>CMU Graphics Lab Motion Capture Database, NSF EIA-0196217. BVH conversions by Bruce Hahne. https://github.com/una-dinosauria/cmu-mocap - 13_30, 90_17, 143_06, 09_01, 118_20</template>';
+fs.writeFileSync(
+  '.local/Forma-Orbit.html',
+  read('studio/tools/orbit.html') +
+    credits +
+    '<template id="licenses"><pre>' +
+    notes +
+    '</pre></template><script type=module>' +
+    script +
+    '</script>',
+);

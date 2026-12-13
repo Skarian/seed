@@ -1,0 +1,215 @@
+import * as T from 'three';
+import { prepare } from '../cast.ts';
+import { inertia } from '../dynamics.ts';
+import { unpack } from '../character/kernel.ts';
+import meta from '../character/anny.json';
+import { surface, subdivision } from '../surface.ts';
+const $ = (id) => document.getElementById(id);
+async function inflate(str) {
+  return new Response(
+    new Blob([Uint8Array.from(atob(str), (c) => c.charCodeAt(0))])
+      .stream()
+      .pipeThrough(new DecompressionStream('gzip')),
+  ).arrayBuffer();
+}
+const asset = unpack(meta, await inflate('BINARY_HERE')),
+  all = JSON.parse(new TextDecoder().decode(await inflate('POSES_HERE')));
+const sub = subdivision(asset.arrays.triangles, asset.chart);
+const r = new T.WebGLRenderer({ antialias: true, alpha: true });
+const el = r.domElement;
+$('view').prepend(el);
+const scene = new T.Scene(),
+  cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 10);
+const geo = new T.BufferGeometry();
+geo.setIndex(new T.BufferAttribute(new Uint32Array(sub.triangles), 1));
+geo.setAttribute('position', new T.BufferAttribute(sub.positions, 3));
+const mesh = new T.Mesh(
+  geo,
+  new T.MeshStandardMaterial({ color: 0x8faac2, roughness: 0.72, side: T.DoubleSide }),
+);
+mesh.frustumCulled = false;
+scene.add(mesh);
+const light = new T.Group();
+scene.add(light);
+light.add(new T.HemisphereLight(0xe8f5ff, 0x907978, 1.26));
+for (const [a, h, z, p, col] of [
+  [-1, 3, 2, 2.6, 0xfff3df],
+  [2, 2, -2, 2.1, 0xc2eaff],
+  [-2, 1, -1, 0.8, 0x87caf4],
+]) {
+  const l = new T.DirectionalLight(col, p);
+  l.position.set(a, h, z);
+  light.add(l);
+}
+let key = '',
+  model,
+  track,
+  frame = 0,
+  last = -1,
+  motion,
+  angle = 0,
+  pitch = 3,
+  playing = true,
+  clock = 0,
+  stamp = 0,
+  focus = new T.Vector3();
+const grid = new T.GridHelper(8, 32, 0x94d4cd, 0x8dabbc);
+grid.material.transparent = true;
+grid.material.opacity = 0.32;
+grid.material.depthWrite = false;
+scene.add(grid);
+let ext = new T.Vector3();
+function draw() {
+  const x = (angle * Math.PI) / 180,
+    y = (pitch * Math.PI) / 180;
+  cam.position
+    .set(Math.sin(x) * Math.cos(y), Math.sin(y), Math.cos(x) * Math.cos(y))
+    .multiplyScalar(6)
+    .add(focus);
+  cam.up.set(0, 1, 0);
+  cam.lookAt(focus);
+  const a = el.width / el.height;
+  const span = (v) => {
+    v.applyQuaternion(cam.quaternion);
+    return Math.abs(v.x) * ext.x + Math.abs(v.y) * ext.y + Math.abs(v.z) * ext.z;
+  };
+  const h =
+    (Math.max(span(new T.Vector3(1, 0, 0)) / a, span(new T.Vector3(0, 1, 0))) * 1.065) /
+    Number($('zoom').value);
+  cam.left = -h * a;
+  cam.right = h * a;
+  cam.top = h;
+  cam.bottom = -h;
+  cam.updateProjectionMatrix();
+  r.render(scene, cam);
+}
+function show(i) {
+  const k = $('action').value + $('build').value;
+  if (key !== k) {
+    key = k;
+    track = all[k];
+    model = prepare(asset, { shape: track.shape });
+    last = -1;
+    $('seek').max = track.poses.length - track.offset - 1;
+  }
+  const { shape, poses, offset, base } = track,
+    { rig, prepared, mask } = model;
+  frame = Math.max(0, Math.min(+i, +$('seek').max));
+  const n = offset + frame;
+  if (n < last) last = -1;
+  for (let j = last + 1; j <= n; j++) {
+    const p = poses[j];
+    p.rotations = { ...base, ...p.rotations };
+    motion = inertia(rig, { pose: p, shape, seated: false }, false, j === 0, (j * 1000) / 120);
+  }
+  last = n;
+  const p = poses[n],
+    o = surface(prepared, rig, p, mask, shape, false, motion);
+  sub.update(o.vertices, o.settings);
+  geo.attributes.position.needsUpdate = true;
+  geo.computeVertexNormals();
+  const { lo, hi, ground } = track.bounds;
+  focus.fromArray(lo).lerp(new T.Vector3(...hi), 0.5);
+  ext.fromArray(hi).sub(focus);
+  grid.position.set(focus.x, ground, focus.z);
+  $('seek').value = frame;
+  $('count').textContent =
+    (frame / 120).toFixed(2) + ' / ' + (+$('seek').max / 120).toFixed(2) + ' s';
+  draw();
+}
+function resize() {
+  const b = $('view');
+  r.setPixelRatio(Math.min(devicePixelRatio, 2));
+  r.setSize(b.clientWidth, b.clientHeight);
+  if (track) draw();
+}
+resize();
+window.onresize = resize;
+function play(on) {
+  playing = on;
+  stamp = 0;
+  clock = 0;
+  $('play').textContent = on ? 'Pause' : 'Play';
+}
+$('play').onclick = () => play(!playing);
+$('seek').oninput = (e) => {
+  play(false);
+  show(e.target.value);
+};
+for (const id of ['build', 'action'])
+  $(id).onchange = () => {
+    show(id === 'action' ? 0 : frame);
+    stamp = 0;
+  };
+$('fit').onclick = () => {
+  $('zoom').value = 1;
+  angle = 0;
+  pitch = 3;
+  draw();
+};
+$('zoom').oninput = draw;
+for (const b of document.querySelectorAll('[data-angle]'))
+  b.onclick = () => {
+    angle = +b.dataset.angle;
+    pitch = 3;
+    draw();
+  };
+function step(d) {
+  play(false);
+  show(frame + d);
+}
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+window.onkeydown = (e) => {
+  if (e.target.matches('select,input,button')) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    play(!playing);
+  }
+  if (e.key === 'ArrowRight') step(1);
+  if (e.key === 'ArrowLeft') step(-1);
+};
+const fingers = new Map();
+const distance = () => {
+  const [a, b] = fingers.values();
+  return Math.hypot(a.x - b.x, a.y - b.y);
+};
+el.onpointerdown = (e) => {
+  if (fingers.size >= 2) return;
+  el.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+};
+el.onpointermove = (e) => {
+  const p = fingers.get(e.pointerId);
+  if (!p) return;
+  const d = fingers.size === 2 ? distance() : 0;
+  if (fingers.size === 1) {
+    angle -= (e.clientX - p.x) * 0.45;
+    pitch = Math.min(85, Math.max(-85, pitch + (e.clientY - p.y) * 0.35));
+  }
+  p.x = e.clientX;
+  p.y = e.clientY;
+  if (d > 2) $('zoom').value = (+$('zoom').value * distance()) / d;
+  draw();
+};
+el.onpointerup = el.onpointercancel = el.onlostpointercapture = (e) => fingers.delete(e.pointerId);
+el.onwheel = (e) => {
+  e.preventDefault();
+  $('zoom').value = +$('zoom').value * Math.exp(-e.deltaY * 0.001);
+  draw();
+};
+function loop(t) {
+  if (playing) {
+    if (stamp) clock += Math.min(120, t - stamp) * 0.12 * Number($('speed').value);
+    stamp = t;
+    if (clock >= 1) {
+      show((frame + Math.floor(clock)) % (1 + Number($('seek').max)));
+      clock %= 1;
+    }
+  }
+  requestAnimationFrame(loop);
+}
+show(0);
+play(playing);
+$('loading').remove();
+requestAnimationFrame(loop);
