@@ -323,7 +323,7 @@ export function surface(
   unfold(prepared, v);
   fitNavel(v, prepared.asset.chart, factor);
   const settled = supportHand(v, rig, partner, masks, shape, seat);
-  recoverVolume(prepared, v, seat);
+  recoverVolume(rig, v, seat);
   relaxSkin(v, prepared, 1.35);
   return {
     ...result,

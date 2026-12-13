@@ -173,3 +173,18 @@ if (process.argv.includes('--stress')) {
     builds.push(shape);
   }
 }
+
+// Independent check in millilitres via signed tetrahedra on the closed mesh.
+export function enclosed(v: Float32Array, indices: ArrayLike<number>) {
+  let sum = 0;
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = 3 * indices[t],
+      b = 3 * indices[t + 1],
+      c = 3 * indices[t + 2];
+    sum +=
+      v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) +
+      v[a + 1] * (v[b + 2] * v[c] - v[b] * v[c + 2]) +
+      v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c]);
+  }
+  return (sum * 1e6) / 6;
+}

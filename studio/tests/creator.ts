@@ -1,7 +1,11 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
-import { asset } from './model.ts';
-import { sculpt, dials } from '../creator.ts';
+import { compose } from '../poses.ts';
+import { prepare } from '../cast.ts';
+import { surface } from '../surface.ts';
+import { library } from '../library.ts';
+import { asset, sub, enclosed } from './model.ts';
+import { body, sculpt, dials } from '../creator.ts';
 import { initial, readStudy } from '../study.ts';
 for (const gender of [0, 1]) {
   await test('Character Lab dial endpoints and study round trip, frame ' + gender, () => {
@@ -49,3 +53,20 @@ for (const gender of [0, 1]) {
     }
   });
 }
+
+await test('Heavy creator builds retain volume when folding at the hips', () => {
+  for (const values of [
+    [1, 0.64, -0.03, 0.79, 0.77, 0.95, -0.58, 0.91, 0.97, 1, 0.65, 0.91, 0.67],
+    [0.83, -0.4, 0.7, 0.35, -0.7, 1, -0.85, 0.29, 0.46, 0.11, 0.17, 0.43, 0.71],
+  ]) {
+    const shape = body(0, 180, values);
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    const volumes = library.map((entry) => {
+      const pose = compose(prepared, entry, shape, mask);
+      const r = surface(prepared, rig, pose, mask, shape, entry.seat);
+      sub.update(r.vertices, r.settings, r.seat, rig.position('root'));
+      return enclosed(sub.positions, sub.triangles);
+    });
+    assert.ok(Math.max(...volumes) / Math.min(...volumes) < 1.02);
+  }
+});

@@ -1,6 +1,6 @@
 import { standingMeasures } from '../measure.ts';
 import { breathe, inertia } from '../dynamics.ts';
-import { asset, assertClear, sub } from './model.ts';
+import { asset, assertClear, sub, enclosed } from './model.ts';
 import { library } from '../library.ts';
 import { compose, pinsFor, sway } from '../poses.ts';
 import { surface } from '../surface.ts';
@@ -13,21 +13,6 @@ import { evaluatePose, presetPose } from '../character/posing.ts';
 import { lineup } from '../lineup.ts';
 import { applyBuild, initial } from '../study.ts';
 import type { Shape } from '../types.ts';
-
-// Independent check in millilitres via signed tetrahedra on the closed mesh.
-function enclosed(v: Float32Array, indices: ArrayLike<number>) {
-  let sum = 0;
-  for (let t = 0; t < indices.length; t += 3) {
-    const a = 3 * indices[t],
-      b = 3 * indices[t + 1],
-      c = 3 * indices[t + 2];
-    sum +=
-      v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) +
-      v[a + 1] * (v[b + 2] * v[c] - v[b] * v[c + 2]) +
-      v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c]);
-  }
-  return (sum * 1e6) / 6;
-}
 
 // Fixed orthographic landmarks, relative to chin-to-crown height.
 // Slice edges rather than picking a vertex at a convenient height.

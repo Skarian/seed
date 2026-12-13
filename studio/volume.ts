@@ -337,7 +337,8 @@ export function bindVolume(prepared: Prepared, v: Float32Array) {
   }
   standing.set(prepared, layout.measure(v));
 }
-export function recoverVolume(prepared: Prepared, v: Float32Array, seat: number | null) {
+export function recoverVolume(rig: Rig, v: Float32Array, seat: number | null) {
+  const { prepared } = rig;
   const layout = layouts.get(prepared.asset.chart),
     target = standing.get(prepared);
   if (!layout || !target) return;
@@ -381,12 +382,47 @@ export function recoverVolume(prepared: Prepared, v: Float32Array, seat: number 
       slope[lower[i / 3]] += (area[k] * direction[k]) / 6;
     }
   }
-  const limit = 0.018 * scale;
-  const shift = volume.map((n, k) =>
-    MathUtils.clamp((target[k] - n) / Math.max(1e-6, slope[k]), -limit, limit),
+  // A fixed 18 mm ceiling leaves large builds short of their resting volume
+  // under deep flexion. Scale the available travel by regional thickness
+  // (volume / mobile area), bounded even when the support masks collapse.
+  // In shallow hip flexion keep the smaller clearance envelope by the
+  // lap and forearms. Deep flexion moves tissue to the rear and outer thigh.
+  const up = rig.position('spine03').sub(rig.position('root')).normalize();
+  const flex = Math.max(
+    ...['L', 'R'].map((side) =>
+      rig
+        .position('lowerleg01.' + side)
+        .sub(rig.position('upperleg01.' + side))
+        .normalize()
+        .dot(up),
+    ),
   );
-  for (const i of movable) {
-    const amount = shift[lower[i / 3]];
-    for (let k = i; k < i + 3; k++) v[k] += amount * direction[k];
+  const room = 1 - MathUtils.smoothstep(prepared.model.settings.hips, 0, 0.42);
+  const capacity = 0.018 + 0.02 * MathUtils.smoothstep(flex, -0.3 - 0.5 * room, -0.09);
+  const limits: number[] = [];
+  const shift = volume.map((n, k) => {
+    const mobile = Math.max(1e-6, slope[k]);
+    const limit = MathUtils.clamp((0.17 * target[k]) / mobile, 0.018 * scale, capacity * scale);
+    limits.push(limit);
+    const step = (target[k] - n) / mobile;
+    return MathUtils.clamp(step, -0.018 * scale, limit);
+  });
+  for (let pass = 0; pass < 2; pass++) {
+    for (const i of movable) {
+      const amount = shift[lower[i / 3]];
+      for (let k = i; k < i + 3; k++) v[k] += amount * direction[k];
+    }
+    if (pass || Math.max(...shift) < 0.014 * scale) break;
+    // The first-order estimate overshoots as the surface expands. Use a
+    // secant step along the same smoothed directions to remove the excess.
+    measure(v).forEach((n, k) => {
+      const change = n - volume[k];
+      const step = shift[k];
+      shift[k] =
+        step > 0.014 * scale && change > 1e-8
+          ? MathUtils.smoothstep(step / scale, 0.014, 0.018) *
+            MathUtils.clamp((step * (target[k] - n)) / change, -step, limits[k] - step)
+          : 0;
+    });
   }
 }
