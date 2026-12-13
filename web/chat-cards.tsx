@@ -17,7 +17,7 @@ import { BranchMenu, OutputTile, requestJobState } from './jobs.js';
 import { fitRow } from './library-grid.js';
 import { ContextMenu } from './overlays.js';
 import { OutputPreview } from './preview.js';
-import { Badge, Button, ChevronIcon, ErrorText, IconButton, cx, icons } from './ui.js';
+import { Badge, Button, ErrorText, IconButton, cx, icons } from './ui.js';
 
 // A request the assistant prepared, in the chat's timeline: its state, decision and outputs.
 
@@ -111,7 +111,7 @@ type CardProps = {
 };
 /** The buttons a request offers in its state. */
 function useCardActions(
-  { chat, group, card, revision }: Omit<CardProps, 'onOpen' | 'onMention'>,
+  { chat, group, card, revision, onMention, onReview }: CardProps,
   jobs: JobRecord[],
   show: (job: string) => void,
 ) {
@@ -154,73 +154,15 @@ function useCardActions(
   const editable = pending || running.length > 0 || status === 'refused';
   let failure = status === 'refused' ? 'Couldn’t start' : undefined;
   if (failed) failure = allFailed ? 'Failed' : `${failed} of ${jobs.length} failed`;
-  return { list, status, pending, branch, editable, failure, failed };
-}
-
-/** The latest entry of a revised request steps through its revisions in place, and returns
- *  to the newest when another arrives. Earlier entries in the timeline stay as they were. */
-function useShownRevision(card: ChatCard, revision: ChatRevision) {
-  const latest = card.revisions.at(-1)?.number ?? revision.number;
-  const [view, setView] = useState({ latest, number: latest });
-  const total = card.revisions.length;
-  const browsing = revision.number === latest && total > 1;
-  const number = browsing && view.latest === latest ? view.number : revision.number;
-  const shown = card.revisions.find((item) => item.number === number) ?? revision;
-  const show = (next: number) => setView({ latest, number: next });
-  const stepper = browsing ? (
-    <Stepper
-      label="Request revision history"
-      noun="request revision"
-      number={shown.number}
-      total={total}
-      onShow={show}
-      className="text-subtle"
-    />
-  ) : (
-    total > 1 && <span className="text-sm text-subtle">{`revision ${shown.number}/${total}`}</span>
-  );
-  return { shown, stepper };
-}
-
-/** Arrows to step through numbered revisions. */
-export function Stepper(props: {
-  noun: string;
-  number: number;
-  total: number;
-  onShow: (number: number) => void;
-  label?: string;
-  className: string;
-  children?: React.ReactNode;
-}) {
-  const { number, total } = props;
-  const Box = props.label ? 'nav' : 'div';
-  return (
-    <Box aria-label={props.label} className={cx('flex items-center text-sm', props.className)}>
-      <IconButton
-        label={`Previous ${props.noun}`}
-        size="sm"
-        disabled={number <= 1}
-        onClick={() => props.onShow(number - 1)}
-      >
-        <ChevronIcon className="rotate-90" />
-      </IconButton>
-      <span aria-live="polite" className="tabular-nums">{`${number}/${total}`}</span>
-      <IconButton
-        label={`Next ${props.noun}`}
-        size="sm"
-        disabled={number >= total}
-        onClick={() => props.onShow(number + 1)}
-      >
-        <ChevronIcon className="-rotate-90" />
-      </IconButton>
-      {props.children}
-    </Box>
-  );
+  const items = [{ label: 'Provide feedback', onSelect: () => onMention(card.id) }];
+  // Once the header opens job details, in-place edits still need a way back to review.
+  if (jobs.length && card.revisions.length > 1)
+    items.push({ label: 'Revision history', onSelect: () => onReview(card.id, revision.number) });
+  return { items, list, status, pending, branch, editable, failure, failed };
 }
 
 export function RequestCard(props: CardProps) {
-  const { chat, card, onOpen, onReview, onMention } = props;
-  const { shown: revision, stepper } = useShownRevision(card, props.revision);
+  const { chat, card, revision, onOpen, onReview } = props;
   const { busy, error, run } = useRun();
   const [preview, setPreview] = useState<string>();
   const [details, setDetails] = useState<string>();
@@ -258,14 +200,14 @@ export function RequestCard(props: CardProps) {
     if (last) last.height = Math.min(last.height, outputRows.at(-2)?.height ?? 288);
     return { jobs: outputs, rows: outputRows };
   }, [chat.jobs, revision.job_ids, width]);
-  const { list, status, pending, branch, editable, failure, failed } = useCardActions(
-    { ...props, revision },
+  const { items, list, status, pending, branch, editable, failure, failed } = useCardActions(
+    props,
     jobs,
     setDetails,
   );
 
   return (
-    <ContextMenu items={[{ label: 'Provide feedback', onSelect: () => onMention(card.id) }]}>
+    <ContextMenu items={items}>
       <article
         aria-label={`${workflowNames[card.workflow]} request`}
         className={cx(
@@ -280,7 +222,6 @@ export function RequestCard(props: CardProps) {
           cardLabel={jobs.length ? 'View job details' : 'Review request'}
           onReview={() => (jobs[0] ? setDetails(jobs[0].id) : onReview(card.id, revision.number))}
         >
-          {stepper}
           {pending && <Badge tone="warn">Needs approval</Badge>}
           {failure && <Badge tone="danger">{failure}</Badge>}
         </RequestHeader>
