@@ -6,7 +6,6 @@ import {
   expectWorkerStatus,
   openWorkers,
   prompt,
-  sidebar,
   tab,
 } from './support/ui.js';
 
@@ -266,8 +265,7 @@ test.describe('without a Vast key', () => {
     await dialog.getByRole('button', { name: 'RunPod', exact: true }).click();
     await expect(dialog.getByRole('checkbox', { name: /RTX PRO 6000/ })).toBeChecked();
     await dialog.getByRole('button', { name: 'Close GPU workers' }).click();
-    await (await sidebar(page)).getByRole('button', { name: 'Seed' }).click();
-    await page.getByRole('menuitem', { name: /Generate/ }).click();
+    await clickInSidebar(page, 'Seed');
     await expect(prompt(page)).toHaveValue('A lighthouse in fog');
   });
 });
