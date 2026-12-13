@@ -224,8 +224,9 @@ export function fairChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion
       0.88 * MathUtils.smoothstep(size, 0.3, 0.56) * (1 - MathUtils.smoothstep(size, 0.73, 0.88)),
     );
   if (!strength) return;
-  supportChest(v, asset, s, q);
+  const soften = strength * supportChest(v, asset, s, q);
   fair(v, asset, s.height / 170, caps, [strength, strength]);
+  if (soften) fair(v, asset, s.height / 170, caps, [soften, soften]);
 }
 export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion) {
   const size = s.cupsize + 0.48 * s.projection;
@@ -234,7 +235,7 @@ export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quatern
     Math.max(0, s.bustGuide) *
     MathUtils.smoothstep(size, 0.3, 0.56) *
     (1 - MathUtils.smoothstep(size, 0.71, 0.9));
-  if (!support) return;
+  if (!support) return 0;
   // Measure the valley against both mobile caps in the local chest frame.
   // A fixed depth can invert the groove on a shallow chest.
   const forward = new Vector3(0, 0, 1).applyQuaternion(q);
@@ -255,8 +256,10 @@ export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quatern
     return sum / Math.max(total, 1e-8);
   }
   const bridge = MathUtils.clamp((sample(0.076, 0.107) - sample(0, 0.018)) / scale, 0, 0.048);
-  // Support broadens the base at rib depth. Keep the apex free and
-  // round the inner corner where the lower fold meets the sternum.
+  // Carry fullness down the inner arc and taper it before the oblique silhouette.
+  const pole = MathUtils.smoothstep(s.lowerPole, -0.15, 0.65);
+  const reach = bridge * (0.92 + 0.21 * pole),
+    radius = 0.036 + 0.016 * pole;
   const rows: number[] = [],
     weights: number[] = [];
   for (let j = 0; j < folds.length;) {
@@ -267,16 +270,23 @@ export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quatern
       y = c[i + 1],
       z = c[i + 2];
     if (y < 0.23 || y > 0.48 || z < 0.015 || x > 0.18) continue;
-    const band = bell((y - 0.367) / 0.044);
+    const band = bell((y - 0.365) / 0.036);
     const front = MathUtils.smoothstep(z, 0.04, 0.09);
     const flank =
       bell((z - 0.082) / 0.034) *
       MathUtils.smoothstep(x, 0.109, 0.139) *
       (1 - MathUtils.smoothstep(x, 0.145, 0.18));
-    const lift = 0.008 * bell((y - 0.316) / 0.033) * bell(x / 0.072) * front;
-    const depth = bridge * 0.92 * bell((y - 0.371) / 0.059) * bell(x / 0.036) * front;
-    const taper = 0.003 * band * bell((x - 0.12) / 0.024) * MathUtils.smoothstep(z, 0.065, 0.122);
-    p.set(Math.sign(c[i]) * 0.023 * band * flank, lift, depth - taper)
+    const lift =
+      0.008 * (1 - pole) * bell((y - 0.316) / 0.033) * bell(x / 0.072) * front -
+      0.008 * pole * bell((y - 0.333) / 0.043) * bell((x - 0.045) / 0.061) * front;
+    const depth =
+      reach * bell((y - 0.371 + 0.01 * pole) / 0.059) * bell(x / radius) * front +
+      0.014 * pole * bell((y - 0.357) / 0.044) * bell((x - 0.034) / 0.07) * front;
+    const taper =
+      (0.003 * band + 0.009 * pole * bell((y - 0.34) / 0.032)) *
+      bell((x - 0.12) / 0.025) *
+      MathUtils.smoothstep(z, 0.065, 0.122);
+    p.set(Math.sign(c[i]) * (0.023 + 0.01 * pole) * band * flank, lift, depth - taper)
       .applyQuaternion(q)
       .multiplyScalar(support * scale);
     v[i] += p.x;
@@ -309,6 +319,7 @@ export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quatern
     for (const [a, row] of rows.entries())
       for (let k = 0; k < 3; k++) v[folds[row] + k] = next[3 * a + k];
   }
+  return support;
 }
 export function fairThighs(v: Float32Array, asset: Asset, scale: number, bends: number[]) {
   const flex = bends.map((b) => MathUtils.smoothstep(b, -0.55, 0.12));
@@ -317,10 +328,8 @@ export function fairThighs(v: Float32Array, asset: Asset, scale: number, bends: 
 function fair(v: Float32Array, asset: Asset, scale: number, cache: Patch, strengths: number[]) {
   let points = cache.get(asset);
   if (!points) {
-    const {
-      chart,
-      arrays: { triangles },
-    } = asset;
+    const { chart, arrays } = asset;
+    const { triangles } = arrays;
     points = [];
     const rings = new Map<number, number[]>();
     for (let i = 0; i < chart.length; i += 3) {

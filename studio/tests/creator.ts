@@ -302,6 +302,26 @@ await test('Compact support follows the chest frame and preserves wide and unsup
     if (lateral > 0.12) width = Math.max(width, Math.abs(v[i]) - Math.abs(result.vertices[i]));
   }
   assert.ok(width > 0.008 && midline > 0.002);
+  // The supported lower pole should extend in depth and turn down
+  // without shifting the upper attachment or enlarging the entire torso.
+  const full = result.vertices.slice(),
+    shallow = full.slice();
+  supportChest(full, asset, { ...shape, lowerPole: 1 }, new Quaternion());
+  supportChest(shallow, asset, { ...shape, lowerPole: -1 }, new Quaternion());
+  let count = 0,
+    depth = 0,
+    drop = 0;
+  for (let i = 0; i < full.length; i += 3) {
+    const y = asset.chart[i + 1];
+    if (y > 0.48 || y < 0.23) assert.equal(full[i + 2], shallow[i + 2]);
+    if (y < 0.325 || y > 0.36 || Math.abs(asset.chart[i]) > 0.075 || asset.chart[i + 2] < 0.1)
+      continue;
+    count++;
+    depth += full[i + 2] - shallow[i + 2];
+    drop += shallow[i + 1] - full[i + 1];
+  }
+  assert.ok(count > 0 && depth / count > 0.005 && drop / count > 0.003);
+
   const controls: (typeof shape)[] = [{ bustGuide: 0 }, { cupsize: 1 }, { gender: 0 }];
   for (const change of controls) {
     const control = result.vertices.slice();
