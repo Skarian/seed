@@ -11,6 +11,7 @@ const schema = S.Record(
   S.String(),
   S.Array(
     S.Object({
+      outline: S.Optional(S.Array(S.Number(), { minItems: 32, maxItems: 32 })),
       extra: S.Array(S.Number()),
       stance: S.Number(),
       reach: S.Number(),
@@ -56,7 +57,7 @@ function error(pred: number[], target: Target) {
   );
   // Compare changes in slope along the front and rear profile independently.
   // Position and linear tilt cancel in the second difference.
-  if (target.length === 41)
+  if (target.length >= 41)
     for (const [a, b, c, t] of [
       [11, 12, 13, 1 / 3],
       [13, 14, 15, 0.5],
@@ -96,7 +97,8 @@ for (const [id, views] of Object.entries(targets)) {
   // Art direction for the swimwear studies. Add fullness only on the
   // anterior surface. Leave the measured back and reported errors intact.
   const target = measured.slice();
-  if (g) {
+  if (views[1].outline) target.push(...views[1].outline);
+  else if (g) {
     for (const [level, depth] of [
       [11, 0.004],
       [12, 0.007],
@@ -109,8 +111,8 @@ for (const [id, views] of Object.entries(targets)) {
   }
   const { stance, reach } = views[0];
   const sample = (x: number[]) => {
-    const { profile, extra } = sculpt(asset, g, h, x, { stance, reach });
-    return profile.concat(extra);
+    const { profile, extra, outline } = sculpt(asset, g, h, x, { stance, reach });
+    return profile.concat(extra, views[1].outline ? outline : []);
   };
   const neutral = dials.map(() => 0);
   const base = sample(neutral);
@@ -145,6 +147,10 @@ for (const [id, views] of Object.entries(targets)) {
   penalty[15] = 0.00021;
   // Firmness is a dynamic property. Keep it neutral in a static fit.
   penalty[16] = 1;
+  penalty[17] = 0.00026;
+  penalty[18] = 0.00024;
+  penalty[19] = 0.00022;
+  penalty[20] = 0.00014;
   // Prefer editable headroom when two silhouettes fit almost equally well.
   const edge = 0.000065;
   const lambda = 0.00003;

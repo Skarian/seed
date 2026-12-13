@@ -95,7 +95,7 @@ const region = [
   [0, 1, 2, 13, 17],
   [3, 12, 4, 14, 15],
   [5, 6, 7, 8, 16],
-  [9, 10, 11],
+  [9, 10, 11, 18, 20, 21],
 ];
 const zoom = $('#zoom', HTMLInputElement);
 let built: ReturnType<typeof sculpt>;
@@ -182,7 +182,9 @@ function controls() {
   const labels = ['Height', ...dials];
   labels[4] = entry.gender ? 'Bust' : 'Chest';
   labels[15] = entry.gender ? 'Lift' : 'Upper back';
-  for (const i of region[zone]) {
+  const indices = region[zone];
+  for (const i of entry.gender && zone === 1 ? [...indices, 19] : indices) {
+    if (mode.value && i >= 20) continue;
     const label = labels[i];
     const row = document.createElement('label'),
       slider = document.createElement('input'),
@@ -230,7 +232,7 @@ function choose(i: number) {
   const entry = edits[i];
   $('#name').textContent = entry.name;
   $('#id').textContent = entry.id;
-  $('#sample').textContent = entry.evaluation ? 'Holdout' : 'Study';
+  $('#sample').textContent = entry.evaluation ? 'Evaluation' : 'Study';
   const clip = $('#motion', HTMLAnchorElement);
   clip.hidden = entry.evaluation === undefined;
   clip.href = 'Forma-Orbit-W' + (1 + Math.floor(idx / 5)) + '.html#' + (idx % 5);
@@ -276,6 +278,7 @@ for (const id of ['overlay', 'solo'])
     const on = stage.classList.contains(id);
     if (mode.value) {
       mode.value = '';
+      controls();
       refresh();
     }
     stage.className = on ? '' : id;
@@ -306,6 +309,7 @@ function selectZone(n: number, detail = false) {
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-zone]'))
   b.onclick = () => selectZone(Number(b.dataset.zone), zone !== Number(b.dataset.zone));
 mode.onchange = () => {
+  controls();
   stage.className = mode.value ? 'solo' : '';
   $('#solo').classList.toggle('active', !!mode.value);
   $('#overlay').classList.remove('active');

@@ -129,7 +129,7 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
   const depth = 0.058 + 0.015 * drive + 0.008 * size;
   const height = 0.066 + 0.025 * drive + 0.014 * size + 0.009 * Math.max(0, s.bustLift);
   const centerX = Math.max(width + 0.003, side * apex.x - 0.009);
-  const centerZ = apex.y + 0.0025 - depth - 0.007 * drive;
+  const centerZ = apex.y + 0.0005 - depth - 0.018 * drive;
   const compliance = 0.76 - 0.59 * s.firmness;
   const centerY = apex.z + 0.007 - 0.011 * compliance;
   for (let i = 0; i < v.length; i += 3) {
@@ -156,13 +156,13 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
     const correction = w * (1 / Math.max(0.52, ratio) - 1);
     v[i] += side * dx * correction;
     // Spread high fullness over the ascending slope, away from the apex.
-    const rise = falloff((dy / height - 0.56) / 0.78) * falloff(dx / (1.3 * span));
+    const rise = falloff((dy / height - 0.83) / 1.14) * falloff(dx / (1.4 * span));
     const fill =
-      (0.026 * ease(s.upperPole) + 0.019 * drive) *
+      (0.037 * ease(s.upperPole) + 0.034 * drive) *
       strength *
       border *
       rise *
-      ease(dz / depth + 0.45);
+      ease(dz / depth + 0.86);
     v[i + 1] -= dz * correction + fill;
     v[i + 2] += dy * correction;
   }
@@ -216,6 +216,9 @@ function abdomen(
   v[i + 2] += radial * (spread * vertical * (arc - 1) * 0.129 - 0.047 * lower * hem);
 }
 function seat(v: Float64Array, i: number, s: Shape, x: number, y: number, z: number, side: number) {
+  // Carry the proximal quadriceps through the front of a full thigh.
+  const quad = falloff((x - 0.108) / 0.072) * falloff((y + 0.116) / 0.127) * ease(z / 0.068);
+  v[i + 1] -= 0.022 * quad * s.gender * ease((s.thighs - 0.25) / 0.5) * ease((0.17 - x) / 0.06);
   const u = (x - 0.088) / 0.123,
     h = (y + 0.047) / 0.17;
   const r = Math.hypot(u, h);
@@ -225,14 +228,15 @@ function seat(v: Float64Array, i: number, s: Shape, x: number, y: number, z: num
   const roll = Math.sin(angle) / Math.max(0.0001, r) - 1;
   const bias = s.seatBias * side * ease(x / 0.064);
   const volume = s.seatDepth + 0.32 * bias;
-  const rear = 0.083 * volume * Math.cos(angle) * (0.51 + 0.49 * ease(x / 0.067));
+  const dome = Math.hypot(u, (y + 0.041 - 0.031 * s.seatLift) / 0.155);
+  const rear = 0.071 * volume * falloff(dome / 1.22) * (0.51 + 0.49 * ease(x / 0.067));
   v[i] += side * w * ease(x / 0.07) * (0.019 * volume + 0.047 * volume * roll * u);
   // A broad upper attachment continues onto the lateral hip. Carry a
   // smaller share of the added depth down through the proximal hamstring.
   const iliac = falloff((x - 0.12) / 0.105) * falloff((y - 0.014) / 0.126);
   const thigh = falloff((x - 0.123) / 0.096) * falloff((y + 0.154) / 0.115);
-  v[i + 1] += w * (rear + volume * (0.018 * iliac + 0.024 * thigh));
-  v[i + 2] += w * (0.106 * volume * roll * h + 0.036 * s.seatLift);
+  v[i + 1] += w * (rear + volume * (0.017 * iliac + 0.05 * thigh));
+  v[i + 2] += w * (0.051 * volume * roll * h + 0.032 * s.seatLift);
 }
 export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
   const { chart } = asset;

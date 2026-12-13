@@ -52,10 +52,14 @@ for (const gender of [0, 1]) {
           fit.profile.every((v) => Number.isFinite(v) && v > 0 && v < 0.6),
           dial,
         );
-        assert.ok(
-          fit.profile.some((v, i) => Math.abs(v - profile[i]) > 0.0001),
-          dial,
-        );
+        assert.equal(fit.outline.length, 32);
+        assert.ok(fit.outline.every(Number.isFinite));
+        if (dial === 'Fullness' && !gender) assert.deepEqual(fit.profile, profile);
+        else
+          assert.ok(
+            fit.profile.some((v, i) => Math.abs(v - profile[i]) > 0.0001),
+            dial,
+          );
         assert.ok(fit.extra.every(Number.isFinite), dial);
         const study = readStudy(
           JSON.stringify({
@@ -100,4 +104,21 @@ await test('Hands clear a broad pelvis in a narrow stance at both firmness limit
     sub.update(fit.result.vertices, fit.result.settings);
     assertClear('Body');
   }
+});
+
+await test('Upper fullness and seat elevation redistribute the profile independently', () => {
+  const shape = dials.map(() => 0);
+  const profile = (name: string, value: number) => {
+    const x = shape.slice();
+    x[dials.indexOf(name)] = value;
+    return sculpt(asset, 1, 170, x, { stance: 0.155, reach: 0.34 }).outline;
+  };
+  const high = profile('Seat height', 1),
+    low = profile('Seat height', -1);
+  // At the rear, more negative means further from the spine.
+  assert.ok(high[19] < low[19] && high[23] > low[23]);
+  const full = profile('Fullness', 1),
+    soft = profile('Fullness', -1);
+  assert.ok(full[2] - soft[2] > full[5] - soft[5]);
+  assert.ok(full[2] > soft[2] + 0.006);
 });

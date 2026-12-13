@@ -23,6 +23,10 @@ export const dials = [
   'Lift',
   'Hip curve',
   'Firmness',
+  'Seat height',
+  'Fullness',
+  'Hip shift',
+  'Knee bend',
 ];
 // Centered controls span -1 to 1. Keep frame, muscle and tissue distribution independent.
 export function body(gender: number, height: number, values: number[]): Shape {
@@ -44,6 +48,8 @@ export function body(gender: number, height: number, values: number[]): Shape {
     lift = 0,
     curveHip = 0,
     tension = 0,
+    elevation = 0,
+    fullnessDial = 0,
   ] = values;
   // Weight selects the base frame. Vary the thickness of the layer over
   // muscle independently, even on a large frame.
@@ -73,8 +79,8 @@ export function body(gender: number, height: number, values: number[]): Shape {
     pecMass: (1 - gender) * (0.48 * chest + 0.39 * tone + 0.26 * projection),
     cupsize: gender * (0.61 + 0.61 * chest + 0.095 * projection * fullness),
     projection: 0.07 * fullness + curve * 0.61 + 0.36 * projection * fullness,
-    upperPole: (0.67 + 0.31 * lift + 0.19 * curve) * fullness,
-    bustLift: (0.29 + 0.47 * lift) * fullness,
+    upperPole: (0.63 + 0.14 * lift + 0.14 * curve + 0.55 * fullnessDial) * fullness,
+    bustLift: (0.4 + 0.6 * lift) * fullness,
     bustWidth: (0.48 + 0.21 * fat + 0.17 * lift) * fullness + 0.32 * curve,
     firmness: 0.58 + 0.16 * tone - 0.16 * fat + 0.27 * tension,
     waist: (waist > 0 ? 0.49 : 0.19) * waist - 0.08 + 0.04 * mass + 0.105 * breadth,
@@ -86,10 +92,15 @@ export function body(gender: number, height: number, values: number[]): Shape {
     roundBelly: Math.max(0, belly) * 0.38,
     hips: 0.34 * hips + 0.085 * mass,
     outerHip: 0.42 * hips - 0.12 * curveHip,
-    highHip: 0.19 * hips + 0.065 * breadth + 0.29 * curveHip,
+    highHip: 0.16 * hips - 0.065 * breadth + 0.29 * curveHip,
     glutes: (seat > 0 ? 0.32 : 0.3) * seat + 0.07 * strength,
     seatDepth: (seat > 0 ? 0.64 : 0.35) * seat,
-    seatLift: 0.38 * curveHip + 0.16 * strength,
+    seatLift:
+      0.28 * gender +
+      0.15 * curveHip +
+      0.15 * strength +
+      0.69 * elevation -
+      0.19 * Math.max(0, thigh),
     lowerFold: 0.29 * fat * Math.max(0, belly) ** 2,
     hipDepth: 0.64 * seat + 0.14 * mass + 0.06 * breadth,
     thighMuscle: 0.13 * strength + 0.06 * Math.max(0, seat),
@@ -120,6 +131,8 @@ function fittingPose(
   reach: number,
   height: number,
   clearance: number,
+  shift: number,
+  knee: number,
   wrist = 0,
 ) {
   const pose = handPose(rig, handPose(rig, presetPose(), 'L', 'hanging'), 'R', 'hanging');
@@ -134,11 +147,21 @@ function fittingPose(
     rig.position('lowerarm01.L').distanceTo(shoulder) +
     rig.position('lowerarm01.L').distanceTo(rig.position('wrist.L'));
   const spread = Math.min(0.56, Math.max(0.015, ((reach * height) / 200 - shoulder.x) / armLength));
+  const sagittal = (angle: number) =>
+    new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), angle);
+  // Distribute standing sway between lumbar spine and legs. Counter-rotate
+  // the thorax and feet to keep the gaze level and soles on the floor.
+  pose.rotations.spine05 = sagittal(-0.18 * shift).toArray();
+  pose.rotations.spine02 = sagittal(0.18 * shift).toArray();
   for (const side of [-1, 1]) {
     const angle = side * inward;
     const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle);
     const suffix = side === 1 ? '.L' : '.R';
-    pose.rotations['upperleg01' + suffix] = q.toArray();
+    // Relax the standing knee without changing the ankle inclination.
+    const bend = sagittal(-2 * knee);
+    pose.rotations['upperleg01' + suffix] = q.multiply(sagittal(knee + 0.058 * shift)).toArray();
+    pose.rotations['lowerleg01' + suffix] = bend.toArray();
+    q.multiply(bend);
     pose.rotations['foot' + suffix] = q.invert().toArray();
   }
   rig.apply(pose);
@@ -178,6 +201,26 @@ function fittingPose(
   return rig.capture(pose, keys);
 }
 const underarm = [0.25, 0.28, 0.31, 0.34, 0.37];
+const anterior = [
+  0.205, 0.225, 0.24, 0.255, 0.27, 0.285, 0.3, 0.315, 0.33, 0.415, 0.47, 0.51, 0.54, 0.57, 0.63,
+  0.68, 0.72, 0.81, 0.89,
+];
+const contour = [
+  ...anterior,
+  0.425,
+  0.46,
+  0.475,
+  0.505,
+  0.52,
+  0.535,
+  0.55,
+  0.575,
+  0.63,
+  0.7,
+  0.755,
+  0.83,
+  0.89,
+];
 const levels = [
   0.22,
   0.31,
@@ -202,7 +245,17 @@ const levels = [
   0.82,
   ...underarm,
   ...underarm,
+  ...contour,
 ];
+const sections = levels.map((level, j) => {
+  const gap = j >= 21 && j < 31;
+  return {
+    level,
+    axis: j >= 11 && !gap ? 2 : 0,
+    arm: gap ? j < 26 : j === 0 ? undefined : j === 1,
+    positive: gap || j === 1 || (j >= 7 && j <= 10),
+  };
+});
 export function sculpt(
   asset: Asset,
   g: number,
@@ -218,7 +271,9 @@ export function sculpt(
     0.21 * Math.max(0, shape.adipose - 0.48) +
     0.19 * Math.max(0, shape.armMass + shape.shoulders - 0.47) +
     0.07 * Math.max(0, shape.latMass + shape.armMass - 0.72);
-  let pose = fittingPose(rig, alignment.stance, alignment.reach, h, clearance);
+  const shift = x[19] ?? 0,
+    knee = 0.049 + 0.063 * (x[20] ?? 0);
+  let pose = fittingPose(rig, alignment.stance, alignment.reach, h, clearance, shift, knee);
   let result = surface(prepared, rig, pose, mask, shape, false);
   // Match the wrist span until a hand touches the thigh. Open the forearm
   // about the elbow so the axillary fold stays closed on narrow stances.
@@ -237,6 +292,8 @@ export function sculpt(
       alignment.reach,
       h,
       clearance,
+      shift,
+      knee,
       Math.min(0.42, gap * 3.7),
     );
     result = surface(prepared, rig, pose, mask, shape, false);
@@ -254,7 +311,7 @@ export function sculpt(
     far = Math.min(far, v[i + 1]);
   }
   const H = top - bottom,
-    pts = levels.map((f) => top - H * f),
+    pts = sections.map(({ level }) => top - H * level),
     lo = levels.map(() => Infinity),
     hi = levels.map(() => -Infinity);
   const { pairs } = asset;
@@ -267,12 +324,12 @@ export function sculpt(
     for (let j = 0; j < pts.length; j++) {
       const u = pts[j];
       if (y > u === z > u) continue;
-      const limb = arm[a / 3];
-      if (j >= 21 ? limb !== j < 26 : j === 1 ? !limb : j > 1 && limb) continue;
+      const section = sections[j];
+      if (section.arm !== undefined && section.arm !== arm[a / 3]) continue;
       const t = (u - y) / (z - y),
-        k = j >= 11 && j < 21 ? 2 : 0;
+        k = section.axis;
       const value = v[a + k] + (v[b + k] - v[a + k]) * t;
-      if ((j === 1 || j >= 21 || (j >= 7 && j <= 10)) && value < 0) continue;
+      if (section.positive && value < 0) continue;
       lo[j] = Math.min(lo[j], value);
       hi[j] = Math.max(hi[j], value);
     }
@@ -283,5 +340,8 @@ export function sculpt(
     Math.max(0, lo[21 + j] - hi[26 + j]) / H,
   ]);
   for (let j = 11; j < 21; j++) extra.push((hi[j] + lo[j] - near - far) / (2 * H));
-  return { result, pose, shape, profile, extra };
+  const outline = contour.map(
+    (_, i) => ((i < anterior.length ? hi : lo)[31 + i] - (near + far) / 2) / H,
+  );
+  return { result, pose, shape, profile, extra, outline };
 }
