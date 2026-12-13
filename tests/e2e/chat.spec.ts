@@ -42,17 +42,21 @@ test('switching modes restores the chat for that mode', async ({ page }) => {
   await send(page, 'A mountain lake at dawn please');
   await expect(page).toHaveURL(/chat\?chat=/);
   const original = page.url();
-  const logo = (await sidebar(page)).getByRole('button', { name: 'Seed', exact: true });
-  await logo.click({ delay: 1000 });
-  await expect(logo).toContainText('🌶️');
+  // Switching reloads the page, which closes the phone drawer.
+  const logo = async () => (await sidebar(page)).getByRole('button', { name: 'Seed', exact: true });
+  let reload = page.waitForEvent('load');
+  await (await logo()).click({ delay: 1000 });
+  await reload;
+  await expect(await logo()).toContainText('🌶️');
   await expect(page).toHaveURL(/\/chat$/);
   await page.goto('/');
   await expect(prompt(page)).toHaveValue('');
   await page.goto(original);
   await expect(page.getByRole('heading', { name: 'What shall we create today?' })).toBeVisible();
-  await sidebar(page);
-  await logo.press('Enter', { delay: 1000 });
-  await expect(logo).not.toContainText('🌶️');
+  reload = page.waitForEvent('load');
+  await (await logo()).press('Enter', { delay: 1000 });
+  await reload;
+  await expect(await logo()).not.toContainText('🌶️');
   await expect(page).toHaveURL(original);
   await page.goto('/');
   await expect(prompt(page)).toHaveValue('Standard draft');
