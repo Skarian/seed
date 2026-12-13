@@ -1,5 +1,11 @@
 import React, { useState } from 'react';
-import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
+import {
+  revising,
+  type ChatCard,
+  type ChatDetails,
+  type ChatGroup,
+  type ChatRevision,
+} from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { jobActive, jobNeedsAttention, jobState, outputRatio } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
@@ -31,12 +37,11 @@ export function useRun() {
 }
 
 export const isOpen = (group: ChatGroup) => group.state !== 'released' && group.state !== 'stopped';
-/** A request's number in its chat: messages mention it as "Request 3". */
-const requestNumber = (chat: ChatDetails, cardId: string) =>
-  chat.groups.flatMap((group) => group.cards).findIndex((card) => card.id === cardId) + 1;
-/** The token a message mentions a request with. */
-export const requestToken = (chat: ChatDetails, cardId: string) =>
-  `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
+export function requestChoice(chat: ChatDetails, id: string) {
+  const index = chat.groups.flatMap((group) => group.cards).findIndex((card) => card.id === id);
+  const label = `Request ${index + 1}`;
+  return { id, label, token: `[${label}](request:${id})` };
+}
 
 const statusLabels = {
   preparing: 'Preparing',
@@ -46,9 +51,6 @@ const statusLabels = {
   stopped: 'Stopped',
 };
 type State = keyof typeof statusLabels | 'refused';
-/** Whether the assistant is changing this revision in the turn it is running. */
-const revising = (chat: ChatDetails, revision: ChatRevision) =>
-  chat.activity === 'thinking' && revision.run_id === chat.messages.at(-1)?.id;
 /** Where a request stands before it has jobs. Jobs report their own state. */
 export function requestStatus(
   chat: ChatDetails,
@@ -60,7 +62,7 @@ export function requestStatus(
   if (revision.number !== card.revisions.at(-1)?.number) return 'replaced';
   if (revision.decision === 'denied') return 'denied';
   if (group.state === 'stopped') return 'stopped';
-  if (revising(chat, revision)) return 'revising';
+  if (revising(chat, card, revision)) return 'revising';
   if (!reviewable(group) || revision.decision === 'undecided') return undefined;
   return revision.start_error ? 'refused' : 'preparing';
 }
@@ -70,7 +72,7 @@ const reviewable = (group: ChatGroup) => group.state === 'reviewing' || group.st
 const undecided = (chat: ChatDetails, group: ChatGroup) =>
   group.cards.filter((item) => {
     const revision = item.revisions.at(-1);
-    return revision?.decision === 'undecided' && !revising(chat, revision);
+    return revision?.decision === 'undecided' && !revising(chat, item, revision);
   });
 
 /** On the last request waiting in a review, approving them all, each starting in turn. */

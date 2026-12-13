@@ -3,6 +3,8 @@ import type { Branch } from './chat-request.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { inputLabels } from '../shared/reference-labels.js';
 import { mentionPattern } from './chat-timeline.js';
+import { isOpen, requestChoice } from './chat-cards.js';
+import { workflowNames } from './format.js';
 import { missingChip, type Choice, type Chip } from './composer.js';
 import { InputErrors, Thumb, useInputDialogs } from './input-dialogs.js';
 import type { Inputs } from './input-panel.js';
@@ -117,6 +119,11 @@ export function useMentions(
       };
     })
     .sort((a, b) => Number(!!a.tag) - Number(!!b.tag));
+  const review = chat?.groups.find(isOpen);
+  if (chat && review)
+    for (const card of review.cards)
+      if (card.revisions.at(-1)?.decision === 'undecided')
+        choices.push({ ...requestChoice(chat, card.id), detail: workflowNames[card.workflow] });
   const find = (token: string) => {
     const id = mentionPattern.exec(token)?.[2];
     return id === undefined ? undefined : (sources.find((source) => source.id === id) ?? null);

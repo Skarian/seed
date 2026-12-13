@@ -133,6 +133,17 @@ describe('request card status', () => {
     expect(statusOf('revising', [card('b', revision(1, 'undecided'))], thinking)).toBeUndefined();
   });
 
+  it('holds feedback while queued and after steering, but ignores past turns', () => {
+    const cards = [card('a', revision(1, 'undecided'))];
+    const feedback: ChatMessage = { ...message('m', '[Request 1](request:a)'), role: 'user' };
+    const reply = message('reply', '');
+    const status = (messages: ChatMessage[], queued: ChatMessage[] = []) =>
+      statusOf('revising', cards, { activity: 'thinking', messages, queued });
+    expect(status([reply], [feedback])).toBe('revising');
+    expect(status([feedback, reply])).toBe('revising');
+    expect(status([feedback, reply, message('next', '')])).toBeUndefined();
+  });
+
   it('shows nothing while undecided or once jobs report their own state', () => {
     expect(statusOf('reviewing', [card('a', revision(1, 'undecided'))])).toBeUndefined();
     expect(statusOf('released', [card('a', revision(1, 'approved'))])).toBeUndefined();

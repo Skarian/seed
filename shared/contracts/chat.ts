@@ -111,6 +111,23 @@ export const ChatView = Type.Object({
 });
 /** A chat as stored. Routes answer with `ChatDetails`. */
 export type ChatView = Static<typeof ChatView>;
+// A turn's user messages precede its assistant message. Steers wait in the queue
+// until they are inserted there. Only actual edits own the turn's timeline anchor.
+export function revising(chat: ChatView, card: ChatCard, revision: ChatRevision) {
+  if (chat.activity !== 'thinking') return false;
+  if (revision.run_id && revision.run_id === chat.messages.at(-1)?.id) return true;
+  if (revision.decision !== 'undecided') return false;
+  const mentions = (message: ChatMessage) =>
+    [...message.text.matchAll(new RegExp(requestMentionPattern, 'g'))].some(
+      (match) => match[2] === card.id,
+    );
+  for (let i = chat.messages.length - 2; i >= 0; i--) {
+    const message = chat.messages[i];
+    if (message?.role !== 'user') break;
+    if (mentions(message)) return true;
+  }
+  return chat.queued?.some(mentions) ?? false;
+}
 const nullableNumber = Nullable(Type.Number());
 export const ChatAccounting = Type.Object({
   id: Nullable(Type.String()),

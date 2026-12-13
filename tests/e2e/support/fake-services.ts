@@ -9,7 +9,7 @@ type ChatBody = {
  *  use_workflow call, or a reply that never comes, so the chat thinks until it is stopped. */
 export type ChatReply =
   | { text: string; reasoning?: string; wait?: Promise<void> }
-  | { request: Record<string, unknown> }
+  | { request: Record<string, unknown>; wait?: Promise<void> }
   | { workflow: string; wait?: Promise<void> }
   | 'until stopped';
 
@@ -175,7 +175,7 @@ export function fakeChat() {
     const [name, args] =
       'workflow' in next
         ? ['use_workflow', { workflow: next.workflow }]
-        : ['create_request', next.request];
+        : [next.request.request_id ? 'edit_request' : 'create_request', next.request];
     return sse({
       tool_calls: [
         {

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import type { ChatDetails, QueueEdit } from '../shared/contracts/chat.js';
 import { ApiError, errorText } from './api.js';
 import { remembered, useChatActions } from './chat-api.js';
-import { isOpen, requestToken } from './chat-cards.js';
+import { isOpen, requestChoice } from './chat-cards.js';
 import type { Branch } from './chat-request.js';
 import { mentionPattern, workflowIn } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
@@ -114,7 +114,7 @@ export function useSend(
           branch.fresh,
         );
         const card = current.groups.find(isOpen)?.cards[0];
-        if (card) message = `${requestToken(current, card.id)} ${message}`;
+        if (card) message = `${requestChoice(current, card.id).token} ${message}`;
       }
       current ??= created = await actions.create(mode);
       if (current.reasoning !== reasoning)
