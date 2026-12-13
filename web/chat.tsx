@@ -11,7 +11,7 @@ import {
   useConnection,
   type Connection,
 } from './chat-api.js';
-import { requestChoice } from './chat-cards.js';
+import { requestToken } from './chat-cards.js';
 import {
   RequestHeader,
   BranchAttachment,
@@ -121,7 +121,7 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
   };
   const welcome = isWelcome(chatId, chat);
   const mention = (card: string) =>
-    chat && composer.current?.insert(`${requestChoice(chat, card).token} `);
+    chat && composer.current?.insert(`${requestToken(chat, card)} `);
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[800px] flex-col justify-center px-4 wide:min-h-dvh sm:px-6">
       <h1 className="sr-only">{chat?.title ?? 'New chat'}</h1>

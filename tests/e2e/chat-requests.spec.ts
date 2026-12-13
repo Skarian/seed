@@ -48,16 +48,15 @@ async function expectSteady(shown: Locator, gone: Locator) {
   }
 }
 
-test('an @ mention holds only that request until the reply ends', async ({ page, seed }) => {
+test('feedback holds only that request until the reply ends', async ({ page, seed }) => {
   seed.chat.say(request('Lake'), request('Forest'), { text: 'Two scenes.' }, 'until stopped');
   await page.goto('/chat');
   await send(page, 'Two scenes');
   const lake = cards(page).first(),
     forest = cards(page).last();
   await expect(forest.getByRole('button', { name: 'Approve all 2' })).toBeVisible();
-  const composer = page.getByRole('combobox', { name: 'Chat message' });
-  await composer.pressSequentially('@');
-  await page.getByRole('option', { name: /Request 1/ }).click();
+  await lake.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Provide feedback' }).click();
   await send(page, 'More mist');
   await expect(lake.getByText('Revising')).toBeVisible();
   await expect(lake.getByRole('button', { name: /Approve|Deny/ })).toHaveCount(0);

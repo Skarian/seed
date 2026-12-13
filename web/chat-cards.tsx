@@ -37,11 +37,12 @@ export function useRun() {
 }
 
 export const isOpen = (group: ChatGroup) => group.state !== 'released' && group.state !== 'stopped';
-export function requestChoice(chat: ChatDetails, id: string) {
-  const index = chat.groups.flatMap((group) => group.cards).findIndex((card) => card.id === id);
-  const label = `Request ${index + 1}`;
-  return { id, label, token: `[${label}](request:${id})` };
-}
+/** A request's number in its chat: messages mention it as "Request 3". */
+const requestNumber = (chat: ChatDetails, cardId: string) =>
+  chat.groups.flatMap((group) => group.cards).findIndex((card) => card.id === cardId) + 1;
+/** The token a message mentions a request with. */
+export const requestToken = (chat: ChatDetails, cardId: string) =>
+  `[Request ${requestNumber(chat, cardId)}](request:${cardId})`;
 
 const statusLabels = {
   preparing: 'Preparing',
