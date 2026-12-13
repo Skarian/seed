@@ -61,7 +61,7 @@ Use the focus icon next to a region menu, then Front, three-quarter, Side and Ba
 
 ## Offline motion viewer
 
-Place the [CMU BVH conversions](https://github.com/una-dinosauria/cmu-mocap) named `09_01.bvh`, `13_30.bvh`, `90_17.bvh`, `118_20.bvh` and `143_06.bvh` under `.local/` at the repository root. Run `node studio/tools/build-orbit.mjs` from that root after installing the studio dependencies. Open `.local/Forma-Orbit.html` locally. Keep the generated file and input clips out of Git.
+Place the [CMU BVH conversions](https://github.com/una-dinosauria/cmu-mocap) named `09_01.bvh`, `13_30.bvh`, `90_17.bvh`, `118_20.bvh` and `143_06.bvh` under `.local/` at the repository root. Run `node studio/tools/build-orbit.ts` from that root after installing the studio dependencies. Open `.local/Forma-Orbit.html` locally. Keep the generated file and input clips out of Git.
 
 Drag to orbit, pinch or scroll to zoom, and use Reset to restore the fixed front view. The camera uses bounds sampled over each clip. The grid estimates floor height from the lower 15th percentile of frame minima. The motion is retargeted with approximate arm clearance and squat foot placement. Only the skeleton comes from motion capture. The soft tissue is simulated.
 

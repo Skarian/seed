@@ -2,10 +2,25 @@ import * as T from 'three';
 import { prepare } from '../cast.ts';
 import { inertia } from '../dynamics.ts';
 import { unpack } from '../character/kernel.ts';
-import meta from '../character/anny.json';
+import meta from '../character/anny.json' with { type: 'json' };
 import { surface, subdivision } from '../surface.ts';
-const $ = (id) => document.getElementById(id);
-async function inflate(str) {
+import { $ as select } from '../panel.ts';
+import { Type as S, type Static } from 'typebox';
+import { Check } from 'typebox/value';
+const vector = S.Array(S.Number(), { minItems: 3, maxItems: 3 });
+const rotations = S.Record(S.String(), S.Array(S.Number(), { minItems: 4, maxItems: 4 }));
+const clip = S.Object({
+  shape: S.Record(S.String(), S.Number()),
+  offset: S.Integer(),
+  base: rotations,
+  poses: S.Array(S.Object({ version: S.Number(), position: vector, rotations })),
+  bounds: S.Object({ lo: vector, hi: vector, ground: S.Number() }),
+});
+const $ = (id: string) => select('#' + id);
+const zoom = select('#zoom', HTMLInputElement),
+  seek = select('#seek', HTMLInputElement);
+
+function inflate(str: string) {
   return new Response(
     new Blob([Uint8Array.from(atob(str), (c) => c.charCodeAt(0))])
       .stream()
@@ -13,7 +28,9 @@ async function inflate(str) {
   ).arrayBuffer();
 }
 const asset = unpack(meta, await inflate('BINARY_HERE')),
-  all = JSON.parse(new TextDecoder().decode(await inflate('POSES_HERE')));
+  all: unknown = JSON.parse(new TextDecoder().decode(await inflate('POSES_HERE')));
+if (!Check(S.Record(S.String(), clip), all)) throw Error('Invalid motion clips');
+const clips = all;
 const sub = subdivision(asset.arrays.triangles, asset.chart);
 const r = new T.WebGLRenderer({ antialias: true, alpha: true });
 const el = r.domElement;
@@ -42,11 +59,11 @@ for (const [a, h, z, p, col] of [
   light.add(l);
 }
 let key = '',
-  model,
-  track,
+  model: ReturnType<typeof prepare>,
+  track: Static<typeof clip>,
   frame = 0,
   last = -1,
-  motion,
+  motion: ReturnType<typeof inertia>,
   angle = 0,
   pitch = 3,
   playing = true,
@@ -69,13 +86,13 @@ function draw() {
   cam.up.set(0, 1, 0);
   cam.lookAt(focus);
   const a = el.width / el.height;
-  const span = (v) => {
+  const span = (v: T.Vector3) => {
     v.applyQuaternion(cam.quaternion);
     return Math.abs(v.x) * ext.x + Math.abs(v.y) * ext.y + Math.abs(v.z) * ext.z;
   };
   const h =
     (Math.max(span(new T.Vector3(1, 0, 0)) / a, span(new T.Vector3(0, 1, 0))) * 1.065) /
-    Number($('zoom').value);
+    zoom.valueAsNumber;
   cam.left = -h * a;
   cam.right = h * a;
   cam.top = h;
@@ -83,18 +100,18 @@ function draw() {
   cam.updateProjectionMatrix();
   r.render(scene, cam);
 }
-function show(i) {
-  const k = $('action').value + $('build').value;
+function show(i: number) {
+  const k = select('#action', HTMLSelectElement).value + select('#build', HTMLSelectElement).value;
   if (key !== k) {
     key = k;
-    track = all[k];
+    track = clips[k];
     model = prepare(asset, { shape: track.shape });
     last = -1;
-    $('seek').max = track.poses.length - track.offset - 1;
+    seek.max = String(track.poses.length - track.offset - 1);
   }
   const { shape, poses, offset, base } = track,
     { rig, prepared, mask } = model;
-  frame = Math.max(0, Math.min(+i, +$('seek').max));
+  frame = Math.max(0, Math.min(i, +seek.max));
   const n = offset + frame;
   if (n < last) last = -1;
   for (let j = last + 1; j <= n; j++) {
@@ -109,12 +126,11 @@ function show(i) {
   geo.attributes.position.needsUpdate = true;
   geo.computeVertexNormals();
   const { lo, hi, ground } = track.bounds;
-  focus.fromArray(lo).lerp(new T.Vector3(...hi), 0.5);
+  focus.fromArray(lo).lerp(new T.Vector3().fromArray(hi), 0.5);
   ext.fromArray(hi).sub(focus);
   grid.position.set(focus.x, ground, focus.z);
-  $('seek').value = frame;
-  $('count').textContent =
-    (frame / 120).toFixed(2) + ' / ' + (+$('seek').max / 120).toFixed(2) + ' s';
+  seek.valueAsNumber = frame;
+  $('count').textContent = (frame / 120).toFixed(2) + ' / ' + (+seek.max / 120).toFixed(2) + ' s';
   draw();
 }
 function resize() {
@@ -125,16 +141,16 @@ function resize() {
 }
 resize();
 window.onresize = resize;
-function play(on) {
+function play(on: boolean) {
   playing = on;
   stamp = 0;
   clock = 0;
   $('play').textContent = on ? 'Pause' : 'Play';
 }
 $('play').onclick = () => play(!playing);
-$('seek').oninput = (e) => {
+seek.oninput = () => {
   play(false);
-  show(e.target.value);
+  show(seek.valueAsNumber);
 };
 for (const id of ['build', 'action'])
   $(id).onchange = () => {
@@ -142,26 +158,26 @@ for (const id of ['build', 'action'])
     stamp = 0;
   };
 $('fit').onclick = () => {
-  $('zoom').value = 1;
+  zoom.valueAsNumber = 1;
   angle = 0;
   pitch = 3;
   draw();
 };
-$('zoom').oninput = draw;
-for (const b of document.querySelectorAll('[data-angle]'))
+zoom.oninput = draw;
+for (const b of document.querySelectorAll<HTMLElement>('[data-angle]'))
   b.onclick = () => {
-    angle = +b.dataset.angle;
+    angle = Number(b.dataset.angle);
     pitch = 3;
     draw();
   };
-function step(d) {
+function step(d: number) {
   play(false);
   show(frame + d);
 }
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 window.onkeydown = (e) => {
-  if (e.target.matches('select,input,button')) return;
+  if (e.target instanceof Element && e.target.matches('select,input,button')) return;
   if (e.code === 'Space') {
     e.preventDefault();
     play(!playing);
@@ -169,7 +185,7 @@ window.onkeydown = (e) => {
   if (e.key === 'ArrowRight') step(1);
   if (e.key === 'ArrowLeft') step(-1);
 };
-const fingers = new Map();
+const fingers = new Map<number, { x: number; y: number }>();
 const distance = () => {
   const [a, b] = fingers.values();
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -189,21 +205,22 @@ el.onpointermove = (e) => {
   }
   p.x = e.clientX;
   p.y = e.clientY;
-  if (d > 2) $('zoom').value = (+$('zoom').value * distance()) / d;
+  if (d > 2) zoom.valueAsNumber = (zoom.valueAsNumber * distance()) / d;
   draw();
 };
 el.onpointerup = el.onpointercancel = el.onlostpointercapture = (e) => fingers.delete(e.pointerId);
 el.onwheel = (e) => {
   e.preventDefault();
-  $('zoom').value = +$('zoom').value * Math.exp(-e.deltaY * 0.001);
+  zoom.valueAsNumber = zoom.valueAsNumber * Math.exp(-e.deltaY * 0.001);
   draw();
 };
-function loop(t) {
+function loop(t: number) {
   if (playing) {
-    if (stamp) clock += Math.min(120, t - stamp) * 0.12 * Number($('speed').value);
+    if (stamp)
+      clock += Math.min(120, t - stamp) * 0.12 * Number(select('#speed', HTMLSelectElement).value);
     stamp = t;
     if (clock >= 1) {
-      show((frame + Math.floor(clock)) % (1 + Number($('seek').max)));
+      show((frame + Math.floor(clock)) % (1 + Number(seek.max)));
       clock %= 1;
     }
   }
