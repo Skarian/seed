@@ -1,3 +1,4 @@
+import { inertia } from '../dynamics.ts';
 import { fitMeasures } from '../measure.ts';
 import { trial } from '../correctives.ts';
 import assert from 'node:assert/strict';
@@ -384,4 +385,26 @@ await test('a second hand transfers local pressure without moving the receiving 
     surface(prepared, rig, pose, mask, shape, false, undefined, other).vertices,
     base.vertices,
   );
+});
+
+await test('Chest travel saturates without reversing under increasing impact', () => {
+  const shape = applyBuild(defaults, 'lineup3');
+  const { rig, prepared, mask } = prepare(asset, { shape });
+  const pose = compose(prepared, library[8], shape, mask);
+  const actor = { shape, pose, seated: false };
+  const profile = prepared.chestProfile;
+  let tip = 0,
+    last = 0;
+  for (let i = 0; i < profile.length; i += 3) if (profile[i + 1] > profile[tip + 1]) tip = i;
+  const v = new Float32Array(profile.length);
+  for (let i = 0; i < 25; i++) {
+    pose.position[1] = 0;
+    inertia(rig, actor, false, true, 0);
+    pose.position[1] = i * 0.002;
+    const m = inertia(rig, actor, false, false, 10);
+    m.displace(v.fill(0), tip, 2, profile[tip]);
+    assert.ok(-v[tip + 1] >= last - 0.00005);
+    last = -v[tip + 1];
+  }
+  assert.ok(last > 0.006 && last < 0.019);
 });

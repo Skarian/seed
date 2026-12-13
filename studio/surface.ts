@@ -75,6 +75,19 @@ export function weights(prepared: Prepared, headSize: number) {
       if (allowed[boneIndices[idx]]) core += skin[idx];
     }
     tissueMasks(points, i, prepared.asset.chart, core);
+    // Anchor the upper chest and sternum. Store separate static, dynamic
+    // and outer-layer weights in material space for the lifetime of a build.
+    const j = i * 3,
+      { chart } = prepared.asset;
+    const x = Math.abs(chart[j]),
+      h = chart[j + 1],
+      z = chart[j + 2];
+    const mobile = smooth(0.102, 0.15, z) * smooth(0.015, 0.066, x);
+    const attachment = points[4 * i + 2] * smooth(0.008, 0.046, x) * (1 - smooth(0.386, 0.49, h));
+    prepared.chestProfile[j] = attachment * (0.76 + 0.5 * mobile);
+    prepared.chestProfile[j + 1] = attachment * (0.5 + 1.18 * mobile);
+    prepared.chestProfile[j + 2] = smooth(0.072, 0.145, z) * (1 - smooth(0.32, 0.44, h));
+
     const side = Number(prepared.asset.chart[i * 3] > 0);
     const w = points[i * 4 + 2] ** 4;
     centers[side].addScaledVector(point.fromArray(vertices, i * 3), w);
@@ -209,27 +222,24 @@ export function surface(
   // When inverted, gravity and the rest-pose compensation can add up.
   // Limit their combined pull before distributing it over the surface.
   const support = 1 / Math.sqrt(1 + (layers[2].length() / (0.032 * factor)) ** 2);
-  layers[2].multiplyScalar(support);
-  const response = [1, 1, 1];
+  const inverted = smooth(0.28, 0.95, chestNormal.y);
+  layers[2].multiplyScalar(support * (1 - 0.34 * inverted));
+  outward.multiplyScalar(1 - 0.3 * inverted);
+  const { chestProfile } = prepared;
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
     const stretch = masks[j + 3] * (shape.headSize - 1);
     v[i] += (v[i] - head.x) * stretch;
     v[i + 1] += (v[i + 1] - head.y) * stretch;
     v[i + 2] += (v[i + 2] - head.z) * stretch;
-    // Keep the upper attachment and sternum comparatively stationary.
-    // Tissue farthest from the rib cage travels farther under the same load.
-    const chart = prepared.asset.chart;
-    const mobile = smooth(0.102, 0.15, chart[i + 2]) * smooth(0.015, 0.066, Math.abs(chart[i]));
-    response[2] = 0.62 + 0.77 * mobile;
     for (let k = 0; k < 3; k++) {
-      const w = masks[j + k] * response[k];
+      const w = k === 2 ? chestProfile[i] : masks[j + k];
       v[i] += layers[k].x * w;
       v[i + 1] += layers[k].y * w;
       v[i + 2] += layers[k].z * w;
-      motion?.displace(v, i, k, k === 2 ? masks[j + 2] * (0.41 + 1.23 * mobile) : w);
+      motion?.displace(v, i, k, w);
     }
-    const flow = masks[j + 2] * response[2] * Math.tanh(chart[i] / 0.063);
+    const flow = chestProfile[i] * Math.tanh(prepared.asset.chart[i] / 0.063);
     v[i] += outward.x * flow;
     v[i + 1] += outward.y * flow;
     v[i + 2] += outward.z * flow;
