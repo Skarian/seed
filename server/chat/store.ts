@@ -1,4 +1,3 @@
-import { metadataSql } from '../core/db.js';
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
 import { Compile } from 'typebox/compile';
@@ -256,7 +255,7 @@ export class ChatStore {
   }
   chatJobs(chat: ChatView) {
     const ids = allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids));
-    return this.jobs.all([...new Set(ids)]);
+    return this.jobs.all([...new Set(ids)]).filter((job) => job.request.mode === chat.mode);
   }
   collectOutputs(chat: StoredChat, jobs = this.chatJobs(chat)) {
     chat.assets = [...new Set([...chat.assets, ...jobs.flatMap((job) => job.outputs)])];
@@ -268,17 +267,13 @@ export class ChatStore {
       const asset = this.jobs.media.get(id);
       if (!asset || (asset.metadata.state ?? 'ready') !== 'ready')
         throw Error('An attached asset is missing or still uploading.');
-      const row = this.db
-        .prepare<[string], { mode: string }>(
-          `SELECT COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw') mode FROM assets WHERE id=?`,
-        )
-        .get(id);
-      if (!chat.assets.includes(id) && row?.mode !== chat.mode)
+      if ((asset.metadata.mode ?? 'sfw') !== chat.mode)
         throw Error('Choose assets available in this chat.');
     }
   }
   /** Checks a candidate request against this chat's attachments and LoRA catalog. */
   checkRequest(chat: StoredChat, request: GenerationRequest, unattached: string) {
+    if (request.mode !== chat.mode) throw Error('This request is not available here.');
     validateChatReferences(request);
     if (request.workflow !== 'image-to-image')
       this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
@@ -291,14 +286,15 @@ export class ChatStore {
       'SELECT note FROM asset_notes WHERE id=?',
     );
     return [...new Set([...chat.assets, ...extra])].map((id) => {
-      const asset = this.jobs.media.get(id);
+      const found = this.jobs.media.get(id);
+      const asset = (found?.metadata.mode ?? 'sfw') === chat.mode ? found : undefined;
       const { prompt: _prompt, ...metadata } = asset?.metadata ?? {};
       return {
         id,
         name: asset?.name ?? 'Missing media',
         kind: asset?.kind,
         metadata: asset ? metadata : undefined,
-        note: note.get(id)?.note ?? '',
+        note: asset ? (note.get(id)?.note ?? '') : '',
       };
     });
   }
@@ -324,14 +320,14 @@ export class ChatStore {
   ): GenerationRequest {
     const mode = 'mode' in value ? value.mode : undefined,
       note = 'note' in value ? value.note : undefined;
-    if (chat.mode === 'sfw' && mode !== undefined)
+    if (mode !== undefined && (chat.mode === 'sfw' || mode !== chat.mode))
       throw Error('This request cannot supply a mode field.');
     const request = preserveChatLabels(
       previous,
       imageRequest({
         ...value,
         workflow,
-        mode: chat.mode === 'sfw' ? 'sfw' : (mode ?? 'nsfw'),
+        mode: chat.mode,
       }),
     );
     if (note === undefined && previous.note) request.note = previous.note;

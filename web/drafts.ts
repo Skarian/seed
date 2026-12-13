@@ -14,7 +14,7 @@ import {
 } from '../shared/video-settings.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 
-/** One Generate draft per workflow, shared by both modes. `sourceJob` marks a branch. */
+/** One Generate draft per workflow and mode. `sourceJob` marks a branch. */
 export type GenerationDraft = { request: GenerationRequest; sourceJob?: string };
 export type GenerationDrafts = Record<WorkflowId, GenerationDraft>;
 

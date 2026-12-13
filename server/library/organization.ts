@@ -109,7 +109,7 @@ export function librarySql(
   ) SELECT ${projection} FROM items WHERE ${mode ? 'mode=@mode' : '@mode IS NULL'} AND (@kind IS NULL OR kind=@kind)
     AND ${favorites ? 'items.id IN (SELECT asset_id FROM asset_favorites) AND @favorites=1' : '@favorites=0'}
     AND (@collection IS NULL OR EXISTS(SELECT 1 FROM collection_assets ca JOIN collections c ON c.id=ca.collection_id WHERE ca.asset_id=items.id AND c.id=@collection AND c.mode=items.mode))
-    ${cursor ? 'AND (created_at,id) < (SELECT created_at,id FROM items WHERE id=@cursor)' : ''}
+    ${cursor ? 'AND (created_at,id) < (SELECT created_at,id FROM items WHERE id=@cursor AND mode=@mode)' : ''}
     ORDER BY created_at DESC,id DESC LIMIT @limit`;
 }
 
@@ -141,8 +141,10 @@ function editSelection(db: Database.Database, q: SelectionRequest, token: string
   } else if (q.action === 'range') {
     const key = (id: string) =>
       db
-        .prepare<[string], { created_at: string }>('SELECT created_at FROM assets WHERE id=?')
-        .get(id)?.created_at;
+        .prepare<typeof args & { id: string }, { created_at: string }>(
+          `SELECT created_at FROM (${projection}) WHERE id=@id`,
+        )
+        .get({ ...args, id })?.created_at;
     const from = key(q.anchor ?? ''),
       to = key(q.id ?? '');
     if (!from || !to) return;

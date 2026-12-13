@@ -276,6 +276,7 @@ export class Chats {
         if (!group || !card || openGroup(chat) !== group) return;
         const revision = latest(card);
         if (revision.decision !== 'approved' || revision.job_ids.length) return;
+        if (revision.request.mode !== chat.mode) throw Error('Request unavailable.');
         this.store.assertAssets(chat, assetIds(revision.request));
         const submission = await this.jobs.prepareSubmission(
           revision.request,
@@ -357,6 +358,8 @@ export class Chats {
         seed: fresh ? 'random' : original.seed,
         resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
       };
+      if (chat.mode !== request.mode) throw Error('Request unavailable.');
+      this.store.assertAssets(chat, assetIds(request));
       chat.assets = [...new Set([...chat.assets, ...assetIds(request)])];
       return this.propose(chat, {
         workflow: request.workflow,

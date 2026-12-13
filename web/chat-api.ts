@@ -1,3 +1,4 @@
+import { storageKey, modeUrl } from './store.js';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   useQuery,
@@ -76,7 +77,7 @@ export function useChat(id: string | undefined) {
   useEffect(() => {
     if (!id) return undefined;
     const cached = chatKeys.chat(id);
-    const source = new EventSource(`/api/v1/chats/${encode(id)}/events`);
+    const source = new EventSource(modeUrl(`/api/v1/chats/${encode(id)}/events`));
     const refresh = () => void client.invalidateQueries({ queryKey: cached });
     source.onopen = refresh;
     source.onmessage = (event: MessageEvent<string>) => {
@@ -244,17 +245,17 @@ const storage = (kind: 'session' | 'local') => {
   }
 };
 export const remembered = {
-  get: (key: string) => storage('session')?.getItem(`seed.chat.v2.${key}`) ?? '',
+  get: (key: string) => storage('session')?.getItem(storageKey(`seed.chat.v2.${key}`)) ?? '',
   set: (key: string, value: string) => {
     try {
-      if (value) storage('session')?.setItem(`seed.chat.v2.${key}`, value);
-      else storage('session')?.removeItem(`seed.chat.v2.${key}`);
+      if (value) storage('session')?.setItem(storageKey(`seed.chat.v2.${key}`), value);
+      else storage('session')?.removeItem(storageKey(`seed.chat.v2.${key}`));
     } catch {
       /* Keep it in memory only. */
     }
   },
 };
-const readKey = 'seed.chat.read-replies';
+const readKey = storageKey('seed.chat.read-replies');
 function readReplies(): Record<string, string> {
   try {
     const value: unknown = JSON.parse(storage('local')?.getItem(readKey) ?? '{}');

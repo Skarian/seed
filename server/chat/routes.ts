@@ -12,7 +12,8 @@ type Route<Body = unknown, Query = unknown> = {
   Body: Body;
   Querystring: Query;
 };
-const cardSchema = <T>(body: T) => ({ schema: { params: api.CardParams, body } });
+const config = { resource: 'chats' } as const;
+const cardSchema = <T>(body: T) => ({ config, schema: { params: api.CardParams, body } });
 const compress = promisify(gzip);
 const cardRequest = { bodyLimit: 64 * 1024, ...cardSchema(api.CardRequestBody) };
 function writeFrame(stream: ServerResponse, frame: string) {
@@ -44,7 +45,7 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   app.get('/api/v1/chat-config', (): api.ChatConfig => ({ configured: configured() }));
   app.post<{ Params: IdParams; Body: api.BranchBody }>(
     '/api/v1/jobs/:id/branch-chat',
-    { schema: { body: api.BranchBody } },
+    { config: { resource: 'jobs' }, schema: { body: api.BranchBody } },
     (request, reply) =>
       conflict(reply, 'branch_failed', () => {
         const { id } = request.params,
@@ -64,7 +65,7 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
     { schema: { body: ModeBody } },
     perform<ModeBody>((r) => chats.create(r.body.mode)),
   );
-  app.get<{ Params: IdParams }>('/api/v1/chats/:id/events', (request, reply) => {
+  app.get<{ Params: IdParams }>('/api/v1/chats/:id/events', { config }, (request, reply) => {
     const stream = reply.raw;
     let unsubscribe: () => void;
     try {
@@ -94,6 +95,7 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   app.get<Route>(
     '/api/v1/chats/:id',
     {
+      config,
       onSend: async (request, reply, payload) => {
         reply.header('Vary', 'Accept-Encoding');
         if (
@@ -113,11 +115,12 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   );
   app.patch(
     '/api/v1/chats/:id',
-    { schema: { body: api.ChatSettings } },
+    { config, schema: { body: api.ChatSettings } },
     perform<api.ChatSettings>((r, id) => chats.settings(id, r.body.version, r.body)),
   );
   app.delete(
     '/api/v1/chats/:id',
+    { config },
     perform(async (_, id): Promise<Deleted> => {
       await chats.delete(id);
       return { deleted: true };
@@ -125,28 +128,28 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
   );
   app.post(
     '/api/v1/chats/:id/stop',
-    { schema: { body: EmptyBody } },
+    { config, schema: { body: EmptyBody } },
     perform((_, id) => chats.stop(id)),
   );
   app.post(
     '/api/v1/chats/:id/messages',
-    { bodyLimit: 256 * 1024, schema: { body: api.ChatMessageBody } },
+    { config, bodyLimit: 256 * 1024, schema: { body: api.ChatMessageBody } },
     perform<api.ChatMessageBody>((r, id) => chats.send(id, r.body)),
   );
   app.post(
     '/api/v1/chats/:id/messages/send',
-    { schema: { body: EmptyBody } },
+    { config, schema: { body: EmptyBody } },
     perform((_, id) => chats.send(id)),
   );
   for (const action of ['hold', 'unhold'] as const)
     app.post(
       '/api/v1/chats/:id/messages/' + action,
-      { schema: { body: api.QueueEdit } },
+      { config, schema: { body: api.QueueEdit } },
       perform<api.QueueEdit>((r, id) => chats.queue[action](id, r.body)),
     );
   app.post(
     '/api/v1/chats/:id/messages/remove',
-    { schema: { body: IdParams } },
+    { config, schema: { body: IdParams } },
     perform<IdParams>((r, id) => chats.removePending(id, r.body.id)),
   );
   const cards = '/api/v1/chats/:id/cards/:card/';

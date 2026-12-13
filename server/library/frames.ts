@@ -36,7 +36,7 @@ export async function pickFrame(
       .update(JSON.stringify([sourceId, metadata.sha256, time]))
       .digest('hex')
       .slice(0, 32);
-  const url = '/api/v1/assets/' + id + '/content';
+  const url = '/api/v1/assets/' + id + '/content?mode=' + (metadata.mode ?? 'sfw');
   const existing = readAsset(db, id);
   if (existing) return { id, url, time_seconds: time, ...existing.metadata };
   const file = path.join(paths.data, 'media/outputs', id + '.png'),
