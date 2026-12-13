@@ -117,9 +117,11 @@ export function inertia(
     let travel = weight * (0.38 + 0.72 * MathUtils.smoothstep(depth, 0.027, 0.119));
     if (k === 2) {
       const load = MathUtils.lerp(resistance[0], resistance[1], side);
-      // Saturate excursion, not the blend between two travel curves.
-      // A stronger impact must never move the surface less.
-      travel *= (1 + ((travel * load) / 1.12) ** 6) ** (-1 / 6);
+      // Normalized spring load alone allows very soft builds to stretch
+      // too far. Limit actual core travel as well (21 mm at 170 cm).
+      // Both terms saturate monotonically and leave small steps almost linear.
+      const excursion = (travel * shift.length()) / (0.021 * scale);
+      travel *= (1 + ((travel * load) / 1.12) ** 6 + excursion ** 6) ** (-1 / 6);
       const outer = rig.prepared.chestProfile[i + 2];
       shift.addScaledVector(residual.lerpVectors(shell[0], shell[1], side), outer);
     }
