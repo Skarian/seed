@@ -14,7 +14,18 @@ import type { LibraryKind } from './library-api.js';
 import { navigate } from './router.js';
 
 const modeKey = 'seed.alternate';
+const drawerKey = 'seed.drawer';
 const initial = readAlternate();
+/** A mode switch is made from the sidebar, so the reloaded page reopens the phone drawer once. */
+export const reopenDrawer = (() => {
+  try {
+    const open = sessionStorage.getItem(drawerKey) === 'open';
+    sessionStorage.removeItem(drawerKey);
+    return open;
+  } catch {
+    return false;
+  }
+})();
 export const currentMode: Mode = initial
   ? (Mode.enum.find((value) => value !== 'sfw') ?? 'sfw')
   : 'sfw';
@@ -100,6 +111,7 @@ export const useStore = create<State>()((set, get) => {
       // A new document discards pending callbacks, streams, dialogs and query caches together.
       try {
         sessionStorage.setItem(modeKey, String(alternate));
+        sessionStorage.setItem(drawerKey, 'open');
       } catch {
         return;
       }

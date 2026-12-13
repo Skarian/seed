@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
-import { useStore } from './store.js';
+import { reopenDrawer, useStore } from './store.js';
 import { useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
 import { useMediaQuery, Spinner, Badge, CheckIcon, IconButton, cx, icons } from './ui.js';
@@ -254,7 +254,7 @@ export function Shell() {
   });
   const wide = useMediaQuery('(min-width: 1100px)');
   // Remembers the layout it was opened in, so crossing the breakpoint closes it.
-  const [drawerState, setDrawerState] = useState({ open: false, wide });
+  const [drawerState, setDrawerState] = useState({ open: reopenDrawer, wide });
   const drawer = drawerState.open && drawerState.wide === wide;
   const setDrawer = (open: boolean) => setDrawerState({ open, wide });
   const toggle = useRef<HTMLButtonElement>(null);
