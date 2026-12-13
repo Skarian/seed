@@ -261,7 +261,7 @@ export function tuck(v: Float32Array, rig: Rig, size: number, final = false) {
     if (final) fair(side, flex, crease);
     folded = true;
   }
-  if (final && folded) innerThighs(v, rig, size, true);
+  if (final) innerThighs(v, rig, size, folded ? 'fold' : 'guard');
   function compress(thigh: number[], torso: number[], n: Vector3, flex: number) {
     const load = new Map<number, number>();
     for (const i of torso) {

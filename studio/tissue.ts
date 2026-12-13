@@ -1,6 +1,6 @@
 import { roundChest } from './strain.ts';
 
-import { Vector3 } from 'three';
+import { MathUtils, Vector3 } from 'three';
 import type { Asset, Shape } from './types.ts';
 
 // Follow material points on the same neutral mesh under every proportion
@@ -24,10 +24,7 @@ export function tissueChart(
   }
   return chart;
 }
-function ease(n: number) {
-  const t = Math.min(1, Math.max(0, n));
-  return t * t * (3 - 2 * t);
-}
+const ease = (n: number) => MathUtils.smoothstep(n, 0, 1);
 function falloff(t: number) {
   return ease(1 - Math.abs(t));
 }
@@ -356,6 +353,7 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
     // Fit the two sides independently. Preserve the sternum and fade the
     // lower radius change out above the apex.
     const radius = 0.067 + 0.016 * s.adipose + 0.015 * s.projection + 0.007 * s.bustWidth;
+    const compact = 1 - ease((s.cupsize + 0.48 * s.projection - 0.68) / 0.24);
     const depth = radius * 0.91;
     const center = 0.076 + 0.01 * s.adipose + 0.006 * s.bustGap;
     for (let i = 0; i < v.length; i += 3) {
@@ -382,7 +380,9 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
       const guide = s.bustGuide * weight[i] * ease(((dz * (1 + delta)) / depth + 0.24) / 0.85);
       const offset = guide * (guide > 0 ? 0.041 : 0.017);
       v[i] += side * dx * delta;
-      v[i] -= offset * Math.tanh(v[i] / 0.055);
+      // Ease inward support off the lower medial arc before it squares off.
+      const lower = compact * ease(-dy / radius) * ease(-dx / radius);
+      v[i] -= offset * Math.tanh(v[i] / 0.055) * (1 - lower);
 
       // Carry the lateral attachment up toward the anterior axillary fold.
       // The hanging pole turns inward below it rather than flaring into the arm.

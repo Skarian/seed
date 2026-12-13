@@ -1,3 +1,4 @@
+import { fairThighs } from './relief.ts';
 import { MathUtils, Vector3 } from 'three';
 import type { Shape, Rig, Prepared } from './types.ts';
 
@@ -388,19 +389,16 @@ export function recoverVolume(rig: Rig, v: Float32Array, seat: number | null) {
   // In shallow hip flexion keep the smaller clearance envelope by the
   // lap and forearms. Deep flexion moves tissue to the rear and outer thigh.
   const up = rig.position('spine03').sub(rig.position('root')).normalize();
-  const flex = Math.max(
-    ...['L', 'R'].map((side) =>
-      rig
-        .position('lowerleg01.' + side)
-        .sub(rig.position('upperleg01.' + side))
-        .normalize()
-        .dot(up),
-    ),
-  );
+  const bends = ['R', 'L'].map((side) => {
+    const knee = rig.position('lowerleg01.' + side);
+    const hip = rig.position('upperleg01.' + side);
+    return knee.sub(hip).normalize().dot(up);
+  });
   const { hips, adipose } = prepared.model.settings;
   const room = 1 - MathUtils.smoothstep(hips, 0, 0.42);
   const capacity =
-    0.018 + (0.026 + 0.009 * adipose) * MathUtils.smoothstep(flex, -0.3 - 0.5 * room, -0.09);
+    0.018 +
+    (0.026 + 0.009 * adipose) * MathUtils.smoothstep(Math.max(...bends), -0.3 - 0.5 * room, -0.09);
   const fraction = 0.19 + 0.035 * adipose;
   const limits: number[] = [];
   const shift = volume.map((n, k) => {
@@ -428,4 +426,5 @@ export function recoverVolume(rig: Rig, v: Float32Array, seat: number | null) {
           : 0;
     });
   }
+  fairThighs(v, prepared.asset, scale, bends);
 }

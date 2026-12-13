@@ -142,7 +142,12 @@ export function separate(
 // A plane following corresponding points on both femurs separates inner
 // thigh tissue. Blend out towards the perineum and knee. This leaves the
 // pose and skeleton untouched when an artist brings the legs together.
-export function innerThighs(v: Float32Array, rig: Rig, scale: number, clearanceOnly = false) {
+export function innerThighs(
+  v: Float32Array,
+  rig: Rig,
+  scale: number,
+  clearance?: 'fold' | 'guard',
+) {
   const { chart, dominant } = rig.prepared.asset;
   const left = rig.position('upperleg01.L');
   const right = rig.position('upperleg01.R');
@@ -178,11 +183,16 @@ export function innerThighs(v: Float32Array, rig: Rig, scale: number, clearanceO
     // Add adductor volume before limiting against the opposite leg.
     const inner = 1 - MathUtils.smoothstep(Math.abs(chart[i]), 0, 0.101);
     const attachment = MathUtils.smoothstep(t, 0.25 - 0.14 * close, 0.38 - 0.13 * close);
-    const fullness = clearanceOnly
+    const fullness = clearance
       ? 0
       : attachment * mass * inner * Math.exp(-(((t - 0.385) / 0.29) ** 2));
     const free = gap - fullness;
-    const lift = 0.5 * (Math.sqrt(free * free + 0.000048 * scale * scale) - free) - fullness;
+    // Recovery can refill the narrow gap between nearly parallel legs.
+    // Enforce minimum separation without inflating an already clear gap.
+    const lift =
+      clearance === 'guard'
+        ? Math.max(0, 0.002 * scale - gap)
+        : 0.5 * (Math.sqrt(free * free + 0.000048 * scale * scale) - free) - fullness;
     const shift = lift * blend * blend * (3 - 2 * blend) * inverse;
     v[i] += dx * shift;
     v[i + 1] += dy * shift;

@@ -1,6 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fairChest } from '../relief.ts';
+import { fairChest, fairThighs } from '../relief.ts';
 import { compose } from '../poses.ts';
 import { prepare } from '../cast.ts';
 import { surface } from '../surface.ts';
@@ -242,6 +242,38 @@ await test('A local ridge relaxes without transferring volume across the sternum
   for (let i = 0; i < v.length; i += 3) {
     if (asset.chart[i] >= 0) continue;
     for (let axis = 0; axis < 3; axis++) assert.equal(v[i + axis], control[i + axis]);
+  }
+  sub.update(v, shape);
+  assertClear('Body');
+});
+
+await test('Hip flexion rounds an outer thigh ridge without moving the other leg or the knee', () => {
+  const x = dials.map(() => 0);
+  x[0] = 0.95;
+  x[8] = 0.9;
+  const { result, shape } = sculpt(asset, 1, 170, x, { stance: 0.18, reach: 0.4 });
+  const v = result.vertices.slice(),
+    c = asset.chart;
+  let tip = 0,
+    nearest = Infinity;
+  for (let i = 0; i < c.length; i += 3) {
+    const distance = Math.hypot(c[i] - 0.174, c[i + 1] + 0.172, c[i + 2] - 0.085);
+    if (distance < nearest) {
+      nearest = distance;
+      tip = i;
+    }
+  }
+  const control = v.slice();
+  v[tip] += 0.005;
+  v[tip + 2] += 0.005;
+  const volume = enclosed(v, asset.arrays.triangles);
+  fairThighs(control, asset, 1, [-1, 0.2]);
+  fairThighs(v, asset, 1, [-1, 0.2]);
+  assert.ok(Math.hypot(v[tip] - control[tip], v[tip + 2] - control[tip + 2]) < 0.003);
+  assert.ok(Math.abs(enclosed(v, asset.arrays.triangles) - volume) < 2);
+  for (let i = 0; i < c.length; i += 3) {
+    if (c[i] > 0.075 && c[i + 1] > -0.39 && c[i + 1] < -0.04 && c[i + 2] > -0.032) continue;
+    for (let j = i; j < i + 3; j++) assert.equal(v[j], result.vertices[j]);
   }
   sub.update(v, shape);
   assertClear('Body');

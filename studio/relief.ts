@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { MathUtils, Vector3 } from 'three';
 import type { Asset, Shape } from './types.ts';
 
 export function reliefScale(s: Shape) {
@@ -201,7 +201,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
 
 // The crease pass can leave abrupt changes in curvature on the free surface.
 // Build oriented one-rings once, outside the per-frame pose loop.
-const caps = new WeakMap<
+type Patch = WeakMap<
   Asset,
   {
     index: number;
@@ -212,11 +212,25 @@ const caps = new WeakMap<
     side: number;
     mobility: number;
   }[]
->();
+>;
+const caps: Patch = new WeakMap(),
+  thighs: Patch = new WeakMap();
 export function fairChest(v: Float32Array, asset: Asset, s: Shape) {
-  const strength = s.gender * ramp((s.cupsize + 0.48 * s.projection - 0.5) / 0.65);
-  if (!strength) return;
-  let points = caps.get(asset);
+  const size = s.cupsize + 0.48 * s.projection;
+  const strength =
+    s.gender *
+    Math.max(
+      ramp((size - 0.5) / 0.65),
+      0.88 * MathUtils.smoothstep(size, 0.3, 0.56) * (1 - MathUtils.smoothstep(size, 0.73, 0.88)),
+    );
+  if (strength) fair(v, asset, s.height / 170, caps, [strength, strength]);
+}
+export function fairThighs(v: Float32Array, asset: Asset, scale: number, bends: number[]) {
+  const flex = bends.map((b) => MathUtils.smoothstep(b, -0.55, 0.12));
+  if (flex[0] || flex[1]) fair(v, asset, scale, thighs, flex);
+}
+function fair(v: Float32Array, asset: Asset, scale: number, cache: Patch, strengths: number[]) {
+  let points = cache.get(asset);
   if (!points) {
     const {
       chart,
@@ -228,13 +242,19 @@ export function fairChest(v: Float32Array, asset: Asset, s: Shape) {
       const x = Math.abs(chart[i]),
         y = chart[i + 1],
         z = chart[i + 2];
+      // Leave the hip fold, inner contact, hamstrings and knee anchored.
       const weight =
-        ramp((z - 0.076) / 0.045) *
-        ramp((y - 0.294) / 0.036) *
-        ramp((0.45 - y) / 0.06) *
-        (1 - ramp((x - 0.106) / 0.033) * ramp((y - 0.35) / 0.032)) *
-        ramp((x - 0.024) / 0.035) *
-        ramp((0.176 - x) / 0.04);
+        cache === thighs
+          ? ramp((x - 0.075) / 0.064) *
+            ramp((y + 0.39) / 0.105) *
+            ramp((-y - 0.04) / 0.08) *
+            ramp((z + 0.032) / 0.076)
+          : ramp((z - 0.076) / 0.045) *
+            ramp((y - 0.294) / 0.036) *
+            ramp((0.45 - y) / 0.06) *
+            (1 - ramp((x - 0.106) / 0.033) * ramp((y - 0.35) / 0.032)) *
+            ramp((x - 0.024) / 0.035) *
+            ramp((0.176 - x) / 0.04);
       if (!weight) continue;
       const ring: number[] = [];
       rings.set(i, ring);
@@ -253,20 +273,20 @@ export function fairChest(v: Float32Array, asset: Asset, s: Shape) {
         rings
           .get(3 * triangles[t + j])
           ?.push(3 * triangles[t + ((j + 1) % 3)], 3 * triangles[t + ((j + 2) % 3)]);
-    caps.set(asset, points);
+    cache.set(asset, points);
   }
   const p = new Vector3(),
     u = new Vector3(),
     w = new Vector3(),
     sum = new Vector3(),
     cross = new Vector3();
-  const scale = s.height / 170;
-  for (let pass = 0; pass < 7; pass++) {
+  for (let pass = 0; pass < (cache === thighs ? 32 : 7); pass++) {
     // Use cotangent weights on irregular triangles. Cancel first-order
     // volume change on each side independently so a contact stays local.
     const flux = [0, 0],
       area = [0, 0];
     for (const point of points) {
+      if (!strengths[point.side]) continue;
       const { index, ring, normal, weight } = point;
       p.fromArray(v, index);
       normal.setScalar(0);
@@ -295,11 +315,15 @@ export function fairChest(v: Float32Array, asset: Asset, s: Shape) {
       area[point.side] += weight * size * point.mobility;
     }
     for (const { index, normal, weight, step, mobility, side } of points)
-      p.fromArray(v, index)
-        .addScaledVector(
-          normal,
-          0.65 * strength * weight * (step - (mobility * flux[side]) / Math.max(area[side], 1e-18)),
-        )
-        .toArray(v, index);
+      if (strengths[side])
+        p.fromArray(v, index)
+          .addScaledVector(
+            normal,
+            0.65 *
+              strengths[side] *
+              weight *
+              (step - (mobility * flux[side]) / Math.max(area[side], 1e-18)),
+          )
+          .toArray(v, index);
   }
 }

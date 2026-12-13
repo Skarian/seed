@@ -8,7 +8,7 @@ import { defaults } from '../panel.ts';
 
 import fs from 'node:fs';
 import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js';
-import { Vector3 as V, Quaternion as Q, AnimationMixer, LoopOnce, Matrix4 } from 'three';
+import { Vector3 as V, Quaternion as Q, AnimationMixer, LoopOnce, Matrix4, MathUtils } from 'three';
 import { handPose } from '../character/posing.ts';
 import { surface } from '../surface.ts';
 import { bundle } from './bundle.ts';
@@ -196,10 +196,14 @@ function retarget(
       rotate('foot' + s, q.multiply(new Q().setFromAxisAngle(X, -0.28)));
       const v = dir('Arm', 'ForeArm'),
         w = dir('ForeArm', 'Hand');
-      v.x += (s === '.L' ? 1 : -1) * 0.2;
-      aim('upperarm01' + s, 'lowerarm01' + s, v);
-      aim('lowerarm01' + s, 'wrist' + s, w);
       const outward = s === '.L' ? 1 : -1;
+      v.x += outward * 0.2;
+      // Keep a hanging upper arm outside the ribs in the torso frame.
+      v.applyQuaternion(chest.clone().invert()).normalize();
+      const room = 0.2 + 0.06 * shape.muscle + 0.18 * (shape.adipose + Math.max(0, shape.arms));
+      v.x += outward * Math.max(0, room - outward * v.x) * MathUtils.smoothstep(-v.y, 0.69, 0.84);
+      aim('upperarm01' + s, 'lowerarm01' + s, v.applyQuaternion(chest));
+      aim('lowerarm01' + s, 'wrist' + s, w);
       const pivot = rest('upperarm01' + s);
       const upper = 'upperarm01' + s;
       for (let pass = 0; pass < 3; pass++) {

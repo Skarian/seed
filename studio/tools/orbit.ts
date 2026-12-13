@@ -198,9 +198,16 @@ function loop(t: number) {
   requestAnimationFrame(loop);
 }
 const choice = select('#build', HTMLSelectElement);
-if (/^#[0-4]$/.test(location.hash) && Number(location.hash.slice(1)) < choice.length)
-  choice.value = location.hash.slice(1);
-show(0);
+// Optional #build/action/frame/azimuth for repeatable motion reviews.
+const [build, action, at, yaw] = location.hash.slice(1).split('/');
+if (/^[0-4]$/.test(build) && Number(build) < choice.length) choice.value = build;
+if (action && Object.hasOwn(clips, action + choice.value) && /^\d+$/.test(at)) {
+  select('#action', HTMLSelectElement).value = action;
+  if (Number.isFinite(Number(yaw))) angle = Number(yaw) % 360;
+  frame = Number(at);
+  playing = false;
+}
+show(frame);
 play(playing);
 $('loading').remove();
 requestAnimationFrame(loop);
