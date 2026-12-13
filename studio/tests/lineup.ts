@@ -1,16 +1,16 @@
+import { inertia } from '../dynamics.ts';
 import { asset, assertClear, sub } from './model.ts';
 import { library } from '../library.ts';
 import { compose, pinsFor, sway } from '../poses.ts';
 import { surface } from '../surface.ts';
 import { Vector3 } from 'three';
-import { inertia, prepare } from '../cast.ts';
+import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluatePose, presetPose } from '../character/posing.ts';
 import { lineup } from '../lineup.ts';
 import { applyBuild, initial } from '../study.ts';
-
 import type { Shape } from '../types.ts';
 
 // Independent check in millilitres via signed tetrahedra on the closed mesh.
@@ -362,4 +362,28 @@ await test('Weight shift keeps support points in reach and returns the original 
       assert.deepEqual(pose, original);
     }
   }
+});
+await test('Upward acceleration compresses and releases the two sides symmetrically', () => {
+  const shape = applyBuild(defaults, 'lineup3');
+  const { rig } = prepare(asset, { shape });
+  const pose = presetPose();
+  const history: Vector3[] = [];
+  for (let j = 0; j <= 100; j++) {
+    pose.position[1] = j < 20 ? 0.02 * (1 - Math.cos((j * Math.PI) / 20)) : 0.04;
+    const m = inertia(rig, { shape, pose, seated: false }, false, j === 0, j * 10);
+    const a = m.offsets[4],
+      b = m.offsets[5];
+    assert.ok(Math.abs(a.x + b.x) < 1e-5 && Math.abs(a.z - b.z) < 1e-5);
+    history.push(b);
+  }
+  assert.ok(history.some((p) => p.x > 0.0005 && p.y > 0 && p.z < 0));
+  assert.ok(history.some((p) => p.x < -0.0005 && p.y < 0 && p.z > 0));
+  assert.ok(
+    history.findIndex((p) => Math.abs(p.y) > 0.0005) <
+      history.findIndex((p) => Math.abs(p.x) > 0.0005),
+  );
+  // Exponential recovery is asymptotic. At one second the remaining
+  // displacement must be below one nanometre and rendering settled.
+  assert.ok(history[100].length() < 1e-9);
+  assert.equal(inertia(rig, { shape, pose, seated: false }, false, false, 1010).active, false);
 });

@@ -39,3 +39,18 @@ At each softness level the test also compares all 13 poses. The maximum minus mi
 The deformation code integrates the volume swept by moving triangles separately on each side. A second constraint measures the upper and lower body against each build's standing mesh. A shared cap follows the waist through bends and twists. Smoothed normals distribute the correction over the back, shoulders, hips and thighs, with less movement near folds and support surfaces. Travel is capped at 18 mm for a 170 cm figure and scales with height. Skin strain limits and final subdivision can leave residual error. The tests measure enclosed volume and do not establish conservation inside individual organs or validate tissue mechanics against scans.
 
 Run `npm test --prefix studio` to repeat the fit checks and exercise all 13 poses per study. The mesh crossing test samples the subdivided surface within the body region defined in `tests/model.ts`. These are development cases and do not enter the sealed pilot.
+
+## Walking motion benchmark
+
+[Liu, Yick, Sun and Yip (2024)](https://doi.org/10.1371/journal.pone.0299040) recorded one participant walking at 6 km/h. [DynaBreastLite](https://huggingface.co/datasets/liu-qilong/dyna-breast-lite) is marked CC BY-NC-SA 4.0. The recording is external to Forma. For local research, place the pinned [numeric Vicon array](https://huggingface.co/datasets/liu-qilong/dyna-breast-lite/resolve/20c7bf9aca2fca908391a042dc92a6fa670a0f3f/landmark/vicon_arr.npy) under `.local`. The evaluator verifies the file hash and reads only the numeric array.
+
+```sh
+node studio/tests/motion.ts .local/vicon_arr.npy --holdout
+node studio/tests/motion.ts .local/vicon_arr.npy --holdout --second
+```
+
+Without `--holdout`, the evaluator uses development frames 0–3999. Holdout frames 4115–6114 come from the same walk, with a 115-frame gap. Both runs discard the first second for settling. The simulator runs at 100 Hz. Add `--25hz` to update it every fourth frame. `--second` switches from Lucia to Mandy. Keep optional `--trace` output local because it contains participant data.
+
+The evaluator estimates rigid torso motion from zero-based markers 0, 1, 3, 4, 25, 26 and 27 by least squares against the first four development seconds. It drives the root of an otherwise stationary rig, placing the torso origin 78 mm above and 78 mm behind the midpoint of the two model apexes. Markers 29 and 28 serve as approximate surface targets based on their positions. Neither drives the rig. Each model point is fixed at its initial forwardmost vertex within the chest region. Scores use the final subdivided mesh in torso coordinates. For each side the axes are lateral, vertical and forward. Each trace is mean-centered to compare movement alone. No timing shifts or gain fitting are applied to the scored traces.
+
+The main metric is the square root of the mean squared 3D distance over both markers and all scored frames. The rigid baseline predicts zero relative movement. In 1,900 held-out frames the rigid error was 7.35 mm. The prior solver at `683e87b` measured 6.86 and 6.88 mm, and the revised solver measured 4.34 and 4.36 mm. The 25 Hz replay measured 4.44 and 4.47 mm. Marker 28 still moved about twice as far forward and back as the simulated point in RMS terms. These are motion proxies on two artist builds compared with one person. The test does not establish exact landmark correspondence, absolute shape, generalization to other people, or accuracy for abdominal, gluteal or contact deformation.

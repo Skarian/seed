@@ -105,6 +105,7 @@ export function prepareCharacter(asset: Asset, settings: Shape) {
     scale,
     floor: lo,
     standingHeads: 0,
+    chestCenters: [new Vector3(), new Vector3()],
     measures: { arm: 0, waist: 0, hip: 0 },
     index,
     sections,

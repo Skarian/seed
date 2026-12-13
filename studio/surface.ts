@@ -60,6 +60,11 @@ export function weights(prepared: Prepared, headSize: number) {
   const { boneIndices, weights: skin } = prepared.asset.arrays;
   const { influences, boneLabels } = prepared.asset.meta;
   const allowed = boneLabels.map((key) => /^(root|spine|pelvis|upperleg|neck|head|eye)/.test(key));
+  // The neutral spine axes coincide with the standing world axes. Bias
+  // attachment centers toward mobile tissue, away from the fixed perimeter.
+  const centers = prepared.chestCenters.map(() => new Vector3());
+  const point = new Vector3(),
+    mass = [0, 0];
   let crown = -Infinity,
     chin = Infinity,
     floor = Infinity;
@@ -70,6 +75,10 @@ export function weights(prepared: Prepared, headSize: number) {
       if (allowed[boneIndices[idx]]) core += skin[idx];
     }
     tissueMasks(points, i, prepared.asset.chart, core);
+    const side = Number(prepared.asset.chart[i * 3] > 0);
+    const w = points[i * 4 + 2] ** 4;
+    centers[side].addScaledVector(point.fromArray(vertices, i * 3), w);
+    mass[side] += w;
     points[i * 4 + 3] =
       core * smooth(-0.11, -0.025, (vertices[i * 3 + 1] - joints[index.head][1]) / size);
     const stretch = points[i * 4 + 3] * (headSize - 1);
@@ -84,6 +93,12 @@ export function weights(prepared: Prepared, headSize: number) {
       chin = Math.min(chin, y);
   }
   prepared.standingHeads = (crown - floor) / (crown - chin);
+  centers.forEach((c, i) =>
+    prepared.chestCenters[i]
+      .copy(c)
+      .divideScalar(mass[i])
+      .sub(point.fromArray(joints[index.spine02])),
+  );
   // Only tissue patches need a second set of constraints. Use posed edge
   // lengths so that gravity cannot undo the bend at a hip or shoulder.
   const patch = [];
