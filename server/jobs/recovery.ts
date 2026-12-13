@@ -26,10 +26,13 @@ export class JobRecovery {
     this.runner = runner;
     this.pool = store.pool;
   }
-  /** The job with its recovery state: why it needs attention and what can be retried. */
+  /** The job with its recovery state: why it needs attention and what can be retried. The
+   *  worker's graph and receipt stay on the server; they are most of a job's size. */
   publicJob(job: Job): Job {
+    if (!job.worker) return job;
+    const { graph: _graph, receipt: _receipt, ...shown } = job.worker;
     const pending = this.store.task(job.id)?.recovery ?? false;
-    if (!job.worker || (job.state !== 'needs_attention' && !pending)) return job;
+    if (job.state !== 'needs_attention' && !pending) return { ...job, worker: shown };
     const worker = job.worker.id ? this.pool.executor(job.worker.id) : null;
     const local = worker && localExecutor(worker) && (worker.issue || worker.interrupted);
     const reason = local ? localReason(worker, job) : this.remoteReason(job, worker);
@@ -42,6 +45,7 @@ export class JobRecovery {
         : undefined;
     return {
       ...job,
+      worker: shown,
       recovery: { pending, reason, worker_id: job.worker.id, ...(action ? { action } : {}) },
     };
   }
