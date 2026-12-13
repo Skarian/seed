@@ -2,7 +2,16 @@ import { trial } from './correctives.ts';
 import { comparison } from './comparison.ts';
 import type { Asset, App, View, Study } from './types.ts';
 import { mirrorPose, handPose, setFingerCurl, groundPose } from './character/posing.ts';
-import { fitForm, thumbnails, castAction, prepare, preset, reshape, drawCast } from './cast.ts';
+import {
+  fitForm,
+  thumbnails,
+  castAction,
+  prepare,
+  preset,
+  reshape,
+  drawCast,
+  previewMotion,
+} from './cast.ts';
 import { Stage, sets } from './scene.ts';
 import { panel, $, setup, defaults, filter } from './panel.ts';
 import { library } from './library.ts';
@@ -165,6 +174,7 @@ function action(id: string) {
   if (s.lock && ['fit', 'focus', 'zoomIn', 'zoomOut'].includes(id))
     return message('Unlock the camera in Stage to change view');
   const actions: Record<string, () => void> = {
+    sway: () => previewMotion(app, asset, stage),
     undo: () => historyStep(back, forward),
     redo: () => historyStep(forward, back),
     open: () => $('#open').click(),

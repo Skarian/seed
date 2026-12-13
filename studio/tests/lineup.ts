@@ -1,14 +1,16 @@
 import { asset, assertClear, sub } from './model.ts';
 import { library } from '../library.ts';
-import { compose } from '../poses.ts';
+import { compose, pinsFor, sway } from '../poses.ts';
 import { surface } from '../surface.ts';
-import { prepare } from '../cast.ts';
+import { Vector3 } from 'three';
+import { inertia, prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluatePose, presetPose } from '../character/posing.ts';
 import { lineup } from '../lineup.ts';
-import { applyBuild } from '../study.ts';
+import { applyBuild, initial } from '../study.ts';
+
 import type { Shape } from '../types.ts';
 
 // Independent check in millilitres via signed tetrahedra on the closed mesh.
@@ -236,3 +238,128 @@ for (const i of lineup.keys()) {
     });
   });
 }
+
+await test('Motion lags acceleration, follows steady motion and settles across frame rates', () => {
+  const shape = { ...defaults, bellySoft: 1, gluteSoft: 1, bustSoft: 1, firmness: 0 };
+  const reference: number[] = [];
+  for (const fps of [15, 30, 60, 120]) {
+    const { rig } = prepare(asset, { shape });
+    const pose = presetPose();
+    const traces: number[] = [];
+    for (let j = 0; j <= fps * 0.8; j++) {
+      pose.position[0] = 0.04 * Math.min(1, (j * 5) / fps);
+      const motion = inertia(
+        rig,
+        { shape, pose, seated: false },
+        j === 0 || j > fps / 5,
+        false,
+        (j * 1000) / fps,
+      );
+      if (j % (fps / 15) !== 0) continue;
+      const sample = motion.offsets.map((v) => v.x);
+      if (j === fps / 15) assert.ok(sample.every((x) => x < -0.0005));
+      if (j === fps / 5) assert.ok(sample.every((x) => Math.abs(x) < 0.0003));
+      if (j === (4 * fps) / 15) assert.ok(sample.every((x) => x > 0.0005));
+      if (j === fps * 0.8) assert.ok(!motion.active && sample.every((x) => x === 0));
+      traces.push(...sample);
+    }
+    if (!reference.length) reference.push(...traces);
+    assert.ok(traces.every((x, i) => Math.abs(x - reference[i]) < 0.0002));
+  }
+});
+await test('One-sided pressure creeps under load, releases without suction and respects firmness', () => {
+  const shape = defaults;
+  const { rig } = prepare(asset, { shape });
+  const actor = { shape, pose: presetPose(), seated: false };
+  let last = 0;
+  for (let j = 0; j <= 25; j++) {
+    const motion = inertia(rig, actor, j === 0 || j >= 5, false, j * 33);
+    const load = j > 0 && j < 5 ? 0.02 : 0;
+    const force = new Vector3(load, 0, 0),
+      other = new Vector3(),
+      firm = force.clone();
+    motion.respond(force, 0, 1);
+    motion.respond(other, 1, 1);
+    motion.respond(firm, 2, 0);
+    assert.equal(other.length(), 0);
+    assert.equal(firm.x, load);
+    assert.ok(force.x >= 0 && force.x <= 0.02);
+    if (load) assert.ok(force.x > last && force.x < load);
+    if (j === 5) assert.ok(force.x > 0.002);
+    if (j >= 5) assert.ok(force.x <= last);
+    last = force.x;
+  }
+  assert.equal(last, 0);
+});
+for (const i of [3, 6]) {
+  await test(
+    lineup[i].label + ' transient twists preserve volume, clear folds and export settled',
+    () => {
+      const shape = {
+        ...applyBuild(defaults, 'lineup' + i),
+        bellySoft: 1,
+        gluteSoft: 1,
+        bustSoft: 1,
+        firmness: 0,
+      };
+      const { rig, mask, prepared } = prepare(asset, { shape });
+      for (const j of [8, 3, 9]) {
+        const entry = library[j],
+          pose = compose(prepared, entry, shape, mask);
+        const actor = { shape, pose, seated: !!entry.seat };
+        const rest = surface(prepared, rig, pose, mask, shape, entry.seat);
+        sub.update(rest.vertices, rest.settings, rest.seat, rig.position('root'));
+        const volume = enclosed(sub.positions, sub.triangles);
+        const rotated = {
+          ...pose,
+          rotations: { ...pose.rotations, root: [0, Math.sin(0.05), 0, Math.cos(0.05)] },
+        };
+        inertia(rig, { ...actor, pose: rotated }, true, true, 0);
+        for (const t of [16, 49, 115, 214, 415, 650]) {
+          const m = inertia(rig, actor, t !== 16, false, t);
+          const result = surface(prepared, rig, pose, mask, shape, entry.seat, m);
+          sub.update(result.vertices, result.settings, result.seat, rig.position('root'));
+          const drift = Math.abs(enclosed(sub.positions, sub.triangles) / volume - 1);
+          assert.ok(drift < 0.0015, entry.name + ' drift ' + drift);
+          assertClear('Body');
+          if (t === 16) {
+            assert.ok(m.offsets[4].distanceTo(m.offsets[5]) > 0.003);
+            assert.ok(result.vertices.some((v, n) => Math.abs(v - rest.vertices[n]) > 0.001));
+          }
+          if (t === 650) assert.deepEqual(result.vertices, rest.vertices);
+        }
+        inertia(rig, { ...actor, pose: rotated }, false, false, 680);
+        const stopped = inertia(rig, actor, true, true, 696);
+        assert.deepEqual(
+          surface(prepared, rig, pose, mask, shape, entry.seat, stopped).vertices,
+          rest.vertices,
+        );
+      }
+    },
+  );
+}
+
+await test('Weight shift keeps support points in reach and returns the original pose', () => {
+  for (const i of [3, 6]) {
+    const shape = applyBuild(defaults, 'lineup' + i);
+    const { rig, prepared, mask } = prepare(asset, { shape });
+    for (const j of [3, 8, 9]) {
+      const pose = compose(prepared, library[j], shape, mask);
+      const seated = !!library[j].seat;
+      const actor = { ...initial, pose, shape, seated, pins: {} };
+      const keys = seated ? ['wrist.L', 'wrist.R'] : ['foot.L', 'foot.R'];
+      const original = structuredClone(pose);
+      const anchors = pinsFor(rig, pose, keys);
+      for (let t = 0; t < 0.57; t += 0.033) {
+        const sample = sway(rig, actor, t);
+        rig.apply(sample);
+        for (const key of keys) {
+          const error = rig.position(key).distanceTo(new Vector3(...anchors[key]));
+          assert.ok(error < 0.003, key + ' moved ' + error);
+        }
+      }
+      assert.deepEqual(sway(rig, actor, 0.65), original);
+      assert.deepEqual(pose, original);
+    }
+  }
+});

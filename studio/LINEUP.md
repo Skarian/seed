@@ -28,6 +28,10 @@ Lucia and Mandy also have separate chest, abdomen and pelvic depth checks. Each 
 
 ## Volume and contact
 
+Choose Body → Soft tissue → Preview weight shift to see a slow-motion test on the current pose. The hips lead the shoulders in standing poses. Seated figures lean toward the lower hand. Edit or export to interrupt the preview. The saved pose and exports exclude transient motion. The preview respects reduced motion.
+
+Each side of the abdomen, glutes and bust has a separate moving attachment. The model constrains travel toward the underlying torso, shares motion across the midline and lets surface tissue travel farther than the attachment. Contact has an immediate component and a slower deformation that relaxes after release. The coefficients are artistic approximations. The tests compare the response at 15, 30, 60 and 120 simulated steps per second and check pressure release, mesh clearance and volume during a twist. They do not measure device frame rates.
+
 For each of Lucia and Mandy's 13 poses, the test freezes the joint angles and samples bust, abdomen and glute softness together from 0 to 1 in quarter steps. It sums signed tetrahedra over the final closed mesh. The range must stay below 0.15% of the firm sample. For both seated poses it also checks that the last contact pass changes enclosed volume by less than 1 mL at either extreme, that the pad reaches the bench and that the footprint widens.
 
 At each softness level the test also compares all 13 poses. The maximum minus minimum must stay below 0.35% of the smallest enclosed volume for Lucia and Mandy. The other seven studies run at medium softness with a 2% ceiling. The larger tolerance covers substantial compression of the abdomen and thighs in sitting.

@@ -200,7 +200,8 @@ function bodyPanel(state: State, rig: Rig) {
       'Soft tissue',
       range('Belly softness', 'shape:bellySoft', s.bellySoft, 0, 1, 0.01) +
         range('Glute softness', 'shape:gluteSoft', s.gluteSoft, 0, 1, 0.01) +
-        range('Bust softness', 'shape:bustSoft', s.bustSoft, 0, 1, 0.01),
+        range('Bust softness', 'shape:bustSoft', s.bustSoft, 0, 1, 0.01) +
+        '<div class="buttons"><button type="button" data-action="sway">Preview weight shift · ½ speed</button></div>',
       true,
     ) +
     groups

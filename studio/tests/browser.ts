@@ -122,6 +122,15 @@ try {
   await action('remove').click();
   await page.setViewportSize({ width: 390, height: 844 });
   await action('Body').tap();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await action('sway').tap();
+  await page.getByText('Motion preview is off while reduced motion is enabled').waitFor();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const originalPose = readStudy((await output('scene')).toString()).state.pose;
+  await action('sway').tap();
+  await page.waitForTimeout(300);
+  const during = readStudy((await output('scene')).toString()).state.pose;
+  assert.deepEqual(during, originalPose);
   for (const [label, min, max] of [
     ['Tall', 8.2, 8.7],
     ['Athletic', 7.2, 7.7],

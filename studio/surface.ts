@@ -156,7 +156,10 @@ export function surface(
   masks: Float32Array,
   shape: Shape,
   seated: boolean | undefined,
-  motion?: { offsets: Vector3[]; respond: (force: Vector3, k: number, soft: number) => void },
+  motion?: {
+    displace: (v: Float32Array, i: number, k: number, w: number) => void;
+    respond: (force: Vector3, k: number, soft: number) => void;
+  },
   partner?: Rig,
   inspect?: (step: string, points: Float32Array) => void,
   supportOffset = 0,
@@ -188,7 +191,6 @@ export function surface(
   const outward = new Vector3(1, 0, 0)
     .applyQuaternion(thorax)
     .multiplyScalar(load * 0.51 + 0.078 * travel * factor);
-  motion?.offsets.forEach((delta, k) => layers[k].add(delta));
   const response = [1, 1, 1];
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
@@ -206,6 +208,7 @@ export function surface(
       v[i] += layers[k].x * w;
       v[i + 1] += layers[k].y * w;
       v[i + 2] += layers[k].z * w;
+      motion?.displace(v, i, k, w);
     }
     const flow = masks[j + 2] * response[2] * Math.tanh(chart[i] / 0.063);
     v[i] += outward.x * flow;

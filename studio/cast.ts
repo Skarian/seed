@@ -1,10 +1,10 @@
 import { review } from './comparison.ts';
 import { measureLabel, fitMeasures } from './measure.ts';
-import { Quaternion, Vector3 } from 'three';
+import { MathUtils, Quaternion, Vector3 } from 'three';
 import type { Asset, Shape, State, App, View, Actor, Rig } from './types.ts';
 import { AnnyRig, prepareCharacter, groundPose, mirrorPose } from './character/posing.ts';
 import { library } from './library.ts';
-import { compose } from './poses.ts';
+import { compose, sway } from './poses.ts';
 import { weights, surface } from './surface.ts';
 import { meetPalm } from './support.ts';
 import { $, defaults } from './panel.ts';
@@ -104,54 +104,79 @@ export function castAction(app: App, asset: Asset, id: string) {
   Object.assign(app, prepare(asset, s));
 }
 
-// Resolve the transient lag in world space before applying contact. Each
-// patch follows its own attachment with a critically damped spring. Nothing
-// transient enters the saved pose or the reference export.
+// Six attachments and six independent contact loads. Keep transient state
+// outside the study so reopening or exporting always uses the settled mesh.
 let motionFrame = 0;
 const movement = new WeakMap<
-  App['rig'],
-  { time: number; dragging: boolean; anchors: Vector3[]; offsets: Vector3[]; velocity: Vector3[] }
+  Rig,
+  {
+    time: number;
+    dragging: boolean;
+    anchors: Vector3[];
+    offsets: Vector3[];
+    velocity: Vector3[];
+  }
 >();
-function inertia(rig: Rig, s: Actor, quality: boolean, stop: boolean) {
-  const shape = s.shape;
+export function inertia(
+  rig: Rig,
+  s: Pick<Actor, 'pose' | 'shape' | 'seated'>,
+  quality: boolean,
+  stop: boolean,
+  now = performance.now(),
+) {
+  const { shape, pose } = s;
   const scale = shape.height / 170;
-  rig.apply(s.pose);
-  const anchors = ['spine03', 'root', 'spine02'].map((key, k) =>
-    rig
-      .position(key)
-      .add(
-        new Vector3(0, 0, [0.132, -0.1, 0.163][k] * scale).applyQuaternion(
-          rig.nodes[key].getWorldQuaternion(new Quaternion()),
-        ),
-      ),
-  );
-  const now = performance.now();
+  rig.apply(pose);
   const previous = movement.get(rig);
-  const moving = !stop && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const elapsed = previous ? (now - previous.time) * 0.001 : 0;
   const running =
-    previous && moving && (!quality || previous.dragging) && now - previous.time < 500;
-  const dt = running ? Math.max(0.002, (now - previous.time) * 0.001) : 0;
-  const vectors = () => Array.from({ length: 9 }, () => new Vector3());
+    previous &&
+    !stop &&
+    (!quality || previous.dragging) &&
+    elapsed >= 0 &&
+    (elapsed < 0.5 || !previous.dragging);
+  const dt = elapsed >= 0.5 ? 1 / 60 : Math.max(0.001, elapsed);
+  const vectors = (length = 12) => Array.from({ length }, () => new Vector3());
   const offsets = running ? previous.offsets : vectors();
-  const velocity = running ? previous.velocity : vectors();
-  const next = { time: now, dragging: moving && !quality, anchors, offsets, velocity };
+  const velocity = running ? previous.velocity : vectors(6);
+  const anchors = vectors();
+  const next = { time: now, dragging: !stop && !quality, anchors, offsets, velocity };
   movement.set(rig, next);
-  const motion = { active: false, offsets: offsets.slice(0, 3), respond };
-  function step(k: number, soft: number) {
+  const motion = { active: false, offsets: offsets.slice(0, 6), respond, displace };
+
+  // Solve the damped oscillator exactly over a linearly moving attachment.
+  // Velocity is stored in world space. Constant-speed motion therefore
+  // stops dragging the tissue behind the body once acceleration ends.
+  function step(
+    i: number,
+    soft: number,
+    rate: number,
+    damping: number,
+    amount: number,
+    limit: number,
+  ) {
     if (!running) return;
-    const frequency = 42 - 23 * soft;
-    const decay = Math.exp(-frequency * dt);
-    const x = offsets[k],
-      v = velocity[k];
-    const delta = previous.anchors[k].sub(anchors[k]);
-    x.addScaledVector(delta, (k < 3 ? 0.37 : 0.68) * soft).clampLength(
-      0,
-      scale * soft * (k < 3 ? 0.024 : 0.014),
-    );
-    const slope = v.clone().addScaledVector(x, frequency);
-    x.addScaledVector(slope, dt).multiplyScalar(decay);
-    v.addScaledVector(slope, -frequency * dt).multiplyScalar(decay);
-    if (x.length() + v.length() / frequency > 0.00032 * scale) {
+    const x = offsets[i],
+      v = velocity[i];
+    const drive = anchors[i]
+      .clone()
+      .sub(previous.anchors[i])
+      .multiplyScalar(amount / dt);
+    const decay = rate * damping;
+    const omega = rate * Math.sqrt(1 - damping * damping);
+    const envelope = Math.exp(-decay * dt);
+    const cos = envelope * Math.cos(omega * dt);
+    const sin = (envelope * Math.sin(omega * dt)) / omega;
+    v.sub(drive);
+    const start = x.clone();
+    x.multiplyScalar(cos + decay * sin).addScaledVector(v, sin);
+    v.multiplyScalar(cos - decay * sin)
+      .addScaledVector(start, -rate * rate * sin)
+      .add(drive);
+    const radius = scale * soft * limit;
+    x.clampLength(0, radius);
+    v.clampLength(0, radius * rate);
+    if (x.length() + v.length() / rate > 0.00018 * scale) {
       motion.active = true;
       next.dragging = true;
     } else {
@@ -159,25 +184,90 @@ function inertia(rig: Rig, s: Actor, quality: boolean, stop: boolean) {
       v.setScalar(0);
     }
   }
-  // Let a released patch recover independently of its opposite side,
-  // even when a hand moves while the torso stays perfectly still.
-  function respond(force: Vector3, k: number, soft: number) {
-    const i = 3 + k;
-    anchors[i] = force.clone();
-    step(i, soft);
-    force.add(offsets[i]);
+  // The abdomen shares more motion across its midline than the paired
+  // attachments on the pelvis and chest.
+  function displace(v: Float32Array, i: number, k: number, w: number) {
+    if (!w || !motion.active) return;
+    const width = [0.107, 0.056, 0.044][k];
+    const chart = rig.prepared.asset.chart;
+    const side = MathUtils.smoothstep(chart[i], -width, width);
+    const depth = k === 1 ? -chart[i + 2] : chart[i + 2];
+    const travel = w * (0.38 + 0.72 * MathUtils.smoothstep(depth, 0.027, 0.119));
+    const a = motion.offsets[2 * k],
+      b = motion.offsets[2 * k + 1];
+    v[i] += travel * (a.x + (b.x - a.x) * side);
+    v[i + 1] += travel * (a.y + (b.y - a.y) * side);
+    v[i + 2] += travel * (a.z + (b.z - a.z) * side);
   }
-  step(0, shape.bellySoft);
-  step(1, shape.gluteSoft);
-  step(2, shape.bustSoft * (1 - 0.6 * shape.firmness));
+  function respond(force: Vector3, k: number, soft: number) {
+    const i = 6 + k;
+    anchors[i].copy(force);
+    if (!running) return;
+    // Immediate elastic response plus a slower relaxation under sustained
+    // pressure. A released contact cannot pull tissue back past equilibrium.
+    const loading = force.lengthSq() > previous.anchors[i].lengthSq();
+    const t = dt / ((loading ? 0.023 : 0.046) * (1 + soft));
+    const memory = offsets[i]
+      .multiplyScalar(Math.exp(-t))
+      .addScaledVector(previous.anchors[i].clone().sub(force), (-Math.expm1(-t) * 0.6 * soft) / t)
+      .clampLength(0, 0.014 * scale * soft);
+    if (memory.length() > 0.00015 * scale) {
+      motion.active = true;
+      next.dragging = true;
+      force.add(memory);
+    } else memory.setScalar(0);
+  }
+  const softness = [shape.bellySoft, shape.gluteSoft, shape.bustSoft * (1 - 0.6 * shape.firmness)];
+  for (const [k, key] of ['spine03', 'root', 'spine02'].entries()) {
+    const rotation = rig.nodes[key].getWorldQuaternion(new Quaternion());
+    const normal = new Vector3(0, 0, 1).applyQuaternion(rotation);
+    for (const side of [-1, 1]) {
+      const i = 2 * k + Number(side > 0);
+      const soft = softness[k];
+      anchors[i]
+        .set(side * [0.065, 0.089, 0.084][k], 0, [0.132, -0.1, 0.163][k])
+        .multiplyScalar(scale)
+        .applyQuaternion(rotation)
+        .add(rig.position(key));
+      if (k === 1) {
+        const suffix = side > 0 ? '.L' : '.R';
+        const axis = rig
+          .position('lowerleg01' + suffix)
+          .sub(rig.position('upperleg01' + suffix))
+          .normalize();
+        anchors[i].addScaledVector(axis, 0.038 * scale);
+      }
+      step(
+        i,
+        soft,
+        [47, 52, 44][k] - soft * [23, 24, 24][k],
+        0.96 - soft * [0.29, 0.22, 0.39][k],
+        soft * [0.43, 0.36, 0.54][k],
+        [0.022, 0.018, 0.027][k],
+      );
+      // Preserve the oscillator's state while restricting normal motion
+      // against the abdominal wall, pelvis and rib cage.
+      motion.offsets[i] = offsets[i]
+        .clone()
+        .addScaledVector(normal, -[0.68, 0.53, 0.41][k] * offsets[i].dot(normal));
+      if (k === 1 && s.seated) motion.offsets[i].y *= 0.12;
+    }
+  }
   return motion;
 }
-
 const partners = new WeakMap<Actor, ReturnType<typeof prepare>>();
-export function drawCast(app: App, asset: Asset, stage: View, quality: boolean, stop = false) {
+export function drawCast(
+  app: App,
+  asset: Asset,
+  stage: View,
+  quality: boolean,
+  stop = matchMedia('(prefers-reduced-motion: reduce)').matches,
+  sample?: number,
+) {
   cancelAnimationFrame(motionFrame);
+
   const { state: s, rig, mask, prepared } = app;
-  const drift = inertia(rig, s, quality, stop);
+  const drift = inertia(rig, s, quality, stop, sample);
   let moving = false;
   let partner: Rig | undefined;
   stage.other.visible = Boolean(s.partner);
@@ -192,7 +282,7 @@ export function drawCast(app: App, asset: Asset, stage: View, quality: boolean, 
     if (s.contact && touching(second, rig)) partner = second;
     const pressure = s.contact && touching(rig, second);
     if (stage.cached !== s.partner || pressure) {
-      const animation = inertia(second, s.partner, quality, stop);
+      const animation = inertia(second, s.partner, quality, stop, sample);
       const result = surface(
         other.prepared,
         second,
@@ -204,7 +294,7 @@ export function drawCast(app: App, asset: Asset, stage: View, quality: boolean, 
         pressure ? rig : undefined,
       );
       moving = animation.active;
-      const redraw = stage.cached !== s.partner && !pressure;
+      const redraw = !pressure;
       stage.update(
         result,
         second.position('root'),
@@ -233,13 +323,36 @@ export function drawCast(app: App, asset: Asset, stage: View, quality: boolean, 
       : undefined,
   );
   if (snapshot) result.vertices.set(snapshot);
-  if (drift.active || moving)
+  if (sample === undefined && (drift.active || moving))
     motionFrame = requestAnimationFrame(() => {
       drawCast(app, asset, stage, quality);
       stage.render();
     });
   stage.update(result, rig.position('root'), s.shape.height / 170, quality && !drift.active);
   stage.figure.material.color.set(stage.palette[s.color]);
+}
+
+export function previewMotion(app: App, asset: Asset, stage: View) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches)
+    return app.message('Motion preview is off while reduced motion is enabled');
+  let sample = 0,
+    last = performance.now();
+  function frame() {
+    const state = { ...app.state, pose: sway(app.rig, app.state, sample / 1000) };
+    if (sample >= 1350) drawCast(app, asset, stage, true, true);
+    else {
+      drawCast({ ...app, state }, asset, stage, false, sample === 0, sample);
+      app.rig.apply(app.state.pose);
+      motionFrame = requestAnimationFrame(() => {
+        const now = performance.now();
+        sample += Math.min(42, (now - last) / 2);
+        last = now;
+        frame();
+      });
+    }
+    stage.render();
+  }
+  frame();
 }
 
 export function thumbnails(app: App, stage: View) {
