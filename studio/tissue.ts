@@ -127,7 +127,7 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
   apex.divideScalar(total);
   const width = 0.066 + 0.021 * drive + 0.012 * size + 0.014 * s.bustWidth;
   const depth = 0.058 + 0.015 * drive + 0.008 * size;
-  const height = 0.066 + 0.025 * drive + 0.014 * size;
+  const height = 0.066 + 0.025 * drive + 0.014 * size + 0.009 * Math.max(0, s.bustLift);
   const centerX = Math.max(width + 0.003, side * apex.x - 0.009);
   const centerZ = apex.y + 0.0025 - depth - 0.007 * drive;
   const compliance = 0.76 - 0.59 * s.firmness;
@@ -143,7 +143,7 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
     // A broader lower pole feeds into a sloping chest wall. Preserve
     // the rib attachment as tissue moves down and slightly outward.
     const lower = ease((0.3 - dy / height) / 0.86);
-    const span = width * (1 + 0.23 * compliance * lower - 0.09 * top);
+    const span = width * (1 + 0.23 * compliance * lower - (0.12 - 0.1 * s.upperPole) * top);
     const ratio = Math.hypot(
       (dx - 0.009 * compliance * lower) / span,
       dy / (height * (1 + 0.14 * top)),
@@ -156,8 +156,13 @@ function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
     const correction = w * (1 / Math.max(0.52, ratio) - 1);
     v[i] += side * dx * correction;
     // Spread high fullness over the ascending slope, away from the apex.
-    const rise = falloff((dy / height - 0.62) / 0.87) * falloff(dx / (1.3 * span));
-    const fill = 0.018 * ease(s.upperPole) * strength * border * rise * ease(dz / depth + 0.45);
+    const rise = falloff((dy / height - 0.56) / 0.78) * falloff(dx / (1.3 * span));
+    const fill =
+      (0.026 * ease(s.upperPole) + 0.019 * drive) *
+      strength *
+      border *
+      rise *
+      ease(dz / depth + 0.45);
     v[i + 1] -= dz * correction + fill;
     v[i + 2] += dy * correction;
   }
@@ -222,7 +227,11 @@ function seat(v: Float64Array, i: number, s: Shape, x: number, y: number, z: num
   const volume = s.seatDepth + 0.32 * bias;
   const rear = 0.083 * volume * Math.cos(angle) * (0.51 + 0.49 * ease(x / 0.067));
   v[i] += side * w * ease(x / 0.07) * (0.019 * volume + 0.047 * volume * roll * u);
-  v[i + 1] += w * rear;
+  // A broad upper attachment continues onto the lateral hip. Carry a
+  // smaller share of the added depth down through the proximal hamstring.
+  const iliac = falloff((x - 0.12) / 0.105) * falloff((y - 0.014) / 0.126);
+  const thigh = falloff((x - 0.123) / 0.096) * falloff((y + 0.154) / 0.115);
+  v[i + 1] += w * (rear + volume * (0.018 * iliac + 0.024 * thigh));
   v[i + 2] += w * (0.106 * volume * roll * h + 0.036 * s.seatLift);
 }
 export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {

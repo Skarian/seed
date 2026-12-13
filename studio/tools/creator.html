@@ -10,13 +10,13 @@
       }
       body {
         margin: 0;
-        background: #151719;
+        background: #101517;
         color: #f4f3ee;
         font:
           15px system-ui,
           sans-serif;
-        --gold: #ffcb62;
-        --line: #393c3e;
+        --gold: #a3f1d8;
+        --line: #354346;
         --sub: #adb3b6;
         height: 100dvh;
         display: flex;
@@ -49,7 +49,7 @@
       }
       .solid:hover {
         color: #141619;
-        background: #ffde98;
+        background: #d3fff2;
       }
       header,
       nav,
@@ -222,7 +222,7 @@
       aside {
         min-height: 0;
         overflow: auto;
-        background: #202326;
+        background: #192124;
         border-left: 1px solid var(--line);
         padding: 22px;
         scrollbar-width: thin;
@@ -298,7 +298,7 @@
         display: grid;
         place-items: center;
         background: #171a1d;
-        color: #ffcb62;
+        color: #a3f1d8;
         font-size: 20px;
       }
       #sheet {
@@ -393,17 +393,240 @@
           font-size: 11px;
         }
       }
+      body {
+        color-scheme: dark;
+      }
+      #stage.solo #render,
+      #stage #render {
+        background: radial-gradient(ellipse at 53% 44%, #526469 0%, #29353b 60%, #162025);
+      }
+      #stage.overlay #render {
+        background: none;
+      }
+      #render::before {
+        content: '';
+        position: absolute;
+        bottom: 2%;
+        height: 5%;
+        left: 25%;
+        right: 25%;
+        background: radial-gradient(ellipse, #070b0d8f, transparent 70%);
+        pointer-events: none;
+      }
+      .overlay #render::before {
+        display: none;
+      }
+      #stage #render small {
+        color: #d1e4e4;
+      }
+      #sample {
+        font-size: 10px;
+        color: var(--sub);
+        letter-spacing: 1px;
+      }
+      .tools {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 9px 20px;
+        background: #1c262a;
+        border-bottom: 1px solid var(--line);
+      }
+      .tools > * {
+        font-size: 13px;
+        min-width: 0;
+      }
+      .tools select,
+      .tools button {
+        padding: 8px;
+        background: #141b1e;
+      }
+      .tools a {
+        color: var(--gold);
+        text-decoration: none;
+        white-space: nowrap;
+        margin-left: auto;
+        font-weight: 600;
+      }
+      #zoom {
+        max-width: 115px;
+      }
+      #tabs {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0;
+        margin: 20px 0 12px;
+        background: #101719;
+        border-radius: 8px;
+        padding: 4px;
+      }
+      #tabs button {
+        border: 0;
+        font-size: 13px;
+        padding: 10px 0;
+        color: #c2ced0;
+      }
+      #tabs button.active {
+        background: #304845;
+        color: var(--gold);
+      }
+      #sliders label {
+        grid-template-columns: 1fr auto;
+        gap: 4px;
+        min-height: 68px;
+        font-size: 15px;
+        padding-top: 10px;
+      }
+      #sliders input {
+        grid-row: 2;
+        grid-column: 1/-1;
+        appearance: none;
+        height: 28px;
+        background: linear-gradient(90deg, var(--gold) var(--fill), #3a494e var(--fill)) center/100%
+          3px no-repeat;
+      }
+      #sliders input::-webkit-slider-thumb {
+        appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #e1fff6;
+        box-shadow: 0 0 0 4px #a3f1d825;
+      }
+      #sliders input:active::-webkit-slider-thumb {
+        box-shadow: 0 0 0 7px #a3f1d837;
+      }
+      output {
+        font-size: 14px;
+      }
+      #strip {
+        scrollbar-width: thin;
+        scrollbar-color: #465659 #151a1e;
+      }
+      #strip button {
+        max-width: 94px;
+        border-radius: 8px;
+      }
+      .scores .row {
+        flex-direction: column;
+        align-items: start;
+      }
+      .scores b {
+        font-size: 24px;
+        font-weight: 500;
+      }
+      @media (max-width: 790px) {
+        #sample {
+          display: none;
+        }
+        .tools {
+          padding: 4px 8px;
+          gap: 5px;
+        }
+        .tools > * {
+          font-size: 12px;
+        }
+        .tools button,
+        .tools select {
+          padding: 6px;
+        }
+        #zoom {
+          flex: 1;
+          max-width: 85px;
+        }
+        #tabs {
+          margin: 8px 0 4px;
+          position: sticky;
+          top: 0;
+          z-index: 3;
+        }
+        #sliders label {
+          min-height: 56px;
+        }
+        #strip button {
+          min-width: 42px;
+          max-width: 49px;
+        }
+        article {
+          height: 63%;
+        }
+        #name {
+          font-size: 15px;
+        }
+        .bar button {
+          padding: 8px 5px;
+        }
+        .bar {
+          padding: 5px 8px;
+        }
+      }
+      @media (max-width: 790px) and (max-height: 700px) {
+        article {
+          height: 65%;
+        }
+        header {
+          padding: 3px 8px;
+        }
+        #strip button {
+          height: 36px;
+        }
+        #strip span {
+          display: none;
+        }
+        aside {
+          padding: 6px 12px;
+        }
+      }
+      @media (orientation: landscape) and (max-height: 550px) {
+        main {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 260px;
+        }
+        header small,
+        #sample,
+        #hint,
+        #strip span {
+          display: none;
+        }
+        article {
+          height: 100%;
+        }
+        #strip button {
+          height: 33px;
+          min-width: 34px;
+        }
+        footer,
+        .bar,
+        .tools {
+          padding: 4px 8px;
+        }
+        .bar button,
+        footer button,
+        .tools button,
+        .tools select {
+          padding: 4px;
+          font-size: 12px;
+        }
+        #name {
+          font-size: 15px;
+        }
+        #id {
+          display: none;
+        }
+      }
     </style>
   </head>
   <body>
     <header>
-      <i></i><strong>FORMA</strong><small>Character lab</small
-      ><button id="save" class="solid">Export to studio ↗</button>
+      <i></i><strong>FORMA</strong><small>Character atelier</small
+      ><button id="save" class="solid">Export study ↗</button>
     </header>
     <main>
       <article>
         <div class="bar">
-          <div class="row"><small id="id"></small><span id="name"></span></div>
+          <div class="row">
+            <small id="id"></small><span id="name"></span><small id="sample"></small>
+          </div>
           <nav>
             <button data-view="0">Front</button><button data-view="1">Side</button
             ><button data-view="2">Back</button><button id="overlay">Overlay</button
@@ -415,34 +638,57 @@
             <div id="cut"><img id="photo" alt="Swimwear reference" /></div>
             <small>Reference</small>
           </div>
-          <div id="render"><small>Live mesh</small></div>
+          <div id="render"><small>Sculpt</small></div>
         </section>
+        <div class="tools">
+          <select id="pose" aria-label="Preview pose">
+            <option value="">Standing</option></select
+          ><select id="finish" aria-label="Sculpt finish">
+            <option value="b6bfc5">Platinum</option>
+            <option value="c79971">Bronze</option>
+            <option value="798e9d">Slate</option>
+            <option value="e4d9c8">Porcelain</option></select
+          ><button id="spin">Orbit</button
+          ><input type="range" min="1" max="3" step=".01" value="1" id="zoom" aria-label="Zoom" /><a
+            id="motion"
+            target="_blank"
+            rel="noopener"
+            >Motion &#8599;</a
+          >
+        </div>
         <footer>
           <nav><button id="women">Women</button><button id="men">Men</button></nav>
-          <small id="hint">Drag to orbit</small><button id="sheet">Full sheet ↗</button>
+          <small id="hint">Tap to focus &#183; Drag to orbit</small
+          ><button id="sheet">Full sheet ↗</button>
         </footer>
         <div id="strip"></div>
       </article>
       <aside>
         <div class="row">
-          <h2>Body</h2>
+          <h2>Sculpt</h2>
           <button id="base">Neutral</button><button id="reset">Restore fit</button>
         </div>
 
-        <div class="metric">
-          <div class="scores">
-            <div class="row"><small>Fit error</small><b id="fit"></b></div>
-            <div class="row"><small>Back error</small><b id="back"></b></div>
-          </div>
-        </div>
+        <nav id="tabs">
+          <button data-zone="0" class="active">Build</button><button data-zone="1">Upper</button
+          ><button data-zone="2">Core</button><button data-zone="3">Legs</button>
+        </nav>
         <div id="sliders"></div>
         <div class="metric">
+          <div class="scores">
+            <div class="row"><small>Front + side</small><b id="fit"></b></div>
+            <div class="row"><small>Back</small><b id="back"></b></div>
+          </div>
+        </div>
+
+        <div class="metric">
           <p>
-            Mean width or depth error as a share of figure height. Lower is closer. Back widths are
-            excluded from fitting. Hair, stance and swimwear affect the measurements.
+            Standing measurements as a share of height. Back widths are held out. Heights are
+            estimates. Motion opens the original fit.
           </p>
           <p>
-            Height is estimated. Drag the model to rotate it. Double-tap a dial label to center.
+            Tap a region to zoom in. Drag to rotate or pan vertically. Pinch to zoom. Double-tap a
+            label to reset its dial.
           </p>
         </div>
       </aside>

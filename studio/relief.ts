@@ -16,7 +16,7 @@ const ramp = (t: number) => Math.max(0, Math.min(1, t));
 export function kneeRelief(x: number, y: number, z: number) {
   const knee = x - 0.143 + 0.09 * (y + 0.433);
   const shin = ramp((z - 0.019) / 0.052) * bell(knee / 0.036);
-  const patella = shin * (0.011 * bell((y + 0.422) / 0.032) - 0.002 * bell((y + 0.461) / 0.019));
+  const patella = shin * (0.013 * bell((y + 0.422) / 0.032) - 0.002 * bell((y + 0.461) / 0.019));
   const tibia = shin * 0.003 * bell((y + 0.574) / 0.124) * bell(knee / 0.019);
   const condyle =
     0.0035 *
@@ -118,7 +118,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const spine =
       rear *
       bell((y - 0.292) / 0.219) *
-      (0.003 * bell((x - 0.033) / 0.028) - 0.0028 * bell(x / 0.016));
+      (0.0038 * bell((x - 0.033) / 0.028) - 0.0035 * bell(x / 0.016));
     const sacrum = -rear * 0.003 * bell((x - 0.048) / 0.018) * bell((y - 0.015) / 0.022);
     const crest =
       front * 0.0045 * bell((x - 0.124) / 0.026) * bell((y - 0.046 - 0.55 * (x - 0.124)) / 0.028);
@@ -137,7 +137,8 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       rear *
       (0.011 * bell((x - 0.047) / 0.037) * bell((y - 0.169) / 0.24) -
         0.007 * bell(x / 0.021) * bell((y - 0.246) / 0.227) +
-        0.012 * bell((x - 0.112) / 0.061) * bell((y - 0.338) / 0.109));
+        0.015 * bell((x - 0.112) / 0.061) * bell((y - 0.338) / 0.109) +
+        0.009 * bell((x - 0.064 + (y - 0.445) * 0.52) / 0.041) * bell((y - 0.446) / 0.089));
     const thigh = thighRelief(x, y, z);
     // Bony landmarks remain visible at low muscle tone. Coordinates follow
     // the neutral material chart, so changing limb length carries them along.
@@ -147,7 +148,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       bell((y + 0.846 + 0.3 * (x - 0.175)) / 0.026) *
       bell((z + 0.014) / 0.029);
     const elbow =
-      0.005 * bell((x - 0.356) / 0.036) * bell((y - 0.257) / 0.032) * ramp((0.01 - z) / 0.03);
+      0.006 * bell((x - 0.356) / 0.036) * bell((y - 0.257) / 0.032) * ramp((0.01 - z) / 0.03);
     const socket = 0.004 * bell((x - 0.171) / 0.031) * bell((y - 0.499) / 0.027) * bell(z / 0.048);
     const notch = 0.004 * bell(x / 0.019) * bell((y - 0.481) / 0.022) * front;
     const bone = kneeRelief(x, y, z) + ankle + elbow + socket + torso - notch;

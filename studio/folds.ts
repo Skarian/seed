@@ -227,7 +227,8 @@ export function fairLap(
 // also reaches the ribcage. Resolve along their common normal, sharing
 // displacement between both surfaces and fading the patch tangentially.
 export function tuck(v: Float32Array, rig: Rig, size: number, final = false) {
-  const padding = final ? 0.009 : 0.015;
+  const mass = MathUtils.smoothstep(rig.prepared.model.settings.lowerFold, 0.06, 0.26);
+  const padding = (final ? 0.009 : 0.015) + (final ? 0.012 : 0.006) * mass;
   let folded = false;
   const { chart } = rig.prepared.asset;
   const spine = rig.position('spine02'),
@@ -254,7 +255,7 @@ export function tuck(v: Float32Array, rig: Rig, size: number, final = false) {
         z = chart[i + 2];
       if (z < 0.005 || Math.abs(x) > 0.218) continue;
       if (y < -0.145 && y > -0.445 && x > 0 === (side === 'L')) thigh.push(i);
-      if (y > 0.095 && y < 0.485) torso.push(i);
+      if (y > 0.025 && y < 0.485) torso.push(i);
     }
     compress(thigh, torso, n, flex);
     if (final) fair(side, flex, crease);
@@ -287,7 +288,7 @@ export function tuck(v: Float32Array, rig: Rig, size: number, final = false) {
     for (const [i, d] of load) {
       const y = chart[i + 1];
       const fade =
-        MathUtils.smoothstep(Math.abs(y), 0.112, 0.211) *
+        MathUtils.smoothstep(Math.abs(y), 0.112 - 0.095 * mass, 0.211 - 0.135 * mass) *
         (1 - MathUtils.smoothstep(Math.abs(y), 0.367, 0.44));
       p.fromArray(v, i)
         .addScaledVector(n, (y > 0 ? -0.23 : 0.77) * flex * fade * Math.min(d, 0.08 * size))
@@ -307,9 +308,15 @@ export function tuck(v: Float32Array, rig: Rig, size: number, final = false) {
         0,
         1 - (x / 0.04) ** 2 - ((y + 0.109) / 0.06) ** 2 - ((z + 0.02) / 0.057) ** 2,
       );
-      const wall = Math.max(0, 1 - ((y - 0.2) / 0.113) ** 2 - ((x - 0.069) / 0.108) ** 2);
+      const wall = Math.max(
+        0,
+        1 - ((y - 0.2) / (0.113 + 0.067 * mass)) ** 2 - ((x - 0.069) / 0.108) ** 2,
+      );
       const seam = Math.max(0, 1 - ((y + 0.012) / 0.153) ** 2 - ((x - 0.15) / 0.089) ** 2);
+      const axilla =
+        1 - ((x - 0.155) / 0.045) ** 2 - ((y - 0.387) / 0.048) ** 2 - ((z + 0.016) / 0.066) ** 2;
       const w = Math.max(
+        mass * flex * axilla,
         flex * cleft,
         MathUtils.smoothstep(z, 0.012, 0.064) * Math.max(flex * wall, crease * seam),
       );

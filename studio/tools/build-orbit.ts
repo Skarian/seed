@@ -1,3 +1,4 @@
+import { lineup } from './lineup.ts';
 import { body, dials } from '../creator.ts';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
@@ -270,16 +271,21 @@ function retarget(
 const group = process.argv[2];
 let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
 if (group) {
-  if (!/^[FM][12]$/.test(group)) throw Error('Expected F1, F2, M1 or M2');
+  const wave = /^W[1-4]$/.test(group);
+  if (!wave && !/^[FM][12]$/.test(group)) throw Error('Invalid orbit group');
   const preset = S.Object({
     name: S.String({ pattern: '^[A-Za-z ]+$' }),
     gender: S.Number(),
     height: S.Number(),
-    values: S.Array(S.Number(), { minItems: dials.length, maxItems: dials.length }),
+    values: S.Array(S.Number(), { minItems: 13, maxItems: dials.length }),
   });
   const options = builds.map((_, i) => {
-    const id = group[0] + String(i + 1 + 5 * (Number(group[1]) - 1)).padStart(2, '0');
-    const data: unknown = JSON.parse(fs.readFileSync('.local/creator/' + id + '.json', 'utf8'));
+    const id = wave
+      ? lineup[5 * (Number(group[1]) - 1) + i].id
+      : group[0] + String(i + 1 + 5 * (Number(group[1]) - 1)).padStart(2, '0');
+    const data: unknown = JSON.parse(
+      fs.readFileSync((wave ? '.local/wave2/' : '.local/creator/') + id + '.json', 'utf8'),
+    );
     if (!Check(preset, data)) throw Error('Invalid character ' + id);
     builds[i] = body(data.gender, data.height, data.values);
     return '<option value="' + i + '">' + id + ' ' + data.name + '</option>';

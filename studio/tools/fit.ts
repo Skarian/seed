@@ -4,6 +4,9 @@ import { Matrix } from 'ml-matrix';
 import fs from 'node:fs';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
+import { lineup } from './lineup.ts';
+const wave = process.argv.includes('--wave2');
+const folder = wave ? '.local/wave2/' : '.local/creator/';
 const schema = S.Record(
   S.String(),
   S.Array(
@@ -17,7 +20,7 @@ const schema = S.Record(
     { minItems: 3, maxItems: 3 },
   ),
 );
-const targets: unknown = JSON.parse(fs.readFileSync('.local/creator/targets.json', 'utf8'));
+const targets: unknown = JSON.parse(fs.readFileSync(folder + 'targets.json', 'utf8'));
 if (!Check(schema, targets)) throw Error('Invalid measurements');
 const names = [
   'Marisol',
@@ -48,9 +51,25 @@ const heights = [
 
 type Target = (number | null)[];
 function error(pred: number[], target: Target) {
-  return target.map((v, i) =>
+  const residual = target.map((v, i) =>
     v == null ? 0 : (pred[i] - v) * (i < 21 ? 1 : i >= 31 ? 0.96 : i % 2 === 0 ? 0.88 : 0.55),
   );
+  // Compare changes in slope along the front and rear profile independently.
+  // Position and linear tilt cancel in the second difference.
+  if (target.length === 41)
+    for (const [a, b, c, t] of [
+      [11, 12, 13, 1 / 3],
+      [13, 14, 15, 0.5],
+      [14, 15, 16, 5 / 9],
+      [15, 16, 17, 2 / 7],
+    ]) {
+      if ([a, b, c].some((j) => target[j] == null || target[j + 20] == null)) continue;
+      for (const side of [-1, 1]) {
+        const edge = (j: number) => residual[j] * 0.5 + (side * residual[j + 20]) / 0.96;
+        residual.push(0.86 * (edge(b) - (1 - t) * edge(a) - t * edge(c)));
+      }
+    }
+  return residual;
 }
 function score(pred: number[], target: Target) {
   return (
@@ -59,10 +78,11 @@ function score(pred: number[], target: Target) {
   );
 }
 for (const [id, views] of Object.entries(targets)) {
-  if (!/^[FM](0[1-9]|10)$/.test(id)) throw Error('Invalid subject');
+  const study = wave ? lineup.find((x) => x.id === id) : undefined;
+  if (wave ? !study : !/^[FM](0[1-9]|10)$/.test(id)) throw Error('Invalid subject');
   const g = Number(id.startsWith('F')),
     idx = +id.slice(1) - 1 + 10 * (1 - g),
-    h = heights[idx];
+    h = study?.height ?? heights[idx];
   if (
     views[0].extra.length !== 10 ||
     views[1].extra.length !== 10 ||
@@ -96,23 +116,35 @@ for (const [id, views] of Object.entries(targets)) {
   const base = sample(neutral);
   // Approximate tone from the art direction of each synthetic sheet. A
   // silhouette alone cannot distinguish a muscular frame from a softer one.
-  const tone = [
-    0.32, -0.42, 0.85, -0.23, -0.45, 0.18, -0.48, 0.03, 0.74, 0.08, 0.78, -0.29, 0.34, 0.81, -0.15,
-    0.98, -0.05, -0.48, 0.65, 0.55,
-  ][idx];
+  const tone =
+    study?.muscle ??
+    [
+      0.32, -0.42, 0.85, -0.23, -0.45, 0.18, -0.48, 0.03, 0.74, 0.08, 0.78, -0.29, 0.34, 0.81,
+      -0.15, 0.98, -0.05, -0.48, 0.65, 0.55,
+    ][idx];
   const prior = neutral.slice();
   prior[1] = tone;
   // The front width is usually occluded by the arms. Use a soft size
   // estimate from each sheet alongside the measured profile.
-  if (g) prior[3] = [0.28, 0.06, 0.22, 0.51, 0.04, 0.49, 0.22, 0.17, 0.32, 0.76][idx];
-  prior[12] = [
-    0.08, -0.34, -0.35, 0.56, -0.19, 0.05, 0.48, -0.25, 0.13, -0.07, -0.45, 0.72, -0.51, -0.24, 0.1,
-    -0.55, 0.21, -0.33, 0.47, -0.27,
-  ][idx];
+  if (g)
+    prior[3] = study
+      ? Math.min(0.85, Math.max(-0.34, ((measured[12] ?? 0) - (measured[13] ?? 0)) * 10 - 0.04))
+      : [0.28, 0.06, 0.22, 0.51, 0.04, 0.49, 0.22, 0.17, 0.32, 0.76][idx];
+  prior[12] =
+    study?.fat ??
+    [
+      0.08, -0.34, -0.35, 0.56, -0.19, 0.05, 0.48, -0.25, 0.13, -0.07, -0.45, 0.72, -0.51, -0.24,
+      0.1, -0.55, 0.21, -0.33, 0.47, -0.27,
+    ][idx];
   const penalty: number[] = neutral.map((_, i) =>
     i === 1 ? 0.0024 : i === 12 ? 0.00095 : 0.00004,
   );
   if (g) penalty[3] = 0.0019;
+  penalty[13] = 0.00034;
+  penalty[14] = 0.00036;
+  penalty[15] = 0.00021;
+  // Firmness is a dynamic property. Keep it neutral in a static fit.
+  penalty[16] = 1;
   // Prefer editable headroom when two silhouettes fit almost equally well.
   const edge = 0.000065;
   const lambda = 0.00003;
@@ -127,6 +159,7 @@ for (const [id, views] of Object.entries(targets)) {
     for (let it = 0; it < 7; it++) {
       // Bounded least squares on a local finite-difference approximation. Re-evaluate each proposed step on the actual mesh.
       const cols = x.map((v, i) => {
+        if (i === 16) return error(pred, target).fill(0);
         const u = x.slice(),
           d = v > 0.88 ? -0.1 : 0.1;
         u[i] += d;
@@ -167,13 +200,30 @@ for (const [id, views] of Object.entries(targets)) {
   };
   const first = refine(prior);
   const second = refine(neutral.map((_, i) => (i === 0 ? 0.7 : i === 1 ? 0.85 : 0)));
-  const { x, pred } = first.loss <= second.loss ? first : second;
-  const { result: mesh } = sculpt(asset, g, h, x, { stance, reach });
-  sub.update(mesh.vertices, mesh.settings);
-  assertClear('Body');
+  const { x } = first.loss <= second.loss ? first : second;
+  // Keep the fitted shape. If the arms collide, open both elbows in
+  // small increments while keeping the same wrist target.
+  let elbow = 0;
+  let pred: number[];
+  for (;;) {
+    const { result: mesh, profile } = sculpt(asset, g, h, x, { stance, reach, elbow });
+    sub.update(mesh.vertices, mesh.settings);
+    try {
+      assertClear('Body');
+      pred = profile;
+      break;
+    } catch (issue) {
+      if (!(issue instanceof Error) || !issue.message.includes('Body crossing') || elbow >= 0.18)
+        throw issue;
+      elbow += 0.02;
+    }
+  }
+
   const result = {
     id,
-    name: names[idx],
+    evaluation: study?.evaluation,
+    elbow,
+    name: study?.name ?? names[idx],
     gender: g,
     stance,
     reach,
@@ -194,5 +244,5 @@ for (const [id, views] of Object.entries(targets)) {
     ].map((v) => (v * 100).toFixed(2)),
     x.map((v) => Math.round(v * 100)).join(' '),
   );
-  fs.writeFileSync('.local/creator/' + id + '.json', JSON.stringify(result));
+  fs.writeFileSync(folder + id + '.json', JSON.stringify(result));
 }

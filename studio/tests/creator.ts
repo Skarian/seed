@@ -4,7 +4,7 @@ import { compose } from '../poses.ts';
 import { prepare } from '../cast.ts';
 import { surface } from '../surface.ts';
 import { library } from '../library.ts';
-import { asset, sub, enclosed } from './model.ts';
+import { asset, sub, enclosed, assertClear } from './model.ts';
 import { body, sculpt, dials } from '../creator.ts';
 import { initial, readStudy } from '../study.ts';
 for (const gender of [0, 1]) {
@@ -86,5 +86,18 @@ await test('Heavy creator builds retain volume when folding at the hips', () => 
       return enclosed(sub.positions, sub.triangles);
     });
     assert.ok(Math.max(...volumes) / Math.min(...volumes) < 1.02);
+  }
+});
+
+await test('Hands clear a broad pelvis in a narrow stance at both firmness limits', () => {
+  const values = dials.map(() => 0);
+  values[3] = 0.8;
+  values[6] = 0.9;
+  values[8] = 0.85;
+  for (const firmness of [-1, 1]) {
+    values[16] = firmness;
+    const fit = sculpt(asset, 1, 169, values, { stance: 0.13, reach: 0.25 });
+    sub.update(fit.result.vertices, fit.result.settings);
+    assertClear('Body');
   }
 });

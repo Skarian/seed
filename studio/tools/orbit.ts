@@ -1,3 +1,4 @@
+import { gestures } from './gestures.ts';
 import * as T from 'three';
 import { prepare } from '../cast.ts';
 import { inertia } from '../dynamics.ts';
@@ -185,35 +186,10 @@ window.onkeydown = (e) => {
   if (e.key === 'ArrowRight') step(1);
   if (e.key === 'ArrowLeft') step(-1);
 };
-const fingers = new Map<number, { x: number; y: number }>();
-const distance = () => {
-  const [a, b] = fingers.values();
-  return Math.hypot(a.x - b.x, a.y - b.y);
-};
-el.onpointerdown = (e) => {
-  if (fingers.size >= 2) return;
-  el.setPointerCapture(e.pointerId);
-  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-};
-el.onpointermove = (e) => {
-  const p = fingers.get(e.pointerId);
-  if (!p) return;
-  const d = fingers.size === 2 ? distance() : 0;
-  if (fingers.size === 1) {
-    angle -= (e.clientX - p.x) * 0.45;
-    pitch = Math.min(85, Math.max(-85, pitch + (e.clientY - p.y) * 0.35));
-  }
-  p.x = e.clientX;
-  p.y = e.clientY;
-  if (d > 2) zoom.valueAsNumber = (zoom.valueAsNumber * distance()) / d;
-  draw();
-};
-el.onpointerup = el.onpointercancel = el.onlostpointercapture = (e) => fingers.delete(e.pointerId);
-el.onwheel = (e) => {
-  e.preventDefault();
-  zoom.valueAsNumber = zoom.valueAsNumber * Math.exp(-e.deltaY * 0.001);
-  draw();
-};
+gestures(el, zoom, (dx, dy) => {
+  angle -= dx * 0.45;
+  pitch = Math.min(85, Math.max(-85, pitch + dy * 0.35));
+});
 function loop(t: number) {
   if (playing) {
     if (stamp)
@@ -226,6 +202,8 @@ function loop(t: number) {
   }
   requestAnimationFrame(loop);
 }
+if (/^#[0-4]$/.test(location.hash))
+  select('#build', HTMLSelectElement).value = location.hash.slice(1);
 show(0);
 play(playing);
 $('loading').remove();

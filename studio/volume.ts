@@ -397,12 +397,15 @@ export function recoverVolume(rig: Rig, v: Float32Array, seat: number | null) {
         .dot(up),
     ),
   );
-  const room = 1 - MathUtils.smoothstep(prepared.model.settings.hips, 0, 0.42);
-  const capacity = 0.018 + 0.026 * MathUtils.smoothstep(flex, -0.3 - 0.5 * room, -0.09);
+  const { hips, adipose } = prepared.model.settings;
+  const room = 1 - MathUtils.smoothstep(hips, 0, 0.42);
+  const capacity =
+    0.018 + (0.026 + 0.009 * adipose) * MathUtils.smoothstep(flex, -0.3 - 0.5 * room, -0.09);
+  const fraction = 0.19 + 0.035 * adipose;
   const limits: number[] = [];
   const shift = volume.map((n, k) => {
     const mobile = Math.max(1e-6, slope[k]);
-    const limit = MathUtils.clamp((0.19 * target[k]) / mobile, 0.018 * scale, capacity * scale);
+    const limit = MathUtils.clamp((fraction * target[k]) / mobile, 0.018 * scale, capacity * scale);
     limits.push(limit);
     const step = (target[k] - n) / mobile;
     return MathUtils.clamp(step, -0.018 * scale, limit);

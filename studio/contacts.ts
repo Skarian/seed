@@ -290,7 +290,7 @@ export function flexArm(v: Float32Array, rig: Rig, side: string, size: number) {
     .normalize();
   const dot = axis.dot(bend);
   const s = model.settings;
-  const amount = (1 - dot) * 0.5 * s.muscle * (1 - 0.67 * s.weight);
+  const amount = (1 - dot) * 0.5 * s.muscle * (1 - 0.67 * s.weight * (1 - 0.55 * s.relief));
   if (amount < 0.001) return;
   bend.addScaledVector(axis, -dot);
   const radial = new Vector3();
@@ -299,13 +299,13 @@ export function flexArm(v: Float32Array, rig: Rig, side: string, size: number) {
     const i = j * 3;
     radial.fromArray(v, i).sub(origin);
     const t = radial.dot(axis) / length;
-    const mask = Math.max(0, 1 - ((t - 0.54) / 0.405) ** 2) ** 2;
+    const mask = Math.max(0, 1 - ((t - 0.57 + 0.085 * amount) / 0.405) ** 2) ** 2;
     if (!mask) continue;
     radial.addScaledVector(axis, -t * length);
     const front = Math.min(1, Math.max(0, radial.dot(bend) / (0.035 * size)));
     const w = mask * amount;
     radial
-      .multiplyScalar(w * (0.13 + 0.16 * front))
+      .multiplyScalar(w * (0.08 + 0.22 * front))
       .addScaledVector(bend, w * front * 0.015 * size);
     v[i] += radial.x;
     v[i + 1] += radial.y;

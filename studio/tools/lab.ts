@@ -1,4 +1,5 @@
-﻿import * as T from 'three';
+import { gestures } from './gestures.ts';
+import * as T from 'three';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
 import { ambient, applyAmbient } from '../light.ts';
@@ -6,7 +7,10 @@ import { sculpt, dials } from '../creator.ts';
 import { unpack } from '../character/kernel.ts';
 import meta from '../character/anny.json' with { type: 'json' };
 import { initial, readStudy } from '../study.ts';
-import { subdivision } from '../surface.ts';
+import { prepare } from '../cast.ts';
+import { compose } from '../poses.ts';
+import { library } from '../library.ts';
+import { surface, subdivision } from '../surface.ts';
 import { $ } from '../panel.ts';
 const nums = S.Array(S.Number()),
   score = S.Array(S.Union([S.Number(), S.Null()]));
@@ -15,10 +19,12 @@ const schema = S.Array(
     id: S.String(),
     name: S.String(),
     gender: S.Number(),
+    evaluation: S.Optional(S.Boolean()),
+    elbow: S.Optional(S.Number()),
     stance: S.Number(),
     reach: S.Number(),
     height: S.Number(),
-    values: S.Array(S.Number(), { minItems: dials.length, maxItems: dials.length }),
+    values: S.Array(S.Number(), { minItems: 13, maxItems: dials.length }),
     target: score,
     back: score,
     boxes: S.Array(nums),
@@ -27,8 +33,12 @@ const schema = S.Array(
 );
 const input: unknown = JSON.parse($('#data').textContent ?? '');
 if (!Check(schema, input)) throw Error('Invalid lineup');
+for (const row of input) while (row.values.length < dials.length) row.values.push(0);
 const roster = input,
   edits = structuredClone(roster);
+const mode = $('#pose', HTMLSelectElement);
+for (const item of library)
+  if (!item.seat && !item.floor) mode.add(new Option(item.name, item.name));
 const bytes = Uint8Array.from(atob('BINARY_HERE'), (c) => c.charCodeAt(0));
 const asset = unpack(
   meta,
@@ -52,9 +62,9 @@ geo.setAttribute('position', new T.BufferAttribute(sub.positions, 3));
 const mesh = new T.Mesh(
   geo,
   new T.MeshStandardMaterial({
-    color: 0x88a4b8,
+    color: 0xb6bfc5,
     vertexColors: true,
-    roughness: 0.68,
+    roughness: 0.6,
     side: T.DoubleSide,
   }),
 );
@@ -76,15 +86,28 @@ let idx = 0,
   span = 1,
   mid = 0,
   depth = 0,
-  job = 0;
+  job = 0,
+  focus = 0,
+  pitch = 0,
+  zone = 0,
+  spin = 0;
+const region = [
+  [0, 1, 2, 13, 17],
+  [3, 12, 4, 14, 15],
+  [5, 6, 7, 8, 16],
+  [9, 10, 11],
+];
+const zoom = $('#zoom', HTMLInputElement);
 let built: ReturnType<typeof sculpt>;
 function draw() {
   const box = edits[idx].boxes[view],
     w = panel.clientWidth,
     h = panel.clientHeight;
   if (!w || !h) return;
-  const height = Math.min(h * 0.91, w * 1.92),
+  const height = Math.min(h * 0.91, w * 1.92) * zoom.valueAsNumber,
     scale = height / (box[3] - box[1]);
+  const shift = focus * height;
+  cut.style.top = h / 2 + shift + 'px';
   cut.style.width = (box[2] - box[0]) * scale + 'px';
   cut.style.height = height + 'px';
   photo.style.width = photo.naturalWidth * scale + 'px';
@@ -95,8 +118,13 @@ function draw() {
   cam.right = -cam.left;
   cam.bottom = -half;
   cam.top = half;
-  cam.position.set(Math.sin(yaw) * 4, mid, depth + Math.cos(yaw) * 4);
-  cam.lookAt(0, mid, depth);
+  const y = mid + focus * span;
+  cam.position.set(
+    Math.sin(yaw) * 4 * Math.cos(pitch),
+    y + 4 * Math.sin(pitch),
+    depth + Math.cos(yaw) * 4 * Math.cos(pitch),
+  );
+  cam.lookAt(0, y, depth);
   cam.updateProjectionMatrix();
   r.render(scene, cam);
 }
@@ -111,6 +139,13 @@ let shadeJob = 0;
 function refresh(dragging = false) {
   const entry = edits[idx];
   built = sculpt(asset, entry.gender, entry.height, entry.values, entry);
+  const active = library.find((x) => x.name === mode.value);
+  if (active) {
+    const { shape } = built;
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    built.pose = compose(prepared, active, shape, mask);
+    built.result = surface(prepared, rig, built.pose, mask, shape, false);
+  }
   const { result, profile } = built;
   clearTimeout(shadeJob);
   // Keep the previous shading during continuous input. Recompute once settled.
@@ -145,28 +180,25 @@ function controls() {
   const field = $('#sliders');
   field.replaceChildren();
   const labels = ['Height', ...dials];
-  const sections = new Map([
-    [0, 'Frame'],
-    [4, 'Torso'],
-    [7, 'Lower body'],
-  ]);
-  for (const i of [0, 1, 2, 13, 3, 12, 4, 5, 6, 7, 8, 9, 10, 11]) {
-    const label = labels[i],
-      section = sections.get(i);
-    if (section) {
-      const title = document.createElement('h3');
-      title.className = 'micro';
-      title.textContent = section;
-      field.append(title);
-    }
+  labels[4] = entry.gender ? 'Bust' : 'Chest';
+  labels[15] = entry.gender ? 'Lift' : 'Upper back';
+  for (const i of region[zone]) {
+    const label = labels[i];
     const row = document.createElement('label'),
       slider = document.createElement('input'),
       out = document.createElement('output');
     slider.type = 'range';
+    slider.setAttribute('aria-label', label);
     slider.min = i ? '-100' : '145';
     slider.max = i ? '100' : '210';
     slider.valueAsNumber = i ? Math.round(entry.values[i - 1] * 100) : entry.height;
     const update = () => {
+      slider.style.setProperty(
+        '--fill',
+        (100 * (slider.valueAsNumber - Number(slider.min))) /
+          (Number(slider.max) - Number(slider.min)) +
+          '%',
+      );
       out.textContent = slider.value + (i ? '' : 'cm');
     };
     slider.oninput = () => {
@@ -186,6 +218,7 @@ function controls() {
   }
 }
 function face(n: number) {
+  pitch = 0;
   view = n;
   yaw = [0, Math.PI / 2, Math.PI][n];
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-view]'))
@@ -197,6 +230,10 @@ function choose(i: number) {
   const entry = edits[i];
   $('#name').textContent = entry.name;
   $('#id').textContent = entry.id;
+  $('#sample').textContent = entry.evaluation ? 'Holdout' : 'Study';
+  const clip = $('#motion', HTMLAnchorElement);
+  clip.hidden = entry.evaluation === undefined;
+  clip.href = 'Forma-Orbit-W' + (1 + Math.floor(idx / 5)) + '.html#' + (idx % 5);
   photo.src = entry.photo;
   for (const b of document.querySelectorAll<HTMLButtonElement>('#strip button'))
     b.classList.toggle('active', b.title === entry.name);
@@ -237,9 +274,13 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-view]'))
 for (const id of ['overlay', 'solo'])
   $('#' + id).onclick = () => {
     const on = stage.classList.contains(id);
+    if (mode.value) {
+      mode.value = '';
+      refresh();
+    }
     stage.className = on ? '' : id;
-    for (const mode of ['overlay', 'solo'])
-      $('#' + mode).classList.toggle('active', stage.classList.contains(mode));
+    for (const key of ['overlay', 'solo'])
+      $('#' + key).classList.toggle('active', stage.classList.contains(key));
     face(view);
     layout();
   };
@@ -253,17 +294,73 @@ $('#reset').onclick = () => {
   edits[idx] = structuredClone(roster[idx]);
   choose(idx);
 };
-let last = 0;
-el.onpointerdown = (e) => {
-  el.setPointerCapture(e.pointerId);
-  last = e.clientX;
+function selectZone(n: number, detail = false) {
+  zone = n;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-zone]'))
+    b.classList.toggle('active', Number(b.dataset.zone) === zone);
+  zoom.valueAsNumber = detail ? [1, 1.85, 2.1, 1.65][n] : 1;
+  focus = detail ? [0, 0.204, 0.045, -0.19][n] : 0;
+  controls();
+  draw();
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('[data-zone]'))
+  b.onclick = () => selectZone(Number(b.dataset.zone), zone !== Number(b.dataset.zone));
+mode.onchange = () => {
+  stage.className = mode.value ? 'solo' : '';
+  $('#solo').classList.toggle('active', !!mode.value);
+  $('#overlay').classList.remove('active');
+  zoom.valueAsNumber = 1;
+  focus = 0;
+  pitch = 0;
+  refresh();
+  layout();
 };
-el.onpointermove = (e) => {
-  if (!el.hasPointerCapture(e.pointerId)) return;
-  yaw -= (e.clientX - last) * 0.012;
-  last = e.clientX;
+zoom.oninput = () => {
+  if (zoom.valueAsNumber === 1) focus = 0;
   draw();
 };
+$('#spin').onclick = () => {
+  const button = $('#spin');
+  if (spin) {
+    cancelAnimationFrame(spin);
+    spin = 0;
+    button.classList.remove('active');
+    return;
+  }
+  button.classList.add('active');
+  let last = performance.now();
+  function turn(t: number) {
+    yaw += Math.min(64, t - last) * 0.0006;
+    last = t;
+    draw();
+    spin = requestAnimationFrame(turn);
+  }
+  spin = requestAnimationFrame(turn);
+};
+$('#finish', HTMLSelectElement).onchange = () => {
+  mesh.material.color.set('#' + $('#finish', HTMLSelectElement).value);
+  draw();
+};
+el.addEventListener('pointerdown', () => {
+  if (spin) $('#spin').click();
+});
+gestures(
+  el,
+  zoom,
+  (dx, dy) => {
+    yaw -= dx * 0.012;
+    if (zoom.valueAsNumber > 1)
+      focus = T.MathUtils.clamp(
+        focus + dy / (0.91 * panel.clientHeight * zoom.valueAsNumber),
+        -0.4,
+        0.4,
+      );
+    else pitch = T.MathUtils.clamp(pitch + dy * 0.006, -1, 1);
+  },
+  (t) => {
+    if (!mode.value) selectZone(zoom.valueAsNumber > 1 ? 0 : t < 0.36 ? 1 : t < 0.56 ? 2 : 3, true);
+  },
+);
 $('#sheet').onclick = () => {
   const popup = window.open();
   if (!popup) return;
@@ -289,5 +386,10 @@ $('#save').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 };
 group(1);
+const start = roster.findIndex((x) => x.id === location.hash.slice(1));
+if (start >= 0) {
+  group(roster[start].gender);
+  choose(start);
+}
 layout();
 $('#loading').remove();
