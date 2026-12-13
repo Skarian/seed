@@ -316,7 +316,7 @@ export function surface(
   inspect?.('folds', v);
   anchor.set(v);
   smoothFolds(v, prepared.asset, rig);
-  fairChest(v, prepared.asset, shape);
+  fairChest(v, prepared.asset, shape, thorax);
   conserveTissue(rig, anchor, v, masks, factor, 'folds');
   inspect?.('cleanup', v);
   unfold(prepared, v);

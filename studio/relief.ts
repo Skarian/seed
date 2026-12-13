@@ -1,4 +1,4 @@
-import { MathUtils, Vector3 } from 'three';
+import { MathUtils, Vector3, type Quaternion } from 'three';
 import type { Asset, Shape } from './types.ts';
 
 export function reliefScale(s: Shape) {
@@ -215,7 +215,7 @@ type Patch = WeakMap<
 >;
 const caps: Patch = new WeakMap(),
   thighs: Patch = new WeakMap();
-export function fairChest(v: Float32Array, asset: Asset, s: Shape) {
+export function fairChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion) {
   const size = s.cupsize + 0.48 * s.projection;
   const strength =
     s.gender *
@@ -223,7 +223,92 @@ export function fairChest(v: Float32Array, asset: Asset, s: Shape) {
       ramp((size - 0.5) / 0.65),
       0.88 * MathUtils.smoothstep(size, 0.3, 0.56) * (1 - MathUtils.smoothstep(size, 0.73, 0.88)),
     );
-  if (strength) fair(v, asset, s.height / 170, caps, [strength, strength]);
+  if (!strength) return;
+  supportChest(v, asset, s, q);
+  fair(v, asset, s.height / 170, caps, [strength, strength]);
+}
+export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion) {
+  const size = s.cupsize + 0.48 * s.projection;
+  const support =
+    s.gender *
+    Math.max(0, s.bustGuide) *
+    MathUtils.smoothstep(size, 0.3, 0.56) *
+    (1 - MathUtils.smoothstep(size, 0.71, 0.9));
+  if (!support) return;
+  // Measure the valley against both mobile caps in the local chest frame.
+  // A fixed depth can invert the groove on a shallow chest.
+  const forward = new Vector3(0, 0, 1).applyQuaternion(q);
+  const p = new Vector3(),
+    { chart: c, folds } = asset;
+  const scale = s.height / 170;
+  function sample(lo: number, hi: number) {
+    let sum = 0,
+      total = 0;
+    for (let i = 0; i < c.length; i += 3) {
+      const x = Math.abs(c[i]),
+        y = c[i + 1];
+      if (x < lo || x >= hi || y < 0.325 || y > 0.396 || c[i + 2] < 0.08) continue;
+      const w = bell((y - 0.36) / 0.023);
+      sum += w * p.fromArray(v, i).dot(forward);
+      total += w;
+    }
+    return sum / Math.max(total, 1e-8);
+  }
+  const bridge = MathUtils.clamp((sample(0.076, 0.107) - sample(0, 0.018)) / scale, 0, 0.048);
+  // Support broadens the base at rib depth. Keep the apex free and
+  // round the inner corner where the lower fold meets the sternum.
+  const rows: number[] = [],
+    weights: number[] = [];
+  for (let j = 0; j < folds.length;) {
+    const row = j,
+      i = folds[j];
+    j += folds[j + 1] + 2;
+    const x = Math.abs(c[i]),
+      y = c[i + 1],
+      z = c[i + 2];
+    if (y < 0.23 || y > 0.48 || z < 0.015 || x > 0.18) continue;
+    const band = bell((y - 0.367) / 0.044);
+    const front = MathUtils.smoothstep(z, 0.04, 0.09);
+    const flank =
+      bell((z - 0.082) / 0.034) *
+      MathUtils.smoothstep(x, 0.109, 0.139) *
+      (1 - MathUtils.smoothstep(x, 0.145, 0.18));
+    const lift = 0.008 * bell((y - 0.316) / 0.033) * bell(x / 0.072) * front;
+    const depth = bridge * 0.92 * bell((y - 0.371) / 0.059) * bell(x / 0.036) * front;
+    const taper = 0.003 * band * bell((x - 0.12) / 0.024) * MathUtils.smoothstep(z, 0.065, 0.122);
+    p.set(Math.sign(c[i]) * 0.023 * band * flank, lift, depth - taper)
+      .applyQuaternion(q)
+      .multiplyScalar(support * scale);
+    v[i] += p.x;
+    v[i + 1] += p.y;
+    v[i + 2] += p.z;
+    if (z > 0.077 && x < 0.085 && y > 0.29 && y < 0.46) {
+      rows.push(row);
+      weights.push(
+        support *
+          0.7 *
+          (1 - MathUtils.smoothstep(x, 0.015, 0.085)) *
+          MathUtils.smoothstep(y, 0.29, 0.35) *
+          (1 - MathUtils.smoothstep(y, 0.404, 0.46)),
+      );
+    }
+  }
+  // Relax only the compressed midline rings. Read all neighbours
+  // before moving a ring so vertex ordering cannot bias either side.
+  const next = new Float32Array(rows.length * 3);
+  for (let pass = 0; pass < 7; pass++) {
+    for (const [a, row] of rows.entries()) {
+      const i = folds[row],
+        n = folds[row + 1];
+      for (let k = 0; k < 3; k++) {
+        let sum = 0;
+        for (let b = row + 2; b < row + 2 + n; b++) sum += v[folds[b] + k];
+        next[3 * a + k] = v[i + k] + weights[a] * (sum / n - v[i + k]);
+      }
+    }
+    for (const [a, row] of rows.entries())
+      for (let k = 0; k < 3; k++) v[folds[row] + k] = next[3 * a + k];
+  }
 }
 export function fairThighs(v: Float32Array, asset: Asset, scale: number, bends: number[]) {
   const flex = bends.map((b) => MathUtils.smoothstep(b, -0.55, 0.12));

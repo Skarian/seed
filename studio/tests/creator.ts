@@ -1,6 +1,7 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fairChest, fairThighs } from '../relief.ts';
+import { Quaternion, Vector3 } from 'three';
+import { fairChest, fairThighs, supportChest } from '../relief.ts';
 import { compose } from '../poses.ts';
 import { prepare } from '../cast.ts';
 import { surface } from '../surface.ts';
@@ -235,8 +236,8 @@ await test('A local ridge relaxes without transferring volume across the sternum
   assert.ok(tip);
   v[tip + 2] += 0.006;
   const volume = enclosed(v, asset.arrays.triangles);
-  fairChest(control, asset, shape);
-  fairChest(v, asset, shape);
+  fairChest(control, asset, shape, new Quaternion());
+  fairChest(v, asset, shape, new Quaternion());
   assert.ok(Math.abs(v[tip + 2] - control[tip + 2]) < 0.003);
   assert.ok(Math.abs(enclosed(v, asset.arrays.triangles) - volume) < 1);
   for (let i = 0; i < v.length; i += 3) {
@@ -277,4 +278,34 @@ await test('Hip flexion rounds an outer thigh ridge without moving the other leg
   }
   sub.update(v, shape);
   assertClear('Body');
+});
+
+await test('Compact support follows the chest frame and preserves wide and unsupported builds', () => {
+  const x = dials.map(() => 0);
+  x[3] = 0.13;
+  x[30] = 1;
+  const { result, shape } = sculpt(asset, 1, 170, x, { stance: 0.18, reach: 0.38 });
+  const v = result.vertices.slice(),
+    rotated = v.slice(),
+    q = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 1.2);
+  const p = new Vector3();
+  for (let i = 0; i < v.length; i += 3) p.fromArray(v, i).applyQuaternion(q).toArray(rotated, i);
+  supportChest(v, asset, shape, new Quaternion());
+  supportChest(rotated, asset, shape, q);
+  let width = 0,
+    midline = 0;
+  for (let i = 0; i < v.length; i += 3) {
+    p.fromArray(v, i).applyQuaternion(q);
+    assert.ok(p.distanceTo(new Vector3().fromArray(rotated, i)) < 1e-6);
+    const lateral = Math.abs(asset.chart[i]);
+    if (lateral < 0.02) midline = Math.max(midline, v[i + 2] - result.vertices[i + 2]);
+    if (lateral > 0.12) width = Math.max(width, Math.abs(v[i]) - Math.abs(result.vertices[i]));
+  }
+  assert.ok(width > 0.008 && midline > 0.002);
+  const controls: (typeof shape)[] = [{ bustGuide: 0 }, { cupsize: 1 }, { gender: 0 }];
+  for (const change of controls) {
+    const control = result.vertices.slice();
+    supportChest(control, asset, { ...shape, ...change }, new Quaternion());
+    assert.deepEqual(control, result.vertices);
+  }
 });
