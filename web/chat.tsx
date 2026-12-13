@@ -32,7 +32,6 @@ import { Button, IconButton, Notice, Spinner, icons, toast } from './ui.js';
 // Chat: talk through what to make; the assistant prepares requests and nothing runs until
 // they are approved. The view is keyed by chat, so switching chats starts clean.
 
-const welcomeHint = 'Describe what you want to create… use / for workflows and commands';
 let unsaved = '';
 
 export function Chat({ chatId }: { chatId?: string }) {
@@ -325,7 +324,7 @@ function ComposerBar(props: BarProps) {
           mentions={mentions.choices}
           onSubmit={submit}
           onFiles={(files) => !send.busy && void inputs.add(files)}
-          placeholder={isWelcome(chatId, chat) ? welcomeHint : 'What do you want to make?'}
+          placeholder="Ask anything. @ media, / workflows"
         />
         <Actions connection={connection} send={send} error={error} ready={ready}>
           <Button
