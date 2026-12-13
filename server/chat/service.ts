@@ -7,6 +7,7 @@ import type {
   ChatSettings,
   ChatView,
 } from '../../shared/contracts/chat.js';
+import { revising } from '../../shared/contracts/chat.js';
 import type { Mode } from '../../shared/contracts/common.js';
 import type { StudioPaths } from '../core/storage.js';
 import { errorMessage } from '../core/http.js';
@@ -216,8 +217,7 @@ export class Chats {
     );
     return this.commit(chat);
   }
-  /** Decides one request. An approved request starts at once; the review closes when every
-   *  request is denied or started. While the agent works, only the requests it edits wait. */
+  /** Approval starts a request immediately. The review closes once all are denied or started. */
   async decide(id: string, cardId: string, number: number, decision: 'approved' | 'denied') {
     const chat = this.store.get(id);
     if (decision === 'approved' && this.preparing.has(id))
@@ -233,8 +233,7 @@ export class Chats {
       throw Error('Review the current completed proposal.');
     const revision = latest(card);
     if (revision.job_ids.length) throw Error('This request already started.');
-    if (revision.run_id && chat.runs.some((r) => r.id === revision.run_id && r.state === 'running'))
-      throw Error('Wait for the assistant to finish this request.');
+    if (revising(chat, card, revision)) throw Error('Wait for the assistant to finish.');
     if (decision === 'approved' && !revision.approved_snapshot) {
       revision.notes = this.store.notes(chat, revision.request);
       revision.request.resolved_seeds = seeds(revision.request);

@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import type { ChatDetails } from '../../shared/contracts/chat.js';
 import { test, expect } from './support/seed.js';
 import { expectWorkerStatus, send } from './support/ui.js';
 
@@ -46,6 +47,35 @@ async function expectSteady(shown: Locator, gone: Locator) {
     await shown.page().waitForTimeout(100);
   }
 }
+
+test('feedback holds only that request until the reply ends', async ({ page, seed }) => {
+  seed.chat.say(request('Lake'), request('Forest'), { text: 'Two scenes.' }, 'until stopped');
+  await page.goto('/chat');
+  await send(page, 'Two scenes');
+  const lake = cards(page).first(),
+    forest = cards(page).last();
+  await expect(forest.getByRole('button', { name: 'Approve all 2' })).toBeVisible();
+  await lake.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Provide feedback' }).click();
+  await send(page, 'More mist');
+  await expect(lake.getByText('Revising')).toBeVisible();
+  await expect(lake.getByRole('button', { name: /Approve|Deny/ })).toHaveCount(0);
+  await expect(forest.getByRole('button', { name: /Approve all/ })).toHaveCount(0);
+  const url = '/api/v1/chats/' + new URL(page.url()).searchParams.get('chat');
+  const chat = await seed.api<ChatDetails>('GET', url);
+  const card = chat.groups[0]?.cards[0];
+  if (!card) throw Error('Missing request');
+  for (const decision of ['approved', 'denied'])
+    await expect(
+      seed.api('POST', url + '/cards/' + card.id + '/decision', { revision: 1, decision }),
+    ).rejects.toThrow('409');
+  await forest.getByRole('button', { name: 'Approve', exact: true }).click();
+  await page.getByRole('button', { name: 'Close GPU workers' }).click();
+  await expect(lake.getByText('Revising')).toBeVisible();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await lake.getByRole('button', { name: 'Deny' }).click();
+  await expect(lake.getByText('Denied')).toBeVisible();
+});
 
 test('decide on two requests one at a time, and retry the one that could not start', async ({
   page,

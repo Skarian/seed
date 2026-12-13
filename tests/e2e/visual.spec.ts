@@ -5,7 +5,7 @@ import type { ChatDetails } from '../../shared/contracts/chat.js';
 import type { JobRecord } from '../../shared/contracts/jobs.js';
 import { fixtureMedia } from './support/fixture-media.js';
 import { test, expect } from './support/seed.js';
-import { clickInSidebar, prompt, send, sidebar } from './support/ui.js';
+import { clickInSidebar, gate, prompt, send, sidebar } from './support/ui.js';
 
 const now = '2026-06-10T12:00:00Z';
 const shot = 'The camera tracks along the empty platform as the last carriage slips out of frame.';
@@ -58,12 +58,60 @@ test('Generate, sidebar, Library and the shot editor', async ({ page, seed }) =>
 async function captureChat(page: Page, state: string) {
   // The server measures the scripted turn on its own clock.
   await page
-    .getByRole('button', { name: /^(Worked for|Stopped after)/ })
+    .getByRole('button', { name: /^(Worked for|Stopped after|Working)/ })
     .locator('span.tabular-nums')
-    .evaluate((duration) => {
-      duration.textContent = '0s';
+    .evaluateAll((durations) => {
+      for (const duration of durations) duration.textContent = '0s';
     });
+  await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot('chat-' + state + '.png');
+}
+
+for (const edit of [true, false]) {
+  test('request feedback ' + (edit ? 'revised' : 'unchanged'), async ({ page, seed, isMobile }) => {
+    await page.goto('/chat');
+    await send(page, 'Frame a mountain lake.');
+    const cards = page.getByRole('article', { name: 'Text to image request' });
+    const original = cards.first();
+    const idle = page.getByRole('button', { name: 'Open chat: Mountain lake', exact: true });
+    await expect(original.getByText('Needs approval')).toBeVisible();
+    if (!isMobile) await expect(idle).toBeVisible();
+    if (edit) await captureChat(page, 'feedback-review');
+    const url = '/api/v1/chats/' + new URL(page.url()).searchParams.get('chat');
+    const chat = await seed.api<ChatDetails>('GET', url);
+    const card = chat.groups[0]?.cards[0];
+    if (!card) throw Error('Missing request');
+    const reply = gate();
+    if (edit)
+      seed.chat.say(
+        {
+          wait: reply.wait,
+          request: { request_id: card.id, prompt: 'A quiet mountain lake at sunset' },
+        },
+        { text: 'I changed the light.' },
+      );
+    else seed.chat.say({ wait: reply.wait, text: 'What time of day would you like?' });
+    try {
+      await original.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'Provide feedback' }).click();
+      await expect(original.getByRole('button', { name: 'Approve' })).toBeEnabled();
+      await send(page, edit ? 'Make it sunset.' : 'Change the light.');
+      await expect(original.getByText('Revising')).toBeVisible();
+      if (!isMobile)
+        await expect(page.getByRole('button', { name: /Open chat: .*Working/ })).toBeVisible();
+      if (edit) await captureChat(page, 'feedback-revising');
+    } finally {
+      reply.release();
+    }
+    await expect(
+      page.getByText(edit ? 'I changed the light.' : 'What time of day would you like?'),
+    ).toBeVisible();
+    await expect(cards.last().getByText('Needs approval')).toBeVisible();
+    await expect(cards).toHaveCount(edit ? 2 : 1);
+    if (edit) await expect(original.getByText('Replaced')).toBeVisible();
+    if (!isMobile) await expect(idle).toBeVisible();
+    await captureChat(page, edit ? 'feedback-revised' : 'feedback-unchanged');
+  });
 }
 
 test('pending messages after Stop', async ({ page, seed }) => {
@@ -77,11 +125,9 @@ test('pending messages after Stop', async ({ page, seed }) => {
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(page.getByRole('group', { name: 'Queued message 2 of 2, not sent' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled();
-  await page.mouse.move(0, 0);
   await captureChat(page, 'pending');
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
-  await page.mouse.move(0, 0);
   await captureChat(page, 'editing');
 });
 
