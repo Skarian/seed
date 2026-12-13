@@ -315,8 +315,8 @@ for (const [id, views] of Object.entries(targets)) {
       for (let j = 0; j <= 90; j++) {
         const distance = profile.edge[j] - ref.edge[j];
         loss +=
-          (j < ref.peak ? 1.5 : 2.1) *
-          (distance ** 2 + 24 * (profile.slope[j] - ref.slope[j]) ** 2);
+          (j < ref.peak ? 2.5 : 3.2) *
+          (distance ** 2 + 0.85 * Math.abs(distance) + 30 * (profile.slope[j] - ref.slope[j]) ** 2);
       }
       if (views[0].front && views[0].diagonal) {
         const sections = chestSections(asset, result.vertices);
@@ -325,15 +325,12 @@ for (const [id, views] of Object.entries(targets)) {
           for (const [j, measure] of measures.entries()) {
             if (measure == null) continue;
             const residual = Math.abs(measure - sections[key][j]);
-            loss += (key === 'front' ? 5 : 3.4) * residual * Math.min(5, residual);
+            loss += (key === 'front' ? 6.2 : 4.6) * residual * (0.55 + Math.min(5, residual));
           }
         }
       }
-      loss +=
-        60 * next[30] ** 2 +
-        185 * next[27] ** 2 +
-        35 * next[26] ** 2 +
-        1800 * (next[3] - original[3]) ** 2;
+      loss += 60 * next[30] ** 2 + 185 * next[27] ** 2 + 35 * next[26] ** 2;
+      loss += 1800 * (next[3] - original[3]) ** 2;
       loss += next.reduce((sum, v, i) => sum + 14 * (v - original[i]) ** 2 + 35 * v ** 8, 0);
       if (loss >= best) return;
       if (!Number.isFinite(best)) {
@@ -360,6 +357,8 @@ for (const [id, views] of Object.entries(targets)) {
         [13, 18],
         [23, 25],
         [24, 28],
+        [13, 24],
+        [14, 23],
         [26, 27],
         [3, 13],
       ]) {

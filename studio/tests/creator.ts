@@ -1,5 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fairChest } from '../relief.ts';
 import { compose } from '../poses.ts';
 import { prepare } from '../cast.ts';
 import { surface } from '../surface.ts';
@@ -211,4 +212,37 @@ await test('Inward support keeps the upper attachment and lower fold stable acro
       assert.ok(Math.abs(point.fold - sweep[0].fold) <= 1);
     }
   }
+});
+
+await test('A local ridge relaxes without transferring volume across the sternum', () => {
+  const x = dials.map(() => 0);
+  x[3] = 0.8;
+  x[13] = 0.75;
+  const { result, shape } = sculpt(asset, 1, 170, x, { stance: 0.18, reach: 0.4 });
+  const v = result.vertices.slice(),
+    control = v.slice();
+  let tip = 0;
+  for (let i = 0; i < v.length; i += 3) {
+    if (
+      asset.chart[i] < 0.055 ||
+      asset.chart[i] > 0.12 ||
+      asset.chart[i + 1] < 0.327 ||
+      asset.chart[i + 1] > 0.385
+    )
+      continue;
+    if (!tip || v[i + 2] > v[tip + 2]) tip = i;
+  }
+  assert.ok(tip);
+  v[tip + 2] += 0.006;
+  const volume = enclosed(v, asset.arrays.triangles);
+  fairChest(control, asset, shape);
+  fairChest(v, asset, shape);
+  assert.ok(Math.abs(v[tip + 2] - control[tip + 2]) < 0.003);
+  assert.ok(Math.abs(enclosed(v, asset.arrays.triangles) - volume) < 1);
+  for (let i = 0; i < v.length; i += 3) {
+    if (asset.chart[i] >= 0) continue;
+    for (let axis = 0; axis < 3; axis++) assert.equal(v[i + axis], control[i + axis]);
+  }
+  sub.update(v, shape);
+  assertClear('Body');
 });

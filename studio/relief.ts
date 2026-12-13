@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import type { Shape } from './types.ts';
+import type { Asset, Shape } from './types.ts';
 
 export function reliefScale(s: Shape) {
   return (
@@ -197,4 +197,109 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
     }
   };
+}
+
+// The crease pass can leave abrupt changes in curvature on the free surface.
+// Build oriented one-rings once, outside the per-frame pose loop.
+const caps = new WeakMap<
+  Asset,
+  {
+    index: number;
+    weight: number;
+    ring: number[];
+    normal: Vector3;
+    step: number;
+    side: number;
+    mobility: number;
+  }[]
+>();
+export function fairChest(v: Float32Array, asset: Asset, s: Shape) {
+  const strength = s.gender * ramp((s.cupsize + 0.48 * s.projection - 0.5) / 0.65);
+  if (!strength) return;
+  let points = caps.get(asset);
+  if (!points) {
+    const {
+      chart,
+      arrays: { triangles },
+    } = asset;
+    points = [];
+    const rings = new Map<number, number[]>();
+    for (let i = 0; i < chart.length; i += 3) {
+      const x = Math.abs(chart[i]),
+        y = chart[i + 1],
+        z = chart[i + 2];
+      const weight =
+        ramp((z - 0.076) / 0.045) *
+        ramp((y - 0.294) / 0.036) *
+        ramp((0.45 - y) / 0.06) *
+        (1 - ramp((x - 0.106) / 0.033) * ramp((y - 0.35) / 0.032)) *
+        ramp((x - 0.024) / 0.035) *
+        ramp((0.176 - x) / 0.04);
+      if (!weight) continue;
+      const ring: number[] = [];
+      rings.set(i, ring);
+      points.push({
+        side: Number(chart[i] > 0),
+        index: i,
+        weight,
+        ring,
+        normal: new Vector3(),
+        step: 0,
+        mobility: 0,
+      });
+    }
+    for (let t = 0; t < triangles.length; t += 3)
+      for (let j = 0; j < 3; j++)
+        rings
+          .get(3 * triangles[t + j])
+          ?.push(3 * triangles[t + ((j + 1) % 3)], 3 * triangles[t + ((j + 2) % 3)]);
+    caps.set(asset, points);
+  }
+  const p = new Vector3(),
+    u = new Vector3(),
+    w = new Vector3(),
+    sum = new Vector3(),
+    cross = new Vector3();
+  const scale = s.height / 170;
+  for (let pass = 0; pass < 7; pass++) {
+    // Use cotangent weights on irregular triangles. Cancel first-order
+    // volume change on each side independently so a contact stays local.
+    const flux = [0, 0],
+      area = [0, 0];
+    for (const point of points) {
+      const { index, ring, normal, weight } = point;
+      p.fromArray(v, index);
+      normal.setScalar(0);
+      sum.setScalar(0);
+      let total = 0,
+        patch = 0;
+      for (let j = 0; j < ring.length; j += 2) {
+        u.fromArray(v, ring[j]).sub(p);
+        w.fromArray(v, ring[j + 1]).sub(p);
+        cross.crossVectors(u, w);
+        const area2 = Math.max(cross.length(), 1e-6 * scale * scale);
+        const dot = u.dot(w);
+        const f = (w.lengthSq() - dot) / area2,
+          g = (u.lengthSq() - dot) / area2;
+        total += Math.abs(f) + Math.abs(g);
+        patch += area2;
+        sum.addScaledVector(u, f).addScaledVector(w, g);
+        normal.add(cross);
+      }
+      total = Math.max(total, 1e-6);
+      const size = normal.length();
+      point.mobility = patch / total;
+      normal.normalize();
+      point.step = sum.dot(normal) / total;
+      flux[point.side] += weight * size * point.step;
+      area[point.side] += weight * size * point.mobility;
+    }
+    for (const { index, normal, weight, step, mobility, side } of points)
+      p.fromArray(v, index)
+        .addScaledVector(
+          normal,
+          0.65 * strength * weight * (step - (mobility * flux[side]) / Math.max(area[side], 1e-18)),
+        )
+        .toArray(v, index);
+  }
 }

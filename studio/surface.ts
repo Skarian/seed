@@ -7,7 +7,7 @@ import {
 } from './volume.ts';
 import { bindAreas, unfold, supportHand } from './correctives.ts';
 import { standingMeasures } from './measure.ts';
-import { reliefMap } from './relief.ts';
+import { fairChest, reliefMap } from './relief.ts';
 import { smoothFolds, shapeFolds, tuck } from './folds.ts';
 import { tissueMasks } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
@@ -218,8 +218,7 @@ export function surface(
   const chestNormal = new Vector3(0, 0, 1).applyQuaternion(thorax);
   const load = Math.max(0, -layers[2].dot(chestNormal));
   layers[2].addScaledVector(chestNormal, 0.76 * load);
-  const outward = new Vector3(1, 0, 0).applyQuaternion(thorax);
-  outward.multiplyScalar(load * 0.51 + 0.078 * travel * factor);
+  const outward = new Vector3(load * 0.51 + 0.078 * travel * factor, 0, 0).applyQuaternion(thorax);
   // Limit combined gravity and rest-pose compensation when inverted.
   const support = 1 / Math.sqrt(1 + (layers[2].length() / (0.032 * factor)) ** 2);
   const inverted = smooth(0.28, 0.95, chestNormal.y);
@@ -317,6 +316,7 @@ export function surface(
   inspect?.('folds', v);
   anchor.set(v);
   smoothFolds(v, prepared.asset, rig);
+  fairChest(v, prepared.asset, shape);
   conserveTissue(rig, anchor, v, masks, factor, 'folds');
   inspect?.('cleanup', v);
   unfold(prepared, v);
