@@ -368,6 +368,13 @@ await test('Upward acceleration compresses and releases the two sides symmetrica
   const shape = applyBuild(defaults, 'lineup3');
   const { rig } = prepare(asset, { shape });
   const pose = presetPose();
+  // An abrupt stop should produce visible lag without stretching the
+  // attachment as far as the previous linear response.
+  const actor = { shape, pose, seated: false };
+  inertia(rig, actor, false, true, -20);
+  pose.position[1] = 0.08;
+  const impact = inertia(rig, actor, false, false, -10).offsets[4].length();
+  assert.ok(impact > 0.008 && impact < 0.016);
   const history: Vector3[] = [];
   for (let j = 0; j <= 100; j++) {
     pose.position[1] = j < 20 ? 0.02 * (1 - Math.cos((j * Math.PI) / 20)) : 0.04;

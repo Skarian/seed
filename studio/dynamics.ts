@@ -84,13 +84,20 @@ export function inertia(
   }
   // The abdomen shares more motion across its midline than the paired
   // attachments on the pelvis and chest.
+  const resistance = [0, 0];
   function displace(v: Float32Array, i: number, k: number, w: number) {
     if (!w || !motion.active) return;
     const width = [0.107, 0.056, 0.044][k];
     const chart = rig.prepared.asset.chart;
     const side = MathUtils.smoothstep(chart[i], -width, width);
     const depth = k === 1 ? -chart[i + 2] : chart[i + 2];
-    const travel = w * (0.38 + 0.72 * MathUtils.smoothstep(depth, 0.027, 0.119));
+    // Let the central patch travel together under load without stretching
+    // the tip. Keep the small-stride response at low acceleration.
+    let travel = w * (0.38 + 0.72 * MathUtils.smoothstep(depth, 0.027, 0.119));
+    if (k === 2) {
+      const load = MathUtils.lerp(resistance[0], resistance[1], side);
+      travel = MathUtils.lerp(travel, 1.65 * Math.tanh(w / 1.3), load);
+    }
     const a = motion.offsets[2 * k],
       b = motion.offsets[2 * k + 1];
     v[i] += travel * (a.x + (b.x - a.x) * side);
@@ -165,7 +172,12 @@ export function inertia(
         // recede on outward motion and project on inward motion.
         delta.z -= 1.45 * lag + 1.55 * side * delta.x;
         delta.x += 0.82 * side * lag;
-        delta.clampLength(0, Math.min(0.03, soft * 0.056) * scale).applyQuaternion(rotation);
+        // Progressive resistance at large excursions preserves small oscillations
+        // without a hard stop at the turning point of a high-impact motion.
+        const radius = scale * soft * 0.034;
+        const ratio = delta.length() / Math.max(radius, 1e-8);
+        resistance[i - 4] = MathUtils.smoothstep(ratio, 0.62, 1.3);
+        delta.multiplyScalar((1 + ratio ** 6) ** (-1 / 6)).applyQuaternion(rotation);
       }
     }
   }

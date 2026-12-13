@@ -206,6 +206,10 @@ export function surface(
   const outward = new Vector3(1, 0, 0)
     .applyQuaternion(thorax)
     .multiplyScalar(load * 0.51 + 0.078 * travel * factor);
+  // When inverted, gravity and the rest-pose compensation can add up.
+  // Limit their combined pull before distributing it over the surface.
+  const support = 1 / Math.sqrt(1 + (layers[2].length() / (0.032 * factor)) ** 2);
+  layers[2].multiplyScalar(support);
   const response = [1, 1, 1];
   let bottom = Infinity;
   for (let i = 0, j = 0; i < v.length; i += 3, j += 4) {
@@ -217,13 +221,13 @@ export function surface(
     // Tissue farthest from the rib cage travels farther under the same load.
     const chart = prepared.asset.chart;
     const mobile = smooth(0.102, 0.15, chart[i + 2]) * smooth(0.015, 0.066, Math.abs(chart[i]));
-    response[2] = 0.41 + 1.23 * mobile;
+    response[2] = 0.62 + 0.77 * mobile;
     for (let k = 0; k < 3; k++) {
       const w = masks[j + k] * response[k];
       v[i] += layers[k].x * w;
       v[i + 1] += layers[k].y * w;
       v[i + 2] += layers[k].z * w;
-      motion?.displace(v, i, k, w);
+      motion?.displace(v, i, k, k === 2 ? masks[j + 2] * (0.41 + 1.23 * mobile) : w);
     }
     const flow = masks[j + 2] * response[2] * Math.tanh(chart[i] / 0.063);
     v[i] += outward.x * flow;
