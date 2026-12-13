@@ -204,6 +204,9 @@ it.each(['recovery', 'reconciliation'] as const)(
         recovery: { pending: false, reason: 'engine_interrupted' },
       });
       expect(f.jobs.publicJob(f.jobs.get(job.id)!).recovery?.action).toBeUndefined();
+      // The graph is kept for recovery but never sent to the browser.
+      expect(f.jobs.get(job.id)!.worker?.graph).toBeDefined();
+      expect(f.jobs.publicJob(f.jobs.get(job.id)!).worker).not.toHaveProperty('graph');
       expect(() => f.jobs.recover(job.id)).toThrow('cannot be retried safely');
       expect(f.worker.submit).toHaveBeenCalledTimes(1);
       expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);

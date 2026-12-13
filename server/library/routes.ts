@@ -238,6 +238,7 @@ export function registerLibrary(
       }
       db.transaction(() => {
         db.prepare('DELETE FROM assets WHERE id=?').run(id);
+        db.prepare('DELETE FROM asset_notes WHERE id=?').run(id);
         for (const job of owners) {
           job.deleted_outputs = [...(job.deleted_outputs ?? []), id];
           job.outputs = job.outputs.filter((output) => output !== id);

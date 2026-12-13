@@ -140,6 +140,11 @@ it('picks original-resolution frames, preserves mode and notes, and safely dedup
           .statusCode,
       ).toBe(404);
     }
+    // Deleting a frame removes its note, so picking the same frame again saves it afresh.
+    expect(
+      (await app.inject({ method: 'DELETE', url: '/api/v1/assets/' + redId, headers })).statusCode,
+    ).toBe(204);
+    expect((await save(0.5)).json()).toMatchObject({ id: redId });
     expect(db.prepare('SELECT COUNT(*) AS n FROM jobs').get()).toEqual({ n: 0 });
     writeFileSync(path.join(paths.data, '../outside.txt'), 'private');
     db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
