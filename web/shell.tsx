@@ -39,7 +39,7 @@ const pages = [
   { page: 'library', path: '/library', label: 'Library' },
 ] as const;
 
-function Brand({ go }: { go: (path: string) => void }) {
+function Brand() {
   const alternate = useStore((state) => state.alternate);
   const setAlternate = useStore((state) => state.setAlternate);
   const press = useLongPress(800, () => setAlternate(!useStore.getState().alternate));
@@ -63,9 +63,9 @@ function Brand({ go }: { go: (path: string) => void }) {
         if (!holdKey(event)) return;
         event.preventDefault();
         press.cancel();
-        if (!press.held.current) go('/');
+        if (!press.held.current) navigate('/');
       }}
-      onClick={() => go('/')}
+      onClick={() => navigate('/')}
     >
       <span className="grid size-7 place-items-center rounded-[7px] bg-accent-soft text-accent-ink">
         {alternate ? '🌶️' : icons.seed}
@@ -135,17 +135,20 @@ function NavButton(props: {
 
 type SidebarProps = {
   route: Route;
-  go: (path: string) => void;
   onOpen: () => void;
   workflow: WorkflowId;
   setWorkflow: (id: WorkflowId) => void;
   drawer: boolean;
 };
-function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarProps) {
+function Sidebar({ route, onOpen, drawer, workflow, setWorkflow }: SidebarProps) {
+  const navigateAndClose = (path: string) => {
+    navigate(path);
+    onOpen();
+  };
   return (
     <div className="flex h-full flex-col bg-panel">
       <div className="flex items-center gap-1 px-2 pb-2 pt-3">
-        <Brand go={go} />
+        <Brand />
         {drawer && (
           <Drawer.Close asChild>
             <IconButton label="Close sidebar">{icons.close}</IconButton>
@@ -159,12 +162,12 @@ function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarPr
             label={item.label}
             icon={icons[item.page]}
             current={route.page === item.page}
-            onClick={() => go(item.path)}
+            onClick={() => navigate(item.path)}
           />
         ))}
       </nav>
       {route.page === 'chat' ? (
-        <ChatList go={go} onOpen={onOpen} />
+        <ChatList go={navigateAndClose} onOpen={onOpen} />
       ) : (
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto border-t border-line p-2">
           {route.page === 'library' ? (
@@ -198,7 +201,7 @@ function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarPr
           label="Admin"
           icon={icons.admin}
           current={route.page === 'admin'}
-          onClick={() => go('/admin')}
+          onClick={() => navigateAndClose('/admin')}
         />
       </div>
       <StatusButtons onOpen={onOpen} />
@@ -261,10 +264,6 @@ export function Shell() {
   // The studio poll runs here, not in the sidebar, which unmounts in the closed phone drawer.
   useStudio();
   const close = () => setDrawer(false);
-  const go = (path: string) => {
-    navigate(path);
-    close();
-  };
   const drawerButton = !wide && (
     <IconButton
       ref={toggle}
@@ -281,7 +280,6 @@ export function Shell() {
       workflow={workflow}
       setWorkflow={setWorkflow}
       route={route}
-      go={go}
       onOpen={close}
       drawer={!wide}
     />
