@@ -364,8 +364,8 @@ export class Chats {
   }
   private pastRevision(id: string, cardId: string, number: number) {
     const chat = this.store.get(id);
-    if (this.working(id) || openGroup(chat))
-      throw Error('Approve or cancel the open request first.');
+    if (this.working(id))
+      throw Error('Wait for the current turn or request preparation to finish, then send again.');
     const card = allCards(chat).find((c) => c.id === cardId),
       revision = card?.revisions.find((r) => r.number === number);
     if (!card || !revision) throw Error('Revision not found.');

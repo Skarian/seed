@@ -41,12 +41,10 @@ it('retries only the selected output as an unsubmitted chat review', () =>
     expect(revision.decision).toBe('undecided');
     expect(revision.job_ids).toEqual([]);
     expect(jobs.all()).toHaveLength(2);
-    expect(() =>
-      chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id }),
-    ).toThrow('Approve or cancel the open request first.');
-    await chats.decide(c.id, c.groups.at(-1)!.cards[0]!.id, 1, 'denied');
+    // A retry while a review is open joins that review.
     c = chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id });
-    expect(c.groups.at(-1)!.cards[0]!.revisions[0]!.request.seed).toBe('random');
+    expect(c.groups).toHaveLength(2);
+    expect(c.groups.at(-1)!.cards[1]!.revisions[0]!.request.seed).toBe('random');
     expect(jobs.all()).toHaveLength(2);
   }));
 
