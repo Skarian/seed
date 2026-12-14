@@ -1,7 +1,7 @@
-import { MathUtils, Quaternion, Vector3 } from 'three';
+import { MathUtils, type Quaternion, Vector3 } from 'three';
 import type { Asset, Shape } from './types.ts';
 const bell = (t: number) => Math.exp(-t * t);
-function supportStrength(s: Shape) {
+export function supportStrength(s: Shape) {
   const size = s.cupsize + 0.48 * s.projection;
   return (
     s.gender *
@@ -74,7 +74,7 @@ export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quatern
       bell((x - 0.12) / 0.025) *
       MathUtils.smoothstep(z, 0.065, 0.122);
     p.set(
-      Math.sign(c[i]) * (0.023 + (0.01 + 0.001 * fullness) * pole) * band * flank,
+      Math.sign(c[i]) * (0.029 + (0.01 + 0.001 * fullness) * pole) * band * flank,
       lift +
         front *
           bell((y - 0.318) / 0.064) *
@@ -132,9 +132,9 @@ const meridians = [
   [145, 142, 141, 139, 134, 131, 118],
   [146, 156, 169, 155, 143, 132, 119],
   [154, 172, 186, 171, 152, 136, 120],
-  [165, 183, 192, 179, 162, 151, 123],
-  [164, 181, 189, 172, 150, 146, 125],
-  [151, 167, 173, 157, 141, 137, 130],
+  [165, 183, 192, 179, 158, 144, 125],
+  [164, 181, 189, 172, 148, 140, 126],
+  [151, 167, 173, 157, 137, 132, 130],
   [138, 149, 150, 140, 130, 129, 137],
   [118, 128, 130, 122, 124, 132, 145],
   [91, 96, 100, 108, 118, 132, 145],
@@ -150,24 +150,18 @@ function basis(t: number) {
 
 // Fit once in the neutral thorax. Applying only the resulting offsets
 // lets inertia and contact change the section in motion.
-export function chestLoft(standing: Float32Array, asset: Asset, s: Shape) {
+export function chestLoft(v: Float32Array, asset: Asset, s: Shape) {
   const offsets: number[] = [];
   const support = supportStrength(s);
-  if (!support) return offsets;
-  const v = standing.slice(),
-    c = asset.chart;
-  supportChest(v, asset, s, new Quaternion());
+
+  const c = asset.chart;
+
   const base = new Vector3(),
     p = new Vector3();
   let count = 0,
     width = 0;
   for (let i = 0; i < c.length; i += 3) {
-    if (
-      Math.abs(Math.abs(c[i]) - 0.101) > 0.01 ||
-      Math.abs(c[i + 1] - 0.365) > 0.009 ||
-      c[i + 2] < 0.112
-    )
-      continue;
+    if (!atPole(c, i)) continue;
     base.add(p.fromArray(v, i));
     count++;
     width += Math.abs(v[i]);
@@ -222,13 +216,134 @@ export function chestLoft(standing: Float32Array, asset: Asset, s: Shape) {
       sums[n] += w * error;
       mass[n] += w;
     }
-    samples.push({ i, t, bins, r, d, dx: p.x / d, dz: p.z / d });
+    samples.push({ i, t, bins, r, d, angle, y: p.y / height, dx: p.x / d, dz: p.z / d });
   }
-  for (const { i, t, bins, r, d, dx, dz } of samples) {
+  for (const { i, t, bins, r, d, angle, y, dx, dz } of samples) {
     let shift = 0;
     for (const { n, w } of bins) shift += (w * sums[n]) / (mass[n] + 0.2);
-    const move = t * scale * (0.022 * Math.tanh((r - d) / 0.022) - 0.69 * shift);
-    offsets.push(i, dx * move, dz * move);
+
+    // Round each lower pole independently on the rib cage. The soft
+    // ellipse rises laterally and fades to the loft toward the clavicle.
+    // Smooth the mirrored angle so the sternum has a shared tangent.
+    const center = 0.462 + 0.044 * s.bustGap - 0.035 * MathUtils.smoothstep(y, 0, 0.075);
+    const z =
+      (y + 0.001 - 0.004 * MathUtils.smoothstep(angle, 0.43, 0.94) - 0.005 * bell(angle / 0.27)) /
+      (0.05 + 0.03 * MathUtils.smoothstep(y, -0.024, 0.04));
+    const a = (Math.hypot(angle, 0.146) - center) / (0.311 + 0.065 * s.bustWidth);
+    const mound = Math.pow(0.33 * Math.log1p(Math.exp((1 - z * z - a * a) / 0.33)), 0.64);
+    const radial =
+      0.137 -
+      0.002 * angle +
+      0.003 * bell((y + 0.051) / 0.028) * bell((angle - 0.24) / 0.42) +
+      0.05 * mound -
+      0.008 * bell((angle - 0.58) / 0.21) * bell((y + 0.032) / 0.04);
+    const w =
+      (1 - MathUtils.smoothstep(y, -0.016, 0.06)) *
+      MathUtils.smoothstep(y, -0.085, -0.05) *
+      (1 - MathUtils.smoothstep(angle, 0.79, 1.14));
+    const delta = r + (radial - r) * w - d - (0.72 - 0.4 * w) * shift;
+    // Blend toward a shared sternal plane before the two arcs meet.
+    const mid = 0.14 + 0.018 * bell((y - 0.007) / 0.05);
+    const blend =
+      0.8 *
+      (1 - MathUtils.smoothstep(s.muscle, 0.48, 0.8)) *
+      (1 - MathUtils.smoothstep(Math.abs(dx * d), 0.009, 0.068)) *
+      MathUtils.smoothstep(y, -0.085, -0.048) *
+      (1 - MathUtils.smoothstep(y, 0.017, 0.068));
+    const fit = delta + blend * (mid / Math.max(dz, 0.5) - d - delta);
+    const move = (t * scale * fit) / Math.pow(1 + (fit / 0.032) ** 4, 0.25);
+    // Lower the lateral turn in the thorax frame. Taper width below
+    // the widest point so the outer arc can overhang the ribs.
+    const fall = t * scale * 0.023 * bell((angle - 0.89) / 0.36) * bell((y + 0.008) / 0.082);
+    offsets.push(
+      i,
+      dx * move +
+        t *
+          scale *
+          Math.sign(dx) *
+          (0.005 + 0.018 * s.bustArc) *
+          MathUtils.smoothstep(angle, 0.56, 1.01) *
+          (bell((y - 0.006) / 0.049) - 0.28 * bell((y + 0.039) / 0.031)),
+      -fall,
+      dz * move + t * scale * 0.01 * bell((angle - 0.68) / 0.28) * bell((y - 0.047) / 0.038),
+    );
   }
   return offsets;
+}
+
+function atPole(c: Float32Array, i: number) {
+  return (
+    Math.abs(Math.abs(c[i]) - 0.101) < 0.01 &&
+    Math.abs(c[i + 1] - 0.365) < 0.009 &&
+    c[i + 2] > 0.112
+  );
+}
+export function suspendChest(
+  v: Float32Array,
+  chart: Float32Array,
+  loft: number[],
+  thorax: Quaternion,
+  shape: Shape,
+) {
+  // Fit a rounded return after skin relaxation. A radius sampled only by
+  // height cannot double back under the breast. Use both depth and
+  // height to parameterize the arc, fading it as the torso reclines.
+  const factor = shape.height / 170;
+  const hanging =
+    supportStrength(shape) *
+    (1 - MathUtils.smoothstep(shape.muscle, 0.48, 0.78)) *
+    MathUtils.smoothstep(1 - 2 * (thorax.x ** 2 + thorax.z ** 2), 0.18, 0.92);
+  if (loft.length && hanging) {
+    const centers = [new Vector3(), new Vector3()],
+      p = new Vector3();
+    const counts = [0, 0];
+    for (let j = 0; j < loft.length; j += 4) {
+      const i = loft[j];
+      if (atPole(chart, i)) {
+        const side = Number(chart[i] > 0);
+        centers[side].add(p.fromArray(v, i));
+        counts[side]++;
+      }
+    }
+    for (const [j, center] of centers.entries()) center.divideScalar(Math.max(1, counts[j]));
+    const center = centers[0].clone().lerp(centers[1], 0.5);
+    const inverse = thorax.clone().invert();
+    const change = new Vector3();
+    for (let j = 0; j < loft.length; j += 4) {
+      const i = loft[j];
+      p.fromArray(v, i).sub(center).applyQuaternion(inverse).divideScalar(factor);
+      const side = Number(chart[i] > 0);
+      const x = Math.abs(p.x);
+      p.fromArray(v, i).sub(centers[side]).applyQuaternion(inverse).divideScalar(factor);
+      const y = p.y;
+      const depth = p.z + 3.85 * x * x;
+      const root =
+        MathUtils.smoothstep(x, 0.003, 0.037) *
+        (1 - MathUtils.smoothstep(x, 0.11, 0.155)) *
+        MathUtils.smoothstep(chart[i + 2], 0.05, 0.092);
+      const w =
+        root *
+        MathUtils.smoothstep(y, -0.063, -0.041) *
+        (1 - MathUtils.smoothstep(y, -0.021, 0.022)) *
+        MathUtils.smoothstep(depth, -0.048, -0.015);
+      const dy = 5.4 * (x - 0.071) ** 2;
+      const a = MathUtils.clamp((y + 0.036 - dy) * 18 + (depth + 0.014) * 20, -1.15, 1.57);
+      const height =
+        0.008 * (shape.firmness - 0.5) - 0.004 * shape.bustFold - 0.013 - 0.044 * Math.cos(a) + dy;
+      const forward = -0.021 + 0.032 * Math.sin(a);
+      change
+        .set(
+          -Math.sign(chart[i]) *
+            0.004 *
+            MathUtils.smoothstep(x, 0.087, 0.14) *
+            MathUtils.smoothstep(-y, 0.015, 0.048),
+          height - y,
+          forward - depth - 0.014 * MathUtils.smoothstep(x, 0.055, 0.105),
+        )
+        .applyQuaternion(thorax);
+      p.fromArray(v, i)
+        .addScaledVector(change, factor * w * hanging)
+        .toArray(v, i);
+    }
+  }
 }

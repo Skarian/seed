@@ -2,12 +2,40 @@ import { inertia } from '../dynamics.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { asset } from './model.ts';
+import { asset, assertClear, sub } from './model.ts';
+import { sculpt } from '../creator.ts';
 import { prepare } from '../cast.ts';
 import { applyBuild } from '../study.ts';
 import { defaults } from '../panel.ts';
 import { compose } from '../poses.ts';
 import { library } from '../library.ts';
+
+await test('The supported lower pole turns back up before joining the ribs on both sides', () => {
+  const values = [
+    0.23, -0.53, -0.75, 0.17, -0.52, 0.03, -0.48, 0.47, 0.07, 0.06, 0.69, 0.21, -0.47, -0.05, 0.2,
+    -0.21, 0, -0.66, -0.68, 0.88, -0.2, -0.61, 0.04, 0.31, 1, 0.06, 0.93, -0.66, 0.91, 1, 0.89,
+  ];
+  const { result } = sculpt(asset, 1, 170, values, { stance: 0.079, reach: 0.265 });
+  sub.update(result.vertices, result.settings);
+  assertClear('Body');
+  const { positions: v, triangles: f } = sub;
+  // Slice the subdivided surface at the inner and central lower pole.
+  // A depth map alone cannot distinguish an overhang from a steep slope.
+  for (const x of [-0.065, -0.045, 0.045, 0.065]) {
+    const section: { y: number; z: number }[] = [];
+    for (let j = 0; j < f.length; j += 3)
+      for (let k = 0; k < 3; k++) {
+        const a = 3 * f[j + k],
+          b = 3 * f[j + ((k + 1) % 3)];
+        if (v[a] > x || v[b] <= x) continue;
+        const t = (x - v[a]) / (v[b] - v[a]);
+        const y = v[a + 1] + t * (v[b + 1] - v[a + 1]),
+          z = v[a + 2] + t * (v[b + 2] - v[a + 2]);
+        if (y > 1.18 && y < 1.23 && z > 0.085) section.push({ y, z });
+      }
+    assert.ok(section.some((a) => section.some((b) => b.z > a.z + 0.007 && b.y < a.y - 0.0005)));
+  }
+});
 
 await test('Chest travel saturates without reversing under increasing impact', () => {
   const shape = applyBuild(defaults, 'lineup3');

@@ -1,7 +1,8 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
-import { supportChest } from '../chest.ts';
+import { chestLoft as fitChest, supportChest } from '../chest.ts';
+import { presetPose } from '../character/posing.ts';
 import { fairChest, fairThighs } from '../relief.ts';
 import { compose } from '../poses.ts';
 import { prepare } from '../cast.ts';
@@ -281,13 +282,33 @@ await test('Hip flexion rounds an outer thigh ridge without moving the other leg
   assertClear('Body');
 });
 
+await test('Chest fit uses the settled surface and stays fixed through a pose change', () => {
+  const x = dials.map(() => 0);
+  x[3] = 0.13;
+  x[30] = 1;
+  for (const height of [152, 184]) {
+    const shape = body(1, height, x);
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    const neutral = surface({ ...prepared, chestLoft: [] }, rig, presetPose(), mask, shape, false);
+    const expected = fitChest(neutral.vertices, asset, shape);
+    assert.ok(expected.length > 0);
+    for (const entry of library.slice(0, 3)) {
+      const pose = compose(prepared, entry, shape, mask);
+      const result = surface(prepared, rig, pose, mask, shape, entry.seat);
+      sub.update(result.vertices, result.settings, result.seat, rig.position('root'));
+      assertClear('Body');
+    }
+    assert.deepEqual(prepared.chestLoft, expected);
+  }
+});
+
 await test('Fitted chest curvature stays in the thorax frame', () => {
   const x = dials.map(() => 0);
   x[3] = 0.13;
   x[30] = 1;
   const { result, shape } = sculpt(asset, 1, 170, x, { stance: 0.18, reach: 0.38 });
   const { chestLoft } = prepare(asset, { shape }).prepared;
-  assert.ok(chestLoft.length > 0 && chestLoft.length % 3 === 0);
+  assert.ok(chestLoft.length > 0 && chestLoft.length % 4 === 0);
   assert.equal(prepare(asset, { shape: { ...shape, bustGuide: 0 } }).prepared.chestLoft.length, 0);
   const q = new Quaternion().setFromAxisAngle(new Vector3(1, 2, 3).normalize(), 0.85);
   const p = new Vector3(),
@@ -300,7 +321,7 @@ await test('Fitted chest curvature stays in the thorax frame', () => {
   fairChest(v, asset, shape, new Quaternion(), chestLoft);
   fairChest(rotated, asset, shape, q, chestLoft);
   let peak = 0;
-  for (let j = 0; j < chestLoft.length; j += 3) {
+  for (let j = 0; j < chestLoft.length; j += 4) {
     const i = chestLoft[j];
     peak = Math.max(peak, p.fromArray(v, i).distanceTo(target.fromArray(control, i)));
     assert.ok(p.applyQuaternion(q).distanceTo(target.fromArray(rotated, i)) < 1e-5);

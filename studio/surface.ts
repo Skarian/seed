@@ -1,4 +1,5 @@
-import { chestLoft } from './chest.ts';
+import type { inertia } from './dynamics.ts';
+import { suspendChest } from './chest.ts';
 import {
   bindVolume,
   recoverVolume,
@@ -163,7 +164,6 @@ export function weights(prepared: Prepared, headSize: number) {
   }
   smoothFolds(vertices, prepared.asset);
   relaxSkin(vertices, prepared);
-  prepared.chestLoft = chestLoft(vertices, prepared.asset, model.settings);
   bindVolume(prepared, vertices);
   return points;
 }
@@ -185,10 +185,7 @@ export function surface(
   masks: Float32Array,
   shape: Shape,
   seated: boolean | undefined,
-  motion?: {
-    displace: (v: Float32Array, i: number, k: number, w: number) => void;
-    respond: (force: Vector3, k: number, soft: number) => void;
-  },
+  motion?: Pick<ReturnType<typeof inertia>, 'displace' | 'respond'>,
   partner?: Rig,
   inspect?: (step: string, points: Float32Array) => void,
   supportOffset = 0,
@@ -325,6 +322,7 @@ export function surface(
   tuck(v, rig, factor, true);
   fitNavel(v, prepared.asset.chart, factor);
   relaxSkin(v, prepared, 1.35);
+  suspendChest(v, prepared.asset.chart, prepared.chestLoft, thorax, shape);
   return {
     ...result,
     settings: { ...result.settings, gluteSoft: shape.gluteSoft },

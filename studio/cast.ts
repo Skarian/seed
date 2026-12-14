@@ -2,9 +2,16 @@ import { review } from './comparison.ts';
 import { measureLabel, fitMeasures } from './measure.ts';
 import { breathe, inertia } from './dynamics.ts';
 import type { Asset, Shape, State, App, View, Actor, Rig } from './types.ts';
-import { AnnyRig, prepareCharacter, groundPose, mirrorPose } from './character/posing.ts';
+import {
+  AnnyRig,
+  presetPose,
+  prepareCharacter,
+  groundPose,
+  mirrorPose,
+} from './character/posing.ts';
 import { library } from './library.ts';
 import { compose, sway } from './poses.ts';
+import { chestLoft, supportStrength } from './chest.ts';
 import { weights, surface } from './surface.ts';
 import { meetPalm } from './support.ts';
 import { $, defaults } from './panel.ts';
@@ -17,7 +24,14 @@ export function actor(state: State) {
 export function prepare(asset: Asset, state: { shape: Shape }) {
   const prepared = prepareCharacter(asset, state.shape);
   const mask = weights(prepared, state.shape.headSize);
-  return { prepared, mask, rig: new AnnyRig(prepared) };
+  const rig = new AnnyRig(prepared);
+  // Calibrate once after gravity, support and skin relaxation have settled.
+  // Fitting a moving frame would cancel inertia and contact displacement.
+  if (supportStrength(state.shape)) {
+    const neutral = surface(prepared, rig, presetPose(), mask, state.shape, false);
+    prepared.chestLoft = chestLoft(neutral.vertices, asset, state.shape);
+  }
+  return { prepared, mask, rig };
 }
 export function preset(app: App, index: number) {
   const { prepared, mask, state: s } = app;

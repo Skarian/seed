@@ -1,4 +1,4 @@
-import { supportChest } from './chest.ts';
+import { supportChest, supportStrength } from './chest.ts';
 import { MathUtils, Vector3, type Quaternion } from 'three';
 import type { Asset, Shape } from './types.ts';
 
@@ -119,9 +119,23 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     const bone = kneeRelief(x, y, z) + ankle + elbow + socket + torso - notch;
     const tone = abdomen + back + thigh + armRelief(x, y, z, front);
     const shoulder = bell((x - 0.213 + 0.69 * (y - 0.42)) / 0.072) * bell((y - 0.422) / 0.103);
-    const contour = 1.55 * collar - 0.004 * shoulder * MathUtils.smoothstep(z, -0.022, 0.042);
-    if (Math.abs(tone) + Math.abs(pec) + Math.abs(bone) + Math.abs(contour) < 0.000045) continue;
-    marks.push(i, tone, pec, bone, contour);
+    const base = 1.55 * collar - 0.004 * shoulder * MathUtils.smoothstep(z, -0.022, 0.042);
+    const contour =
+      3.2 * collar +
+      0.8 * neck -
+      1.25 * notch -
+      0.018 *
+        bell((x - 0.222 + 0.54 * (y - 0.47)) / 0.071) *
+        bell((y - 0.471) / 0.067) *
+        MathUtils.smoothstep(x + 0.65 * (y - 0.43), 0.191, 0.26) -
+      0.0035 * front * bell((y - arch + 0.028) / 0.026) * bell((x - 0.113) / 0.053) +
+      0.0015 * bell((x - 0.143) / 0.04) * bell((y - 0.394) / 0.063) * bell((z - 0.064) / 0.05);
+    if (
+      Math.abs(tone) + Math.abs(pec) + Math.abs(bone) + Math.abs(base) + Math.abs(contour) <
+      0.000045
+    )
+      continue;
+    marks.push(i, tone, pec, bone, base, contour - base);
     active[i / 3] = 1;
   }
   const faces: number[] = [];
@@ -142,10 +156,13 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       landmark *
       (1 - s.muscle * 0.65) *
       (1 - MathUtils.smoothstep(s.cupsize, 0.72, 0.92));
+    const support = supportStrength(s);
     const height = (i: number) =>
-      force * (marks[i + 1] + flat * marks[i + 2]) + landmark * marks[i + 3] + frame * marks[i + 4];
+      force * (marks[i + 1] + flat * marks[i + 2]) +
+      landmark * marks[i + 3] +
+      frame * (marks[i + 4] + support * marks[i + 5]);
     if (thickness) {
-      for (let i = 0; i < marks.length; i += 5) thickness[marks[i] / 3] = Math.max(0, height(i));
+      for (let i = 0; i < marks.length; i += 6) thickness[marks[i] / 3] = Math.max(0, height(i));
       return;
     }
     normals.fill(0);
@@ -164,7 +181,7 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
         normals[j + 2] += b.z;
       }
     }
-    for (let i = 0; i < marks.length; i += 5) {
+    for (let i = 0; i < marks.length; i += 6) {
       const j = marks[i];
       const d = height(i);
       a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
@@ -205,15 +222,16 @@ export function fairChest(
     );
   if (!strength) return;
   const soften = strength * supportChest(v, asset, s, q);
+  fair(v, asset, s.height / 170, caps, [strength, strength]);
+
   const p = new Vector3();
-  for (let j = 0; j < loft.length; j += 3) {
+  for (let j = 0; j < loft.length; j += 4) {
     const i = loft[j];
-    p.set(loft[j + 1], 0, loft[j + 2]).applyQuaternion(q);
+    p.set(loft[j + 1], loft[j + 2], loft[j + 3]).applyQuaternion(q);
     v[i] += p.x;
     v[i + 1] += p.y;
     v[i + 2] += p.z;
   }
-  fair(v, asset, s.height / 170, caps, [strength, strength]);
   if (soften) fair(v, asset, s.height / 170, supported, [soften, soften]);
 }
 export function fairThighs(v: Float32Array, asset: Asset, scale: number, bends: number[]) {
@@ -245,7 +263,7 @@ function fair(v: Float32Array, asset: Asset, scale: number, cache: Patch, streng
             (1 -
               ramp((x - (guided ? 0.127 : 0.106)) / (guided ? 0.03 : 0.033)) *
                 ramp((y - 0.35) / 0.032)) *
-            ramp((x - (guided ? 0.023 : 0.024)) / 0.035) *
+            (guided ? 1 : ramp((x - 0.024) / 0.035)) *
             ramp((0.176 - x) / 0.04);
       if (!weight) continue;
       const ring: number[] = [];
