@@ -1,7 +1,8 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
-import { fairChest, fairThighs, supportChest } from '../relief.ts';
+import { supportChest } from '../chest.ts';
+import { fairChest, fairThighs } from '../relief.ts';
 import { compose } from '../poses.ts';
 import { prepare } from '../cast.ts';
 import { surface } from '../surface.ts';
@@ -278,6 +279,33 @@ await test('Hip flexion rounds an outer thigh ridge without moving the other leg
   }
   sub.update(v, shape);
   assertClear('Body');
+});
+
+await test('Fitted chest curvature stays in the thorax frame', () => {
+  const x = dials.map(() => 0);
+  x[3] = 0.13;
+  x[30] = 1;
+  const { result, shape } = sculpt(asset, 1, 170, x, { stance: 0.18, reach: 0.38 });
+  const { chestLoft } = prepare(asset, { shape }).prepared;
+  assert.ok(chestLoft.length > 0 && chestLoft.length % 3 === 0);
+  assert.equal(prepare(asset, { shape: { ...shape, bustGuide: 0 } }).prepared.chestLoft.length, 0);
+  const q = new Quaternion().setFromAxisAngle(new Vector3(1, 2, 3).normalize(), 0.85);
+  const p = new Vector3(),
+    target = new Vector3();
+  const v = result.vertices.slice(),
+    rotated = v.slice(),
+    control = v.slice();
+  for (let i = 0; i < v.length; i += 3) p.fromArray(v, i).applyQuaternion(q).toArray(rotated, i);
+  fairChest(control, asset, shape, new Quaternion());
+  fairChest(v, asset, shape, new Quaternion(), chestLoft);
+  fairChest(rotated, asset, shape, q, chestLoft);
+  let peak = 0;
+  for (let j = 0; j < chestLoft.length; j += 3) {
+    const i = chestLoft[j];
+    peak = Math.max(peak, p.fromArray(v, i).distanceTo(target.fromArray(control, i)));
+    assert.ok(p.applyQuaternion(q).distanceTo(target.fromArray(rotated, i)) < 1e-5);
+  }
+  assert.ok(peak > 0.001 && peak < 0.025);
 });
 
 await test('Compact support follows the chest frame and preserves wide and unsupported builds', () => {

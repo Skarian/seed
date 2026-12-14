@@ -98,6 +98,7 @@ export function prepareCharacter(asset: Asset, settings: Shape) {
   }
   const scale = model.settings.height / 100 / (hi - lo),
     index = Object.fromEntries(asset.meta.boneLabels.map((k, i) => [k, i]));
+  const chestLoft: number[] = [];
   const sections: { name: string; width: number; front: number; back: number; size: number }[] = [];
   return {
     asset,
@@ -106,6 +107,7 @@ export function prepareCharacter(asset: Asset, settings: Shape) {
     floor: lo,
     standingHeads: 0,
     chestProfile: new Float32Array(asset.chart.length),
+    chestLoft,
     chestCenters: [new Vector3(), new Vector3()],
     measures: { arm: 0, waist: 0, hip: 0 },
     index,

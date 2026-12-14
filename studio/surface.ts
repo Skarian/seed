@@ -1,3 +1,4 @@
+import { chestLoft } from './chest.ts';
 import {
   bindVolume,
   recoverVolume,
@@ -11,7 +12,7 @@ import { fairChest, reliefMap } from './relief.ts';
 import { smoothFolds, shapeFolds, tuck } from './folds.ts';
 import { tissueMasks } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
-import { Vector3, Quaternion } from 'three';
+import { Vector3, Quaternion, MathUtils } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
 import {
@@ -24,10 +25,7 @@ import {
   chestContact,
 } from './strain.ts';
 
-const smooth = (a: number, b: number, x: number) => {
-  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
+const smooth = (a: number, b: number, x: number) => MathUtils.smoothstep((x - a) / (b - a), 0, 1);
 
 // Cache smooth anatomical masks in the unposed frame. No region splits the skin.
 export function weights(prepared: Prepared, headSize: number) {
@@ -165,6 +163,7 @@ export function weights(prepared: Prepared, headSize: number) {
   }
   smoothFolds(vertices, prepared.asset);
   relaxSkin(vertices, prepared);
+  prepared.chestLoft = chestLoft(vertices, prepared.asset, model.settings);
   bindVolume(prepared, vertices);
   return points;
 }
@@ -316,7 +315,7 @@ export function surface(
   inspect?.('folds', v);
   anchor.set(v);
   smoothFolds(v, prepared.asset, rig);
-  fairChest(v, prepared.asset, shape, thorax);
+  fairChest(v, prepared.asset, shape, thorax, prepared.chestLoft);
   conserveTissue(rig, anchor, v, masks, factor, 'folds');
   inspect?.('cleanup', v);
   unfold(prepared, v);

@@ -1,3 +1,4 @@
+import { supportChest } from './chest.ts';
 import { MathUtils, Vector3, type Quaternion } from 'three';
 import type { Asset, Shape } from './types.ts';
 
@@ -188,7 +189,13 @@ type Patch = WeakMap<
 const caps: Patch = new WeakMap(),
   supported: Patch = new WeakMap(),
   thighs: Patch = new WeakMap();
-export function fairChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion) {
+export function fairChest(
+  v: Float32Array,
+  asset: Asset,
+  s: Shape,
+  q: Quaternion,
+  loft: number[] = [],
+) {
   const size = s.cupsize + 0.48 * s.projection;
   const strength =
     s.gender *
@@ -198,118 +205,16 @@ export function fairChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion
     );
   if (!strength) return;
   const soften = strength * supportChest(v, asset, s, q);
-  fair(v, asset, s.height / 170, caps, [strength, strength]);
-  if (soften) fair(v, asset, s.height / 170, supported, [soften, soften]);
-}
-export function supportChest(v: Float32Array, asset: Asset, s: Shape, q: Quaternion) {
-  const size = s.cupsize + 0.48 * s.projection;
-  const support =
-    s.gender *
-    Math.max(0, s.bustGuide) *
-    MathUtils.smoothstep(size, 0.3, 0.56) *
-    (1 - MathUtils.smoothstep(size, 0.71, 0.9));
-  if (!support) return 0;
-  // Measure the valley against both mobile caps in the local chest frame.
-  // A fixed depth can invert the groove on a shallow chest.
-  const forward = new Vector3(0, 0, 1).applyQuaternion(q);
-  const p = new Vector3(),
-    { chart: c, folds } = asset;
-  const scale = s.height / 170;
-  function sample(lo: number, hi: number) {
-    let sum = 0,
-      total = 0;
-    for (let i = 0; i < c.length; i += 3) {
-      const x = Math.abs(c[i]),
-        y = c[i + 1];
-      if (x < lo || x >= hi || y < 0.325 || y > 0.396 || c[i + 2] < 0.08) continue;
-      const w = bell((y - 0.36) / 0.023);
-      sum += w * p.fromArray(v, i).dot(forward);
-      total += w;
-    }
-    return sum / Math.max(total, 1e-8);
-  }
-  const bridge = MathUtils.clamp((sample(0.076, 0.107) - sample(0, 0.018)) / scale, 0, 0.048);
-  // Carry fullness down the inner arc and taper it before the oblique silhouette.
-  const pole = MathUtils.smoothstep(s.lowerPole, -0.15, 0.65);
-  const fullness = MathUtils.smoothstep(s.upperPole, 0.29, 0.76);
-  const reach = bridge * (0.92 + 0.03 * fullness + 0.21 * pole),
-    radius = 0.036 + 0.003 * fullness + 0.016 * pole;
-  const rows: number[] = [],
-    weights: number[] = [];
-  for (let j = 0; j < folds.length;) {
-    const row = j,
-      i = folds[j];
-    j += folds[j + 1] + 2;
-    const x = Math.abs(c[i]),
-      y = c[i + 1],
-      z = c[i + 2];
-    if (y < 0.23 || y > 0.48 || z < 0.015 || x > 0.18) continue;
-    const band = bell((y - 0.365) / 0.036);
-    const front = MathUtils.smoothstep(z, 0.04, 0.09);
-    const flank =
-      bell((z - 0.082) / 0.034) *
-      MathUtils.smoothstep(x, 0.109, 0.139) *
-      (1 - MathUtils.smoothstep(x, 0.145, 0.18));
-    const lift =
-      0.008 * (1 - pole) * bell((y - 0.316) / 0.033) * bell(x / 0.072) * front -
-      0.008 * pole * bell((y - 0.333) / 0.043) * bell((x - 0.045) / 0.061) * front;
-    const depth =
-      reach * bell((y - 0.371 + 0.01 * pole) / 0.059) * bell(x / radius) * front +
-      0.014 * pole * bell((y - 0.357) / 0.044) * bell((x - 0.034) / 0.07) * front;
-    // Blend the upper root into the chest wall without extending the fold.
-    const slope =
-      front *
-      (0.014 * bell((y - 0.451) / 0.044) * bell((x - 0.064) / 0.078) -
-        0.013 * bell((y - 0.412) / 0.046) * bell((x - 0.131) / 0.044));
-    const round =
-      front *
-      (0.004 * bell((y - 0.36) / 0.047) * bell((x - 0.103) / 0.031) -
-        0.002 * bell((y - 0.367) / 0.045) * bell((x - 0.062) / 0.035));
-    const taper =
-      (0.003 * band + (0.009 - 0.003 * fullness) * pole * bell((y - 0.34) / 0.032)) *
-      bell((x - 0.12) / 0.025) *
-      MathUtils.smoothstep(z, 0.065, 0.122);
-    p.set(
-      Math.sign(c[i]) * (0.023 + (0.01 + 0.001 * fullness) * pole) * band * flank,
-      lift + fullness * 0.009 * bell((x - 0.13) / 0.028) * bell((y - 0.315) / 0.035) * front,
-      depth - taper + fullness * (slope + round),
-    )
-      .applyQuaternion(q)
-      .multiplyScalar(support * scale * (1 - MathUtils.smoothstep(y, 0.457, 0.48)));
+  const p = new Vector3();
+  for (let j = 0; j < loft.length; j += 3) {
+    const i = loft[j];
+    p.set(loft[j + 1], 0, loft[j + 2]).applyQuaternion(q);
     v[i] += p.x;
     v[i + 1] += p.y;
     v[i + 2] += p.z;
-    if (z > 0.077 && x < 0.17 && y > 0.29 && y < 0.46) {
-      const upper =
-        0.22 * fullness * bell((y - 0.415) / 0.035) * (1 - MathUtils.smoothstep(x, 0.1, 0.16));
-      rows.push(row);
-      weights.push(
-        support *
-          0.7 *
-          (1 - MathUtils.smoothstep(x, 0.015, 0.085) * (1 - upper)) *
-          MathUtils.smoothstep(z, 0.077, 0.107) *
-          MathUtils.smoothstep(y, 0.29, 0.35) *
-          (1 - MathUtils.smoothstep(y, 0.404, 0.46)),
-      );
-    }
   }
-  // Relax the compressed midline and upper attachment. Read all neighbours
-  // before moving a ring so vertex ordering cannot bias either side.
-  const next = new Float32Array(rows.length * 3);
-  for (let pass = 0; pass < 7; pass++) {
-    for (const [a, row] of rows.entries()) {
-      const i = folds[row],
-        n = folds[row + 1];
-      for (let k = 0; k < 3; k++) {
-        let sum = 0;
-        for (let b = row + 2; b < row + 2 + n; b++) sum += v[folds[b] + k];
-        next[3 * a + k] = v[i + k] + weights[a] * (sum / n - v[i + k]);
-      }
-    }
-    for (const [a, row] of rows.entries())
-      for (let k = 0; k < 3; k++) v[folds[row] + k] = next[3 * a + k];
-  }
-  return support;
+  fair(v, asset, s.height / 170, caps, [strength, strength]);
+  if (soften) fair(v, asset, s.height / 170, supported, [soften, soften]);
 }
 export function fairThighs(v: Float32Array, asset: Asset, scale: number, bends: number[]) {
   const flex = bends.map((b) => MathUtils.smoothstep(b, -0.55, 0.12));
