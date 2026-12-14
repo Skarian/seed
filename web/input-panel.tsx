@@ -3,7 +3,7 @@ import { useInputDialogs } from './input-dialogs.js';
 import { plural } from './format.js';
 import { InputErrors, Thumb, type Inputs } from './inputs.js';
 import { Popover } from './overlays.js';
-import { badgeClass, Button, IconButton, Spinner, icons } from './ui.js';
+import { Button, IconButton, Spinner, icons } from './ui.js';
 
 /** The inputs API for Generate and Chat: the hooks own the state and this panel shows it. */
 export { toReference, useInputs, usePromptLabels, type Inputs } from './inputs.js';
@@ -39,7 +39,6 @@ export function InputsPanel(props: { inputs: Inputs; onInsert: (label: string) =
     accept: editing ? 'image/*' : 'image/*,video/*,audio/*',
     images: editing,
   });
-  const chips = items.filter((item) => item.role === 'reference' || item.role === 'source');
   return (
     <section
       aria-label={editing ? 'Images for editing' : 'Video references'}
@@ -73,28 +72,31 @@ export function InputsPanel(props: { inputs: Inputs; onInsert: (label: string) =
       >
         {items.length ? (
           <ul className="flex flex-wrap gap-2">
-            {items.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  aria-label={`Preview ${item.name}`}
-                  onClick={() => dialogs.preview(item.id)}
-                  className="block rounded-md"
-                >
-                  <Thumb
-                    item={item}
-                    className="size-[72px]"
-                    badge={
-                      !editing
-                        ? undefined
-                        : item.role === 'source'
-                          ? 'Source'
-                          : inputs.labels.get(item.id)
-                    }
-                  />
-                </button>
-              </li>
-            ))}
+            {items.map((item) => {
+              const label = inputs.labels.get(item.id);
+              return (
+                <li key={item.id} className="grid w-18 content-start">
+                  <button
+                    type="button"
+                    aria-label={`Preview ${item.name}`}
+                    onClick={() => dialogs.preview(item.id)}
+                    className="block rounded-md"
+                  >
+                    <Thumb item={item} className="size-18" />
+                  </button>
+                  {label && (
+                    <button
+                      type="button"
+                      title={`Insert ${label.slice(1, -1)} in prompt`}
+                      onClick={() => props.onInsert(label)}
+                      className="min-h-8 rounded-md text-xs font-medium text-accent-ink hover:bg-accent-soft pointer-coarse:min-h-11"
+                    >
+                      {label.slice(1, -1)}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <button
@@ -112,28 +114,6 @@ export function InputsPanel(props: { inputs: Inputs; onInsert: (label: string) =
         )}
       </div>
       {!dialogs.previewing && <InputErrors inputs={inputs} />}
-      {chips.length > 0 && (
-        <div
-          role="group"
-          aria-label="Insert reference in prompt"
-          className="flex flex-wrap gap-1.5"
-        >
-          {chips.map((item) => {
-            const label = inputs.labels.get(item.id) ?? '';
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={`Insert ${label} in prompt`}
-                onClick={() => props.onInsert(label)}
-                className={badgeClass()}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      )}
       {dialogs.dialogs}
     </section>
   );

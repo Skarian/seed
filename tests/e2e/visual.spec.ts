@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import sharp from 'sharp';
 import type { ChatDetails } from '../../shared/contracts/chat.js';
 import type { JobRecord } from '../../shared/contracts/jobs.js';
-import { fixtureMedia } from './support/fixture-media.js';
+import { encodeFixture, fixtureMedia } from './support/fixture-media.js';
 import { test, expect } from './support/seed.js';
 import { clickInSidebar, gate, prompt, send, sidebar } from './support/ui.js';
 
@@ -41,7 +41,7 @@ test('Generate, sidebar, Library and the shot editor', async ({ page, seed }) =>
     text,
   );
   await page.goto('/');
-  await page.getByRole('button', { name: 'Image to image' }).click();
+  await clickInSidebar(page, 'Image to image');
   await page.getByRole('button', { name: 'Gallery' }).click();
   for (const i of [1, 2, 3]) await page.getByRole('button', { name: 'Select Saved ' + i }).click();
   await page.getByRole('button', { name: 'Select (3)' }).click();
@@ -53,6 +53,30 @@ test('Generate, sidebar, Library and the shot editor', async ({ page, seed }) =>
   await expect(editor.locator('[contenteditable=false]')).toHaveCount(3);
   await editor.scrollIntoViewIfNeeded();
   await expect(page).toHaveScreenshot('prompt-editor.png');
+});
+
+test('seven mixed references', async ({ page, seed }) => {
+  const { image, video } = await fixtureMedia();
+  const audio = path.join(seed.paths.data, 'sound.wav');
+  const clip = path.join(seed.paths.data, 'clip.webm');
+  await encodeFixture(['-i', video, '-vn', audio, '-an', '-vf', 'scale=320:-2', clip]);
+  await clickInSidebar(page, 'Reference to video');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Add references' }).click();
+  await (await chooser).setFiles([image, clip, image, audio, image, clip, image]);
+  await page
+    .getByRole('dialog', { name: 'Describe assets' })
+    .getByRole('button', { name: 'Save', exact: true })
+    .click();
+  await expect(page.getByRole('button', { name: /^Preview / })).toHaveCount(7);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('seven-inputs.png', { fullPage: true });
+});
+
+test('Admin', async ({ page }) => {
+  await page.goto('/admin');
+  await expect(page.getByRole('tab', { name: 'Credentials' })).toBeVisible();
+  await expect(page).toHaveScreenshot('admin.png');
 });
 
 async function captureChat(page: Page, state: string) {
@@ -114,7 +138,7 @@ for (const edit of [true, false]) {
   });
 }
 
-test('pending messages after Stop', async ({ page, seed }) => {
+test('pending messages after Stop', async ({ page, seed, isMobile }) => {
   seed.chat.say('until stopped');
   await page.goto('/chat');
   await send(page, 'Frame a lake at dawn.');
@@ -126,6 +150,12 @@ test('pending messages after Stop', async ({ page, seed }) => {
   await expect(page.getByRole('group', { name: 'Queued message 2 of 2, not sent' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled();
   await captureChat(page, 'pending');
+  const actions = page.getByRole('button', { name: 'Edit', exact: true }).first().locator('..');
+  await expect(actions).toHaveCSS('opacity', isMobile ? '1' : '0');
+  if (!isMobile) {
+    await actions.hover();
+    await expect(actions).toHaveCSS('opacity', '1');
+  }
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   await expect(page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
   await captureChat(page, 'editing');

@@ -351,12 +351,7 @@ const sections: Array<{ value: AdminSection; label: string }> = [
 export function Admin({ section }: { section: AdminSection }) {
   const mode = useMode();
   return (
-    <div className="mx-auto w-full max-w-[960px] px-4 pb-16 pt-6 sm:px-8 wide:pt-10">
-      <header className="mb-6 max-wide:sr-only wide:mb-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-subtle">Settings</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-[-0.025em]">Admin</h1>
-        <p className="mt-1 text-muted">Your connections and creative tools.</p>
-      </header>
+    <div className="mx-auto w-full max-w-[960px] px-4 pb-16 pt-6 sm:px-6">
       <ReturnToWorkers />
       <Tabs
         label="Admin sections"

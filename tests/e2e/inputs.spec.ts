@@ -1,6 +1,6 @@
 import { test, expect } from './support/seed.js';
 import { fixtureMedia } from './support/fixture-media.js';
-import { expectWorkerStatus, openPreview, prompt, send } from './support/ui.js';
+import { clickInSidebar, expectWorkerStatus, openPreview, prompt, send } from './support/ui.js';
 
 test('pick up to 10 images for editing across filters, then replace the draft', async ({
   page,
@@ -16,7 +16,7 @@ test('pick up to 10 images for editing across filters, then replace the draft', 
   });
   await seed.api('PUT', `/api/v1/assets/${ids[0]}/collections/${harbour.id}`, { included: true });
 
-  await page.getByRole('button', { name: 'Image to image' }).click();
+  await clickInSidebar(page, 'Image to image');
   await page.getByRole('button', { name: 'Gallery' }).click();
   const picker = page.getByRole('dialog', { name: 'Choose from gallery' });
   const tile = (name: string) =>
@@ -92,7 +92,7 @@ test('guide a video with an uploaded reference image', async ({ page, seed }) =>
   const { image } = await fixtureMedia();
   await seed.rent('video');
   await expectWorkerStatus(page, '1 ready');
-  await page.getByRole('button', { name: 'Reference to video' }).click();
+  await clickInSidebar(page, 'Reference to video');
 
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Add references' }).click();
@@ -102,7 +102,7 @@ test('guide a video with an uploaded reference image', async ({ page, seed }) =>
   await notes.getByRole('button', { name: 'Save' }).click();
 
   await prompt(page).click();
-  await page.getByRole('button', { name: '<Picture 1>' }).click();
+  await page.getByRole('button', { name: 'Picture 1' }).click();
   await prompt(page).pressSequentially(' slowly fills with morning fog');
   await expect(prompt(page)).toContainText('slowly fills with morning fog');
   const extraWidth = await prompt(page)

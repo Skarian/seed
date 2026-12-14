@@ -282,7 +282,7 @@ export function Timeline(props: TimelineProps) {
                   </Button>
                 </div>
               ) : (
-                <div className="flex justify-end pointer-fine:opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [&_svg]:size-[18px] [&_svg]:shrink-0">
+                <div className="flex justify-end opacity-0 pointer-coarse:opacity-100 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [&_svg]:size-[18px] [&_svg]:shrink-0">
                   <IconButton
                     label="Edit"
                     size="sm"

@@ -347,9 +347,9 @@ export function usePromptLabels(
     : '';
 }
 
-/** A small square of an input: its media, its upload state and an optional badge. */
-export function Thumb(props: { item: InputItem; badge?: string; className?: string }) {
-  const { item, badge } = props;
+/** A small square of an input: its media and upload state. */
+export function Thumb(props: { item: InputItem; className?: string }) {
+  const { item } = props;
   const overlay = 'absolute inset-0 grid place-items-center text-xs font-medium text-white';
   return (
     <span
@@ -362,11 +362,6 @@ export function Thumb(props: { item: InputItem; badge?: string; className?: stri
       {item.kind === 'video' && (
         <span className="absolute bottom-1 left-1 grid size-5 place-items-center rounded-full bg-black/55 text-white [&_svg]:size-2.5">
           {icons.play}
-        </span>
-      )}
-      {badge && (
-        <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
-          {badge}
         </span>
       )}
       {item.upload === 'uploading' && (

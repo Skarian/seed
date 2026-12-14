@@ -123,8 +123,8 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
   const mention = (card: string) =>
     chat && composer.current?.insert(`${requestToken(chat, card)} `);
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-52px)] w-full max-w-[800px] flex-col justify-center px-4 wide:min-h-dvh sm:px-6">
-      <h1 className="sr-only">{chat?.title ?? 'New chat'}</h1>
+    <div className="mx-auto flex flex-1 w-full max-w-[800px] flex-col justify-center px-4 sm:px-6">
+      <h2 className="sr-only">{chat?.title ?? 'New chat'}</h2>
       <div
         ref={history}
         aria-live="polite"
@@ -133,7 +133,7 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
         className={
           welcome
             ? 'flex flex-1 flex-col items-center justify-center gap-5 pt-4 wide:flex-none pb-2 text-center outline-none [@media(max-height:500px)]:gap-2 [@media(max-height:500px)]:pb-0'
-            : 'flex-1 py-6 outline-none wide:pt-10'
+            : 'flex-1 py-6 outline-none'
         }
       >
         {welcome ? (
