@@ -22,7 +22,7 @@ await test('The supported lower pole turns back up before joining the ribs on bo
   // Check the silhouette against a 20 mm chord through the fullest region.
   // A vertical strip in profile or a corner at 45 degrees fails this check.
   for (const angle of [-Math.PI / 4, 0, Math.PI / 4]) {
-    const [low, mid, high] = [1.245, 1.255, 1.265].map((y) => {
+    const [lower, low, mid, high] = [1.235, 1.245, 1.255, 1.265].map((y) => {
       let edge = 0;
       for (let j = 0; j < f.length; j += 3)
         for (let k = 0; k < 3; k++) {
@@ -38,6 +38,9 @@ await test('The supported lower pole turns back up before joining the ribs on bo
     });
     const rise = mid - (low + high) / 2;
     assert.ok(rise > 0.00055 && rise < 0.0015, String(rise));
+    // Keep the lower arc full in profile and turning progressively at 45°.
+    if (angle === 0) assert.ok(mid - lower < 0.0025);
+    else assert.ok(low - lower > 2 * (mid - low));
   }
   // Slice the subdivided surface at the inner and central lower pole.
   // A depth map alone cannot distinguish an overhang from a steep slope.
