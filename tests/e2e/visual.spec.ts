@@ -69,6 +69,10 @@ test('seven mixed references', async ({ page, seed }) => {
     .getByRole('button', { name: 'Save', exact: true })
     .click();
   await expect(page.getByRole('button', { name: /^Preview / })).toHaveCount(7);
+  const references = page.getByRole('region', { name: 'Video references' });
+  for (const name of ['Image 1', 'Video 1', 'Audio 1'])
+    await references.getByRole('button', { name, exact: true }).click();
+  await prompt(page).blur();
   await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot('seven-inputs.png', { fullPage: true });
 });

@@ -1,3 +1,4 @@
+import { compilePrompt, displayPrompt } from '../shared/reference-labels.js';
 import React, { useState } from 'react';
 import { Composer, missingChip, type Choice, type Chip, type ComposerHandle } from './composer.js';
 import { InputPreview } from './input-dialogs.js';
@@ -7,7 +8,7 @@ import type { Inputs } from './inputs.js';
 // The prompt of a request with inputs, in Generate and in Review: type @ to mention an input,
 // and each mention is a chip that previews it.
 
-const label = '<(?:(?:Picture|Video|Audio) [1-9][0-9]*|image[1-9][0-9]*)>';
+const label = '<(?:Image|Video|Audio) [1-9][0-9]*>';
 const tokens = new RegExp(`(${label}|\\[removed reference\\])`);
 const whole = new RegExp(`^(?:${label}|\\[removed reference\\])$`);
 
@@ -58,8 +59,8 @@ export function PromptComposer(props: {
         <Composer
           ref={props.ref}
           label="Prompt"
-          value={props.value}
-          onChange={props.onChange}
+          value={displayPrompt(props.value)}
+          onChange={(text) => props.onChange(compilePrompt(text, inputs.editing))}
           tokens={tokens}
           chip={chip}
           mentions={mentions}

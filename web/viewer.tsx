@@ -1,3 +1,4 @@
+import { displayPrompt } from '../shared/reference-labels.js';
 import { SamplingBar } from './sampling-bar.js';
 import { MediaThumb, thumbnail, content } from './media-files.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -316,7 +317,7 @@ export function ViewerDetails(props: {
 }) {
   const startY = useRef<number>(undefined);
   const [expanded, setExpanded] = useState(false);
-  const prompt = props.media?.prompt ?? props.job?.request.prompt;
+  const prompt = displayPrompt(props.media?.prompt ?? props.job?.request.prompt ?? '');
   const job = props.job;
   return (
     <aside

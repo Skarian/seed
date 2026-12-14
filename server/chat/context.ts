@@ -10,6 +10,8 @@ import { Value } from 'typebox/value';
 import { chatMentions } from '../../shared/chat-mentions.js';
 import { optional } from '../../shared/contracts/common.js';
 import {
+  displayLabels,
+  displayPrompt,
   inputLabels,
   promptBindings,
   promptReferencePattern,
@@ -95,11 +97,11 @@ export function conversationMessages(
 type Scope = ReturnType<typeof requestScope>;
 /** The request input a mention names: its explicit id, or the one input with its numbered label. */
 function scopedInput(mention: Mention, assetId: string, scope?: Scope, explicit?: MentionBinding) {
-  const labelled = [...inputLabels(scope?.references ?? [])]
+  const labelled = [...displayLabels(scope?.references ?? [])]
     .map(([id, label]) => [id.replace(/:audio$/, ''), label])
     .filter(
       ([id, label]) =>
-        label === `<${mention.label}>` &&
+        label === displayPrompt(`<${mention.label}>`) &&
         scope?.references.some((r) => r.id === id && r.asset_id === assetId),
     );
   const inputId = explicit

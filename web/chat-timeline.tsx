@@ -1,3 +1,4 @@
+import { displayMentions } from '../shared/chat-mentions.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
@@ -161,7 +162,7 @@ function Message(props: TimelineProps & { message: ChatMessage; queued?: boolean
           ))}
           {body && (
             <p className="whitespace-pre-wrap break-words px-3 py-2.5">
-              <UserText text={body} onOpen={(id) => onOpen([id], id)} />
+              <UserText text={displayMentions(body)} onOpen={(id) => onOpen([id], id)} />
             </p>
           )}
         </div>

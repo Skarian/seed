@@ -5,25 +5,42 @@ export type LabelInput = {
   role: string;
   include_audio?: boolean;
 };
+export const inputNames = { image: 'Image', video: 'Video', audio: 'Audio' };
 const inputLabelPatternSource = '(?:(?:Picture|Video|Audio) [1-9][0-9]*|image[1-9][0-9]*)';
 /** Both video and image-editing labels reserve their numbered composer slots. */
 export function parseInputLabel(
   label: string,
 ): { kind: LabelInput['kind']; number: number } | undefined {
-  const match = /^<(?:(Picture|Video|Audio) ([1-9][0-9]*)|image([1-9][0-9]*))>$/.exec(label);
+  const match = /^<(?:(Image|Picture|Video|Audio) ([1-9][0-9]*)|image([1-9][0-9]*))>$/.exec(label);
   if (!match) return undefined;
   return {
     kind: match[1] === 'Video' ? 'video' : match[1] === 'Audio' ? 'audio' : 'image',
     number: Number(match[2] ?? match[3]),
   };
 }
-/** Model slots are keyed by input INSTANCE, not its source file. Id-less composer
- * assets may use their asset id until a request instance exists. */
+/** Keep provider syntax in stored requests. The editor and clipboard use one image token. */
+export function displayPrompt(prompt: string) {
+  return prompt.replace(/<(?:image|Picture )([1-9][0-9]*)>/g, '<Image $1>');
+}
+export function compilePrompt(prompt: string, editing: boolean) {
+  return displayPrompt(prompt).replace(
+    /<Image ([1-9][0-9]*)>/g,
+    editing ? '<image$1>' : '<Picture $1>',
+  );
+}
+/** Compile the same per-instance names for model prompts and stored requests. */
 export function inputLabels(refs: LabelInput[]) {
+  const editing = refs.some((ref) => ref.role === 'source');
+  return new Map(
+    [...displayLabels(refs)].map(([id, token]) => [id, compilePrompt(token, editing)]),
+  );
+}
+/** Key slots by input instance, so two clips of one source can have distinct names. */
+export function displayLabels(refs: LabelInput[]) {
   if (refs.some((ref) => ref.role === 'source'))
     return new Map(
       [...refs.filter((r) => r.role === 'source'), ...refs.filter((r) => r.role !== 'source')].map(
-        (ref, i) => [ref.id ?? ref.asset_id, `<image${i + 1}>`],
+        (ref, i) => [ref.id ?? ref.asset_id, `<Image ${i + 1}>`],
       ),
     );
   const labels = new Map<string, string>();
@@ -34,13 +51,10 @@ export function inputLabels(refs: LabelInput[]) {
   const counts = { image: 0, video: 0, audio };
   for (const ref of refs)
     if (ref.role === 'reference')
-      labels.set(
-        ref.id ?? ref.asset_id,
-        `<${{ image: 'Picture', video: 'Video', audio: 'Audio' }[ref.kind]} ${++counts[ref.kind]}>`,
-      );
+      labels.set(ref.id ?? ref.asset_id, `<${inputNames[ref.kind]} ${++counts[ref.kind]}>`);
   if (!refs.some((ref) => ref.role === 'reference')) {
     const first = refs.find((ref) => ref.kind === 'image' && ref.role === 'first_frame');
-    if (first) labels.set(first.id ?? first.asset_id, '<Picture 1>');
+    if (first) labels.set(first.id ?? first.asset_id, '<Image 1>');
   }
   return labels;
 }

@@ -5,7 +5,7 @@ import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { progressLabel, progressParts } from '../shared/generation-progress.js';
 import { outputRatio, jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
-import { inputLabels } from '../shared/reference-labels.js';
+import { displayLabels, displayPrompt } from '../shared/reference-labels.js';
 import { dimensionLabel, resolveDimensions, type Dimensions } from '../shared/resolution.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../shared/video-settings.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
@@ -276,7 +276,7 @@ function SummaryInputs(props: Summary & { assets: ReturnType<typeof useAssets> }
   const references = props.request.references ?? [];
   const { assets } = props;
   const [open, setOpen] = useState<number>();
-  const labels = inputLabels(references);
+  const labels = displayLabels(references);
   const gone = (index: number) => {
     const error = assets[index]?.error;
     return error instanceof ApiError && error.status === 404;
@@ -372,7 +372,7 @@ export function RequestSummary(props: Summary) {
   );
   return (
     <div className="grid content-start gap-4">
-      {section('Prompt', <Clamped text={request.prompt} label="prompt" />)}
+      {section('Prompt', <Clamped text={displayPrompt(request.prompt)} label="prompt" />)}
       {!!request.references?.length &&
         section('Inputs', <SummaryInputs {...props} assets={assets} />)}
       {request.note && section('Note', <Clamped text={request.note} label="note" />)}

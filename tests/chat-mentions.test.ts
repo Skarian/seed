@@ -1,3 +1,4 @@
+import { displayMentions } from '../shared/chat-mentions.js';
 import { expect, it } from 'vitest';
 import { bindChatMentions, agentMentionContext } from '../server/chat/context.js';
 import type { InputReference } from '../shared/contracts/generation.js';
@@ -38,6 +39,18 @@ it('resolves source identity rather than displayed numbering', () => {
     'Move [[input2]] toward [[input1]].',
   );
   expect(text).toContain('[Picture 1](asset:b)');
+});
+it('maps old and new image mentions to the same request input', () => {
+  const references: InputReference[] = [
+    { id: 'still', asset_id: 'a', kind: 'image', role: 'source' },
+  ];
+  for (const name of ['Picture 1', 'image1', 'Image 1']) {
+    const text = '[' + name + '](asset:a)';
+    expect(displayMentions(text)).toBe('[Image 1](asset:a)');
+    expect(bindChatMentions(text, undefined, assets, { ...scope, references })[0]?.input_id).toBe(
+      'still',
+    );
+  }
 });
 it('distinguishes a standalone audio source from a video soundtrack', () => {
   const text = 'Use [Audio 1](asset:s) and [Audio 2](asset:v).';

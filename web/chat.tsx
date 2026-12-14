@@ -1,3 +1,4 @@
+import { displayMentions } from '../shared/chat-mentions.js';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatDetails, ChatMessage } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
@@ -212,13 +213,17 @@ function ComposerBar(props: BarProps) {
   const configured = useChatConfig().data?.configured !== false;
   const actions = useChatActions();
   const draftKey = `draft.${chatId ?? ''}`;
-  const [text, setText] = useState(
+  const [raw, setText] = useState(
     () => editing?.text ?? (chatId ? (chat ? remembered.get(draftKey) : '') : unsaved),
   );
   const [local, setLocal] = useState({ reasoning: false });
+  const text = displayMentions(raw);
   const { body, requests } = requestAttachments(chat, text);
   useLayoutEffect(() => {
-    if (editing) composer.current?.focus(requestAttachments(undefined, editing.text).body.length);
+    if (editing)
+      composer.current?.focus(
+        requestAttachments(undefined, displayMentions(editing.text)).body.length,
+      );
   }, [editing, composer]);
   const prefix = requests.map((item) => item.token + ' ').join('');
   const mentions = useMentions(chat, inputs, text, props.onOpen, requests, draft.branch);

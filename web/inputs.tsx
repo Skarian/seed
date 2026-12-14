@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Mode } from '../shared/contracts/common.js';
 import type { InputReference } from '../shared/contracts/generation.js';
-import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
+import { displayLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
 import { api } from './api.js';
 import type { AssetNote } from '../shared/contracts/library.js';
 import { MediaThumb, content, inputThumbnail, inspect, upload } from './media-files.js';
@@ -307,7 +307,7 @@ export function useInputs(workflow: InputWorkflow, options: { defer?: boolean } 
     errors: [...unsaved, ...scoped(state.errors), ...issues],
     /** False while an input is invalid or failed to upload. */
     valid: !issues.length,
-    labels: inputLabels(labelInputs),
+    labels: displayLabels(labelInputs),
     bindings: promptBindings(labelInputs),
     /** Input ids waiting for a note; NotesDialog asks for them. */
     notes: scoped(state.notes),
@@ -339,7 +339,7 @@ export function usePromptLabels(
     prior.current = { bindings, prompt: next };
     if (next !== prompt) onChange(next);
   }, [bindings, prompt, onChange]);
-  const labels = new Set(inputs.labels.values());
+  const labels = new Set(bindings.values());
   const named = prompt.matchAll(/<(?:Picture|Video|Audio) [1-9][0-9]*>|<image[1-9][0-9]*>/g);
   const dangling = [...named].some((match) => !labels.has(match[0]));
   return prompt.includes('[removed reference]') || dangling

@@ -102,7 +102,7 @@ test('guide a video with an uploaded reference image', async ({ page, seed }) =>
   await notes.getByRole('button', { name: 'Save' }).click();
 
   await prompt(page).click();
-  await page.getByRole('button', { name: 'Picture 1' }).click();
+  await page.getByRole('button', { name: 'Image 1' }).click();
   await prompt(page).pressSequentially(' slowly fills with morning fog');
   await expect(prompt(page)).toContainText('slowly fills with morning fog');
   const extraWidth = await prompt(page)
