@@ -111,6 +111,12 @@ export const ChatView = Type.Object({
 });
 /** A chat as stored. Routes answer with `ChatDetails`. */
 export type ChatView = Static<typeof ChatView>;
+export const isOpen = (group: ChatGroup) => group.state !== 'released' && group.state !== 'stopped';
+export function reviewLimit(group?: ChatGroup) {
+  if (group && group.cards.length >= 16)
+    return 'Review full. Finish reviewing the 16 requests before adding another.';
+  return undefined;
+}
 // A turn's user messages precede its assistant message. Steers wait in the queue
 // until they are inserted there. Only actual edits own the turn's timeline anchor.
 export function revising(chat: ChatView, card: ChatCard, revision: ChatRevision) {

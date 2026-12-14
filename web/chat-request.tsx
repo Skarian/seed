@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { requestMentionPattern, type ChatDetails } from '../shared/contracts/chat.js';
+import {
+  isOpen,
+  reviewLimit,
+  requestMentionPattern,
+  type ChatDetails,
+} from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
@@ -71,7 +76,7 @@ async function loadBranch(from: string, outputs: string[], mode: Mode) {
 }
 
 /** The branch draft named by the address, until it is sent or removed. */
-export function useBranchDraft(mode: Mode, chatId?: string) {
+export function useBranchDraft(mode: Mode, chatId?: string, chat?: ChatDetails) {
   const query = new URLSearchParams(useSearch());
   const from = query.get('fromJob') ?? '';
   const outputs = (query.get('outputs') || from).split(',');
@@ -82,12 +87,17 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
     enabled: !!from,
     staleTime: Infinity,
   });
+  const error =
+    jobs.error?.message ??
+    (chat?.activity === 'thinking' || chat?.activity === 'preparing'
+      ? 'Wait for the current turn or request preparation to finish before sending this draft.'
+      : reviewLimit(chat?.groups.find(isOpen)));
   const clear = () =>
     navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat', { replace: true });
   return {
     pending: !!from,
-    branch: from && jobs.data ? { jobs: jobs.data, fresh } : undefined,
-    error: from ? jobs.error?.message : undefined,
+    branch: from && !error && jobs.data ? { jobs: jobs.data, fresh } : undefined,
+    error: from ? error : undefined,
     clear,
   };
 }

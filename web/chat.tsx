@@ -65,7 +65,7 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
   const connection = useConnection(query);
   const chat = chatId ? query.data : undefined;
   const [review, setReview] = useState<{ card: string; revision?: number }>();
-  const draft = useBranchDraft(mode, chatId);
+  const draft = useBranchDraft(mode, chatId, chat);
   const [editing, setEditing] = useState<ChatMessage & { token: string }>();
   useEffect(() => {
     if (!editing || !chatId) return undefined;

@@ -36,7 +36,6 @@ export function useRun() {
   return { busy, error, run };
 }
 
-export const isOpen = (group: ChatGroup) => group.state !== 'released' && group.state !== 'stopped';
 /** A request's number in its chat: messages mention it as "Request 3". */
 const requestNumber = (chat: ChatDetails, cardId: string) =>
   chat.groups.flatMap((group) => group.cards).findIndex((card) => card.id === cardId) + 1;
@@ -266,7 +265,7 @@ export function RequestCard(props: CardProps) {
                 {icons.note}
               </IconButton>
             )}
-            {branch && <BranchMenu align="start" jobs={jobs} disabled={chat.groups.some(isOpen)} />}
+            {branch && <BranchMenu align="start" jobs={jobs} />}
             {list.map(({ label, run: perform, tone, anytime }, index) => (
               <Button
                 key={label}

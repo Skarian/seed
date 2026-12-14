@@ -285,6 +285,22 @@ test('branch from a chat output or its request card', async ({ page, seed }) => 
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
 
+  const { wait, release } = gate();
+  seed.chat.say({ text: 'Thinking it over', wait });
+  await send(page, 'Think about the next scene');
+  try {
+    await page.getByRole('button', { name: 'Edit request' }).click();
+    await page.getByRole('menuitem', { name: 'New seed' }).click();
+    await expect(page.getByText(/Wait for the current turn/)).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText('Draft · new seed')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove draft request' }).click();
+  await send(page, 'A second scene');
+  const approvals = page.getByRole('button', { name: 'Approve', exact: true });
+  await expect(approvals).toBeVisible();
+
   // Edit on an output stays in Chat and attaches a draft of its request to the next message.
   await page.getByRole('img', { name: 'Generated output' }).click();
   await page
@@ -299,6 +315,15 @@ test('branch from a chat output or its request card', async ({ page, seed }) => 
   await expect(choices.getByRole('menuitem')).toHaveCount(2);
   await choices.getByRole('menuitem', { name: 'New seed' }).click();
   await expect(page.getByText('Draft · new seed')).toBeVisible();
+  seed.chat.say({ text: 'Ready for review.' });
+  const message = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/messages'),
+  );
+  await send(page, 'Keep this version');
+  expect((await message).postDataJSON()).toMatchObject({
+    text: expect.stringMatching(/^\[Request 3\]\(request:/),
+  });
+  await expect(approvals).toHaveCount(2);
 });
 
 test.describe('without an OpenRouter key', () => {
