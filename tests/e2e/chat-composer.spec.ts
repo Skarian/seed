@@ -60,7 +60,7 @@ test('edit a queued mention in the composer and restore the previous draft', asy
   await attachImage(page);
   const editor = composer(page);
   await editor.click();
-  await mention(page, editor, 'Picture 1');
+  await mention(page, editor, 'Image 1');
   await editor.pressSequentially('in winter');
   await page.getByRole('button', { name: 'Steer' }).click();
   const queued = page.getByRole('group', { name: 'Queued message 1 of 1, not sent' });
@@ -75,12 +75,12 @@ test('edit a queued mention in the composer and restore the previous draft', asy
   await editor.pressSequentially('Unsent draft');
   await edit.click();
   await expect(queued.getByText('Editing', { exact: true })).toBeVisible();
-  await expect(editor.getByRole('button', { name: 'Picture 1' })).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Image 1' })).toBeVisible();
   await expect(editor).not.toContainText('asset:');
   await queued.getByRole('button', { name: 'Cancel' }).click();
   await expect(editor).toHaveText('Unsent draft');
   await edit.click();
-  await expect(editor.getByRole('button', { name: 'Picture 1' })).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Image 1' })).toBeVisible();
   await toEnd(editor);
   await editor.pressSequentially(' at dusk');
   await page.getByRole('button', { name: 'Update', exact: true }).click();
@@ -273,7 +273,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   await attachImage(page);
   await composer(page).click();
   await composer(page).pressSequentially('Make the sky in ');
-  await mention(page, composer(page), 'Picture 1');
+  await mention(page, composer(page), 'Image 1');
   const sendButton = page.getByRole('button', { name: 'Send' });
   await expect(sendButton).toBeEnabled();
 
@@ -288,7 +288,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   await expect(missing).toBeHidden();
   await attachImage(page);
   await toEnd(composer(page));
-  await mention(page, composer(page), 'Picture 1');
+  await mention(page, composer(page), 'Image 1');
   await composer(page).pressSequentially('pink');
   await sendButton.click();
 
@@ -296,7 +296,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Image to image' });
   const prompt = review.getByRole('combobox', { name: 'Prompt' });
-  await expect(prompt.getByRole('button', { name: 'image1' })).toBeVisible();
+  await expect(prompt.getByRole('button', { name: 'Image 1' })).toBeVisible();
   await resizePrompt(prompt);
   const footer = review.locator('footer');
   await expect(footer).toBeInViewport({ ratio: 1 });
@@ -315,8 +315,8 @@ test('mention inputs in a message and in a request, then branch it with the same
   ).toBe(true);
   await toEnd(prompt);
   await prompt.pressSequentially(' like ');
-  await mention(page, prompt, 'image1');
-  await expect(prompt.getByRole('button', { name: 'image1' })).toHaveCount(2);
+  await mention(page, prompt, 'Image 1');
+  await expect(prompt.getByRole('button', { name: 'Image 1' })).toHaveCount(2);
   await review.getByRole('button', { name: 'Preview output.png' }).click();
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Delete file' }).click();
@@ -350,7 +350,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   await expect(page.getByText('Draft · same seed')).toBeVisible();
   await composer(page).click();
   await composer(page).pressSequentially('Again, with ');
-  await mention(page, composer(page), 'image1');
+  await mention(page, composer(page), 'Image 1');
   const message = page.waitForRequest(
     (request) => request.method() === 'POST' && request.url().endsWith('/messages'),
   );
@@ -358,7 +358,7 @@ test('mention inputs in a message and in a request, then branch it with the same
   const body: unknown = (await message).postDataJSON();
   expect(body).toMatchObject({
     text: expect.stringMatching(/^\[Request 2\]\(request:[^)]+\) Again, with /),
-    mention_bindings: [{ token: expect.stringContaining('[image1]'), input_id: 'input1' }],
+    mention_bindings: [{ token: expect.stringContaining('[Image 1]'), input_id: 'input1' }],
   });
   await expect(
     page.getByRole('button', { name: 'View attached request', exact: true }),

@@ -1,7 +1,7 @@
 import type { ChatDetails } from '../shared/contracts/chat.js';
 import type { Branch } from './chat-request.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
-import { inputLabels } from '../shared/reference-labels.js';
+import { displayLabels, inputNames, parseInputLabel } from '../shared/reference-labels.js';
 import { mentionPattern } from './chat-timeline.js';
 import { missingChip, type Choice, type Chip } from './composer.js';
 import { InputErrors, Thumb, useInputDialogs } from './input-dialogs.js';
@@ -13,19 +13,17 @@ import { IconButton, Spinner, icons } from './ui.js';
 // Files in a chat message: attachments added in the composer, and @ mentions of them or of
 // any file already in the chat.
 
-const names = { image: 'Picture', video: 'Video', audio: 'Audio' };
-type Kind = keyof typeof names;
+type Kind = keyof typeof inputNames;
 type Source = { id: string; name: string; kind: Kind; url: string; local: boolean };
 type Binding = { input_id?: string; channel?: 'audio' };
 type Instance = Binding & { id: string; asset: string; kind: Kind; label?: string; name: string };
-const kinds: Kind[] = ['image', 'video', 'audio'];
 const all = () => new RegExp(mentionPattern, 'g');
 
 /** The attached request's inputs by instance, under the labels its prompt uses: one file can
  *  be two clips, and a video's soundtrack has its own label. */
 function requestInputs(chat: ChatDetails | undefined, request?: GenerationRequest): Instance[] {
   const refs = request?.references ?? [];
-  const labels = inputLabels(refs);
+  const labels = displayLabels(refs);
   const label = (key: string) => labels.get(key)?.slice(1, -1);
   return refs.flatMap((ref) => {
     const file = chat?.asset_manifest.find((item) => item.id === ref.asset_id)?.name;
@@ -80,9 +78,8 @@ export function useMentions(
   const used = new Map<string, string>();
   const counts = { image: 0, video: 0, audio: 0 };
   const reserve = (label = '') => {
-    const slot = /^(Picture|Video|Audio) ([0-9]+)$/.exec(label);
-    const kind = kinds.find((key) => names[key] === slot?.[1]);
-    if (kind) counts[kind] = Math.max(counts[kind], Number(slot?.[2]));
+    const slot = parseInputLabel('<' + label + '>');
+    if (slot) counts[slot.kind] = Math.max(counts[slot.kind], slot.number);
   };
   for (const item of instances) reserve(item.label);
   for (const [, label = '', id = ''] of text.matchAll(all())) {
@@ -91,7 +88,7 @@ export function useMentions(
   }
   const bindings = new Map<string, Binding>();
   const attached: Choice[] = instances.map((item) => {
-    const label = item.label ?? `${names[item.kind]} ${++counts[item.kind]}`;
+    const label = item.label ?? `${inputNames[item.kind]} ${++counts[item.kind]}`;
     const token = `[${label}](asset:${item.asset})`;
     bindings.set(token, {
       input_id: item.input_id,
@@ -106,7 +103,7 @@ export function useMentions(
   // Files from earlier in the chat come last.
   const choices: Choice[] = others
     .map((source) => {
-      const label = used.get(source.id) ?? `${names[source.kind]} ${++counts[source.kind]}`;
+      const label = used.get(source.id) ?? `${inputNames[source.kind]} ${++counts[source.kind]}`;
       return {
         id: source.id,
         token: `[${label}](asset:${source.id})`,

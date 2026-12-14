@@ -1,3 +1,4 @@
+import { displayMentions } from '../shared/chat-mentions.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { type ChatDetails, type ChatMessage, type ChatRevision } from '../shared/contracts/chat.js';
 import { workflowIds } from '../shared/studio.js';
@@ -161,7 +162,7 @@ function Message(props: TimelineProps & { message: ChatMessage; queued?: boolean
           ))}
           {body && (
             <p className="whitespace-pre-wrap break-words px-3 py-2.5">
-              <UserText text={body} onOpen={(id) => onOpen([id], id)} />
+              <UserText text={displayMentions(body)} onOpen={(id) => onOpen([id], id)} />
             </p>
           )}
         </div>
@@ -282,7 +283,7 @@ export function Timeline(props: TimelineProps) {
                   </Button>
                 </div>
               ) : (
-                <div className="flex justify-end pointer-fine:opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [&_svg]:size-[18px] [&_svg]:shrink-0">
+                <div className="flex justify-end opacity-0 pointer-coarse:opacity-100 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [&_svg]:size-[18px] [&_svg]:shrink-0">
                   <IconButton
                     label="Edit"
                     size="sm"

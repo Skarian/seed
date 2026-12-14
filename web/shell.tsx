@@ -320,13 +320,18 @@ export function Shell() {
         </Drawer.Root>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        {!wide && route.page !== 'library' && (
-          <header className="sticky top-0 z-30 flex h-13 items-center gap-1.5 border-b border-line bg-canvas/85 px-2 backdrop-blur-md">
-            {drawerButton}
-            <span className="font-semibold tracking-[-0.01em]">{titles[route.page]}</span>
+        {route.page !== 'library' && (
+          <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-canvas px-3 pb-3 pt-4 sm:px-6 sm:pt-6">
+            <div className="flex items-center gap-3 max-sm:min-h-11">
+              {drawerButton}
+              <h1 className="text-2xl font-semibold">{titles[route.page]}</h1>
+              {route.page === 'generate' && (
+                <span className="text-muted">{workflowNames[workflow]}</span>
+              )}
+            </div>
           </header>
         )}
-        <main className="min-w-0 flex-1">
+        <main className="flex min-w-0 flex-1 flex-col">
           {/* Generate stays mounted, hidden, while another page shows. */}
           <Generate
             workflow={workflow}

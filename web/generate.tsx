@@ -1,6 +1,6 @@
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
-import { workflowIds, type WorkflowId } from '../shared/studio.js';
+import { type WorkflowId } from '../shared/studio.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { usePool, useStudio } from './api.js';
 import type { ComposerHandle } from './composer.js';
@@ -90,28 +90,6 @@ function useEditImage(inputs: Inputs, start: (asset: Asset) => Promise<void>, op
     >
       {null}
     </Dialog>
-  );
-}
-
-function WorkflowPicker(props: { value: WorkflowId; onChange: (workflow: WorkflowId) => void }) {
-  return (
-    <div
-      role="group"
-      aria-label="Workflow"
-      className="grid w-full grid-cols-2 gap-1 rounded-lg bg-sunken p-1 ring-1 ring-line ring-inset sm:w-auto sm:grid-cols-4 wide:hidden"
-    >
-      {workflowIds.map((id) => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={id === props.value}
-          onClick={() => props.onChange(id)}
-          className="h-8 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:text-fg aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-sm"
-        >
-          {workflowNames[id]}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -298,14 +276,7 @@ export function Generate({
   });
   const branchNotice = problem?.mode === mode && (problem.workflow ?? workflow) === workflow;
   return (
-    <div
-      hidden={!active}
-      className="mx-auto w-full max-w-[1200px] px-4 pb-16 pt-6 sm:px-8 wide:pt-10"
-    >
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 wide:mb-8">
-        <h1 className="text-2xl font-semibold tracking-[-0.025em] max-wide:sr-only">Generate</h1>
-        <WorkflowPicker value={workflow} onChange={setWorkflow} />
-      </header>
+    <div hidden={!active} className="mx-auto w-full max-w-[1200px] px-4 pb-16 pt-6 sm:px-6">
       <div
         key={`${scope}:${active}:${view}`}
         onInput={resolution.touch}

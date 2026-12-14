@@ -1,5 +1,11 @@
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, openPreview, prompt, resizePrompt } from './support/ui.js';
+import {
+  clickInSidebar,
+  expectWorkerStatus,
+  openPreview,
+  prompt,
+  resizePrompt,
+} from './support/ui.js';
 
 test('create images: the request waits for a worker, then lands in the Library', async ({
   page,
@@ -30,14 +36,14 @@ test('drafts survive a reload and the remembered resolution applies everywhere',
   await prompt(page).fill('Fog over a pine forest');
   await page.getByLabel('Resolution').selectOption({ label: '1920 × 1080' });
   await expect(page.getByText('Saved.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Text to video' }).click();
+  await clickInSidebar(page, 'Text to video');
   await expect(prompt(page)).toHaveValue('');
   await prompt(page).fill('Rain on a window');
 
   await page.reload();
   await expect(prompt(page)).toHaveValue('Fog over a pine forest');
   await expect(page.getByLabel('Resolution')).toHaveValue('2mp');
-  await page.getByRole('button', { name: 'Text to video' }).click();
+  await clickInSidebar(page, 'Text to video');
   await expect(prompt(page)).toHaveValue('Rain on a window');
 
   await page.getByRole('button', { name: 'Reset form' }).click();
@@ -103,7 +109,7 @@ test('edit a saved image from its Library preview', async ({ page, seed }) => {
 test('create a video with sound, then pick a frame from it', async ({ page, seed }) => {
   await seed.rent('video');
   await expectWorkerStatus(page, '1 ready');
-  await page.getByRole('button', { name: 'Text to video' }).click();
+  await clickInSidebar(page, 'Text to video');
   await prompt(page).fill('Waves rolling onto a beach');
   await page.getByLabel('Length').selectOption('8');
   await page.getByLabel('Soundtrack').selectOption({ label: 'Generated' });
@@ -196,6 +202,6 @@ test('a resolution that could not be remembered can be saved again', async ({ pa
 test('the prompt field grows with its resize grip', async ({ page }) => {
   const field = page.getByRole('textbox', { name: 'Prompt' });
   await resizePrompt(field);
-  await page.getByRole('button', { name: 'Image to image' }).click();
+  await clickInSidebar(page, 'Image to image');
   await resizePrompt(page.getByRole('combobox', { name: 'Prompt' }));
 });

@@ -1,6 +1,8 @@
 import { test, expect } from 'vitest';
 import {
   inputLabels,
+  displayPrompt,
+  compilePrompt,
   parseInputLabel,
   promptBindings,
   remapReferences,
@@ -12,6 +14,16 @@ const refs: LabelInput[] = [
   { asset_id: 'sound', kind: 'audio', role: 'reference' },
 ];
 
+test('saved prompts share image names in the editor and round-trip to each model', () => {
+  for (const [saved, editing] of [
+    ['<image12>', true],
+    ['<Picture 12>', false],
+  ] as const) {
+    const prompt = saved + ' + <Video 1> and <Audio 2>, literal image12';
+    expect(displayPrompt(prompt)).toBe('<Image 12> + <Video 1> and <Audio 2>, literal image12');
+    expect(compilePrompt(displayPrompt(prompt), editing)).toBe(prompt);
+  }
+});
 test('composer slots understand every label emitted by image editing and video inputs', () => {
   const edit: LabelInput[] = [
     { id: 'style', asset_id: 'style-file', kind: 'image', role: 'reference' },

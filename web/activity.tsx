@@ -1,3 +1,4 @@
+import { displayPrompt } from '../shared/reference-labels.js';
 import React, { useState } from 'react';
 import {
   emptyClearedActivity,
@@ -194,7 +195,7 @@ function GenerationRow(props: {
       <Row
         title={workflowNames[first.request.workflow]}
         created={first.created_at}
-        detail={first.request.prompt}
+        detail={displayPrompt(first.request.prompt)}
         onOpen={() => setDetail(selected.id)}
         status={status}
       >
