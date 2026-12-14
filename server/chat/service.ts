@@ -16,6 +16,7 @@ import { seeds } from '../requests/workflows.js';
 import type { Jobs } from '../jobs/jobs.js';
 import { chatCredential } from './credentials.js';
 import {
+  addCard,
   allCards,
   assetIds,
   ChatStore,
@@ -324,14 +325,8 @@ export class Chats {
       }
     }
   }
-  /** Opens a review group holding one new card. */
   private propose(chat: StoredChat, card: Omit<ChatCard, 'id'>) {
-    chat.groups.push({
-      id: randomUUID(),
-      after_message_id: chat.messages.at(-1)?.id ?? null,
-      state: 'reviewing',
-      cards: [{ id: randomUUID(), ...card }],
-    });
+    addCard(chat, 'reviewing', card);
     return this.commit(chat);
   }
   branch(jobIds: string[], fresh: boolean, draft = false) {
@@ -349,8 +344,8 @@ export class Chats {
       const chat = original.source?.chat_id
         ? this.store.get(original.source.chat_id)
         : this.store.get(this.create(original.request.mode).id);
-      if (this.working(chat.id) || openGroup(chat))
-        throw Error('Approve or cancel the open request in that chat first.');
+      if (this.working(chat.id))
+        throw Error('Wait for the current turn or request preparation to finish, then send again.');
       const request = {
         ...original.request,
         count: originals.length,
@@ -369,8 +364,8 @@ export class Chats {
   }
   private pastRevision(id: string, cardId: string, number: number) {
     const chat = this.store.get(id);
-    if (this.working(id) || openGroup(chat))
-      throw Error('Approve or cancel the open request first.');
+    if (this.working(id))
+      throw Error('Wait for the current turn or request preparation to finish, then send again.');
     const card = allCards(chat).find((c) => c.id === cardId),
       revision = card?.revisions.find((r) => r.number === number);
     if (!card || !revision) throw Error('Revision not found.');

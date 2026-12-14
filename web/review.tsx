@@ -1,10 +1,16 @@
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
+import {
+  isOpen,
+  type ChatCard,
+  type ChatDetails,
+  type ChatGroup,
+  type ChatRevision,
+} from '../shared/contracts/chat.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import { useChatActions } from './chat-api.js';
-import { isOpen, requestStatus, useRun } from './chat-cards.js';
+import { requestStatus, useRun } from './chat-cards.js';
 import type { ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
 import { RequestSummary } from './jobs.js';

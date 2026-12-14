@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { ChatDetails, QueueEdit } from '../shared/contracts/chat.js';
+import { isOpen, type ChatDetails, type QueueEdit } from '../shared/contracts/chat.js';
 import { ApiError, errorText } from './api.js';
 import { remembered, useChatActions } from './chat-api.js';
-import { isOpen, requestToken } from './chat-cards.js';
+import { requestToken } from './chat-cards.js';
 import type { Branch } from './chat-request.js';
 import { mentionPattern, workflowIn } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
@@ -113,7 +113,7 @@ export function useSend(
           branch.jobs.map((job) => job.id),
           branch.fresh,
         );
-        const card = current.groups.find(isOpen)?.cards[0];
+        const card = current.groups.find(isOpen)?.cards.at(-1);
         if (card) message = `${requestToken(current, card.id)} ${message}`;
       }
       current ??= created = await actions.create(mode);

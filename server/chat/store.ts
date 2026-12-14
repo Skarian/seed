@@ -1,14 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
 import { Compile } from 'typebox/compile';
 import { transition, type Transitions } from '../core/states.js';
 import { loraRoute } from '../../shared/workflows.js';
-import { ChatAccounting, ChatView, Workflow } from '../../shared/contracts/chat.js';
-import type {
-  ChatCard,
-  ChatGroup,
-  ChatMessage,
-  ChatRevision,
+import {
+  isOpen,
+  reviewLimit,
+  ChatAccounting,
+  ChatView,
+  Workflow,
+  type ChatCard,
+  type ChatGroup,
+  type ChatMessage,
+  type ChatRevision,
 } from '../../shared/contracts/chat.js';
 import { Nullable, optional, type Mode } from '../../shared/contracts/common.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
@@ -55,8 +60,27 @@ export const latest = (card: ChatCard): ChatRevision => {
   return revision;
 };
 export const allCards = (chat: ChatView) => chat.groups.flatMap((g) => g.cards);
-export const openGroup = (chat: ChatView) =>
-  chat.groups.find((g) => !['released', 'stopped'].includes(g.state));
+export const openGroup = (chat: ChatView) => chat.groups.find(isOpen);
+export function addCard(
+  chat: StoredChat,
+  state: 'assembling' | 'reviewing',
+  card: Omit<ChatCard, 'id'>,
+) {
+  let group = openGroup(chat);
+  if (!group) {
+    const anchor =
+      state === 'assembling'
+        ? chat.messages.filter((m) => m.role === 'user').at(-1)
+        : chat.messages.at(-1);
+    group = { id: randomUUID(), after_message_id: anchor?.id ?? null, state, cards: [] };
+    chat.groups.push(group);
+  }
+  const limit = reviewLimit(group);
+  if (limit) throw Error(limit);
+  const saved = { id: randomUUID(), ...card };
+  group.cards.push(saved);
+  return saved;
+}
 export const now = () => new Date().toISOString();
 export const assetIds = (request: GenerationRequest) => [
   ...new Set((request.references ?? []).map((r) => r.asset_id)),

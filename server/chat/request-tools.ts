@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { ChatCard, ChatGroup } from '../../shared/contracts/chat.js';
+import type { ChatCard } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow, loraRoute, usesInputs } from '../../shared/workflows.js';
@@ -21,7 +20,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { TSchema } from 'typebox';
 import { agentRequest, loraCatalog } from './context.js';
 import { referenceMode, requestToolSchemas, workflowGuide, workflowSection } from './prompts.js';
-import { allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
+import { addCard, allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
 import {
   compileStablePrompt,
   normalizeSourceIds,
@@ -252,12 +251,11 @@ export function requestTools(
       initial.mode,
       store.eligibleLoras(initial.mode, workflow).length > 0,
     );
-    /** The open review and the card an edit names. A started card, or one outside the open
+    /** The card an edit names. A started card, or one outside the open
      *  review, is the base of a new one, so it is not returned as the card to amend. */
     const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
       if (current.epoch !== turn.epoch) throw Error('This run is no longer active.');
-      const group = openGroup(current);
-      if (operation === 'create') return { group };
+      if (operation === 'create') return {};
       const cards = allCards(current),
         named = cards.find((c) => c.id === requestId);
       if (!named)
@@ -270,12 +268,12 @@ export function requestTools(
         );
       const revision = latest(named);
       const starting = revision.decision === 'approved' && !revision.start_error;
-      if (!group?.cards.includes(named) || starting) return { group, base: named };
+      if (!openGroup(current)?.cards.includes(named) || starting) return { base: named };
       if (snapshots.get(named.id) !== revision.number)
         throw Error(
           'Request changed after this agent started. Read the current request before editing; no changes were saved.',
         );
-      return { group, card: named };
+      return { card: named };
     };
     /** The request a change starts from. One made from another request gets a new seed, unless
      *  the change sets one. */
@@ -289,7 +287,7 @@ export function requestTools(
     const save = (operation: 'create' | 'edit', raw: unknown) => {
       const current = store.get(turn.id),
         args = toolArguments(raw),
-        { group, card, base } = edited(current, operation, args.request_id);
+        { card, base } = edited(current, operation, args.request_id);
       const request = prepareRequest(
         {
           workflow,
@@ -311,22 +309,14 @@ export function requestTools(
         );
       }
       store.checkRequest(current, request, 'Input is not attached to this chat.');
-      const open: ChatGroup = group ?? {
-        id: randomUUID(),
-        after_message_id: current.messages.filter((m) => m.role === 'user').at(-1)?.id ?? null,
-        state: 'assembling',
-        cards: [],
-      };
-      if (!group) current.groups.push(open);
       if (card) store.amend(current, card, request);
-      else if (open.cards.length >= 16) throw Error('A review supports at most 16 requests.');
-      const saved = card ?? {
-        id: randomUUID(),
-        workflow,
-        ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
-        revisions: [store.revision(current, request, 1)],
-      };
-      if (!card) open.cards.push(saved);
+      const saved =
+        card ??
+        addCard(current, 'assembling', {
+          workflow,
+          ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
+          revisions: [store.revision(current, request, 1)],
+        });
       latest(saved).run_id = turn.runId;
       snapshots.set(saved.id, latest(saved).number);
       store.save(current);
