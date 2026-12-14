@@ -630,6 +630,56 @@
         border-radius: 9px;
         padding: 6px 10px;
       }
+
+      #cast,
+      #compare {
+        display: none;
+      }
+      .review .bar .row {
+        display: none;
+      }
+      .review #cast,
+      .review #compare {
+        display: block;
+        min-width: 0;
+        font-size: 14px;
+        padding: 7px 9px;
+      }
+      .review #cast {
+        color: var(--gold);
+        max-width: 43%;
+      }
+      .review #compare {
+        touch-action: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      #compare:active {
+        background: var(--gold);
+        color: #101820;
+      }
+      .review #hint {
+        display: none;
+      }
+      @media (max-width: 790px) {
+        .review footer {
+          padding: 4px;
+          gap: 4px;
+        }
+        .review footer button,
+        .review #compare {
+          font-size: 12px;
+          padding: 7px 5px;
+        }
+        .review #cast {
+          padding: 5px;
+          font-size: 13px;
+          flex: 1;
+        }
+        .review .bar {
+          gap: 4px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -640,6 +690,7 @@
     <main>
       <article>
         <div class="bar">
+          <select id="cast" aria-label="All characters"></select>
           <div class="row">
             <small id="id"></small><span id="name"></span><small id="sample"></small>
           </div>
@@ -684,7 +735,8 @@
         </div>
         <footer>
           <nav><button id="women">Women</button><button id="men">Men</button></nav>
-          <small id="hint">Tap to focus &#183; Drag to orbit</small
+          <button id="compare">Hold original</button
+          ><small id="hint">Tap to focus &#183; Drag to orbit</small
           ><button id="sheet">Full sheet ↗</button>
         </footer>
         <div id="strip"></div>
@@ -710,8 +762,8 @@
 
         <div class="metric">
           <p>
-            Standing measurements as a share of height. Back widths are held out. Heights are
-            estimates. Motion opens the original fit.
+            Standing measurements as a share of height. Smaller errors are better. Heights are
+            estimates. Motion uses the saved fit.
           </p>
           <p>
             Tap a region to zoom in. Drag to rotate or pan vertically. Pinch to zoom. Double-tap a

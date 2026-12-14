@@ -1,7 +1,6 @@
 import { gestures } from './gestures.ts';
 import * as T from 'three';
-import { Type as S } from 'typebox';
-import { Check } from 'typebox/value';
+import { readRoster, source, group } from './roster.ts';
 import { ambient, applyAmbient, sculptLights } from '../light.ts';
 import { sculpt, dials } from '../creator.ts';
 import { unpack } from '../character/kernel.ts';
@@ -12,33 +11,11 @@ import { compose } from '../poses.ts';
 import { library } from '../library.ts';
 import { surface, subdivision } from '../surface.ts';
 import { $ } from '../panel.ts';
-const nums = S.Array(S.Number()),
-  score = S.Array(S.Union([S.Number(), S.Null()]));
-const schema = S.Array(
-  S.Object({
-    id: S.String(),
-    name: S.String(),
-    gender: S.Number(),
-    evaluation: S.Optional(S.Boolean()),
-    elbow: S.Optional(S.Number()),
-    stance: S.Number(),
-    reach: S.Number(),
-    height: S.Number(),
-    values: S.Array(S.Number(), { minItems: 13, maxItems: dials.length }),
-    target: score,
-    back: score,
-    boxes: S.Array(nums),
-    photo: S.String(),
-  }),
-);
-const input: unknown = JSON.parse($('#data').textContent ?? '');
-if (!Check(schema, input)) throw Error('Invalid lineup');
-for (const row of input) {
-  row.photo = $('#photo-' + row.photo).textContent ?? '';
-  while (row.values.length < dials.length) row.values.push(0);
-}
-const roster = input,
-  edits = structuredClone(input);
+const roster = readRoster($('#data').textContent ?? ''),
+  edits = structuredClone(roster);
+const cast = $('#cast', HTMLSelectElement),
+  compare = $('#compare');
+let comparing = false;
 const mode = $('#pose', HTMLSelectElement);
 for (const item of library)
   if (!item.seat && !item.floor) mode.add(new Option(item.name, item.name));
@@ -137,8 +114,14 @@ new ResizeObserver(layout).observe(panel);
 photo.onload = draw;
 let shadeJob = 0;
 function refresh(dragging = false) {
-  const entry = edits[idx];
-  built = sculpt(asset, entry.gender, entry.height, entry.values, entry);
+  const entry = comparing ? roster[idx] : edits[idx];
+  const values = comparing && entry.previous ? entry.previous : entry.values;
+  if (entry.previous) {
+    const changed =
+      entry.height !== roster[idx].height || entry.previous.some((v, i) => v !== values[i]);
+    $('#render small').textContent = comparing ? 'Original' : changed ? 'Revised' : 'Unchanged';
+  }
+  built = sculpt(asset, entry.gender, entry.height, values, entry);
   const active = library.find((x) => x.name === mode.value);
   if (active) {
     const { prepared, rig, mask } = prepare(asset, built);
@@ -238,49 +221,23 @@ function face(request: number) {
 function choose(i: number) {
   idx = i;
   const entry = edits[i];
+  if (view >= entry.boxes.length) view = 0;
+  cast.value = String(i);
   $('#name').textContent = entry.name;
   $('#id').textContent = entry.id;
   $('#sample').textContent = entry.evaluation ? 'Evaluation' : 'Study';
   const clip = $('#motion', HTMLAnchorElement);
-  clip.hidden = entry.evaluation === undefined;
-  const series = entry.boxes.length === 5 ? 'A' : 'W';
-  clip.href = `Forma-Orbit-${series}${1 + Math.floor(idx / 5)}.html#${idx % 5}`;
+  clip.hidden = !entry.previous && entry.evaluation === undefined;
+  clip.href = entry.motion;
   $('[data-zone="4"]').hidden = !entry.gender;
   if (!entry.gender && zone === 4) selectZone(1, true);
-  photo.src = entry.photo;
+  photo.src = source(entry.photo);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#strip button'))
-    b.classList.toggle('active', b.title === entry.name);
+    if (b.classList.toggle('active', b.dataset.id === entry.id))
+      b.scrollIntoView({ block: 'nearest', inline: 'center' });
   controls();
   refresh();
   face(view);
-}
-function group(g: number) {
-  $('#women').classList.toggle('active', !!g);
-  $('#men').classList.toggle('active', !g);
-  const strip = $('#strip');
-  strip.replaceChildren();
-  for (const [i, entry] of roster.entries()) {
-    if (entry.gender !== g) continue;
-    const b = document.createElement('button'),
-      img = document.createElement('img'),
-      tag = document.createElement('span');
-    b.title = entry.name;
-    b.setAttribute('aria-label', entry.name);
-    tag.textContent = entry.id;
-    img.onload = () => {
-      const [l, t, right, bottom] = entry.boxes[0],
-        unit = 100 / ((bottom - t) * 0.23);
-      img.style.width = unit * img.naturalWidth + '%';
-      img.style.left = 50 - (l + right) * 0.5 * unit + '%';
-      img.style.top = (-t * unit * b.clientWidth) / 100 + 'px';
-    };
-    img.src = entry.photo;
-    b.append(img, tag);
-    b.onclick = () => choose(i);
-    strip.append(b);
-  }
-  strip.scrollLeft = 0;
-  choose(roster.findIndex((x) => x.gender === g));
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-view]'))
   b.onclick = () => face(Number(b.dataset.view));
@@ -298,8 +255,8 @@ for (const id of ['overlay', 'solo'])
     face(view);
     layout();
   };
-$('#women').onclick = () => group(1);
-$('#men').onclick = () => group(0);
+$('#women').onclick = () => group(roster, choose, 1);
+$('#men').onclick = () => group(roster, choose, 0);
 $('#base').onclick = () => {
   edits[idx].values.fill(0);
   choose(idx);
@@ -393,7 +350,44 @@ $('#save').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 };
 const start = roster.findIndex((x) => x.id === location.hash.slice(1));
-group(roster[start]?.gender ?? 1);
-if (start >= 0) choose(start);
+if (roster[0]?.previous) {
+  document.title = 'Forma / Studio Review';
+  $('header small').textContent = 'Studio Review · ' + roster.length;
+  document.body.classList.add('review');
+  for (const [i, entry] of roster.entries())
+    cast.add(new Option(entry.id + ' · ' + entry.name, String(i)));
+  cast.onchange = () => {
+    const i = Number(cast.value);
+    if (roster[i].gender === roster[idx].gender) choose(i);
+    else group(roster, choose, roster[i].gender, i);
+  };
+  $('#women').append(' ' + roster.filter((x) => x.gender).length);
+  $('#men').append(' ' + roster.filter((x) => !x.gender).length);
+  compare.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    compare.setPointerCapture(e.pointerId);
+    comparing = true;
+    refresh();
+  };
+  compare.oncontextmenu = (e) => e.preventDefault();
+
+  compare.onkeydown = (e) => {
+    if (e.key === ' ' && !e.repeat) {
+      e.preventDefault();
+      comparing = true;
+      refresh();
+    }
+  };
+  compare.onlostpointercapture =
+    compare.onkeyup =
+    compare.onblur =
+      () => {
+        if (comparing) {
+          comparing = false;
+          refresh();
+        }
+      };
+}
+group(roster, choose, roster[start]?.gender ?? 1, start >= 0 ? start : undefined);
 layout();
 $('#loading').remove();

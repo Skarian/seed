@@ -273,6 +273,7 @@ function retarget(
 }
 // Keep each offline viewer to five bodies to bound memory on mobile.
 const group = process.argv[2];
+const review = process.argv.includes('--review');
 let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
 if (group) {
   const wave = /^W[1-4]$/.test(group);
@@ -293,7 +294,15 @@ if (group) {
         : group[0] + String(i + 1 + 5 * (Number(group[1]) - 1)).padStart(2, '0');
     const data: unknown = JSON.parse(
       fs.readFileSync(
-        (angles ? '.local/angles/' : wave ? '.local/wave2/' : '.local/creator/') + id + '.json',
+        (review
+          ? '.local/review/'
+          : angles
+            ? '.local/angles/'
+            : wave
+              ? '.local/wave2/'
+              : '.local/creator/') +
+          id +
+          '.json',
         'utf8',
       ),
     );
@@ -363,7 +372,7 @@ const data = JSON.stringify(tracks, (_, v: unknown) => (typeof v === 'number' ? 
 const credits =
   '<template>CMU Graphics Lab Motion Capture Database, NSF EIA-0196217. BVH conversions by Bruce Hahne. https://github.com/una-dinosauria/cmu-mocap - 13_30, 90_17, 143_06, 09_01, 118_20</template>';
 fs.writeFileSync(
-  '.local/Forma-Orbit' + (group ? '-' + group : '') + '.html',
+  (review ? '.local/review/' : '.local/') + 'Forma-Orbit' + (group ? '-' + group : '') + '.html',
   html +
     credits +
     licenses +
