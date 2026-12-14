@@ -5,7 +5,7 @@ export function supportStrength(s: Shape) {
   const size = s.cupsize + 0.48 * s.projection;
   return (
     s.gender *
-    Math.max(0, s.bustGuide) *
+    Math.max(0, s.bustGuide, 0.35 * Math.abs(s.bustRound ?? 0)) *
     MathUtils.smoothstep(size, 0.3, 0.56) *
     (1 - MathUtils.smoothstep(size, 0.71, 0.9))
   );
@@ -398,6 +398,19 @@ export function suspendChest(
         p.z += 0.005 * lower - 0.002;
         p.x += Math.sign(chart[i]) * 0.003 * lower * MathUtils.smoothstep(x, 0.02, 0.098);
         change.lerp(p, compact * mask);
+        // Spread around the moving pole while anchoring the return at the ribs.
+        const fill =
+          compact *
+          (shape.bustRound ?? 0) *
+          root *
+          MathUtils.smoothstep(chart[i + 1], 0.27, 0.32) *
+          MathUtils.smoothstep(axial, -0.036, 0.031);
+        change.y +=
+          fill * bell((x - 0.071) / 0.068) * bell((y - 0.008) / 0.069) * (0.005 + 0.31 * y);
+        change.z +=
+          fill *
+          (0.014 * bell((x - 0.071) / 0.073) * bell((y - 0.027) / 0.047) +
+            0.006 * bell((x - 0.038) / 0.046) * bell((y + 0.02) / 0.029));
       }
       change.applyQuaternion(thorax);
       p.fromArray(v, i).addScaledVector(change, factor).toArray(v, i);

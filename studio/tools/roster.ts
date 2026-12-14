@@ -20,14 +20,15 @@ const schema = S.Array(
     boxes: S.Array(nums),
     photo: S.String(),
     motion: S.String({ pattern: '^Forma-Orbit-[AFMW][1-5][.]html#[0-4]$' }),
-    previous: S.Optional(S.Array(S.Number(), { minItems: dials.length, maxItems: dials.length })),
+    previous: S.Optional(S.Array(S.Number(), { minItems: 31, maxItems: dials.length })),
   }),
 );
 export function readRoster(text: string) {
   const input: unknown = JSON.parse(text);
   if (!Check(schema, input)) throw Error('Invalid lineup');
   for (const row of input) {
-    while (row.values.length < dials.length) row.values.push(0);
+    for (const values of [row.values, row.previous])
+      if (values) while (values.length < dials.length) values.push(0);
   }
   return input;
 }

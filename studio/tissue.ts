@@ -25,9 +25,7 @@ export function tissueChart(
   return chart;
 }
 const ease = (n: number) => MathUtils.smoothstep(n, 0, 1);
-function falloff(t: number) {
-  return ease(1 - Math.abs(t));
-}
+const falloff = (t: number) => ease(1 - Math.abs(t));
 export function tissueMasks(out: Float32Array, i: number, chart: Float32Array, core: number) {
   const x = Math.abs(chart[i * 3]),
     y = chart[i * 3 + 1],
@@ -322,7 +320,8 @@ export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
 }
 function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array) {
   const { chart } = asset;
-  const strength = s.gender * ease((s.cupsize + 0.48 * s.projection - 0.18) / 0.48);
+  const size = s.cupsize + 0.48 * s.projection;
+  const strength = s.gender * ease((size - 0.18) / 0.48);
   if (!strength) return;
   const weight = new Float64Array(v.length);
   for (let i = 0; i < v.length; i += 3) {
@@ -353,8 +352,10 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
     // Fit the two sides independently. Preserve the sternum and fade the
     // lower radius change out above the apex.
     const radius = 0.067 + 0.016 * s.adipose + 0.015 * s.projection + 0.007 * s.bustWidth;
-    const compact = 1 - ease((s.cupsize + 0.48 * s.projection - 0.68) / 0.24);
+    const compact = 1 - ease((size - 0.68) / 0.24);
     const depth = radius * 0.91;
+    // As the compact correction fades, shape the vertical radius in the rest mesh.
+    const height = 1 + 0.15 * (s.bustRound ?? 0) * MathUtils.smoothstep(size, 0.66, 0.775);
     const center = 0.076 + 0.01 * s.adipose + 0.006 * s.bustGap;
     for (let i = 0; i < v.length; i += 3) {
       if (!weight[i] || side * chart[i] <= 0) continue;
@@ -364,7 +365,7 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
       const above = ease(dy / radius);
       const r = Math.hypot(
         dx / (radius + 0.003 + 0.016 * s.bustArc),
-        dy / (radius * (1.0 - 0.19 * s.bustFold * ease(-dy / radius) + 0.13 * above)),
+        dy / (radius * height * (1.0 - 0.19 * s.bustFold * ease(-dy / radius) + 0.13 * above)),
         dz / depth,
       );
       const w =

@@ -37,6 +37,7 @@ export const dials = [
   'Chest wall',
   'Outer fullness',
   'Inward support',
+  'Vertical fullness',
 ];
 // Larger seats with thick thighs need a longer transition. The correction
 // fades toward both limits so the artist still has the full travel.
@@ -77,6 +78,7 @@ export function body(gender: number, height: number, values: number[]): Shape {
     wall = 0,
     arc = 0,
     guide = 0,
+    round = 0,
   ] = values.slice(21);
   // Weight selects the base frame. Vary the thickness of the layer over
   // muscle independently, even on a large frame.
@@ -114,6 +116,7 @@ export function body(gender: number, height: number, values: number[]): Shape {
     bustFold: under * fullness,
     bustWidth: (0.48 + 0.21 * fat + 0.17 * lift + 0.51 * width) * fullness + 0.32 * curve,
     bustGuide: guide * fullness,
+    bustRound: round * fullness,
     bustArc: arc * fullness,
     bustGap: spacing * fullness,
     firmness: 0.58 + 0.16 * tone - 0.16 * fat + 0.27 * tension,
@@ -149,7 +152,7 @@ export function body(gender: number, height: number, values: number[]): Shape {
     armFat: 0.28 * fat,
     armMass: (arms > 0 ? 0.64 : 0.44) * arms + 0.26 * tone,
     foreMass: 0.2 * arms + 0.1 * tone - 0.19 * fat,
-    legLength: (length > 0 ? 0.69 : 0.59) * length,
+    legLength: Math.max(0.69 * length, 0.59 * length),
     torsoLength: -0.32 * length,
     neck: 0.13 * mass + 0.14 * tone,
   });

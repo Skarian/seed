@@ -151,3 +151,24 @@ await test('A soft chest retains small motions and limits landing travel across 
     assert.ok(last > 0.014);
   }
 });
+await test('Vertical fullness raises the upper contour without a step at neutral', () => {
+  for (const tone of [-0.5, 0.55]) {
+    const values = dials.map(() => 0);
+    values[1] = tone;
+    values[13] = -0.25;
+    values[24] = 0.68;
+    values[30] = 0.65;
+    const contour: number[] = [];
+    for (const fill of [0, 0.25, 0.5, 0.75, 1]) {
+      values[dials.indexOf('Vertical fullness')] = fill;
+      const { result } = sculpt(asset, 1, 170, values, { stance: 0.17, reach: 0.34 });
+      sub.update(result.vertices, result.settings);
+      assertClear('Body');
+      contour.push(edgeAt(1.265, 0));
+    }
+    for (let i = 1; i < contour.length; i++) {
+      const delta = contour[i] - contour[i - 1];
+      assert.ok(delta > 0 && delta < 0.006, String(contour));
+    }
+  }
+});

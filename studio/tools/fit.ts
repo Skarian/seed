@@ -21,7 +21,7 @@ const schema = S.Record(
           fat: S.Number(),
           evaluation: S.Boolean(),
           seed: S.Array(S.Number({ minimum: -1, maximum: 1 }), {
-            minItems: dials.length,
+            minItems: 31,
             maxItems: dials.length,
           }),
         }),
@@ -233,8 +233,9 @@ for (const [id, views] of Object.entries(targets)) {
     }
     return { x, pred, loss: cost(x, pred) };
   };
-  const seedValues = views[0].study?.seed;
-  const first = seedValues ? { x: seedValues.slice(), loss: 0 } : refine(prior);
+  const seedValues = views[0].study?.seed.slice();
+  if (seedValues && seedValues.length < dials.length) seedValues.push(0);
+  const first = seedValues ? { x: seedValues, loss: 0 } : refine(prior);
   const second = seedValues
     ? first
     : refine(neutral.map((_, i) => (i === 0 ? 0.7 : i === 1 ? 0.85 : 0)));
