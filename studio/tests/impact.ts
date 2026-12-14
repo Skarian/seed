@@ -19,6 +19,26 @@ await test('The supported lower pole turns back up before joining the ribs on bo
   sub.update(result.vertices, result.settings);
   assertClear('Body');
   const { positions: v, triangles: f } = sub;
+  // Check the silhouette against a 20 mm chord through the fullest region.
+  // A vertical strip in profile or a corner at 45 degrees fails this check.
+  for (const angle of [-Math.PI / 4, 0, Math.PI / 4]) {
+    const [low, mid, high] = [1.245, 1.255, 1.265].map((y) => {
+      let edge = 0;
+      for (let j = 0; j < f.length; j += 3)
+        for (let k = 0; k < 3; k++) {
+          const a = 3 * f[j + k],
+            b = 3 * f[j + ((k + 1) % 3)];
+          if (v[a + 1] > y || v[b + 1] <= y) continue;
+          const t = (y - v[a + 1]) / (v[b + 1] - v[a + 1]);
+          const x = v[a] + t * (v[b] - v[a]),
+            z = v[a + 2] + t * (v[b + 2] - v[a + 2]);
+          if (Math.abs(x) < 0.145) edge = Math.max(edge, x * Math.sin(angle) + z * Math.cos(angle));
+        }
+      return edge;
+    });
+    const rise = mid - (low + high) / 2;
+    assert.ok(rise > 0.00055 && rise < 0.0015, String(rise));
+  }
   // Slice the subdivided surface at the inner and central lower pole.
   // A depth map alone cannot distinguish an overhang from a steep slope.
   for (const x of [-0.065, -0.045, 0.045, 0.065]) {

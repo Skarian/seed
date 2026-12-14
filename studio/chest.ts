@@ -340,9 +340,21 @@ export function suspendChest(
           height - y,
           forward - depth - 0.014 * MathUtils.smoothstep(x, 0.055, 0.105),
         )
-        .applyQuaternion(thorax);
+        .multiplyScalar(w);
+      // Round the settled surface in depth alone. At oblique angles the
+      // silhouette samples farther out, where the fold returns to the ribs.
+      const settledY = y + change.y;
+      const cap = 0.0055 - 9.8 * (x - 0.046) ** 2 - 9 * (settledY - 0.002) ** 2;
+      const blend = MathUtils.smoothstep(depth, -0.036, -0.003) * bell((settledY / 0.044) ** 2);
+      const lateral =
+        MathUtils.smoothstep(x, 0.048, 0.089) * MathUtils.smoothstep(depth, -0.046, -0.015);
+      change.z +=
+        root *
+        (blend * 0.01 * Math.tanh((cap - p.z - change.z) / 0.01) -
+          lateral * 0.008 * bell((settledY + 0.039) / 0.019));
+      change.applyQuaternion(thorax);
       p.fromArray(v, i)
-        .addScaledVector(change, factor * w * hanging)
+        .addScaledVector(change, factor * hanging)
         .toArray(v, i);
     }
   }
