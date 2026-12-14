@@ -1,5 +1,7 @@
+import { skinVolume } from './volume.ts';
+import { atPole } from './chest.ts';
 import { MathUtils, Quaternion, Vector3 } from 'three';
-import type { Actor, Rig } from './types.ts';
+import type { Actor, Rig, Shape } from './types.ts';
 // Six attachments and six independent contact loads. Keep transient state
 // outside the study so reopening or exporting always uses the settled mesh.
 
@@ -106,7 +108,7 @@ export function inertia(
     shell = vectors(2);
   const shift = new Vector3(),
     residual = new Vector3();
-  function displace(v: Float32Array, i: number, k: number, w: number) {
+  function displace(v: Float32Array, i: number, k: number, w: number, restraint = 0) {
     if (!w || !motion.active) return;
     const width = [0.107, 0.056, 0.044][k];
     const chart = rig.prepared.asset.chart;
@@ -122,6 +124,7 @@ export function inertia(
       // Both terms saturate monotonically and leave small steps almost linear.
       const excursion = (travel * shift.length()) / (0.021 * scale);
       travel *= (1 + ((travel * load) / 1.12) ** 6 + excursion ** 6) ** (-1 / 6);
+      travel *= 1 - 0.58 * restraint;
       const outer = rig.prepared.chestProfile[i + 2];
       shift.addScaledVector(residual.lerpVectors(shell[0], shell[1], side), outer);
     }
@@ -233,4 +236,131 @@ export function breathe(rig: Rig, v: Float32Array, waist = 0, ribs = (waist * 17
     v[i + 1] += delta.y;
     v[i + 2] += delta.z;
   }
+}
+
+export function chestTravel(shape: Shape) {
+  const fullness =
+    shape.gender * shape.cupsize + 0.68 * shape.projection + Math.max(0, shape.cupsize - 0.5);
+  const restraint =
+    (shape.bustSupport ?? 0) *
+    shape.gender *
+    MathUtils.smoothstep(shape.cupsize + 0.48 * shape.projection, 0.22, 0.68);
+  const travel =
+    (0.028 + 0.037 * Math.min(1, fullness)) *
+    shape.bustSoft *
+    (1.18 - 0.47 * shape.firmness) *
+    (1 - 0.48 * restraint);
+  return { travel, restraint };
+}
+const bell = (t: number) => Math.exp(-t * t);
+// Garment loading acts on the settled pose, including sizes beyond the
+// compact loft. The shared contact plane follows the rib cage in motion.
+
+export function compressChest(
+  rig: Rig,
+  before: Float32Array,
+  v: Float32Array,
+  thorax: Quaternion,
+  s: Shape,
+  load: number,
+) {
+  if (!load) return;
+  before.set(v);
+  const { chart } = rig.prepared.asset,
+    origin = rig.position('spine02');
+  const scale = s.height / 170,
+    size = s.cupsize + 0.48 * s.projection;
+  const large = MathUtils.smoothstep(size, 0.74, 1.32);
+  const solver = skinVolume(rig),
+    inverse = thorax.clone().invert(),
+    p = new Vector3();
+  let height = 0,
+    depth = 0,
+    count = 0;
+  for (const i of solver.active)
+    if (atPole(chart, i)) {
+      p.fromArray(v, i).sub(origin).applyQuaternion(inverse);
+      height += p.y;
+      depth += p.z;
+      count++;
+    }
+  if (!count) return;
+  height /= count;
+  depth /= count;
+  const stop = (gap: number) =>
+    Math.max(0, gap - 0.002) + 0.006 * Math.log1p(Math.exp(-Math.abs(gap - 0.002) / 0.006));
+  // Estimate the opposing surface at the same height and depth before
+  // moving either side. Keep the sternum fixed when the two sides separate.
+  const inner: { side: number; h: number; f: number; gap: number; force: number }[] = [];
+  solver.direction.fill(0);
+  const samples = [];
+  for (const i of solver.active) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (x >= 0.173 || y <= 0.26 || y >= 0.5 || z <= 0.03) continue;
+    p.fromArray(v, i).sub(origin).applyQuaternion(inverse);
+    const side = Math.sign(chart[i]),
+      d = (side * p.x) / scale,
+      h = (p.y - height) / scale,
+      f = (p.z - depth) / scale;
+    if (x < 0.00001) continue;
+    const w =
+      MathUtils.smoothstep(z, 0.03, 0.095) *
+      MathUtils.smoothstep(y, 0.26, 0.307) *
+      (1 - MathUtils.smoothstep(y, 0.43, 0.5)) *
+      (1 - MathUtils.smoothstep(x, 0.13, 0.173));
+    const band = bell((h - 0.017) / (0.077 + 0.022 * large));
+    const face = MathUtils.smoothstep(f, -0.094 - 0.042 * large, -0.006);
+    const free = w * load * band * face * Math.tanh(Math.max(0, d) / 0.027);
+    const travel =
+      free *
+      (0.008 + 0.019 * large) *
+      (1 - MathUtils.smoothstep(d, 0.032, 0.13)) *
+      MathUtils.smoothstep(h, -0.07, 0.008);
+
+    if (d > 0 && d < 0.065 && x > 0.014 && x < 0.085) {
+      const gap = d - travel;
+      inner.push({ side, h, f, gap, force: stop(gap) - gap });
+    }
+    samples.push({ i, d, h, f, side, w, free, band, face, travel });
+  }
+  for (const { i, d, h, f, side, w, free, band, face, travel } of samples) {
+    let reaction = 0,
+      total = 0.001;
+    if (d < 0.078)
+      for (const other of inner) {
+        if (side === other.side) continue;
+        const near =
+          MathUtils.smoothstep(other.gap, -0.01, 0.001) *
+          (1 - MathUtils.smoothstep(other.gap, 0.022, 0.05)) *
+          bell((other.h - h) / 0.022) *
+          bell((other.f - f) / 0.014);
+        reaction += near * other.force;
+        total += near;
+      }
+    const shift = stop(d) - stop(d - travel);
+    const pressure =
+      travel -
+      shift +
+      Math.min(shift, reaction / total) * (1 - MathUtils.smoothstep(d, 0.032, 0.078));
+
+    p.set(
+      -side * shift,
+      free * (0.007 + 0.005 * large) + 0.1 * pressure,
+      free * (0.004 + 0.005 * large) * Math.tanh(h / 0.052) +
+        0.22 * pressure +
+        free * 0.011 * large * bell((h - 0.04) / 0.055) * bell(d / 0.065),
+    )
+      .applyQuaternion(thorax)
+      .multiplyScalar(scale);
+    v[i] += p.x;
+    v[i + 1] += p.y;
+    v[i + 2] += p.z;
+    const weight = w * band * face * MathUtils.smoothstep(d, 0, 0.054);
+    p.set(0.25 * side * weight, 0.32 * weight, weight)
+      .applyQuaternion(thorax)
+      .toArray(solver.direction, i);
+  }
+  solver.project(before, v, 0.004 * scale);
 }

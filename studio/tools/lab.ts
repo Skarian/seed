@@ -3,7 +3,7 @@ import * as T from 'three';
 import { readRoster, source, group } from './roster.ts';
 import { ambient, applyAmbient, sculptLights } from '../light.ts';
 import { sculpt, dials } from '../creator.ts';
-import { unpack } from '../character/kernel.ts';
+import { config, unpack } from '../character/kernel.ts';
 import meta from '../character/anny.json' with { type: 'json' };
 import { initial, readStudy } from '../study.ts';
 import { prepare } from '../cast.ts';
@@ -72,7 +72,7 @@ const region = [
   [3, 12, 4, 14, 15],
   [5, 6, 7, 8, 16],
   [9, 10, 11, 18, 22, 23, 20, 21],
-  [4, 14, 15, 19, 25, 24, 26, 27, 28, 29, 30, 31, 32],
+  [33, 4, 14, 15, 19, 25, 24, 26, 27, 28, 29, 30, 31, 32],
 ];
 const zoom = $('#zoom', HTMLInputElement);
 let built: ReturnType<typeof sculpt>;
@@ -122,6 +122,12 @@ function refresh(dragging = false) {
     $('#render small').textContent = comparing ? 'Original' : changed ? 'Revised' : 'Unchanged';
   }
   built = sculpt(asset, entry.gender, entry.height, values, entry);
+  const { cupsize, projection, bustSupport } = built.shape;
+  const inactive = cupsize + 0.48 * projection <= 0.22;
+  const dial = document.querySelector<HTMLInputElement>('#sliders input[aria-label="Support"]');
+  if (dial) dial.disabled = inactive;
+  const support = inactive ? 0 : Math.round(bustSupport * 100);
+  $('#motion', HTMLAnchorElement).href = entry.motion + (support ? '////' + support : '');
   const active = library.find((x) => x.name === mode.value);
   if (active) {
     const { prepared, rig, mask } = prepare(asset, built);
@@ -174,7 +180,12 @@ function controls() {
       out = document.createElement('output');
     slider.type = 'range';
     slider.setAttribute('aria-label', label);
-    slider.min = i ? '-100' : '145';
+    const garment = config.regions.find((fieldSpec) => fieldSpec.key === 'bustSupport');
+    slider.min = !i
+      ? '145'
+      : garment && label === garment.label
+        ? String(100 * garment.min)
+        : '-100';
     slider.max = i ? '100' : '210';
     slider.valueAsNumber = i ? Math.round(entry.values[i - 1] * 100) : entry.height;
     const update = () => {
@@ -228,7 +239,6 @@ function choose(i: number) {
   $('#sample').textContent = entry.evaluation ? 'Evaluation' : 'Study';
   const clip = $('#motion', HTMLAnchorElement);
   clip.hidden = !entry.previous && entry.evaluation === undefined;
-  clip.href = entry.motion;
   $('[data-zone="4"]').hidden = !entry.gender;
   if (!entry.gender && zone === 4) selectZone(1, true);
   photo.src = source(entry.photo);

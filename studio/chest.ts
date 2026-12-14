@@ -271,7 +271,7 @@ export function chestLoft(v: Float32Array, asset: Asset, s: Shape) {
   return offsets;
 }
 
-function atPole(c: Float32Array, i: number) {
+export function atPole(c: Float32Array, i: number) {
   return (
     Math.abs(Math.abs(c[i]) - 0.101) < 0.01 &&
     Math.abs(c[i + 1] - 0.365) < 0.009 &&

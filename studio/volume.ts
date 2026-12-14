@@ -134,6 +134,16 @@ export function volumeConstraint(
 }
 
 const skin = new WeakMap<Float32Array, ReturnType<typeof volumeConstraint>>();
+export function skinVolume(rig: Rig, seat = false) {
+  const cache = seat ? supports : skin;
+  const { chart, arrays } = rig.prepared.asset;
+  let solver = cache.get(chart);
+  if (!solver) {
+    solver = volumeConstraint(chart, arrays.triangles, seat);
+    cache.set(chart, solver);
+  }
+  return solver;
+}
 export function conserveTissue(
   rig: Rig,
   before: Float32Array,
@@ -142,12 +152,8 @@ export function conserveTissue(
   scale: number,
   stage: 'gravity' | 'contact' | 'folds' = 'gravity',
 ) {
-  const { chart, arrays } = rig.prepared.asset;
-  let solver = skin.get(chart);
-  if (!solver) {
-    solver = volumeConstraint(chart, arrays.triangles, false);
-    skin.set(chart, solver);
-  }
+  const { chart } = rig.prepared.asset;
+  const solver = skinVolume(rig);
   // A broad, smooth correction follows the local trunk frame rather than
   // inflating individual triangles in the folds.
   const axes = ['spine03', 'root', 'spine02'].map((bone, k) =>
@@ -220,13 +226,8 @@ export function supportVolume(
   supine: number,
 ) {
   if (seat === null && supine === 0) return;
-  const { chart, arrays } = rig.prepared.asset;
   const plane = seat ?? bottom + (shape.height / 170) * supine * (0.006 + 0.03 * shape.gluteSoft);
-  let solver = supports.get(chart);
-  if (!solver) {
-    solver = volumeConstraint(chart, arrays.triangles, true);
-    supports.set(chart, solver);
-  }
+  const solver = skinVolume(rig, true);
   const root = rig.position('root');
   const lateral = rig
     .position('upperleg01.L')

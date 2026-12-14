@@ -1,4 +1,4 @@
-import type { inertia } from './dynamics.ts';
+import { type inertia, chestTravel, compressChest } from './dynamics.ts';
 import { suspendChest } from './chest.ts';
 import {
   bindVolume,
@@ -199,10 +199,7 @@ export function surface(
   const head = rig.position('head'),
     root = rig.position('root');
   const factor = shape.height / 170;
-  const fullness =
-    shape.gender * shape.cupsize + 0.68 * shape.projection + Math.max(0, shape.cupsize - 0.5);
-  const travel =
-    (0.028 + 0.037 * Math.min(1, fullness)) * shape.bustSoft * (1.18 - 0.47 * shape.firmness);
+  const { travel, restraint } = chestTravel(shape);
   const layers = [
     gravity(rig, 'spine03').multiplyScalar(0.06 * shape.bellySoft * factor),
     gravity(rig, 'root').multiplyScalar(0.047 * shape.gluteSoft * factor),
@@ -230,7 +227,7 @@ export function surface(
       v[i] += layers[k].x * w;
       v[i + 1] += layers[k].y * w;
       v[i + 2] += layers[k].z * w;
-      motion?.displace(v, i, k, w);
+      motion?.displace(v, i, k, w, restraint);
     }
     const flow = prepared.chestProfile[i] * Math.tanh(prepared.asset.chart[i] / 0.063);
     v[i] += outward.x * flow;
@@ -323,6 +320,7 @@ export function surface(
   fitNavel(v, prepared.asset.chart, factor);
   relaxSkin(v, prepared, 1.35);
   suspendChest(v, prepared.asset.chart, prepared.chestLoft, thorax, shape);
+  compressChest(rig, anchor, v, thorax, shape, restraint);
   return {
     ...result,
     settings: { ...result.settings, gluteSoft: shape.gluteSoft },

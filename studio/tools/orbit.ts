@@ -101,6 +101,8 @@ function show(i: number) {
   if (key !== k) {
     key = k;
     track = clips[k];
+    $('support').hidden =
+      !track.shape.gender || track.shape.cupsize + 0.48 * track.shape.projection <= 0.22;
     model = prepare(asset, { shape: track.shape });
     last = -1;
     seek.max = String(track.poses.length - track.offset - 1);
@@ -117,7 +119,16 @@ function show(i: number) {
   }
   last = n;
   const p = poses[n],
-    o = surface(prepared, rig, p, mask, shape, false, motion);
+    o = surface(
+      prepared,
+      rig,
+      p,
+      mask,
+      { ...shape, bustSupport: shape.gender ? support / 100 : 0 },
+      false,
+      motion,
+    );
+  $('support').textContent = 'Support ' + support + '%';
   sub.update(o.vertices, o.settings);
   geo.attributes.position.needsUpdate = true;
   geo.computeVertexNormals();
@@ -198,8 +209,13 @@ function loop(t: number) {
   requestAnimationFrame(loop);
 }
 const choice = select('#build', HTMLSelectElement);
-// Optional #build/action/frame/azimuth for repeatable motion reviews.
-const [build, action, at, yaw] = location.hash.slice(1).split('/');
+// Optional #build/action/frame/azimuth/support for repeatable motion reviews.
+const [build, action, at, yaw, level] = location.hash.slice(1).split('/');
+let support = /^(\d{1,2}|100)$/.test(level) ? Number(level) : 0;
+$('support').onclick = () => {
+  support = [35, 70, 100].find((n) => n > support) ?? 0;
+  show(frame);
+};
 if (/^[0-4]$/.test(build) && Number(build) < choice.length) choice.value = build;
 if (action && Object.hasOwn(clips, action + choice.value) && /^\d+$/.test(at)) {
   select('#action', HTMLSelectElement).value = action;

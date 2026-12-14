@@ -49,7 +49,7 @@ for (const gender of [0, 1]) {
     assert.equal(soft.muscle, defined.muscle);
     assert.ok(soft.adipose > defined.adipose && soft.relief < defined.relief);
     for (const [index, dial] of dials.entries()) {
-      for (const end of [-1, 1]) {
+      for (const end of dial === 'Support' ? [1] : [-1, 1]) {
         const values = neutral.slice();
         values[index] = end;
         const fit = sculpt(asset, gender, 170, values, alignment);

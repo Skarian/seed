@@ -2,7 +2,7 @@ import { inertia } from '../dynamics.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { asset, assertClear, sub } from './model.ts';
+import { asset, assertClear, sub, enclosed } from './model.ts';
 import { sculpt, dials } from '../creator.ts';
 import { prepare } from '../cast.ts';
 import { applyBuild } from '../study.ts';
@@ -146,6 +146,13 @@ await test('A soft chest retains small motions and limits landing travel across 
       }
       assert.ok(peak >= last - 0.00005 && peak <= 0.024, String(peak));
       if (step === 0.004) assert.ok(peak > 0.002);
+      v.fill(0);
+      let held = 0;
+      for (let i = 0; i < v.length; i += 3) {
+        motion.displace(v, i, 2, profile[i], 1);
+        held = Math.max(held, shift.fromArray(v, i).length() / scale);
+      }
+      assert.ok(held > 0 && held < peak * 0.6);
       last = peak;
     }
     assert.ok(last > 0.014);
@@ -170,5 +177,53 @@ await test('Vertical fullness raises the upper contour without a step at neutral
       const delta = contour[i] - contour[i - 1];
       assert.ok(delta > 0 && delta < 0.006, String(contour));
     }
+  }
+});
+
+await test('Garment pressure draws the inner surface in while preserving the sternum and volume', () => {
+  const x = dials.map(() => 0);
+  x[3] = 0.68;
+  x[13] = 0.56;
+  const alignment = { stance: 0.16, reach: 0.35 };
+  let neutral: Float32Array | undefined;
+  let previous = Infinity,
+    volume = 0;
+  for (const support of [0, 0.35, 0.7, 1]) {
+    x[dials.indexOf('Support')] = support;
+    const fit = sculpt(asset, 1, 170, x, alignment);
+    const { vertices: v, settings } = fit.result;
+    sub.update(v, settings);
+    assertClear('Body');
+    const measured = enclosed(v, asset.arrays.triangles);
+    if (!support) {
+      volume = measured;
+      neutral = v.slice();
+    }
+    assert.ok(Math.abs(measured - volume) < 2, String(measured - volume));
+    let sum = 0,
+      count = 0;
+    for (let i = 0; i < v.length; i += 3) {
+      const c = asset.chart;
+      if (
+        neutral &&
+        Math.abs(c[i]) < 0.00001 &&
+        c[i + 1] > 0.3 &&
+        c[i + 1] < 0.41 &&
+        c[i + 2] > 0.09
+      )
+        assert.ok(Math.abs(v[i + 2] - neutral[i + 2]) < 0.002);
+      if (
+        Math.abs(c[i]) < 0.04 ||
+        Math.abs(c[i]) > 0.07 ||
+        Math.abs(c[i + 1] - 0.367) > 0.012 ||
+        c[i + 2] < 0.1
+      )
+        continue;
+      assert.ok(c[i] * v[i] > 0);
+      sum += Math.abs(v[i]);
+      count++;
+    }
+    assert.ok(count > 0 && sum / count < previous);
+    previous = sum / count;
   }
 });

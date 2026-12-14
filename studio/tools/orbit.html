@@ -120,6 +120,7 @@
       flex-basis: 100%;
     }
   }
+  #support,
   #lighting {
     position: absolute;
     bottom: 8px;
@@ -132,6 +133,10 @@
     border: 1px solid #ffffff40;
     border-radius: 9px;
     padding: 6px 10px;
+  }
+  #support {
+    left: 8px;
+    right: auto;
   }
 </style>
 <header>
@@ -151,6 +156,7 @@
   ><small>Drag to orbit · Pinch or scroll to zoom</small>
 </header>
 <div id="view">
+  <button id="support" hidden title="Cycle support"></button>
   <button id="lighting" aria-pressed="true" title="Toggle soft and hard lighting">
     Soft light
   </button>

@@ -245,7 +245,9 @@ await test('sweeping chest controls preserves bone positions and continuous surf
       last = vertices;
     }
     assert.ok(maximum * steps < 0.58, key + ' discontinuity ' + maximum);
-    assert.ok(maximum > 0.00001, key + ' had no effect');
+    // Garment loading is applied only after posing. Rest geometry must stay identical.
+    if (key === 'bustSupport') assert.equal(maximum, 0);
+    else assert.ok(maximum > 0.00001, key + ' had no effect');
   }
 });
 
