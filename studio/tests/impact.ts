@@ -21,8 +21,11 @@ await test('The supported lower pole turns back up before joining the ribs on bo
   const { positions: v, triangles: f } = sub;
   // Check the silhouette against a 20 mm chord through the fullest region.
   // A vertical strip in profile or a corner at 45 degrees fails this check.
-  for (const angle of [-Math.PI / 4, 0, Math.PI / 4]) {
-    const [lower, low, mid, high] = [1.235, 1.245, 1.255, 1.265].map((y) => {
+  for (const degrees of [-45, -30, -15, 0, 15, 30, 45]) {
+    const angle = (degrees * Math.PI) / 180;
+    const [base, arc, shoulder, lower, low, mid, high] = [
+      1.21, 1.22, 1.23, 1.235, 1.245, 1.255, 1.265,
+    ].map((y) => {
       let edge = 0;
       for (let j = 0; j < f.length; j += 3)
         for (let k = 0; k < 3; k++) {
@@ -36,6 +39,11 @@ await test('The supported lower pole turns back up before joining the ribs on bo
         }
       return edge;
     });
+    // A straight diagonal below an otherwise round apex can pass the upper
+    // chord test. Check that the underside also turns across the orbit.
+    const bow = arc - (base + shoulder) / 2;
+    assert.ok(bow > 0.0015 && bow < 0.004, `${degrees} degrees, lower arc ${bow}`);
+    if (degrees !== 0 && Math.abs(degrees) !== 45) continue;
     const rise = mid - (low + high) / 2;
     assert.ok(rise > 0.00055 && rise < 0.0015, String(rise));
     // Keep the lower arc full in profile and turning progressively at 45°.

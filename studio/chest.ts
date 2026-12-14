@@ -307,6 +307,14 @@ export function suspendChest(
     }
     for (const [j, center] of centers.entries()) center.divideScalar(Math.max(1, counts[j]));
     const center = centers[0].clone().lerp(centers[1], 0.5);
+    // A sheared ellipsoid follows each moving pole. Its target volume is
+    // proportional to rx * ry * rz, so spreading or lifting it redistributes
+    // depth. The attachment and existing contact constraints limit the fit.
+    const support = shape.bustLift + shape.firmness - 1;
+    const rx = 0.054 + 0.007 * shape.bustWidth;
+    const ry = 0.044 + 0.005 * shape.lowerPole - 0.003 * support;
+    const rz = ((0.045 + 0.012 * shape.projection) * 0.061 * 0.049) / (rx * ry);
+    const limit = 0.3 + 0.2 * shape.firmness;
     const inverse = thorax.clone().invert();
     const change = new Vector3();
     for (let j = 0; j < loft.length; j += 4) {
@@ -329,7 +337,12 @@ export function suspendChest(
       const dy = 5.4 * (x - 0.071) ** 2;
       const a = MathUtils.clamp((y + 0.036 - dy) * 18 + (depth + 0.014) * 20, -1.15, 1.57);
       const height =
-        0.008 * (shape.firmness - 0.5) - 0.004 * shape.bustFold - 0.013 - 0.044 * Math.cos(a) + dy;
+        0.008 * (shape.firmness - 0.5) -
+        0.004 * shape.bustFold -
+        0.008 -
+        0.044 * Math.cos(a) +
+        0.002 * MathUtils.smoothstep(-a, 0, 0.7) +
+        dy;
       const forward = -0.021 + 0.032 * Math.sin(a);
       change
         .set(
@@ -341,19 +354,22 @@ export function suspendChest(
           forward - depth - 0.014 * MathUtils.smoothstep(x, 0.055, 0.105),
         )
         .multiplyScalar(w);
-      // Round the settled surface in depth alone. At oblique angles the
-      // silhouette samples farther out, where the fold returns to the ribs.
-      const settledY = y + change.y;
-      const cap = 0.0085 - 10.2 * (x - 0.046) ** 2 - 9.5 * (settledY + 0.004) ** 2;
-      const blend =
-        MathUtils.smoothstep(depth, -0.036, -0.003) * bell(((settledY + 0.008) / 0.042) ** 2);
-      const lateral =
-        MathUtils.smoothstep(x, 0.043, 0.08) * MathUtils.smoothstep(depth, -0.046, -0.015);
-      change.z +=
+      const u = x - 0.05 - 0.006 * shape.bustGap;
+      const h = y + change.y + 0.006 - 0.006 * support - 0.07 * rz;
+      const d = p.z + change.z + rz - 0.012;
+      const radius = Math.hypot(u / rx, (h - 0.118 * u + 0.07 * d) / ry, d / rz);
+      // Taper the radial correction at the chest wall and clavicle.
+      const tension =
         root *
-        (blend * 0.01 * Math.tanh((cap - p.z - change.z) / 0.01) -
-          lateral *
-            (0.008 * bell((settledY + 0.042) / 0.021) - 0.004 * bell((settledY - 0.02) / 0.021)));
+        MathUtils.smoothstep(depth, -0.048, -0.014) *
+        MathUtils.smoothstep(d, -0.022, 0.014) *
+        (1 - MathUtils.smoothstep(h, 0.01, 0.065)) *
+        MathUtils.smoothstep(y, -0.071, -0.045);
+
+      const stretch = tension * limit * Math.tanh((1 - radius) / limit);
+      change.x += Math.sign(chart[i]) * stretch * u;
+      change.y += stretch * h;
+      change.z += stretch * d;
       change.applyQuaternion(thorax);
       p.fromArray(v, i)
         .addScaledVector(change, factor * hanging)
