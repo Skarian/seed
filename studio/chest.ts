@@ -285,15 +285,18 @@ export function suspendChest(
   thorax: Quaternion,
   shape: Shape,
 ) {
-  // Fit a rounded return after skin relaxation. A radius sampled only by
-  // height cannot double back under the breast. Use both depth and
-  // height to parameterize the arc, fading it as the torso reclines.
+  // Use depth and height so the underside can double back after skin relaxation.
   const factor = shape.height / 170;
-  const hanging =
+  const strength =
     supportStrength(shape) *
-    (1 - MathUtils.smoothstep(shape.muscle, 0.48, 0.78)) *
     MathUtils.smoothstep(1 - 2 * (thorax.x ** 2 + thorax.z ** 2), 0.18, 0.92);
-  if (loft.length && hanging) {
+  if (loft.length && strength) {
+    const size = shape.cupsize + 0.48 * shape.projection;
+    const compact =
+      (1 - MathUtils.smoothstep(size, 0.66, 0.775)) *
+      Math.min(shape.gender, 1 - (1 - strength) ** 4);
+    const hanging = strength * (1 - MathUtils.smoothstep(shape.muscle, 0.48, 0.78));
+    if (!compact && !hanging) return;
     const centers = [new Vector3(), new Vector3()],
       p = new Vector3();
     const counts = [0, 0];
@@ -317,6 +320,8 @@ export function suspendChest(
     const limit = 0.3 + 0.2 * shape.firmness;
     const inverse = thorax.clone().invert();
     const change = new Vector3();
+    const halfSpan = Math.abs(p.copy(centers[1]).sub(center).applyQuaternion(inverse).x) / factor;
+    const spread = 0.55 * halfSpan + 0.029 + shape.bustGap * 0.003;
     for (let j = 0; j < loft.length; j += 4) {
       const i = loft[j];
       p.fromArray(v, i).sub(center).applyQuaternion(inverse).divideScalar(factor);
@@ -370,10 +375,32 @@ export function suspendChest(
       change.x += Math.sign(chart[i]) * stretch * u;
       change.y += stretch * h;
       change.z += stretch * d;
+      change.multiplyScalar(hanging);
+      if (compact) {
+        // A shallow cap needs a wider return below the apex. Fit around
+        // the moving pole and taper to the rib cage before the crease.
+        const across = x - spread,
+          vertical = y - 0.002 + 0.002 * shape.bustFold;
+        const axial = p.z + 0.046 + 0.155 * across;
+        const length =
+          ((across / (0.064 + 0.005 * shape.bustWidth)) ** 2 +
+            Math.abs(vertical / (0.046 + 0.004 * shape.lowerPole)) ** 2.22 +
+            Math.abs(axial / (0.051 + 0.004 * shape.lowerPole)) ** 2.22) **
+          (1 / 2.22);
+        const mask =
+          root *
+          MathUtils.smoothstep(chart[i + 1], 0.272, 0.312) *
+          MathUtils.smoothstep(axial, -0.014, 0.012) *
+          (1 - MathUtils.smoothstep(y, 0.012, 0.075));
+        const m = 0.38 * Math.tanh((1 / Math.max(length, 0.001) - 1) / 0.38);
+        p.set(Math.sign(chart[i]) * across, vertical, p.z + 0.046).multiplyScalar(m);
+        const lower = MathUtils.smoothstep(-y, -0.008, 0.045);
+        p.z += 0.005 * lower - 0.002;
+        p.x += Math.sign(chart[i]) * 0.003 * lower * MathUtils.smoothstep(x, 0.02, 0.098);
+        change.lerp(p, compact * mask);
+      }
       change.applyQuaternion(thorax);
-      p.fromArray(v, i)
-        .addScaledVector(change, factor * hanging)
-        .toArray(v, i);
+      p.fromArray(v, i).addScaledVector(change, factor).toArray(v, i);
     }
   }
 }

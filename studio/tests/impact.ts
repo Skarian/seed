@@ -3,12 +3,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
 import { asset, assertClear, sub } from './model.ts';
-import { sculpt } from '../creator.ts';
+import { sculpt, dials } from '../creator.ts';
 import { prepare } from '../cast.ts';
 import { applyBuild } from '../study.ts';
 import { defaults } from '../panel.ts';
 import { compose } from '../poses.ts';
 import { library } from '../library.ts';
+
+function edgeAt(y: number, angle: number) {
+  const { positions: v, triangles: f } = sub;
+  let edge = 0;
+  for (let j = 0; j < f.length; j += 3)
+    for (let k = 0; k < 3; k++) {
+      const a = 3 * f[j + k],
+        b = 3 * f[j + ((k + 1) % 3)];
+      if (v[a + 1] > y || v[b + 1] <= y) continue;
+      const t = (y - v[a + 1]) / (v[b + 1] - v[a + 1]);
+      const x = v[a] + t * (v[b] - v[a]),
+        z = v[a + 2] + t * (v[b + 2] - v[a + 2]);
+      if (Math.abs(x) < 0.145) edge = Math.max(edge, x * Math.sin(angle) + z * Math.cos(angle));
+    }
+  return edge;
+}
 
 await test('The supported lower pole turns back up before joining the ribs on both sides', () => {
   const values = [
@@ -25,20 +41,7 @@ await test('The supported lower pole turns back up before joining the ribs on bo
     const angle = (degrees * Math.PI) / 180;
     const [base, arc, shoulder, lower, low, mid, high] = [
       1.21, 1.22, 1.23, 1.235, 1.245, 1.255, 1.265,
-    ].map((y) => {
-      let edge = 0;
-      for (let j = 0; j < f.length; j += 3)
-        for (let k = 0; k < 3; k++) {
-          const a = 3 * f[j + k],
-            b = 3 * f[j + ((k + 1) % 3)];
-          if (v[a + 1] > y || v[b + 1] <= y) continue;
-          const t = (y - v[a + 1]) / (v[b + 1] - v[a + 1]);
-          const x = v[a] + t * (v[b] - v[a]),
-            z = v[a + 2] + t * (v[b + 2] - v[a + 2]);
-          if (Math.abs(x) < 0.145) edge = Math.max(edge, x * Math.sin(angle) + z * Math.cos(angle));
-        }
-      return edge;
-    });
+    ].map((y) => edgeAt(y, angle));
     // A straight diagonal below an otherwise round apex can pass the upper
     // chord test. Check that the underside also turns across the orbit.
     const bow = arc - (base + shoulder) / 2;
@@ -65,6 +68,35 @@ await test('The supported lower pole turns back up before joining the ribs on bo
         if (y > 1.18 && y < 1.23 && z > 0.085) section.push({ y, z });
       }
     assert.ok(section.some((a) => section.some((b) => b.z > a.z + 0.007 && b.y < a.y - 0.0005)));
+  }
+});
+
+await test('Compact and athletic lower contours keep a rounded return across the orbit', () => {
+  for (const [bust, projection, muscle] of [
+    [-0.12, -0.18, -0.5],
+    [0.02, -0.1, 0.05],
+    [0.09, -0.4, 0.65],
+  ]) {
+    const values = dials.map(() => 0);
+    values[1] = muscle;
+    values[3] = bust;
+    values[13] = projection;
+    values[24] = 0.86;
+    values[30] = 0.75;
+    const { result } = sculpt(asset, 1, 170, values, { stance: 0.17, reach: 0.34 });
+    sub.update(result.vertices, result.settings);
+    assertClear('Body');
+    // Limit recession over the lower 20 mm, while requiring a convex arc
+    // rather than a straight bevel or a single projecting corner.
+    for (const degrees of [-45, -30, -15, 0, 15, 30, 45]) {
+      const [base, lower, upper, apex] = [1.21, 1.22, 1.23, 1.24].map((y) =>
+        edgeAt(y, (degrees * Math.PI) / 180),
+      );
+      const bow = lower - (base + upper) / 2;
+      const label = String(muscle) + ' muscle, ' + degrees + ' degrees';
+      assert.ok(apex - lower > 0.001 && apex - lower < 0.0068, label);
+      assert.ok(bow > 0.00115 && bow < 0.0025, label);
+    }
   }
 });
 
