@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import { Vector3, Triangle } from 'three';
-import { asset, sub, navelDepth, assertClear } from './model.ts';
+import { Vector3, Triangle, Ray } from 'three';
+import { asset, sub, navelDepth, assertClear, enclosed } from './model.ts';
 import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 import { applyBuild } from '../study.ts';
@@ -176,6 +176,79 @@ function contactMetrics(
 
   return { distance, gap };
 }
+// Estimate embedded area on the partner's displayed arm. A nearest normal
+// on the cropped abdomen can flip sign at its boundary. Use the entire
+// closed receiving mesh for both parity and distance. At this pose neither
+// actor sits, so the two subdivisions have no seat correction.
+function embeddedArm(receiver: Float32Array, wrist: Vector3, scale: number) {
+  const { triangles, positions } = sub;
+  const ray = new Ray(new Vector3(), new Vector3(0, 0, 1));
+  const point = ray.origin,
+    hit = new Vector3();
+  const rows = new Map<number, Triangle[]>();
+  const row = (y: number) => Math.floor(y * 100);
+  const faces: { face: Triangle; center: Vector3; radius: number; lower: number }[] = [];
+  for (let i = 0; i < triangles.length; i += 3) {
+    const face = new Triangle();
+    const { a, b, c } = face;
+    a.fromArray(receiver, 3 * triangles[i]);
+    b.fromArray(receiver, 3 * triangles[i + 1]);
+    c.fromArray(receiver, 3 * triangles[i + 2]);
+    const center = face.getMidpoint(new Vector3());
+    const radius = Math.max(center.distanceTo(a), center.distanceTo(b), center.distanceTo(c));
+    faces.push({ face, center, radius, lower: center.distanceTo(wrist) - radius });
+    for (let k = row(Math.min(a.y, b.y, c.y)); k <= row(Math.max(a.y, b.y, c.y)); k++) {
+      const list = rows.get(k);
+      if (list) list.push(face);
+      else rows.set(k, [face]);
+    }
+  }
+  faces.sort((a, b) => a.lower - b.lower);
+  const depth = new Map<number, number>();
+  const hand = { peakMm: 0, areaCm2: 0, integralMl: 0 };
+  const forearm = { ...hand };
+  const tri = new Triangle();
+  for (let i = 0; i < triangles.length; i += 3) {
+    const bone = asset.dominant[t[Math.floor(i / 12) * 3]];
+    if (!/^(wrist|finger|metacarpal|lowerarm).*\.R$/.test(bone)) continue;
+    const part = bone.startsWith('lowerarm') ? forearm : hand;
+    tri.a.fromArray(positions, 3 * triangles[i]);
+    tri.b.fromArray(positions, 3 * triangles[i + 1]);
+    tri.c.fromArray(positions, 3 * triangles[i + 2]);
+    const area = (tri.getArea() * 1e4) / 3;
+    for (let j = i; j < i + 3; j++) {
+      const index = triangles[j];
+      point.fromArray(positions, 3 * index);
+      const offset = point.distanceTo(wrist);
+      if (offset > 0.18 * scale) continue;
+      let d = depth.get(index);
+      if (d === undefined) {
+        let crossings = 0;
+        for (const { a, b, c } of rows.get(row(point.y)) ?? []) {
+          if (ray.intersectTriangle(a, b, c, false, hit)) crossings++;
+        }
+        d = 0;
+        if (crossings % 2) {
+          let best = Infinity;
+          for (const { face, center, radius, lower } of faces) {
+            if (lower > offset + best) break;
+            if (center.distanceToSquared(point) > (radius + best) ** 2) continue;
+            best = Math.min(best, face.closestPointToPoint(point, hit).distanceTo(point));
+          }
+          d = best * 1000;
+        }
+        depth.set(index, d);
+      }
+      if (d > 0) {
+        part.peakMm = Math.max(part.peakMm, d);
+        part.areaCm2 += area;
+        part.integralMl += (area * d) / 10;
+      }
+    }
+  }
+  assert.ok(depth.size > 0);
+  return { hand, forearm };
+}
 function evaluate(k: number, id: number) {
   let seed = 0x43d24 + split * 701 + k * 191;
   const rand = () => {
@@ -197,6 +270,7 @@ function evaluate(k: number, id: number) {
   const azimuth = 25 + rand() * 15 + split * 16;
   const load = 13 + rand() * 6 + split * 2;
   for (const [index, entry] of conditions(delta).entries()) {
+    if (process.argv.includes('--arm') && index !== 9) continue;
     const { contact, joints } = trial;
     trial.contact = trial.joints = false;
     const pose = locked ? locked[id + ' ' + index] : compose(prepared, entry, shape, mask);
@@ -256,6 +330,16 @@ function evaluate(k: number, id: number) {
           continue;
         }
         held = v.slice();
+      }
+      if (partner && process.argv.includes('--arm')) {
+        const receiver = sub.positions.slice();
+        const otherBody = surface(other.prepared, other, arm, mask, shape, false);
+        sub.update(otherBody.vertices, otherBody.settings);
+        const measured = embeddedArm(receiver, wrist, scale);
+        sub.update(base.vertices, base.settings);
+        const driftMl = enclosed(receiver, sub.triangles) - enclosed(sub.positions, sub.triangles);
+        console.log('ARM', JSON.stringify({ id, pressure, clearanceMm, driftMl, ...measured }));
+        sub.update(v, shape);
       }
       if (partner && pressure !== load) {
         if (pressure < 0) assert.deepEqual(v, base.vertices);

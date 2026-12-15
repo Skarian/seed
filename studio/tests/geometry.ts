@@ -627,6 +627,7 @@ await test('a sliding wrist stays on the displayed abdomen and releases without 
   }
   assert.ok(target >= 0);
   const origin = new Vector3().fromArray(positions, target);
+  const unloaded = positions.slice();
   let previous: Float32Array | undefined;
   partner.apply(arm);
   for (const offset of [-4, -3, -2, -1, 0, 1, 2, 3, 4]) {
@@ -659,6 +660,25 @@ await test('a sliding wrist stays on the displayed abdomen and releases without 
           ),
         );
     assert.ok(result.settled);
+    if (offset === 0) {
+      // The elbow points into the receiver. Six centimetres along its
+      // projected axis the skin must yield too, even with wrist clearance.
+      const axis = partner.position('lowerarm01.R').sub(wrist);
+      axis.z = 0;
+      const goal = origin.clone().addScaledVector(axis.normalize(), 0.06);
+      let sum = 0,
+        count = 0;
+      for (let i = 0; i < unloaded.length; i += 3) {
+        if (
+          Math.hypot(unloaded[i] - goal.x, unloaded[i + 1] - goal.y) >= 0.02 ||
+          Math.abs(unloaded[i + 2] - goal.z) >= 0.08
+        )
+          continue;
+        sum += unloaded[i + 2] - positions[i + 2];
+        count++;
+      }
+      assert.ok(count >= 4 && sum / count > 0.01 && sum / count < 0.022);
+    }
     assert.ok(Math.abs(distance - radius) < 0.0005, 'surface clearance ' + (distance - radius));
     assert.ok(peak < 0.0015, 'peak travel ' + peak);
     assert.ok(Math.abs(enclosed(positions, triangles) - volume) < 2, 'net volume drift above 2 mL');

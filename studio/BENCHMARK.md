@@ -195,3 +195,21 @@ Frozen inputs, 93272af to thorax11. Units per 500 standing height. Each improved
 - Local comparisons baseline11.html (93272af) and thorax11.html (c585a20) use the same 62 dial sets and 186 angle pairs. Reconstructed mean errors on the 86 available chest traces match within 0.000022 units after display rounding. The F37 profile change is easier to see than the F32 change. Some bulky upper arms and hard lower contours remain. No blind verdict.
 - Zero detected self-crossing cases in the frozen 90. Mean absolute wrist proxy errors are 0.0468 mm and 0.0422 mm. No new claim about actual hand clearance, motion response or phone cost.
 - Typecheck and 205 studio tests passed. Peak travel measured 1.82 and 1.77 units. Zero crossings detected in the 310 squat samples and the overlapping 100 denser samples.
+
+### Displayed arm load (arm9)
+
+Run node studio/tests/pilot.ts --arm --frozen --crossings, then repeat with --validation. The diagnostic uses the same right wrist pose at half and full load, with unloaded start and release controls. It tests one-way contact against the partner's independently rendered arm. The actor body, wrist input and camera were unchanged from 6258517. Each sample uses ray parity against the whole receiving mesh and closest-triangle depth on that mesh. Forearm versus hand is assigned by the first dominant bone on the parent face. The cutoff is 180 mm from the wrist at 170 cm stature, scaled with height. The area-weighted depth integral is a quadrature diagnostic, not exact intersection volume. Between-vertex clipping, tangencies and rays through shared edges are limitations. No claim about the whole arm, backreaction or full actor collisions.
+
+Mean of the per-load peak embedded depth, mm. Twelve development loads on six builds and six validation loads on three builds. The two loads per build are correlated. Numbers from this additional diagnostic do not enter the predeclared multiplier.
+
+| Split and region    | 93272af | 6258517 |  arm9 |
+| ------------------- | ------: | ------: | ----: |
+| Development hand    |   14.02 |    2.65 |  1.74 |
+| Development forearm |   33.77 |   30.64 | 21.77 |
+| Validation hand     |   14.55 |    1.57 |  0.07 |
+| Validation forearm  |   29.52 |   25.64 | 16.36 |
+
+- The original approach sampled a cropped surface. Nearest normals flipped sign near its cut edge. Switched to the full closed mesh before selecting this version. The original source was replayed using the current diagnostic and frozen joint transforms. The local arm9.html compares the last two columns with matched cuts through the wrist and elbow. Partner curves were checked for equality.
+- Extending every projection down the forearm overcorrected near the wrist. A wider first step alone lost up to 386 mL of displayed volume on build 16. Sharing return pressure across the abdomen restored the base mesh to within 1 mL there, yet display relief and subdivision still added about 50 mL. The retained solve integrates swept volume directly on the subdivided contact patch including relief and projects a smooth flank return through the subdivision stencil. Peak whole-body volume difference from the unloaded display is 8.21 mL development and 2.51 mL validation, including changes before this stage. Both exceed some prior results. The earlier wrist slide test still holds its 2 mL gate.
+- All 18 forearm peaks decreased versus 6258517, but build 16 still embeds 52.7 mm at full load. The forearm enters the torso at a steep angle. The wrist sphere can clear even with severe clipping farther up the arm. A pressure field inferred from wrist tilt cannot independently resolve the elbow. Actual contact remains a blocking defect.
+- The locked benchmark retained all four silhouette targets, zero crossing cases and development/validation mean wrist proxy error of 0.0018/0.0054 mm. All 205 studio tests passed and typecheck passed. After strengthening the slide test, that test passed again and failed against 6258517. The 60 mm forearm section yielded 14.6 mm versus 4.9 mm. The new bounds are a regression guard, not measured human tissue. Mobile timing and visual sign-off remain pending.

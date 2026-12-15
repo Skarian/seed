@@ -2,6 +2,7 @@ import { inertia, chestTravel, compressChest } from './dynamics.ts';
 import { suspendChest } from './chest.ts';
 import {
   bindVolume,
+  flux,
   lateralContact,
   recoverVolume,
   conserveTissue,
@@ -396,6 +397,11 @@ function contactPatch(body: Prepared, masks: Float32Array) {
   const mesh = refinement(indices, local);
   return {
     end,
+    source,
+    local,
+    area: new Float32Array(mesh.positions.length),
+    baseline: new Float32Array(mesh.positions.length),
+    faces: Uint32Array.from(mesh.triangles, (i) => 3 * i),
     ...mesh,
     update(v: Float32Array, shape: Shape) {
       for (let i = 0; i < source.length; i++) local[i] = v[source[i]];
@@ -415,6 +421,7 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
   let near = false;
   const wrists = ['L', 'R'].map((side) => ({
     wrist: partner.position('wrist.' + side),
+    elbow: partner.position('lowerarm01.' + side),
     axis: new Vector3(),
     pole: new Vector3(),
   }));
@@ -433,16 +440,19 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
     contactSkin.set(chart, mesh);
   }
   const tri = new Triangle(),
-    center = new Vector3(),
-    normal = new Vector3(),
     away = new Vector3();
   const width = scale * (0.042 + 0.027 * shape.bellySoft);
-  const start = v.slice();
-  for (let pass = 0; pass < 6; pass++) {
+  const start = v.slice(),
+    arm = new Vector3();
+  const forward = new Vector3(0, 0, 1).transformDirection(rig.nodes.spine03.matrixWorld);
+  const side = new Vector3(1, 0, 0).transformDirection(rig.nodes.root.matrixWorld);
+  const { baseline, source, local, area, faces } = mesh;
+  for (let pass = 0; pass < 10; pass++) {
     mesh.update(v, shape);
     const { triangles: f, positions: x } = mesh;
+    if (!pass) baseline.set(x);
     let depth = 0;
-    for (const { wrist, axis, pole } of wrists) {
+    for (const { wrist, axis, pole, elbow } of wrists) {
       let best = (radius + 0.012 * scale) ** 2;
       const q = new Vector3(),
         n = new Vector3();
@@ -472,29 +482,77 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
       }
       away.subVectors(wrist, q);
       const overlap = radius - (away.dot(n) < 0 ? -1 : 1) * Math.sqrt(best);
-      if (overlap > depth) {
-        center.copy(pole);
-        normal.copy(axis);
-        depth = overlap;
+      if (overlap <= 0) continue;
+      depth = Math.max(depth, overlap);
+      arm.subVectors(elbow, wrist).normalize();
+      // Spread the initial load down the forearm only when it lies along
+      // or enters the skin. Later iterations resolve the wrist residual.
+      const tilt = arm.dot(axis);
+      arm.addScaledVector(axis, -tilt);
+      const pressure = pass
+        ? 0
+        : MathUtils.smoothstep(arm.length(), 0.12, 0.55) *
+          (1 - MathUtils.smoothstep(tilt, -0.12, 0.37));
+      arm.normalize();
+      const step = Math.min(0.015 * scale, overlap);
+      for (const i of mobile) {
+        p.fromArray(v, i).sub(pole);
+        const d2 = p.addScaledVector(axis, -p.dot(axis) * 0.7).lengthSq();
+        const along = Math.max(0, p.dot(arm));
+        const radial = Math.max(0, d2 - along * along);
+        const load =
+          1.3 *
+          pressure *
+          MathUtils.smoothstep(along, 0, 0.06 * scale) *
+          (1 - MathUtils.smoothstep(along, 0.055 * scale, 0.165 * scale)) *
+          Math.max(0, 1 - radial / (5.6 * width * width)) ** 4;
+        const palm = Math.max(0, 1 - d2 / (4 * width * width * (1 + 2.86 * pressure))) ** 4;
+        if (!palm && !load) continue;
+        const weight = MathUtils.smoothstep(masks[4 * (i / 3)], 0, 0.27);
+        const travel = step * weight * (palm + load * (1 - palm));
+        p.addScaledVector(arm, (-along * load) / (load + 0.15))
+          .addScaledVector(axis, -p.dot(axis))
+          .multiplyScalar((0.24 * travel) / width)
+          .addScaledVector(axis, -travel);
+        v[i] += p.x;
+        v[i + 1] += p.y;
+        v[i + 2] += p.z;
       }
     }
-    if (depth < 0.0001 * scale) return true;
-    if (pass === 5) return depth < 0.0005 * scale;
-    const step = Math.min(0.015 * scale, depth);
-    for (const i of mobile) {
-      p.fromArray(v, i).sub(center);
-      const u = p.addScaledVector(normal, -p.dot(normal) * 0.7).lengthSq() / (width * width);
-      if (u >= 4) continue;
-      const weight = MathUtils.smoothstep(masks[4 * (i / 3)], 0, 0.27);
-      const travel = step * weight * (1 - u / 4) ** 4;
-      p.addScaledVector(normal, -p.dot(normal))
-        .multiplyScalar((0.24 * travel) / width)
-        .addScaledVector(normal, -travel);
-      v[i] += p.x;
-      v[i + 1] += p.y;
-      v[i + 2] += p.z;
+    if (!pass && !depth) return true;
+    // The abdomen shares one pressure across its two flanks. Measure
+    // the swept volume after relief and refine its return direction
+    // through the same stencil. Keep pressure off the loaded skin.
+    if (depth) mesh.update(v, shape);
+    flux(baseline, x, faces, area);
+    let error = 0;
+    for (let i = 0; i < x.length; i++) error += (x[i] - baseline[i]) * area[i];
+    if (depth < 0.0001 * scale && Math.abs(error) < 0.000003) return true;
+    if (pass === 9) return depth < 0.0005 * scale && Math.abs(error) < 0.000012;
+    for (let j = 0; j < source.length; j += 3) {
+      const i = source[j],
+        a = chart[i],
+        y = chart[i + 1],
+        z = chart[i + 2];
+      const compression = p.fromArray(start, i).sub(away.fromArray(v, i)).dot(forward) / scale;
+      const w =
+        MathUtils.smoothstep(masks[4 * (i / 3)], 0.01, 0.09) *
+        (1 - MathUtils.smoothstep(compression, 0.0001, 0.007)) *
+        MathUtils.smoothstep(Math.abs(a), 0.018, 0.132) *
+        MathUtils.smoothstep(z, 0, 0.07) *
+        MathUtils.smoothstep(y, -0.09, 0.055) *
+        MathUtils.smoothstep(0.26 - y, 0, 0.08);
+      p.copy(forward)
+        .addScaledVector(side, Math.tanh(a / 0.06))
+        .multiplyScalar(w)
+        .toArray(local, j);
     }
-    conserveTissue(rig, start, v, masks, scale, 'contact');
+    mesh.refine(local);
+    let slope = 0;
+    for (let j = 0; j < x.length; j++) slope += x[j] * area[j];
+    if (slope <= 1e-6) return false;
+    const amount = MathUtils.clamp(-error / slope, -0.012 * scale, 0.012 * scale);
+    for (let j = 0; j < source.length; j++) v[source[j]] += amount * local[j];
   }
   return false;
 }

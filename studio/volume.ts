@@ -6,7 +6,12 @@ import type { Shape, Rig, Prepared } from './types.ts';
 // Integrate the signed volume swept by each moving triangle. Its oriented
 // area varies quadratically over a linear step. The end-point average minus
 // one sixth of the quadratic coefficient gives the exact time integral.
-function flux(before: Float32Array, after: Float32Array, faces: Uint32Array, area: Float32Array) {
+export function flux(
+  before: Float32Array,
+  after: Float32Array,
+  faces: Uint32Array,
+  area: Float32Array,
+) {
   area.fill(0);
   const u = new Vector3(),
     v = new Vector3(),
