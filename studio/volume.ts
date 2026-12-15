@@ -697,8 +697,15 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
                       (lap ? 0 : reach * 0.01),
                   );
                 }
-                const move = (margin - gap - radial / (0.095 * scale)) * influence;
-                if (move <= 0) continue;
+                // Under deep compression the parabola can still exert pressure
+                // at the search radius. Bring both force and slope to zero
+                // before a pair leaves the neighbourhood.
+                const overlap = margin - gap - radial / (0.095 * scale);
+                if (overlap <= 0) continue;
+                const move =
+                  overlap *
+                  influence *
+                  (1 - MathUtils.smoothstep(radial, 0.36 * cell * cell, cell * cell));
                 push[i / 3] = Math.max(push[i / 3], move * frac);
                 push[j / 3] = Math.min(push[j / 3], -move * (1 - frac));
               }

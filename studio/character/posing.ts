@@ -1,7 +1,7 @@
 import type { Asset, Prepared, Rig, Pose, Shape } from '../types.ts';
 // Still Lab's adapter between Anny's native reference-frame deltas and a Three rig.
 // Interaction architecture follows three.ws; the analytic solver is vendored below.
-import { Object3D, Quaternion, Vector3, Euler } from 'three';
+import { Object3D, Quaternion, Vector3, Euler, MathUtils } from 'three';
 import { config, createRestModel, poseModel } from './kernel.ts';
 import { solveTwoBoneIK } from './vendor/two-bone-ik.ts';
 const D = Math.PI / 180,
@@ -303,10 +303,18 @@ export class AnnyRig {
       dir = c.clone().sub(a).normalize();
     const bend = b.clone().sub(a).addScaledVector(dir, -b.clone().sub(a).dot(dir));
     const bendAngle = b.clone().sub(a).angleTo(c.clone().sub(b));
-    if (bendAngle < 15 * D) {
+    // Near extension the measured bend plane is ill-conditioned. Rotate
+    // from the reference plane about the limb axis so the pole keeps its
+    // radius as the measured bend becomes reliable.
+    if (bendAngle < 26 * D) {
+      const measured = bend.clone();
       bend.set(0, 0, chain.kind === 'leg' ? 1 : -1).applyQuaternion(this.root.quaternion);
       bend.addScaledVector(dir, -bend.dot(dir));
       if (bend.lengthSq() < 1e-6) bend.set(key.endsWith('.L') ? 1 : -1, 0, 0);
+      if (bendAngle > 15 * D) {
+        const turn = Math.atan2(dir.dot(bend.clone().cross(measured)), bend.dot(measured));
+        bend.applyAxisAngle(dir, turn * MathUtils.smoothstep(bendAngle, 15 * D, 26 * D));
+      }
     }
     return a
       .clone()

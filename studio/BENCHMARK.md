@@ -105,3 +105,22 @@ The first protected version passed all 200 tests but introduced an upper arm cro
 All three chest means still fail. The other automatic gates passed. The glute score worsened from 1.7987 on 29729b2. Relative to 93272af the largest chest regressions were F51 front (+0.156), F40 oblique (+0.168) and F51 profile (+0.518). No motion improvement is claimed. The peak correction step at 2 percent intervals on F42 increased from 2.72 mm on sq14 to 3.03 mm and M16 remains at 9.92 mm.
 
 Local evidence in .local/forma-gates includes contours.csv with all measured errors and contours.html with the 29729b2 and revised clay, plus 86 contour comparisons for the views with numerical targets. The 62 builds are development examples. The board is labelled and cannot stand in for blind review.
+
+## Pose continuity (swing4)
+
+Supplementary diagnostic against 2e28262. This measures abrupt changes during interpolation, not anatomical accuracy or real-time dynamics. Interpolate all joint angles in the geometry test's squatAt from standing to deep squat at 101 equally spaced samples with foot planting. For each displayed vertex compute the length of the difference between two consecutive displacement vectors. Report the maximum in mm over the mesh and 99 triples. The step size matters. Do not compare numbers across step sizes.
+
+| Build | Before | Revised |
+| ----- | -----: | ------: |
+| F14   |  15.72 |    3.17 |
+| F32   |  12.98 |    1.06 |
+| F42   |  19.56 |    2.10 |
+| F44   |  27.28 |    2.55 |
+| F50   |  24.73 |    1.98 |
+| M12   |   4.37 |    2.36 |
+| M15   |  17.59 |    3.27 |
+| M16   |   6.12 |    2.85 |
+
+At 0.1 percentage point steps from 24% through 52%, the same metric fell from 4.49 to 0.42 mm on M16, 4.10 to 0.20 on M15, 4.60 to 0.35 on F42 and 4.93 to 0.41 on F44. The causes were an abrupt change of bend plane, lateral pressure cut off at the search radius, the rise of the abdominal rim at first contact, and instantaneous release of the arm wrap. Widening the lateral search radius offered little extra benefit. F44 still has a pronounced corner at the outer hip. M16 still exceeds 1 mm on 46 of 99 coarse triples.
+
+A 0.12 flex ramp passed the 310 standard samples but failed the rounded large male control at 65% depth. Reducing it to 0.08 retained continuity and cleared that case. All 100 denser board samples and all 90 recomposed pilot poses passed the crossing check. The 62 fixed standing scores stayed unchanged from c3. No detected crossings in 310 sampled squats or the 90 pilot cases with locked poses. The latter use .local/lock-pose.mjs to separate the contact solver from changes in foot planting. Mean wrist proxy errors were 0.0468 mm development and 0.0420 mm validation. Local playback in .local/forma-gates/swing.html shows four short intervals against 2e28262 with matched joints, light and camera. The examples were selected during diagnosis. They do not qualify as independent motion review.

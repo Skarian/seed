@@ -23,6 +23,7 @@ import { prepare } from '../cast.ts';
 import { tissueContact, touching } from '../contacts.ts';
 import { defaults } from '../panel.ts';
 import { body } from '../creator.ts';
+import type { Entry } from '../types.ts';
 
 trial.contact = trial.joints = process.argv.includes('--candidate');
 for (const [i, { label, target }] of config.survey.entries()) {
@@ -398,6 +399,62 @@ await test('seat controls move the lower pad monotonically without affecting the
   }
 });
 
+function squatAt(t: number): Entry {
+  const joints: Record<string, number[]> = { spine03: [21 * t] };
+  for (const side of ['L', 'R']) {
+    const turn = side === 'L' ? t : -t;
+    joints['upperleg01.' + side] = [-90 * t, 0, 15 * turn];
+    joints['lowerleg01.' + side] = [118 * t];
+    joints['foot.' + side] = [-28 * t];
+    joints['upperarm01.' + side] = [-62 * t, 0, 10 * turn];
+  }
+  return { name: 'Squat', group: 'Standing', joints };
+}
+
+await test('small changes in bend keep the displayed knee and arm contact continuous', () => {
+  const shape = body(
+    0,
+    190,
+    [
+      1, 0.63, -0.01, 0.95, 0.85, 0.86, -0.54, 0.73, 0.84, 0.58, 0.63, 0.36, 0.68, 0.13, 0.04,
+      -0.38, 0, -0.36, 0, 0.05, -0.66, 0.375, -0.9375,
+    ],
+  );
+  const second = body(
+    1,
+    170,
+    [
+      0.95, 0.24, -0.83, 0.58, -0.93, 0.06, 0.09, 0.7, 0.9, 0.61, -0.22, -0.55, 0.2, 1, 0.22, -0.04,
+      0, 0.03, -0.68, 0.08, -0.93, -0.92, -0.45, -0.76, 0.08, -0.96, 0.25, 0.78, -0.24, 0.99, 0.17,
+      0,
+    ],
+  );
+  for (const start of [60, 400, 470, 710]) {
+    const current = start < 470 ? shape : second;
+    const { prepared, rig, mask } = prepare(asset, { shape: current });
+    let prior: Float32Array | undefined;
+    for (let j = start; j <= start + 30; j++) {
+      const pose = compose(prepared, squatAt(j / 1000), current, mask);
+      const { vertices } = surface(prepared, rig, pose, mask, current, false);
+      sub.update(vertices, current);
+      const v = sub.positions;
+      if (prior) {
+        let peak = 0;
+        for (let i = 0; i < v.length; i += 3) {
+          peak = Math.max(
+            peak,
+            (prior[i] - v[i]) ** 2 +
+              (prior[i + 1] - v[i + 1]) ** 2 +
+              (prior[i + 2] - v[i + 2]) ** 2,
+          );
+        }
+        assert.ok(peak < 0.0015 ** 2, `step ${j} moved ${Math.sqrt(peak) * 1000} mm`);
+      }
+      prior = v.slice();
+    }
+  }
+});
+
 await test('the elbow clears the rising thigh and shoulder folds stay open in a squat', () => {
   const builds = [
     body(0, 190, [1, 0.6, 0, 1, 0.9, 0.9, -0.5, 0.7, 0.8, 0.6, 0.6, 0.4, 0.7, 0.1, 0, -0.4]),
@@ -427,15 +484,7 @@ await test('the elbow clears the rising thigh and shoulder folds stay open in a 
   for (const shape of builds) {
     const { prepared, rig, mask } = prepare(asset, { shape });
     for (const t of [0.2, 0.225, 0.25, 0.5, 0.65, 0.675, 0.75, 0.9, 0.925, 0.95, 0.98, 1]) {
-      const joints: Record<string, number[]> = { spine03: [21 * t] };
-      for (const side of ['L', 'R']) {
-        const turn = side === 'L' ? t : -t;
-        joints['upperleg01.' + side] = [-90 * t, 0, 15 * turn];
-        joints['lowerleg01.' + side] = [118 * t];
-        joints['foot.' + side] = [-28 * t];
-        joints['upperarm01.' + side] = [-62 * t, 0, 10 * turn];
-      }
-      const pose = compose(prepared, { name: 'Squat', group: 'Standing', joints }, shape, mask);
+      const pose = compose(prepared, squatAt(t), shape, mask);
       const { vertices, unloaded } = surface(prepared, rig, pose, mask, shape, false);
       const { triangles } = asset.arrays;
       assert.ok(Math.abs(enclosed(vertices, triangles) - enclosed(unloaded, triangles)) < 2);

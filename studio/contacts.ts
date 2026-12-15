@@ -197,7 +197,11 @@ export function tissueContact(
         points.push(v[i], v[i + 1], v[i + 2]);
       }
     }
-    return { n, points, flex };
+    // Zero pressure still raises the rim. Start outside its reach when
+    // thigh contact first becomes eligible, then bring the rim into play.
+    const onset = clamp(flex / 0.08);
+    const margin = 0.045 * scale * (1 - onset * onset * (3 - 2 * onset));
+    return { n, points, flex, margin };
   });
   for (let aIndex = 0; aIndex < v.length; aIndex++) {
     const k = aIndex % 3,
@@ -228,7 +232,7 @@ export function tissueContact(
       depth = overlap;
       hit.copy(p).divideScalar(dist);
     }
-    for (const { n, points, flex } of legs) {
+    for (const { n, points, flex, margin } of legs) {
       if (k !== 0) continue;
       for (let a = 0; a < points.length; a += 3) {
         const dx = points[a] - v[i],
@@ -236,7 +240,7 @@ export function tissueContact(
           dz = points[a + 2] - v[i + 2];
         const h = dx * n.x + dy * n.y + dz * n.z;
         const distance = dx * dx + dy * dy + dz * dz - h * h;
-        const pressure = (h + 0.006 * scale - distance / (0.084 * scale)) * flex;
+        const pressure = (h + 0.006 * scale - distance / (0.084 * scale)) * flex - margin;
         if (pressure <= depth || distance >= 0.0064 * scale * scale) continue;
         depth = pressure;
         hit.copy(n);

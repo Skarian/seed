@@ -126,7 +126,14 @@ export function separate(
     const carry = -signed * contact * Math.exp(-((signed / (0.056 * scale)) ** 2));
     const shift = dy > 0 ? Math.max(carry, delta) : Math.min(carry, delta);
     const distance = Math.abs(x * across.x + y * across.y + z * across.z) / scale;
-    const local = closure && dy > 0 ? 1 - wrap * MathUtils.smoothstep(distance, 0.055, 0.105) : 1;
+    // Release the wrap continuously as the arm opens.
+    const local =
+      dy > 0
+        ? 1 -
+          MathUtils.smoothstep(closure, 0, 0.12) *
+            wrap *
+            MathUtils.smoothstep(distance, 0.055, 0.105)
+        : 1;
     const push =
       local *
       Math.max(-0.115 * scale, Math.min(0.115 * scale, shift)) *
