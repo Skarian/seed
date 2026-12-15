@@ -223,6 +223,8 @@ export function fairLap(
   }
 }
 
+const wallRows = new WeakMap<Float32Array, number[]>();
+
 // The lap solver ends at the lower abdomen. In a tuck the distal thigh
 // also reaches the ribcage. Resolve along their common normal, sharing
 // displacement between both surfaces and fading the patch tangentially.
@@ -234,10 +236,12 @@ export function tuck(v: Float32Array, rig: Rig, size: number, final = false) {
   const spine = rig.position('spine02'),
     up = spine.clone().sub(rig.position('root')).normalize();
   const p = new Vector3();
+  let bilateral = 1;
   for (const side of ['L', 'R']) {
     const hip = rig.position('upperleg01.' + side),
       knee = rig.position('lowerleg01.' + side);
     const angle = knee.clone().sub(hip).normalize().dot(up);
+    bilateral = Math.min(bilateral, angle);
     const flex = MathUtils.smoothstep(angle, -0.08, 0.18);
     const crease = Math.max(
       flex,
@@ -262,6 +266,82 @@ export function tuck(v: Float32Array, rig: Rig, size: number, final = false) {
     folded = true;
   }
   if (final) innerThighs(v, rig, size, folded ? 'fold' : 'guard');
+  // In bilateral flexion the two leg corrections can collapse several
+  // abdominal rows into one ridge. Re-span the wall between pelvis and ribs
+  // along the material coordinate, preserving lateral displacement.
+  const load = final
+    ? MathUtils.smoothstep(bilateral, -0.48, -0.11) *
+      MathUtils.smoothstep(rig.prepared.model.settings.lowerFold, 0.035, 0.16)
+    : 0;
+  if (load) {
+    let rows = wallRows.get(chart);
+    if (!rows) {
+      rows = [];
+      const ends: number[] = [];
+      for (let i = 0; i < chart.length; i += 3)
+        if (
+          Math.abs(chart[i]) < 0.205 &&
+          chart[i + 2] > 0.048 &&
+          Math.abs(chart[i + 1] - 0.15) > 0.095
+        )
+          ends.push(i);
+      for (let i = 0; i < chart.length; i += 3) {
+        const x = chart[i],
+          y = chart[i + 1];
+        if (chart[i + 2] <= 0.048 || y <= 0 || y >= 0.3 || Math.abs(x) >= 0.175) continue;
+        const w =
+          (1 - MathUtils.smoothstep(Math.abs(x), 0.08, 0.175)) *
+          MathUtils.smoothstep(y, 0, 0.07) *
+          (1 - MathUtils.smoothstep(y, 0.235, 0.3));
+        const start = rows.length,
+          t = y / 0.3;
+        rows.push(i, w, Math.sin(Math.PI * t), 0);
+        for (const h of [0, 0.3]) {
+          const mark = rows.length;
+          let sum = 0;
+          for (const j of ends) {
+            const d = ((x - chart[j]) / 0.06) ** 2 + ((chart[j + 1] - h) / 0.055) ** 2;
+            if (d >= 1) continue;
+            rows.push(j, (1 - d) ** 2);
+            sum += (1 - d) ** 2;
+          }
+          if (!sum) {
+            rows.length = start;
+            break;
+          }
+          for (let k = mark + 1; k < rows.length; k += 2) rows[k] *= (h ? t : 1 - t) / sum;
+          rows[start + 3] = rows.length;
+        }
+      }
+      wallRows.set(chart, rows);
+    }
+    const front = rig
+      .position('upperleg01.L')
+      .sub(rig.position('upperleg01.R'))
+      .cross(up)
+      .normalize();
+    const copy = v.slice();
+    for (let k = 0; k < rows.length;) {
+      const i = rows[k++],
+        weight = load * rows[k++],
+        arc = size * rows[k++],
+        end = rows[k++];
+      p.set(0, 0, 0);
+      while (k < end) {
+        const j = rows[k++],
+          w = rows[k++];
+        p.x += w * (copy[j] - copy[i]);
+        p.y += w * (copy[j + 1] - copy[i + 1]);
+        p.z += w * (copy[j + 2] - copy[i + 2]);
+      }
+      const rise = p.dot(up) - 0.013 * arc,
+        depth = p.dot(front) + 0.041 * arc;
+      p.fromArray(copy, i)
+        .addScaledVector(up, weight * rise)
+        .addScaledVector(front, weight * depth)
+        .toArray(v, i);
+    }
+  }
   function compress(thigh: number[], torso: number[], n: Vector3, flex: number) {
     const load = new Map<number, number>();
     for (const i of torso) {

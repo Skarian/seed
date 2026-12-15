@@ -353,6 +353,11 @@ export function rollHip(v: Float32Array, rig: Rig, size: number) {
     const t = Math.min(1, Math.max(0, x));
     return t * t * (3 - 2 * t);
   };
+  const spacing =
+    0.23 +
+    0.25 *
+      Math.min(legs[0].t, legs[1].t) *
+      ramp((rig.prepared.model.settings.lowerFold - 0.08) / 0.17);
   for (let i = 0; i < v.length; i += 3) {
     const x = chart[i],
       y = chart[i + 1],
@@ -375,7 +380,7 @@ export function rollHip(v: Float32Array, rig: Rig, size: number) {
     const excess = d - (0.115 + 0.05 * rig.prepared.model.settings.adipose);
     const center = 1 - ramp(Math.abs(x) / 0.103);
     const divider = -(0.407 + 0.11 * center) * (excess + Math.sqrt(excess * excess + 0.001));
-    const target = divider + material * 0.23 - 0.021 * center;
+    const target = divider + material * spacing - 0.021 * center;
     const gap = target - h;
     const w =
       flex *
