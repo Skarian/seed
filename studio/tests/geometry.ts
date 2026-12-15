@@ -364,6 +364,39 @@ for (const [build, index, gender, maturity = 0] of [
   });
 }
 
+await test('seat controls move the lower pad monotonically without affecting the fingers', () => {
+  const { chart, dominant } = asset;
+  for (const gender of [0, 1]) {
+    const shape = { ...defaults, gender, seatDepth: 0.36, thighs: 0.44 };
+    const base = createRestModel(asset, shape).vertices;
+    for (const key of ['seatFullness', 'foldHeight']) {
+      let previous = -Infinity;
+      for (let j = -10; j <= 10; j++) {
+        const { vertices } = createRestModel(asset, { ...shape, [key]: j / 10 });
+        let sum = 0,
+          n = 0;
+        for (let i = 0; i < vertices.length; i += 3) {
+          if (dominant[i / 3].startsWith('finger')) {
+            for (let k = i; k < i + 3; k++) assert.equal(vertices[k], base[k]);
+          }
+          if (
+            chart[i] < 0.07 ||
+            chart[i] > 0.14 ||
+            chart[i + 1] < -0.13 ||
+            chart[i + 1] > -0.08 ||
+            chart[i + 2] > -0.045
+          )
+            continue;
+          sum += vertices[i + (key === 'seatFullness' ? 1 : 2)];
+          n++;
+        }
+        assert.ok(n && sum / n > previous, key + ' at ' + j / 10);
+        previous = sum / n;
+      }
+    }
+  }
+});
+
 await test('flank compression clears the arm and preserves volume through a forward bend', () => {
   for (const build of [12, 13, 15, 16, 18]) {
     const shape = applyBuild({ ...defaults, gender: Number(build !== 16) }, build);

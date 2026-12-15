@@ -279,7 +279,7 @@ export function createRestModel(asset: Asset, input: Shape) {
     if (!s[key]) continue;
     for (let i = 0; i < field.length; i += 2) vertices[field[i]] += field[i + 1] * s[key];
   }
-  fitTissue(asset, vertices, s);
+  fitTissue(asset, vertices, heads, s);
   const rest: Matrix4[] = [],
     inverse: Matrix4[] = [],
     reference: Matrix4[] = [],

@@ -261,7 +261,7 @@ function seat(v: Float64Array, i: number, s: Shape, x: number, y: number, z: num
   v[i + 1] += 0.04 * fold + 0.026 * fullness;
   v[i + 2] += 0.071 * fold + w * (0.051 * volume * roll * h + 0.032 * s.seatLift);
 }
-export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
+export function fitTissue(asset: Asset, v: Float64Array, heads: Float64Array, s: Shape) {
   const { chart } = asset;
   chest(asset, v, s);
   for (let i = 0; i < chart.length; i += 3) {
@@ -317,6 +317,56 @@ export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
   refineProfile(asset, v, s, -1);
   spacing(asset, v, s);
   shapeChest(asset, v, s, work);
+
+  // Redistribute posterior depth between the upper attachment, seat and
+  // hamstring as the fold or fullness changes. The neutral blend leaves
+  // the measured base intact. Offsets below are in millimetres.
+  const blend = ease(Math.hypot(s.seatFullness, s.foldHeight) / 0.62);
+  if (!blend) return;
+  const curve = s.seatFullness - 0.6 * s.foldHeight;
+  const projection = s.hipDepth + s.seatDepth;
+  const dome = -3 - 2 * projection - 3 * curve - 2 * s.seatLift;
+  const thigh = 5 + 2 * projection + 4 * curve - 3 * s.foldHeight + 3 * s.thighs;
+  const upper = -2 + 2 * projection + 8 * curve + 4 * s.seatLift + 3 * s.thighs;
+  const slide = s.seatLift - 5 * curve;
+  const legs = ['L', 'R'].map((side) => {
+    const hip = 3 * asset.meta.boneLabels.indexOf('upperleg01.' + side);
+    const knee = 3 * asset.meta.boneLabels.indexOf('lowerleg01.' + side);
+    return { hip, knee };
+  });
+  for (let i = 0; i < v.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1];
+    if (x > 0.235 || y < -0.44 || y > 0.19) continue;
+    const pad = blend * 0.001 * ease(-chart[i + 2] / 0.05) * ease((0.212 - x) / 0.085);
+    v[i] +=
+      Math.sign(chart[i]) *
+      blend *
+      0.0045 *
+      falloff((y + 0.052) / 0.106) *
+      ease((x - 0.086) / 0.085);
+    v[i + 1] +=
+      pad *
+      (dome * falloff((y + 0.04) / 0.214) +
+        thigh * falloff((y + 0.173) / 0.136) +
+        upper * falloff((y - 0.059) / 0.127));
+    v[i + 2] += pad * slide * falloff((y + 0.066) / 0.205);
+    // Trade width for depth around the fitted femur. Reciprocal scales
+    // preserve sectional area away from the inner-thigh taper.
+    if (y >= -0.144) continue;
+    const { hip, knee } = legs[Number(chart[i] < 0)];
+    const t = (v[i + 2] - heads[hip + 2]) / (heads[knee + 2] - heads[hip + 2]);
+    const dx = v[i] - MathUtils.lerp(heads[hip], heads[knee], t);
+    const dy = v[i + 1] - MathUtils.lerp(heads[hip + 1], heads[knee + 1], t);
+    const m =
+      blend *
+      0.055 *
+      ease(x / 0.058) *
+      (1 - MathUtils.smoothstep(Math.abs((y + 0.292) / 0.148), 0.24, 1));
+    v[i] -= dx * m;
+    // Centre the stretch anterior to the shaft to favour the hamstrings.
+    v[i + 1] += ((dy + 0.04) * m) / (1 - m);
+  }
 }
 function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array) {
   const { chart } = asset;
