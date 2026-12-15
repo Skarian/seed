@@ -462,7 +462,7 @@ function lateralLayout({ asset }: Prepared) {
     groin: [] as number[],
     crease: [] as number[],
     tips: Array.from({ length: 5 }, () => [] as number[]),
-    thigh: [] as number[],
+    flank: [] as number[],
     hinges: [] as number[],
   }));
   const kinds = new Uint8Array(count),
@@ -560,16 +560,31 @@ function lateralLayout({ asset }: Prepared) {
   for (let i = 0; i < faces.length; i += 3) {
     const a = faces[i],
       y = chart[a + 1];
-    if (!kinds[a / 3] && y < -0.015 && y > -0.39 && Math.abs(chart[a]) > 0.04)
-      sides[Number(chart[a] < 0)].thigh.push(a, faces[i + 1], faces[i + 2]);
+    if (!kinds[a / 3] && y < 0.17 && y > -0.39 && Math.abs(chart[a]) > 0.04)
+      sides[Number(chart[a] < 0)].flank.push(a, faces[i + 1], faces[i + 2]);
     if (zone.has(faces[i]) || zone.has(faces[i + 1]) || zone.has(faces[i + 2]))
       subset.push(faces[i], faces[i + 1], faces[i + 2]);
   }
   const mobile = Array.from(zone);
+  const bridge: number[] = [];
   const links = mobile.map((i) =>
     asset.adjacent[i / 3].map((e) => asset.pairs[e] + asset.pairs[e + 1] - i),
   );
+  // Cache the material Laplacian over the shared skin between the two hips.
+  for (const [j, i] of mobile.entries()) {
+    if (kinds[i / 3]) continue;
+    const w =
+      (1 - MathUtils.smoothstep(Math.abs(chart[i]), 0.035, 0.135)) *
+      (1 - MathUtils.smoothstep(Math.abs(chart[i + 1] + 0.131), 0.032, 0.095)) *
+      MathUtils.smoothstep(chart[i + 2], -0.065, -0.012);
+    if (!w) continue;
+    const delta = new Vector3();
+    for (const k of links[j]) delta.add(new Vector3().fromArray(chart, k));
+    delta.multiplyScalar(-1 / links[j].length).add(new Vector3().fromArray(chart, i));
+    bridge.push(j, w, delta.x, delta.y, delta.z);
+  }
   return {
+    bridge,
     heads: new Int32Array(128 * 128),
     next: new Int32Array(count),
     outer: new Float64Array(128 * 128),
@@ -783,7 +798,7 @@ export function lateralContact(
       }
       // The leading edge of a swinging arm can pass between vertex samples.
       // Ease in the first fraction of pressure before that edge reaches the ribs.
-      const lead = 0.0035 * MathUtils.smoothstep(u.dot(cross), 0.065, 0.18);
+      const lead = 0.0035 * MathUtils.smoothstep(Math.abs(u.dot(cross)), 0.065, 0.18);
       const alpha = lap
         ? MathUtils.smoothstep(deepest, -0.014, 0.004)
         : 0.18 * MathUtils.smoothstep(deepest, -lead, 0.00072) +
@@ -929,12 +944,15 @@ export function lateralContact(
   // Release the lower row along the torso before returning volume.
   // Route the return away from the crease so it cannot re-close the fold.
   const up = rig.position('spine03').sub(root).normalize();
-  let displaced = false;
+  let convergence = 0,
+    compression = 0,
+    displaced = false;
   for (const [id, side] of ['L', 'R'].entries()) {
     const leg = rig
       .position('lowerleg01.' + side)
       .sub(rig.position('upperleg01.' + side))
       .normalize();
+    convergence += (id ? 1 : -1) * leg.dot(pelvic);
     const flex = MathUtils.smoothstep(leg.dot(up), -0.98, -0.78);
     // In deep flexion the skin wraps over the joint and torso height no longer measures row order.
     const axial = 1 - MathUtils.smoothstep(leg.dot(up), -0.71, -0.5);
@@ -952,8 +970,14 @@ export function lateralContact(
       b += rows[j + 2];
     }
     if (!a || !b) continue;
-    const amount =
-      0.017 * flex * axial * MathUtils.smoothstep((low / a - high / b) / scale, -0.008, 0.001);
+    const strain = (low / a - high / b) / scale;
+    compression = Math.max(
+      compression,
+      MathUtils.smoothstep(leg.dot(up), -0.98, -0.86) *
+        axial *
+        MathUtils.smoothstep(strain, -0.018, -0.004),
+    );
+    const amount = 0.017 * flex * axial * MathUtils.smoothstep(strain, -0.008, 0.001);
     if (!amount) continue;
     displaced = true;
     for (let j = 0; j < rows.length; j += 5) {
@@ -967,13 +991,54 @@ export function lateralContact(
         .toArray(direction, i);
     }
   }
+  // When the crease collapses, carry its rest curvature into the pelvic
+  // frame. Allow more shortening along the trunk than across it. Never
+  // undo the separation of the inner thighs. Include this in the volume solve.
+  // A single raised leg can reverse row order on a stretched, open hip.
+  // Only the approach of the two femurs compresses the shared strip.
+  compression *= MathUtils.smoothstep(convergence, 0, 0.12);
+  if (compression) {
+    const { bridge } = layout;
+    const front = new Vector3().crossVectors(pelvic, up).normalize();
+    displaced = true;
+    // Blend once so partial engagement is independent of iteration count.
+    for (let t = 0; t < bridge.length; t += 5) {
+      const i = mobile[bridge[t]];
+      p.fromArray(v, i).toArray(area, i);
+    }
+    for (let pass = 0; pass < 8; pass++) {
+      for (let t = 0; t < bridge.length; t += 5) {
+        const j = bridge[t],
+          i = mobile[j],
+          ring = links[j];
+        p.set(0, 0, 0);
+        for (const k of ring) p.add(q.fromArray(v, k));
+        p.multiplyScalar(1 / ring.length)
+          .addScaledVector(pelvic, scale * 0.65 * bridge[t + 2])
+          .addScaledVector(up, scale * 0.55 * bridge[t + 3])
+          .addScaledVector(front, scale * 0.85 * bridge[t + 4])
+          .sub(q.fromArray(v, i));
+        const side = p.dot(pelvic);
+        if (side * chart[i] <= 0) p.addScaledVector(pelvic, -side);
+        q.addScaledVector(p, bridge[t + 1] * 0.75).toArray(work, i);
+      }
+      for (let t = 0; t < bridge.length; t += 5) {
+        const i = mobile[bridge[t]];
+        p.fromArray(work, i).toArray(v, i);
+      }
+    }
+    for (let t = 0; t < bridge.length; t += 5) {
+      const i = mobile[bridge[t]];
+      p.fromArray(area, i).lerp(q.fromArray(v, i), compression).toArray(v, i);
+    }
+  }
   const vol = new Float64Array(6),
     der = new Float64Array(6);
   for (let pass = 0; pass < 4; pass++) {
     // Once the bulk of the displaced volume has returned, test the
-    // fingertips against the curved thigh instead of the shoulder axis.
+    // fingertips against the curved thigh and abdomen instead of the shoulder axis.
     if (pass === 1)
-      for (const { body, thigh, tips } of sides) {
+      for (const { body, flank, tips } of sides) {
         let load = 0;
         for (const i of body) if (chart[i + 1] < -0.06) load = Math.max(load, -lateral[i / 3]);
         if (load <= 0.004 * scale) continue;
@@ -982,7 +1047,7 @@ export function lateralContact(
         // the original indices so the load returns to the same material.
         work.set(v);
         for (const i of body) {
-          if (chart[i + 1] > 0.04) continue;
+          if (chart[i + 1] > 0.21) continue;
           const ring = adjacent[i / 3];
           p.set(0, 0, 0);
           for (const e of ring) p.add(q.fromArray(v, pairs[e] + pairs[e + 1] - i));
@@ -999,9 +1064,9 @@ export function lateralContact(
           for (const i of digit) box.expandByPoint(p.fromArray(v, i));
           box.expandByScalar(0.019 * scale);
           let size = 0;
-          for (let j = 0; j < thigh.length; j += 3) {
+          for (let j = 0; j < flank.length; j += 3) {
             bounds.makeEmpty();
-            for (let k = j; k < j + 3; k++) bounds.expandByPoint(p.fromArray(work, thigh[k]));
+            for (let k = j; k < j + 3; k++) bounds.expandByPoint(p.fromArray(work, flank[k]));
             if (box.intersectsBox(bounds)) frontier[size++] = j;
           }
           for (const i of digit) {
@@ -1010,15 +1075,15 @@ export function lateralContact(
               depth = 0;
             for (let k = 0; k < size; k++) {
               const j = frontier[k];
-              tri.a.fromArray(work, thigh[j]);
-              tri.b.fromArray(work, thigh[j + 1]);
-              tri.c.fromArray(work, thigh[j + 2]);
+              tri.a.fromArray(work, flank[j]);
+              tri.b.fromArray(work, flank[j + 1]);
+              tri.c.fromArray(work, flank[j + 2]);
               tri.closestPointToPoint(p, q);
               const d = p.distanceToSquared(q);
               if (d >= best) continue;
               best = d;
               tri.getNormal(r);
-              depth = s.subVectors(q, p).dot(r) + relief[thigh[j] / 3] + 0.001 * scale;
+              depth = s.subVectors(q, p).dot(r) + relief[flank[j] / 3] + 0.001 * scale;
               if (depth > 0) {
                 q.toArray(area, contacts);
                 r.toArray(area, contacts + 3);
@@ -1034,7 +1099,7 @@ export function lateralContact(
         // Overlapping fingers share one displacement envelope. Blend their
         // normals so the direction does not jump at the nearest finger.
         for (const i of body) {
-          if (chart[i + 1] > 0) continue;
+          if (chart[i + 1] >= 0.14) continue;
           p.fromArray(v, i);
           q.set(0, 0, 0);
           let amount = 0;
@@ -1046,7 +1111,9 @@ export function lateralContact(
             q.addScaledVector(r.fromArray(area, j + 3), l * l * l);
           }
           if (!amount) continue;
-          amount *= blend;
+          // Fade the fingertip correction into the rib cage before the
+          // search boundary. The forearm still bears against the whole trunk.
+          amount *= blend * (1 - MathUtils.smoothstep(chart[i + 1], 0.085, 0.14));
           p.addScaledVector(q.normalize(), -1.15 * amount).toArray(v, i);
           q.fromArray(direction, i)
             .multiplyScalar(1 - MathUtils.smoothstep(amount / scale, 0, 0.002))
