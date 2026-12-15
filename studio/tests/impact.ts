@@ -1,7 +1,7 @@
 import { inertia } from '../dynamics.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Vector3 } from 'three';
+import { Ray, Vector3 } from 'three';
 import { asset, assertClear, sub, enclosed } from './model.ts';
 import { sculpt, dials } from '../creator.ts';
 import { prepare } from '../cast.ts';
@@ -25,6 +25,39 @@ function edgeAt(y: number, angle: number) {
     }
   return edge;
 }
+
+await test('A broad low attachment keeps a convex return under inward support', () => {
+  const values = [
+    0.7, 0, -0.7, 0.3, -0.8, 0.3, -0.2, 0.2, 0.9, 0.3, -0.9, 0.1, 0.2, -0.5, -0.8, -0.2, 0, -0.4,
+    -0.1, 0.4, -0.7, 0.3, -1, 0, 1, -1, 0.9, 0.9, 0.8, 1, 0.8, 0,
+  ];
+  const { result } = sculpt(asset, 1, 170, values, { stance: 0.106, reach: 0.32 });
+  sub.update(result.vertices, result.settings);
+  const { positions, triangles } = sub;
+  const a = new Vector3(),
+    b = new Vector3(),
+    c = new Vector3(),
+    hit = new Vector3();
+  const ray = new Ray(new Vector3(), new Vector3(0, 0, -1));
+  // The outer silhouette can remain convex while a hollow cuts into
+  // the visible underside. Sample both sides inside the silhouette.
+  for (const x of [-0.095, 0.095]) {
+    const [base, mid, peak] = [1.14, 1.17, 1.2].map((y) => {
+      ray.origin.set(x, y, 1);
+      let depth = -Infinity;
+      for (let i = 0; i < triangles.length; i += 3) {
+        a.fromArray(positions, 3 * triangles[i]);
+        b.fromArray(positions, 3 * triangles[i + 1]);
+        c.fromArray(positions, 3 * triangles[i + 2]);
+        if (ray.intersectTriangle(a, b, c, false, hit)) depth = Math.max(depth, hit.z);
+      }
+      assert.ok(Number.isFinite(depth));
+      return depth;
+    });
+    const bow = mid - (base + peak) / 2;
+    assert.ok(bow > 0.01 && bow < 0.02, String(bow));
+  }
+});
 
 await test('The supported lower pole turns back up before joining the ribs on both sides', () => {
   const values = [

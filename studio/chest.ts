@@ -317,7 +317,8 @@ export function suspendChest(
     const rx = 0.054 + 0.007 * shape.bustWidth;
     const ry = 0.044 + 0.005 * shape.lowerPole - 0.003 * support;
     const rz = ((0.045 + 0.012 * shape.projection) * 0.061 * 0.049) / (rx * ry);
-    const limit = 0.3 + 0.2 * shape.firmness;
+    const free = MathUtils.smoothstep(shape.bustGap - shape.bustFold, 0, 1.4);
+    const limit = (0.3 + 0.2 * shape.firmness) * (1 - 0.8 * free);
     const inverse = thorax.clone().invert();
     const change = new Vector3();
     const halfSpan = Math.abs(p.copy(centers[1]).sub(center).applyQuaternion(inverse).x) / factor;
@@ -349,6 +350,10 @@ export function suspendChest(
         0.002 * MathUtils.smoothstep(-a, 0, 0.7) +
         dy;
       const forward = -0.021 + 0.032 * Math.sin(a);
+      // The fold may already lie behind the apex on a deep fitted cap.
+      // Limit additional retraction before weighting so the moving edge
+      // of the fold cannot carve a second hollow across the lower pole.
+      const draw = forward - depth - 0.014 * MathUtils.smoothstep(x, 0.055, 0.105);
       change
         .set(
           -Math.sign(chart[i]) *
@@ -356,7 +361,7 @@ export function suspendChest(
             MathUtils.smoothstep(x, 0.087, 0.14) *
             MathUtils.smoothstep(-y, 0.015, 0.048),
           height - y,
-          forward - depth - 0.014 * MathUtils.smoothstep(x, 0.055, 0.105),
+          draw < 0 ? MathUtils.lerp(draw, 0.003 * Math.tanh(draw / 0.003), free) : draw,
         )
         .multiplyScalar(w);
       const u = x - 0.05 - 0.006 * shape.bustGap;

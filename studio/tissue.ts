@@ -568,15 +568,51 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
     ease((size - 0.32) / 0.25) *
     ease(Math.hypot(s.bustArc, s.bustWidth) / 0.7) *
     ease(1 - supportStrength(s) / 0.42);
-  if (!frame) return;
+  // A wider attachment wraps around the ribs. Move the axillary crease up
+  // and spread the base below it, returning the outside quadrant in
+  // depth independently of the apex. Fade on lifted and projecting caps.
+  const wrap =
+    0.001 *
+    strength *
+    ease((1.35 - size) / 0.44) *
+    ease((0.4 - s.bustLift) / 0.28) *
+    ease((s.bustWidth + 0.12) / 0.82);
+  if (!frame && !wrap) return;
+  const wide = ease((s.adipose - 0.54) / 0.36);
+  const lift = ease((s.bustLift + 0.08) / 0.6);
+  const breadth = 8 * ease((s.adipose + 0.15) / 0.57) + 5 * wide;
   const gather = ease((s.bustGuide + 1) / 0.82);
   const slope = 1 + 7 * spread + 3 * broad + 3 * (s.bustWall - s.bustRoot);
   for (let i = 0; i < v.length; i += 3) {
     const x = Math.abs(chart[i]),
       y = chart[i + 1],
       z = chart[i + 2];
-    if (x > 0.21 || y < 0.11 || y > 0.59) continue;
+    if (x > 0.24 || y < 0.09 || y > 0.63) continue;
     const band = (center: number, radius: number) => Math.exp(-(((y - center) / radius) ** 2));
+    if (wrap) {
+      const lateral =
+        ease((x - 0.06) / 0.065) *
+        ease((0.206 - x) / 0.051) *
+        ease((z + 0.125) / 0.094) *
+        ease((0.131 - z) / 0.065);
+      const outer = ease((x - 0.075) / 0.05) * ease((0.193 - x) / 0.06) * ease((z - 0.045) / 0.065);
+      const face = ease((0.116 - x) / 0.054) * ease((z - 0.045) / 0.063);
+      const top = ease((0.137 - x) / 0.09) * ease((z - 0.01) / 0.05);
+      const axilla = ease((x - 0.11) / 0.05) * ease((0.238 - x) / 0.065) * ease((z + 0.138) / 0.06);
+      v[i] +=
+        Math.sign(chart[i]) *
+        wrap *
+        (breadth * lateral * band(0.312 + 0.045 * wide, 0.071) +
+          5 * wide * outer * band(0.35, 0.067) -
+          8 * axilla * band(0.414, 0.032));
+      v[i + 1] +=
+        wrap *
+        ((4 * (1 - lift) + 13 * wide) * outer * band(0.347, 0.067) -
+          7 * face * band(0.329, 0.048) +
+          10 * (1 - 0.5 * lift) * top * band(0.503, 0.051));
+      v[i + 2] += wrap * (wide * 6 * outer * band(0.346, 0.062) + 10 * axilla * band(0.41, 0.06));
+    }
+    if (!frame || x > 0.21 || y < 0.11 || y > 0.59) continue;
     const side =
       ease((x - 0.066) / 0.063) *
       ease((0.21 - x) / 0.06) *

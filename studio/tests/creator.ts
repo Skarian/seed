@@ -171,11 +171,12 @@ await test('Bust controls place the apex and fold independently and fill the low
 });
 
 await test('Outer fullness changes frontal and oblique support without shifting the apex', () => {
-  const sample = (arc: number, guide = 0, mass = 0) => {
+  const sample = (arc: number, guide = 0, mass = 0, lift = 0) => {
     const x = dials.map(() => 0);
     x[0] = mass;
     x[12] = mass ? 0.8 : 0;
     x[3] = 0.35;
+    x[14] = lift;
     x[29] = arc;
     x[30] = guide;
     const { result } = sculpt(asset, 1, 170, x, { stance: 0.155, reach: 0.34 });
@@ -197,11 +198,16 @@ await test('Outer fullness changes frontal and oblique support without shifting 
   // On fuller builds the outer dial should mainly widen the attachment.
   // Check intermediate values too, since a strong shear can reverse the
   // oblique silhouette even when the endpoints are in the right order.
-  for (const mass of [0.55, 0.85, 1]) {
-    const start = sample(0, 0, mass);
+  for (const [mass, lift] of [
+    [0.55, 0],
+    [0.85, 0],
+    [1, 0],
+    [0.85, -0.75],
+  ]) {
+    const start = sample(0, 0, mass, lift);
     let prior = start;
     for (let step = 1; step <= 10; step++) {
-      const next = sample(step / 10, 0, mass);
+      const next = sample(step / 10, 0, mass, lift);
       assert.ok(Math.max(...next.front) > Math.max(...prior.front));
       assert.ok(Math.max(...next.diagonal) >= Math.max(...prior.diagonal));
       assert.ok(Math.abs(next.peak - start.peak) <= 1);

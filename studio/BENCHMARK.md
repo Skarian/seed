@@ -162,3 +162,19 @@ Secondary timing diagnostic only. The offline Orbit viewer advanced anchors on e
 The motion filter now samples loads at 120 Hz on the kinematic pose during export, keeping the full tick rate instead of estimating at 30 Hz. During playback, the delayed response is read once per displayed frame. The immediate force still depends on the current animated surface. The old history included feedback from dynamic offsets, so use this post-clock output as the reference for subsequent Orbit solver comparisons. Keep 93272af for the original contract. No change to the live editor clock. This result tests repeatability, not motion accuracy against humans. The synthetic regression in tests/lineup.ts separately checks a nonzero pressure response under loading and release and bit-identical displayed positions through repeated seeks.
 
 Packaging check. The A5 review export contains ten clips for F51 and F52. At 70% support the midpoint mesh of each clip matched exactly between direct seek and skipping draws. Re-evaluating both complete fall histories after decoding rounded clip data gave maximum component errors below 0.000053 mm. The four levels added 25,021 gzip bytes and 248,976 decoded numbers. Desktop Node p95 for six history lookups and vector additions was 0.0012 ms in isolation. This excludes rendering, clip loading and the rest of the solver. No phone timing claim. All 203 studio tests and typecheck passed.
+
+## Chest attachment and fold depth (wrap9)
+
+The fixed comparison is against 93272af. The local .local/forma-gates/wrap9.html comparison shows 8f19877 versus wrap9 for 62 standing builds. Its 86 measured views include 22 frontal and oblique targets and 42 profiles. The 16 male controls produced identical rendered images at all three angles. This is a development comparison, with no blinded votes.
+
+| Error          | 8f19877 |  wrap9 | Reduction vs 93272af |
+| -------------- | ------: | -----: | -------------------: |
+| Front chest    |  1.7290 | 1.6332 |               16.71% |
+| Oblique chest  |  1.6708 | 1.4543 |               23.91% |
+| Profile chest  |  1.5025 | 1.4139 |               12.94% |
+| Profile glutes |  1.7987 | 1.7993 |               20.43% |
+
+- Signed contour differences showed too little lateral width below the axilla combined with excess reach obliquely. Eight finite-difference trials isolated displacement directions. A uniform shear worsened F52 oblique error by 1.02 units versus the previous mesh. Driving the lateral return with the arc dial reversed oblique reach in six of twelve dial sweeps. The retained version follows attachment width and fades with lift. The expanded test includes the lowered, broad case.
+- Removing the final suspension pass isolated an existing lower hollow on F41. A test hook accidentally limited radial tension as well as depth. Repeating them separately showed the two interact. Limiting both on low, wide-set forms preserves the original supported overhang check. A new synthetic section test measures bow over 60 mm at 95 mm either side of centre. Prior failed at 6.45 mm, revised lies between 10 and 20 mm. This is a sculpt regression guard, not human ground truth.
+- F51 remains the largest front and profile regression against 93272af (+0.1570 and +0.5218). F52 regressed by 0.1753 at 45 degrees. Versus the preceding revision F14 profile worsened by 0.24. Whole-body front and rear errors rose slightly compared with 8f19877, remaining below the original baseline. Front and profile chest still fail.
+- Typecheck passed. All 203 existing tests passed, including the expanded dial test. After adding the section guard, the seven impact tests passed separately. No detected crossings in the 90 frozen poses, 310 squat samples or 100 denser squat samples across F44, F42, M15 and F50. The sets overlap. No updated motion or phone verdict.
