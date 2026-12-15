@@ -262,3 +262,19 @@ Build 16 exposed a mask edge near the lateral ribs. At full load a point 186 mm 
 The local arm54.html comparison uses 549026d as previous. Worst forearm overlap is 4.66 mm on build 16 and 2.15 mm on validation. Some peaks rose slightly, including build 21 at full load. The wrist sphere means also rose to 0.0117 and 0.0102 mm. V1 passed all shape and geometry checks, including zero detected self-crossing cases. Maximum whole-body volume drift in the loaded tests was 7.90 mL for the receiver and 0.31 mL for the pressing figure.
 
 The hidden-arm view shows a deeper rounded indentation on build 16 but a pronounced diagonal ridge below it. Within 230 mm of the wrist at full load no sampled receiver triangle normal turned more than 90 degrees from unloaded. Build 16 triangle areas range from 0.29 to 2.33 times unloaded. Material plausibility and contact clearance are unresolved.
+
+## arm71 · Bending under pressure
+
+Run the paired and sweep commands from arm54. STRAIN compares the angle between each pair of adjacent displayed receiver triangles before and after loading. Select triangles by unloaded centroid within 230 mm of the wrist scaled by height. Report the absolute change in unsigned angle and the loaded/unloaded area ratio. This measures sharp turns and stretch. It cannot distinguish a natural crease from an artifact. Baseline used the same pilot evaluator with surface.ts from 69fec4d. Compare both loads per actor in local arm71.html. The full-load pictures start with the partner arm hidden.
+
+| Diagnostic                         | Development before | After | Validation before | After |
+| ---------------------------------- | -----------------: | ----: | ----------------: | ----: |
+| Maximum angle change (degrees)     |              43.58 | 12.53 |             27.43 | 10.90 |
+| Mean case p99 (degrees)            |               7.50 |  5.33 |              7.35 |  5.13 |
+| Minimum area ratio                 |              0.288 | 0.464 |             0.502 | 0.520 |
+| Maximum area ratio                 |               2.33 |  1.92 |              2.04 |  1.87 |
+| Mean peak forearm penetration (mm) |               1.92 |  0.96 |              1.46 |  0.57 |
+
+- Broadening the return mask alone left a 27.75 degree bend on build 16. Diffusing recovery alone still allowed area collapse to 0.28. Applying the same graph stencil to displacement after the initial wrist solve reduced both. An unpinned variant opened a 3.56 mm gap on build 13. Pinning near the wrist and sharing the remaining pressure across the heel removed that gap. The exposed flank rounds into the torso more gradually. A diagonal band remains visible on 16.
+- Both bend metrics improved in all 18 loaded comparisons. Peak embedded forearm depth reached 2.77 mm. No embedded hand vertices detected to two decimal places. The half-load wrist proxy opened by 0.95 mm on build 15. V1 full-load average wrist error reached 0.0231 and 0.0121 mm. Zero crossing cases detected. The largest development volume drift increased from 7.89 to 8.09 mL. All sweeps passed with maximum torso travel 1.43 mm rounded up and arm deformation 1.30 mm. Typecheck and all 205 tests passed.
+- Performance remains a blocker. Local perf71.mjs times resolvePalm followed by yieldArm on copies of unloaded bodies under the frozen full-load transform, 20 warmup and 80 timed calls per build in Node. A single run measured median/p95 of 10.53/16.90 ms for 16 and 6.14/9.67 ms for 15 (previously 9.36/14.35 and 4.82/5.91). This excludes animation and rendering. It exceeds the 1.5 ms desktop target even in isolation. No phone timing.

@@ -378,6 +378,55 @@ function evaluate(k: number, id: number) {
         const measured = embeddedArm(receiver, wrist, scale);
         sub.update(base.vertices, base.settings);
         const driftMl = enclosed(receiver, sub.triangles) - enclosed(sub.positions, sub.triangles);
+        if (pressure > 0) {
+          // Select on the unloaded surface so moving a ridge cannot move
+          // its triangles out of the measurement. Measure both folding
+          // across edges and stretch within each triangle.
+          const { triangles: t, positions: rest } = sub;
+          const edges = new Map<number, [Vector3, Vector3]>();
+          const bends: number[] = [],
+            areas: number[] = [];
+          const triangle = new Triangle();
+          for (let j = 0; j < t.length; j += 3) {
+            const read = (p: Float32Array) => {
+              triangle.a.fromArray(p, 3 * t[j]);
+              triangle.b.fromArray(p, 3 * t[j + 1]);
+              triangle.c.fromArray(p, 3 * t[j + 2]);
+              return triangle.getArea();
+            };
+            const original = read(rest);
+            if (triangle.getMidpoint(new Vector3()).distanceTo(wrist) > 0.23 * scale) continue;
+            const a = triangle.getNormal(new Vector3());
+            const ratio = read(receiver) / original;
+            assert.ok(Number.isFinite(ratio) && ratio > 0);
+            areas.push(ratio);
+            const b = triangle.getNormal(new Vector3());
+            for (let k = 0; k < 3; k++) {
+              const u = t[j + k],
+                v2 = t[j + ((k + 1) % 3)];
+              const key = Math.min(u, v2) * rest.length + Math.max(u, v2);
+              const neighbor = edges.get(key);
+              if (neighbor)
+                bends.push(
+                  (Math.abs(b.angleTo(neighbor[1]) - a.angleTo(neighbor[0])) * 180) / Math.PI,
+                );
+              else edges.set(key, [a, b]);
+            }
+          }
+          bends.sort((a, b) => a - b);
+          areas.sort((a, b) => a - b);
+          console.log(
+            'STRAIN',
+            JSON.stringify({
+              id,
+              pressure,
+              p99: bends[Math.floor(0.99 * bends.length)],
+              max: bends.at(-1),
+              minArea: areas[0],
+              maxArea: areas.at(-1),
+            }),
+          );
+        }
         console.log(
           'ARM',
           JSON.stringify({ id, pressure, clearanceMm, armMl, driftMl, ...measured }),
