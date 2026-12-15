@@ -14,6 +14,7 @@ import {
   enclosed,
 } from './model.ts';
 import { config, createRestModel } from '../character/kernel.ts';
+import { redistributeThighs } from '../tissue.ts';
 import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
 import { library } from '../library.ts';
 import { compose, dragJoint, pinsFor } from '../poses.ts';
@@ -395,6 +396,38 @@ await test('seat controls move the lower pad monotonically without affecting the
         assert.ok(n && sum / n > previous, key + ' at ' + j / 10);
         previous = sum / n;
       }
+    }
+  }
+});
+
+await test('the thigh transition moves depth toward the knee without transferring volume across legs', () => {
+  const { chart, arrays } = asset;
+  for (const gender of [0, 1]) {
+    const { vertices, heads } = createRestModel(asset, {
+      ...defaults,
+      gender,
+      adipose: 0.9,
+      thighs: 0.35,
+      legBias: 0.42,
+    });
+    const after = vertices.slice();
+    redistributeThighs(asset, after, vertices.slice(), 1, heads[2]);
+    const original = enclosed(Float32Array.from(vertices), arrays.triangles);
+    for (const sign of [-1, 1]) {
+      const half = Float32Array.from(vertices);
+      let proximal = 0,
+        distal = 0;
+      for (let i = 0; i < chart.length; i += 3) {
+        if (sign * chart[i] <= 0) continue;
+        half[i] = after[i];
+        half[i + 1] = after[i + 1];
+        assert.equal(after[i + 2], vertices[i + 2]);
+        const depth = vertices[i + 1] - after[i + 1];
+        if (chart[i + 1] > -0.2) proximal = Math.min(proximal, depth);
+        if (chart[i + 1] < -0.25) distal = Math.max(distal, depth);
+      }
+      assert.ok(proximal < -0.012 && distal > 0.008);
+      assert.ok(Math.abs(enclosed(half, arrays.triangles) - original) < 0.01);
     }
   }
 });

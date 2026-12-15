@@ -1,4 +1,5 @@
 import { fairThighs } from './relief.ts';
+import { relaxSkin } from './strain.ts';
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import type { Shape, Rig, Prepared } from './types.ts';
 
@@ -807,6 +808,9 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
     }
   }
   if (!active) return false;
+  // Pressure propagation stops at the arm boundary. Limit stretch across
+  // that boundary before measuring the volume to redistribute.
+  relaxSkin(v, prepared, 1.75);
   // Return each region's swept volume through uncompressed skin, preferentially
   // across the load. Blend the two trunk pressures through the waist.
   flux(initial, v, faces, area);

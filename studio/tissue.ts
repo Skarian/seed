@@ -323,7 +323,8 @@ export function fitTissue(asset: Asset, v: Float64Array, heads: Float64Array, s:
   // hamstring as the fold or fullness changes. The neutral blend leaves
   // the measured base intact. Offsets below are in millimetres.
   const blend = ease(Math.hypot(s.seatFullness, s.foldHeight) / 0.62);
-  if (!blend) return;
+  const transfer = MathUtils.smoothstep(s.thighs, 0.36, 0.7) * s.adipose;
+  if (!blend && !transfer) return;
   const curve = s.seatFullness - 0.6 * s.foldHeight;
   const projection = s.hipDepth + s.seatDepth;
   const dome = -3 - 2 * projection - 3 * curve - 2 * s.seatLift;
@@ -335,7 +336,7 @@ export function fitTissue(asset: Asset, v: Float64Array, heads: Float64Array, s:
     const knee = 3 * asset.meta.boneLabels.indexOf('lowerleg01.' + side);
     return { hip, knee };
   });
-  for (let i = 0; i < v.length; i += 3) {
+  for (let i = 0; blend && i < v.length; i += 3) {
     const x = Math.abs(chart[i]),
       y = chart[i + 1];
     if (x > 0.235 || y < -0.44 || y > 0.19) continue;
@@ -367,6 +368,91 @@ export function fitTissue(asset: Asset, v: Float64Array, heads: Float64Array, s:
     v[i] -= dx * m;
     // Centre the stretch anterior to the shaft to favour the hamstrings.
     v[i + 1] += ((dy + 0.04) * m) / (1 - m);
+  }
+  if (transfer) redistributeThighs(asset, v, work, transfer, heads[2]);
+}
+export function redistributeThighs(
+  asset: Asset,
+  v: Float64Array,
+  work: Float64Array,
+  transfer: number,
+  pelvis: number,
+) {
+  const { chart } = asset;
+  // Estimate the outer contour at three heights under the pelvis, viewed
+  // from 20 degrees. A parabolic window avoids snapping between vertex rows.
+  const spans = [
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let i = 0; i < v.length; i += 3) {
+    const x = Math.abs(chart[i]);
+    if (x < 0.03 || x > 0.23 || chart[i + 1] > 0.16 || chart[i + 1] < -0.44) continue;
+    const span = spans[Number(chart[i] > 0)];
+    const radius = Math.abs(v[i]) - 0.36 * v[i + 1];
+    for (let j = 0; j < 3; j++) {
+      const height = v[i + 2] - pelvis + 0.04 + 0.08 * j;
+      span[j] = Math.max(span[j], radius - 12 * height * height);
+    }
+  }
+  const ridge = spans.map(([top, mid, low]) =>
+    MathUtils.smoothstep(mid - 0.5 * (top + low), 0.011, 0.021),
+  );
+  // Carry the mass of the proximal ridge along each thigh. With motion
+  // along just one axis, projected triangle areas are invariant, so the
+  // signed volume constraint is linear even for large displacements.
+  // Recompute areas after widening before redistributing depth.
+  const faces = asset.arrays.triangles;
+  for (const axis of [0, 1]) {
+    work.fill(0);
+    const u = (axis + 1) % 3,
+      q = (axis + 2) % 3;
+    for (let j = 0; j < faces.length; j += 3) {
+      const a = 3 * faces[j],
+        b = 3 * faces[j + 1],
+        c = 3 * faces[j + 2];
+      const area =
+        (v[b + u] - v[a + u]) * (v[c + q] - v[a + q]) -
+        (v[c + u] - v[a + u]) * (v[b + q] - v[a + q]);
+      work[a] += area;
+      work[b] += area;
+      work[c] += area;
+    }
+    const swept = [0, 0],
+      capacity = [0, 0];
+    for (let i = 0; i < v.length; i += 3) {
+      const x = Math.abs(chart[i]),
+        y = chart[i + 1],
+        z = chart[i + 2];
+      if (y < -0.45 || y > 0.15 || x > 0.26) continue;
+      const band = (center: number, radius: number) => Math.exp(-(((y + center) / radius) ** 2));
+      const side = Number(chart[i] > 0);
+      const region =
+        axis === 0
+          ? -Math.sign(chart[i]) *
+            ridge[side] *
+            ease((x - 0.101) / 0.073) *
+            ease((z + 0.084) / 0.074)
+          : ease(z / 0.076) * ease((x - 0.022) / 0.068);
+      const weight =
+        transfer *
+        region *
+        ease((0.26 - x) / 0.05) *
+        ease((0.15 - y) / 0.09) *
+        ease((y + 0.45) / 0.09);
+      const delta = weight * (axis === 0 ? 0.009 * band(0.108, 0.065) : 0.021 * band(0.137, 0.106));
+      const returnWeight =
+        weight * (axis === 0 ? band(0.195, 0.078) : band(0.313, 0.12) + 0.36 * band(0.012, 0.088));
+      work[i + 1] = delta;
+      work[i + 2] = returnWeight;
+      swept[side] += work[i] * delta;
+      capacity[side] += work[i] * returnWeight;
+    }
+    for (let i = 0; i < v.length; i += 3) {
+      const side = Number(chart[i] > 0);
+      if (Math.abs(capacity[side]) > 1e-10)
+        v[i + axis] += work[i + 1] - (work[i + 2] * swept[side]) / capacity[side];
+    }
   }
 }
 function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array) {

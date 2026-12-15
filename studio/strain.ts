@@ -23,11 +23,23 @@ export function skinEdges(prepared: Prepared, standing: Float32Array) {
   return edges;
 }
 
+// All builds on the same mesh share edge indexing. These queues are
+// scratch space for one synchronous solve, with no history between poses.
+const queues = new WeakMap<Prepared['asset'], [Uint32Array, Uint32Array, Uint8Array]>();
+
 // Only revisit edges incident to vertices displaced in the preceding sweep.
 export function relaxSkin(v: Float32Array, { edges, asset }: Prepared, tolerance = 1) {
-  let active = new Uint32Array(edges.length / 3),
-    next = active.slice();
-  const stamp = new Uint8Array(edges.length);
+  let scratch = queues.get(asset);
+  if (!scratch || scratch[2].length !== edges.length) {
+    scratch = [
+      new Uint32Array(edges.length / 3),
+      new Uint32Array(edges.length / 3),
+      new Uint8Array(edges.length),
+    ];
+    queues.set(asset, scratch);
+  }
+  let [active, next] = scratch;
+  const stamp = scratch[2];
   let count = 0;
   for (let j = 0; j < edges.length; j += 3) {
     const a = edges[j],
@@ -37,6 +49,8 @@ export function relaxSkin(v: Float32Array, { edges, asset }: Prepared, tolerance
       z = v[a + 2] - v[b + 2];
     if (x * x + y * y + z * z > edges[j + 2] * tolerance * tolerance) active[count++] = j;
   }
+  if (!count) return;
+  stamp.fill(0);
   for (let pass = 1; pass <= 100 && count; pass++) {
     let moved = 0;
     function enqueue(offset: number) {
