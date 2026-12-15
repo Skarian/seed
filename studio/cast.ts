@@ -119,6 +119,7 @@ export function castAction(app: App, asset: Asset, id: string) {
 
 let motionFrame = 0;
 const partners = new WeakMap<Actor, ReturnType<typeof prepare>>();
+const blockedContact = new WeakSet<View>();
 export function drawCast(
   app: App,
   asset: Asset,
@@ -133,6 +134,7 @@ export function drawCast(
   const { state: s, rig, mask, prepared } = app;
   const drift = inertia(rig, s, quality, stop, sample);
   let moving = false;
+  let blocked = false;
   function primary(incoming?: Rig) {
     let snapshot: Float32Array | undefined;
     const result = surface(
@@ -179,6 +181,7 @@ export function drawCast(
         pressure ? rig : undefined,
       );
       if (partner) yieldArm(second, result.vertices, rig, s.shape, frame.result.vertices, mask);
+      blocked = (partner && !frame.result.settled) || (pressure && !result.settled);
       if (pressure)
         yieldArm(rig, frame.result.vertices, second, shape, result.vertices, other.mask);
       moving = animation.active;
@@ -194,6 +197,11 @@ export function drawCast(
       stage.cached = partner || pressure || moving ? undefined : s.partner;
     }
   } else stage.cached = null;
+  if (!blocked) blockedContact.delete(stage);
+  else if (!blockedContact.has(stage)) {
+    app.message('Contact limit reached. Move the figures apart to clear the overlap.');
+    blockedContact.add(stage);
+  }
   const { result, snapshot } = frame ?? primary();
   if (snapshot) result.vertices.set(snapshot);
   if (sample === undefined && (drift.active || moving))

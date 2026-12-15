@@ -473,7 +473,9 @@ export function shapeFolds(v: Float32Array, rig: Rig, scale: number) {
       .position('foot.' + side)
       .sub(knee)
       .normalize();
-    const bend = MathUtils.smoothstep(up.dot(down), 0.04, 0.55);
+    // A full calf can meet the hamstring before the knee reaches 90 degrees.
+    // The ordering test below leaves separated rows in place.
+    const bend = MathUtils.smoothstep(up.dot(down), -0.4, 0.29);
     if (!bend) continue;
     const axis = up.clone().sub(down).normalize(),
       inside = up.add(down).normalize();

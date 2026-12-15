@@ -283,7 +283,7 @@ function posePanel(state: State, rig: Rig) {
     '<section><h3>Movement</h3>' +
     toggle('assist', 'Follow reach', state.assist) +
     toggle('limits', 'Joint limits', state.limits) +
-    toggle('contact', 'Torso contact', state.contact) +
+    toggle('contact', 'Partner contact', state.contact) +
     toggle('feet', 'Pin both feet', Boolean(pins['foot.L'] && pins['foot.R'])) +
     '</section>' +
     '<section class="buttons">' +

@@ -508,9 +508,63 @@ export function resolvePalm(
     if (d < (radius + 0.086 * scale) ** 2) near = true;
     if (d < (radius + 0.25 * scale) ** 2) mobile.push(i);
   }
-  if (!near) return true;
+
+  // An incoming wrist may meet a resting forearm before reaching the
+  // thigh. Limit the response at a rigid joint and report blocked poses.
+  let free = true;
   const tri = new Triangle(),
     away = new Vector3();
+  for (const { vertices, faces } of armRegions(rig.prepared))
+    for (const { wrist } of wrists) {
+      if (
+        !vertices.some(
+          (i) => p.fromArray(v, 3 * i).distanceToSquared(wrist) < (radius + 0.032 * scale) ** 2,
+        )
+      )
+        continue;
+      const normal = new Vector3(),
+        pole = new Vector3();
+      let best = Infinity,
+        sign = 0;
+      for (let j = 0; j < faces.length; j += 3) {
+        tri.a.fromArray(v, faces[j]);
+        if (tri.a.distanceToSquared(wrist) > (radius + 0.068 * scale) ** 2) continue;
+        tri.b.fromArray(v, faces[j + 1]);
+        tri.c.fromArray(v, faces[j + 2]);
+        tri.closestPointToPoint(wrist, p);
+        const distance = p.distanceToSquared(wrist);
+        const w = Math.max(0, 1 - distance / (radius + 0.021 * scale) ** 2);
+        tri.getNormal(away);
+        normal.addScaledVector(away, w ** 3 * tri.getArea());
+        if (distance >= best) continue;
+        best = distance;
+        pole.copy(p);
+        sign = Math.sign(away.dot(p.sub(wrist)));
+      }
+      if (!normal.lengthSq()) continue;
+      const overlap = radius + sign * Math.sqrt(best);
+      if (overlap <= 0) continue;
+      normal.normalize().negate();
+      const depth = Math.min(0.009 * scale, 1.09 * overlap);
+      if (overlap > 0.0085 * scale) free = false;
+      // Integrate a divergence-free field. Inward travel at the pole
+      // spreads into the rim and decays towards the opposite skin.
+      for (const i of vertices) {
+        p.fromArray(v, 3 * i);
+        if (p.distanceToSquared(pole) > (0.15 * scale) ** 2) continue;
+        for (let pass = 0; pass < 4; pass++) {
+          away.subVectors(p, pole);
+          const z = away.dot(normal);
+          away.addScaledVector(normal, -z);
+          const d = away.lengthSq() / (0.046 * scale) ** 2;
+          const home = (0.034 * scale) ** 2;
+          const amount = 0.25 * depth * Math.exp(-d - (z * z) / home);
+          p.addScaledVector(normal, amount * (1 - d)).addScaledVector(away, (z * amount) / home);
+        }
+        p.toArray(v, 3 * i);
+      }
+    }
+  if (!near) return free;
   const width = scale * (0.042 + 0.027 * shape.bellySoft);
   const start = v.slice(),
     arm = new Vector3();
@@ -590,7 +644,10 @@ export function resolvePalm(
         if (pass === 0) {
           const a = tri.getMidpoint(away).distanceToSquared(wrist) / (0.091 * scale) ** 2;
           if (a < 1) {
-            const w = tri.getArea() * (1 - a) ** 3;
+            // A folded lap puts abdominal normals inside the same search
+            // radius. Give the skin directly beneath the wrist priority.
+            const core = mesh.legWeight[j / 3] * Math.max(0, 1 - 4 * a) ** 3;
+            const w = tri.getArea() * (1 - a) ** 3 * (1 + 8 * core);
             probe.mass += w;
             probe.thigh += w * mesh.legWeight[j / 3];
             axis.addScaledVector(tri.getNormal(away), w);
@@ -714,6 +771,12 @@ export function resolvePalm(
               ? (profile[j] + (profile[j + 1] - profile[j]) * (r - j)) / profile[0]
               : 0;
           palm += direct * (response - palm);
+          // Distribute a thigh load across the quadriceps rather than
+          // concentrating the residual in one ring of skin.
+          if (probe.thigh) {
+            const spread = Math.exp(-0.5 * ((r * spacing) / (1.75 * radius)) ** 2);
+            palm += probe.thigh * direct * (spread - palm);
+          }
         }
         if (!palm) continue;
         const weight = MathUtils.smoothstep(masks[4 * (i / 3)], 0, 0.27);
@@ -748,8 +811,8 @@ export function resolvePalm(
     flux(baseline, x, faces, area);
     let error = 0;
     for (let i = 0; i < x.length; i++) error += (x[i] - baseline[i]) * area[i];
-    if (depth < 0.0001 * scale && Math.abs(error) < 0.000003) return true;
-    if (pass === 9) return depth < 0.0005 * scale && Math.abs(error) < 0.000012;
+    if (depth < 0.0001 * scale && Math.abs(error) < 0.000003) return free;
+    if (pass === 9) return free && depth < 0.0005 * scale && Math.abs(error) < 0.000012;
     // Freeze the direction of volume recovery in the incoming frame.
     // Recomputing from partially restored skin creates positive feedback
     // near the edge of the dent when the hand advances.
@@ -896,7 +959,29 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   };
 }
 
-const forearms = new WeakMap<Float32Array, { side: string; vertices: number[] }[]>();
+const forearms = new WeakMap<
+  Float32Array,
+  { side: string; vertices: number[]; faces: number[] }[]
+>();
+function armRegions({ asset }: Prepared) {
+  let arms = forearms.get(asset.chart);
+  if (!arms) {
+    const t = asset.arrays.triangles;
+    arms = ['L', 'R'].map((side) => {
+      const vertices = asset.dominant.flatMap((bone, i) =>
+        bone.endsWith(side) && /^(lowerarm|wrist|metacarpal|finger)/.test(bone) ? [i] : [],
+      );
+      const region = new Set(vertices),
+        faces: number[] = [];
+      for (let j = 0; j < t.length; j += 3)
+        if (region.has(t[j]) && region.has(t[j + 1]) && region.has(t[j + 2]))
+          faces.push(3 * t[j], 3 * t[j + 1], 3 * t[j + 2]);
+      return { side, vertices, faces };
+    });
+    forearms.set(asset.chart, arms);
+  }
+  return arms;
+}
 // Fit a smooth pressure field along the forearm. Each transverse section
 // shortens along the load and widens across it with unit area determinant.
 export function yieldArm(
@@ -918,18 +1003,7 @@ export function yieldArm(
   const scale = arm.prepared.model.settings.height / 170;
   const p = new Vector3(),
     n = new Vector3();
-  const { asset } = arm.prepared;
-  let arms = forearms.get(asset.chart);
-  if (!arms) {
-    arms = ['L', 'R'].map((side) => ({
-      side,
-      vertices: asset.dominant.flatMap((bone, i) =>
-        bone.endsWith(side) && /^(lowerarm|wrist|metacarpal|finger)/.test(bone) ? [i] : [],
-      ),
-    }));
-    forearms.set(asset.chart, arms);
-  }
-  for (const { side, vertices } of arms) {
+  for (const { side, vertices } of armRegions(arm.prepared)) {
     const wrist = arm.position('wrist.' + side),
       axis = arm.position('lowerarm01.' + side).sub(wrist);
     const length = axis.length() / scale;

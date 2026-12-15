@@ -137,13 +137,39 @@ export function touching(rig: Rig, partner: Rig) {
   const radius = (0.385 * partner.prepared.model.settings.height) / 170;
   const centers = ['root', 'spine03', 'spine02'].map((key) => partner.position(key));
   const delta = new Vector3();
-  return armVolumes(rig).some(({ a, axis, r, inv }) =>
-    centers.some((center) => {
-      delta.copy(center).sub(a);
-      delta.addScaledVector(axis, -Math.max(0, Math.min(1, delta.dot(axis) * inv)));
-      return delta.lengthSq() < (radius + r) ** 2;
-    }),
-  );
+  if (
+    armVolumes(rig).some(({ a, axis, r, inv }) =>
+      centers.some((center) => {
+        delta.copy(center).sub(a);
+        delta.addScaledVector(axis, -Math.max(0, Math.min(1, delta.dot(axis) * inv)));
+        return delta.lengthSq() < (radius + r) ** 2;
+      }),
+    )
+  )
+    return true;
+  // A hand can press an outstretched forearm or the lap outside the trunk.
+  const reach = (0.022 * rig.prepared.model.settings.height) / 170;
+  const wrists = ['L', 'R'].map((side) => rig.position('wrist.' + side));
+  return ['L', 'R'].some((side) => {
+    for (const [from, to, width] of [
+      ['lowerarm01', 'wrist', 0.113],
+      ['wrist', 'finger3-1', 0.12],
+      ['upperleg01', 'lowerleg01', 0.21],
+    ] as const) {
+      const a = partner.position(from + '.' + side),
+        axis = partner.position(to + '.' + side).sub(a);
+      const limit = reach + (width * partner.prepared.model.settings.height) / 170;
+      for (const wrist of wrists) {
+        delta.subVectors(wrist, a);
+        delta.addScaledVector(
+          axis,
+          -Math.max(0, Math.min(1, delta.dot(axis) / Math.max(1e-8, axis.lengthSq()))),
+        );
+        if (delta.lengthSq() < limit * limit) return true;
+      }
+    }
+    return false;
+  });
 }
 // Estimate the pressure on each mobile lobe before moving any skin. A
 // compliant attachment lets the entire patch travel with the load. Only

@@ -1,4 +1,5 @@
 import { applyBuild } from '../study.ts';
+import { library } from '../library.ts';
 import { asset, sub, assertClear, enclosed } from './model.ts';
 import { defaults } from '../panel.ts';
 import { surface, resolvePalm } from '../surface.ts';
@@ -312,6 +313,18 @@ if (process.argv.includes('--thigh')) {
     prepared: { model: { settings: { height: 170 } } },
     position: (key) => (key === 'wrist.L' ? wrist : key === 'lowerarm01.L' ? elbow : farAway),
   };
+  function signedGap() {
+    let closest = Infinity;
+    for (let j = 0; j < t.length; j += 3) {
+      tri.a.fromArray(x, 3 * t[j]);
+      tri.b.fromArray(x, 3 * t[j + 1]);
+      tri.c.fromArray(x, 3 * t[j + 2]);
+      tri.closestPointToPoint(wrist, q);
+      const d = q.distanceTo(wrist);
+      if (d < Math.abs(closest)) closest = tri.getNormal(normal).dot(q.sub(wrist)) > 0 ? -d : d;
+    }
+    return 1000 * closest - 22;
+  }
   for (const id of [0, 12, 16, 13, 15, 17, 18, 21, 22]) {
     const build = id ? applyBuild({ ...defaults, gender: Number(id !== 16) }, id) : shape;
     const actor = prepare(asset, { shape: build });
@@ -363,19 +376,47 @@ if (process.argv.includes('--thigh')) {
         }
         previous = x.slice();
         if (depth < 9) continue;
-        let closest = Infinity;
-        for (let j = 0; j < t.length; j += 3) {
-          tri.a.fromArray(x, 3 * t[j]);
-          tri.b.fromArray(x, 3 * t[j + 1]);
-          tri.c.fromArray(x, 3 * t[j + 2]);
-          tri.closestPointToPoint(wrist, q);
-          const d = q.distanceTo(wrist);
-          if (d < Math.abs(closest)) closest = tri.getNormal(normal).dot(q.sub(wrist)) > 0 ? -d : d;
-        }
-        gap = Math.max(gap, Math.abs(1000 * closest - 22));
+        gap = Math.max(gap, Math.abs(signedGap()));
       }
       console.log('thigh', id, cy, { gap, drift, step, remote });
       assert.ok(gap <= 1 && drift < 2 && step <= 1.5);
     }
+    // The resting forearm already occupies the tangent point on the lap.
+    const entry = library[3];
+    const seated = compose(actor.prepared, entry, build, actor.mask);
+    const lap = surface(actor.prepared, actor.rig, seated, actor.mask, build, entry.seat);
+    const rootPosition = actor.rig.position('root');
+    sub.update(lap.vertices, build, lap.seat, rootPosition);
+    assertClear('Body');
+    const target = new Vector3().fromArray(x, landmark(0.14, -0.29));
+    const axis = new Vector3();
+    for (let j = 0; j < t.length; j += 3) {
+      tri.a.fromArray(x, 3 * t[j]);
+      tri.b.fromArray(x, 3 * t[j + 1]);
+      tri.c.fromArray(x, 3 * t[j + 2]);
+      const w = Math.max(0, 1 - tri.getMidpoint(q).distanceToSquared(target) / 0.04 ** 2);
+      if (w) axis.addScaledVector(tri.getNormal(normal), tri.getArea() * w * w);
+    }
+    axis.normalize();
+    wrist.copy(target).addScaledVector(axis, 0.022);
+    const origin = signedGap();
+    assert.ok(origin < -8);
+    let blocked = 0;
+    for (let depth = 0; depth <= 36; depth++) {
+      wrist.copy(target).addScaledVector(axis, (22 - depth) / 1000);
+      elbow.copy(wrist).addScaledVector(axis, 0.28);
+      const skinVertices = lap.vertices.slice();
+      const free = resolvePalm(skinVertices, actor.rig, load, actor.mask, build);
+      sub.update(skinVertices, build, lap.seat, rootPosition);
+      const gap = signedGap();
+      if (!depth) assert.ok(!free && gap > origin + 5);
+      if (free) assert.ok(Math.abs(gap) <= 1, [id, depth, gap].join('/'));
+      else blocked++;
+      if (depth === 36) {
+        assert.ok(free);
+        assertClear('Body');
+      }
+    }
+    console.log('lap', id, { origin, blocked });
   }
 }
