@@ -187,12 +187,15 @@ function retarget(
       aim('upperleg01' + s, 'lowerleg01' + s, dir('UpLeg', 'Leg'));
       aim('lowerleg01' + s, 'foot' + s, dir('Leg', 'Foot'));
       const foot = dir('Foot', 'ToeBase').normalize();
-      const side = new V().crossVectors(Y, foot);
-      if (grounded) {
-        const transverse = X.clone().applyQuaternion(hips);
-        transverse.addScaledVector(foot, -foot.dot(transverse)).normalize();
-        side.lerp(transverse, Math.max(0, 1 - side.length() / 0.77) ** 2 * 0.95 + 0.05).normalize();
-      } else side.normalize();
+      // BVH offsets share the bind frame. Carry the bind ankle's transverse
+      // axis through recorded roll, even when the toes pass through vertical.
+      const ankle = bone(k + 'Foot');
+      const side = bone(k + 'ToeBase')
+        .position.clone()
+        .cross(ankle.position)
+        .normalize()
+        .applyQuaternion(ankle.getWorldQuaternion(new Q()))
+        .applyQuaternion(orient);
       const q = getBasis(side, foot.clone().cross(side));
       rotate('foot' + s, q.multiply(new Q().setFromAxisAngle(X, -0.28)));
       const v = dir('Arm', 'ForeArm'),
@@ -268,6 +271,29 @@ function retarget(
       }
     }
 
+    // Check the exported local rotations after IK. A flipped roll can
+    // preserve every recorded ankle and toe position.
+    rig.apply(pose);
+    for (const [key, source] of [
+      ['foot.L', 'Left'],
+      ['foot.R', 'Right'],
+    ]) {
+      const ankle = bone(source + 'Foot');
+      const bind = world(key)
+        .premultiply(orient.clone().invert())
+        .premultiply(ankle.getWorldQuaternion(new Q()).invert());
+      const lateral = X.clone().applyQuaternion(bind);
+      const toe = bone(source + 'ToeBase')
+        .position.clone()
+        .normalize();
+      const forward = new V(0, 0, 1).applyAxisAngle(X, 0.28).applyQuaternion(bind);
+      if (!(
+        forward.distanceTo(toe) < 1e-4 &&
+        lateral.dot(toe.cross(ankle.position).normalize()) > 0.999999
+      )) {
+        throw Error(`Lost recorded foot orientation in ${name} at ${i} on ${key}`);
+      }
+    }
     return pose;
   });
   return { poses, base, offset: start - first };

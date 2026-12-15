@@ -294,3 +294,17 @@ Run `node studio/tests/pilot.ts --arm --paired --frozen --timing` and repeat wit
 - First stage. Scalar normal and flux calculations, filtering the triangle search on all axes, caching the pressure direction, and longitudinal bins for the pressing skin reproduced the same SHA-256 hashes of the two base surfaces in all 1,044 sweep samples. An early cache mistake increased iterations on build 15 and was fixed before comparison.
 - Second stage. A bounded secant estimate accelerates the narrow contact solve. Integrate volume after the broad press and again near convergence. Delaying all integration until the end took extra iterations on the isolated load and was rejected. The final version uses cached smoothing weights and bone membership. Run the arm54 sweeps and paired audits as usual. Across the sweeps the largest coordinate changes measured as Euclidean vertex distances versus eff9190 were 0.236 mm receiving and 0.172 mm pressing, both on build 16. The final version is not bit-exact.
 - On the 18 original paired loads the largest difference in peak forearm penetration was under 0.004 mm. Peak bend stayed at 12.53 degrees or less. Maximum absolute receiver volume drift increased from 8.09 to 8.54 mL on development and 2.64 to 2.90 mL on validation. Full-load wrist proxy error means were 0.0034 and 0.0039 mm and v1 detected zero self-crossing cases. The 1.5 ms desktop p95 budget is still missed on all nine builds before tick work or rendering.
+
+## Foot orientation against the motion source
+
+Secondary diagnostic against 1559adf. Rebuild with `node studio/tools/build-orbit.ts A5 --review` using the isolated F51 and F52 numerical fits and CMU BVH files. The exporter now checks each foot after IK by undoing the clip heading and recorded ankle rotation, then comparing the rig toe and transverse axes in the BVH bind frame. Reject a toe direction error of 0.0001 in unit vector distance or a transverse dot product at or below 0.999999. This checks the orientation transfer convention. It does not establish anatomical ground truth.
+
+| Maximum across both builds                     | Run before | Run after | Fall before | Fall after |
+| ---------------------------------------------- | ---------: | --------: | ----------: | ---------: |
+| Transverse axis error, degrees                 |     179.94 |     <0.01 |      179.97 |      <0.01 |
+| Local ankle rotation per 120 Hz frame, degrees |      85.22 |      7.59 |       61.89 |      13.61 |
+| Lower leg correction change per frame, mm      |      27.26 |      8.10 |       27.60 |       5.15 |
+
+The former world-up cross product lost roll as the toes swung through vertical. The recorded rotation carries the bind frame continuously. All other exported joint rotations matched the earlier A5 pack. Floor estimates moved by up to about 3 mm. For each lower-leg, foot and toe vertex on the base mesh, subtract skinned from final world position and take the norm of the change in that vector between consecutive displayed ticks at zero support. Across 2,718 transitions including squat, jump and leap, none exceeded 10 mm after the change. This diagnostic also captures genuine movement and is excluded from multiplier claims.
+
+On the new export, 18 sampled F51 run and 39 F52 fall display meshes agreed within 0.000001 mm across full replay, strides 2, 4 and 8, direct seeks, reverse and irregular replay. The separate F52 jump thigh correction at frame 107 still reached 31.62 mm. Motion realism and phone playback remain unverified.
