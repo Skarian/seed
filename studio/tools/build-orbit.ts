@@ -376,6 +376,7 @@ builds.forEach((params, idx) => {
         at = 0,
         vertex = 0;
       const failures: number[] = [];
+      const strain = { peak: 0, tick: 0, edge: [0, 0], referenceMm: 0, lengthMm: 0, doubled: 0 };
       const displayDriftMl: number[] = [],
         stepsMm: number[] = [];
       let first = '';
@@ -398,6 +399,26 @@ builds.forEach((params, idx) => {
           },
         );
         if (i < offset + 90) continue;
+        const { edges } = prepared;
+        for (let j = 0; j < edges.length; j += 3) {
+          const a = edges[j],
+            b = edges[j + 1];
+          // Undo the allowance in skinEdges. The reference is the longer
+          // of the fitted unposed edge and the standing edge.
+          const reference = (Math.sqrt(edges[j + 2]) - 0.0006) / 1.35;
+          const x = vertices[a] - vertices[b],
+            y = vertices[a + 1] - vertices[b + 1],
+            z = vertices[a + 2] - vertices[b + 2];
+          const length = Math.sqrt(x * x + y * y + z * z);
+          if (length > 2 * reference) strain.doubled++;
+          if (length > strain.peak * reference) {
+            strain.peak = length / reference;
+            strain.tick = i - offset;
+            strain.edge = [a / 3, b / 3];
+            strain.referenceMm = reference * 1000;
+            strain.lengthMm = length * 1000;
+          }
+        }
         sub.update(unloaded, settings);
         const baseline = enclosed(sub.positions, sub.triangles);
         sub.update(vertices, settings);
@@ -438,6 +459,7 @@ builds.forEach((params, idx) => {
           failures,
           displayDriftMl,
           stepsMm,
+          strain,
           first,
           peakMm: peak * 1000,
           at,

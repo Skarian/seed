@@ -347,7 +347,7 @@ export function surface(
   recoverVolume(rig, v, seat);
   tuck(v, rig, factor, true);
   fitNavel(v, prepared.asset.chart, factor);
-  relaxSkin(v, prepared, 1.35);
+  relaxSkin(v, prepared, 1.2);
   suspendChest(v, prepared.asset.chart, prepared.chestLoft, thorax, shape);
   compressChest(rig, anchor, v, thorax, shape, restraint);
   const compressed = lateralContact(v, rig, factor, anchor, motion?.pressure, motion?.moving);

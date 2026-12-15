@@ -1153,6 +1153,10 @@ export function lateralContact(
             .toArray(direction, i);
         }
       }
+    // The pelvic bridge and tip corrections can load very short edges
+    // after the first stretch pass. Include their relaxation in the
+    // remaining volume iterations, even when the initial flux cancels.
+    if (pass === 1) relaxSkin(v, prepared, 1.2);
     if (pass || displaced) flux(initial, v, faces, area);
     vol.fill(0);
     der.fill(0);
@@ -1163,7 +1167,10 @@ export function lateralContact(
         der[g] += direction[k] * area[k];
       }
     }
-    if (vol.every((x) => Math.abs(x) < 0.000002)) break;
+    if (vol.every((x) => Math.abs(x) < 0.000002)) {
+      if (!pass) continue;
+      break;
+    }
     for (let g = 0; g < 6; g++)
       vol[g] = MathUtils.clamp(vol[g] / Math.max(0.01, der[g]), -0.05 * scale, 0.05 * scale);
     for (const i of mobile) {
