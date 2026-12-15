@@ -710,8 +710,9 @@ export function fingerWeights(asset: Asset, v: Float64Array, heads: Float64Array
       end = joint(last);
     const axis = end.clone().sub(base).normalize();
     const length = end.distanceTo(hinge);
-    return { first, middle, last, hinge, end, axis, length };
+    return { first, middle, last, hinge, end, axis, length, base };
   });
+  const groups = new Map<string, { i: number; weight: number; travel: number }[]>();
   const point = new Vector3();
   for (const [i, label] of asset.dominant.entries()) {
     if (!label.startsWith('finger')) continue;
@@ -719,6 +720,12 @@ export function fingerWeights(asset: Asset, v: Float64Array, heads: Float64Array
     if (!chain) continue;
     const { first, middle, last, hinge, end, axis, length } = chain;
     const u = point.fromArray(v, 3 * i).dot(axis);
+    if (!label.startsWith('finger1')) {
+      const t = (u - chain.base.dot(axis)) / chain.base.distanceTo(end);
+      const group = groups.get(label) ?? [];
+      group.push({ i: 3 * i, weight: ease((t - 0.22) / 0.33), travel: ease((t - 0.22) / 0.44) });
+      groups.set(label, group);
+    }
     const proximal = ease(0.5 + (u - hinge.dot(axis)) / (1.6 * length));
     const distal = Math.min(proximal, ease(0.5 + (u - end.dot(axis)) / (1.36 * length)));
     const start = i * meta.influences;
@@ -737,5 +744,80 @@ export function fingerWeights(asset: Asset, v: Float64Array, heads: Float64Array
     boneIndices.set([first, middle, last], next);
     weights.set([total * (1 - proximal), total * (proximal - distal), total * distal], next);
   }
-  return { boneIndices, weights };
+  const hands = ['L', 'R'].map((side) =>
+    [2, 3, 4, 5].map((finger) => {
+      const parts = [1, 2, 3].map((j) => groups.get(`finger${finger}-${j}.${side}`) ?? []);
+      return { parts, vertices: parts.flat(), centers: parts.map(() => new Vector3()) };
+    }),
+  );
+  const a = new Vector3(),
+    b = new Vector3(),
+    p = new Vector3(),
+    q = new Vector3(),
+    d = new Vector3();
+  // Closest point on the posed digit axis. Use skin centroids so the
+  // bisector follows the pads on thick fingers even in deep flexion.
+  function nearest(centers: Vector3[], out: Vector3) {
+    let best = Infinity;
+    for (let j = 1; j < centers.length; j++) {
+      const start = centers[j - 1];
+      d.subVectors(centers[j], start);
+      const t = MathUtils.clamp(
+        q.subVectors(p, start).dot(d) / Math.max(d.lengthSq(), 1e-12),
+        0,
+        1,
+      );
+      const distance = q.copy(start).addScaledVector(d, t).distanceToSquared(p);
+      if (distance < best) {
+        out.copy(q);
+        best = distance;
+      }
+    }
+  }
+  type Digit = (typeof hands)[number][number];
+  function pressure(skin: Float32Array, self: Digit, other: Digit, scale: number) {
+    let load = 0;
+    for (const { i, weight } of self.vertices) {
+      if (!weight) continue;
+      p.fromArray(skin, i);
+      nearest(self.centers, a);
+      nearest(other.centers, b);
+      const span = a.distanceTo(b);
+      if (span < 0.005 * scale) continue;
+      const gap = q.subVectors(p, b).dot(d.subVectors(a, b)) / span - span * 0.5;
+      load = Math.max(load, weight * (0.00024 * scale - gap));
+    }
+    return Math.min(load, 0.003 * scale);
+  }
+  function spread(skin: Float32Array, scale: number) {
+    for (const hand of hands) {
+      for (const { parts, centers } of hand)
+        for (const [j, part] of parts.entries()) {
+          const center = centers[j].setScalar(0);
+          for (const { i } of part) center.add(q.fromArray(skin, i));
+          center.divideScalar(Math.max(1, part.length));
+        }
+      for (let j = 1; j < hand.length; j++) {
+        const left = hand[j - 1],
+          right = hand[j];
+        const distance = left.centers[2].distanceTo(right.centers[2]) / scale;
+        if (distance >= 0.036) continue;
+        const l = pressure(skin, left, right, scale),
+          r = pressure(skin, right, left, scale);
+        const gain =
+          ease((0.036 - distance) / 0.004) * ease((Math.max(l, r) / scale - 0.00022) / 0.00046);
+        if (!gain) continue;
+        // Distribute pressure along the digit, leaving the web fixed.
+        d.subVectors(left.centers[2], right.centers[2]).normalize();
+        for (const digit of [left, right]) {
+          const shift = gain * (digit === left ? l : -r);
+          for (const { i, travel } of digit.vertices)
+            p.fromArray(skin, i)
+              .addScaledVector(d, shift * travel)
+              .toArray(skin, i);
+        }
+      }
+    }
+  }
+  return { boneIndices, weights, spread };
 }

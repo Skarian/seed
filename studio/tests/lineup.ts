@@ -9,7 +9,7 @@ import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluatePose, presetPose } from '../character/posing.ts';
+import { evaluatePose, presetPose, handPose, setFingerCurl } from '../character/posing.ts';
 import { lineup } from '../lineup.ts';
 import { applyBuild, initial } from '../study.ts';
 import type { Shape } from '../types.ts';
@@ -554,5 +554,26 @@ await test('Breath follows waist tape excursions on both builds', () => {
       assert.equal(arm, ref.arm);
       if (!mm) assert.deepEqual(vertices, base.vertices);
     }
+  }
+});
+
+await test('Fitted finger pads stay clear in closed grips without moving the open hand', () => {
+  const shape = { ...defaults, gender: 0, height: 173, weight: 1, muscle: 0.065, adipose: 1 };
+  const { rig, prepared, mask } = prepare(asset, { shape });
+  for (const preset of ['open', 'relaxed', 'point', 'fist', 'curl']) {
+    let pose = presetPose();
+    for (const side of ['L', 'R']) {
+      if (preset === 'curl') {
+        for (let f = 1; f <= 5; f++) pose = setFingerCurl(rig, pose, side, f, f === 1 ? 0.4 : 0.8);
+      } else pose = handPose(rig, pose, side, preset);
+    }
+    const result = surface(prepared, rig, pose, mask, shape, false);
+    if (preset === 'open' || preset === 'relaxed') {
+      const copy = result.vertices.slice();
+      prepared.model.skin.spread(copy, shape.height / 170);
+      assert.deepEqual(copy, result.vertices);
+    }
+    sub.update(result.vertices, result.settings);
+    assertClear('Body');
   }
 });

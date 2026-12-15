@@ -374,6 +374,10 @@ export function surface(
       flankPress.set(v, { delta, load });
     }
   }
+  // Resolve pad pressure after whole-arm contact. Use the same solve on
+  // the unloaded mesh so display volume recovery excludes grip changes.
+  prepared.model.skin.spread(v, factor);
+  if (compressed) prepared.model.skin.spread(anchor, factor);
   const clear = !partner || resolvePalm(v, rig, partner, masks, shape);
   const height = supportHeight(v, prepared, root.z, factor, seat);
   return {
