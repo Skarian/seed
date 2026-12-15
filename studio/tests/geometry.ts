@@ -365,10 +365,10 @@ for (const [build, index, gender, maturity = 0] of [
 }
 
 await test('flank compression clears the arm and preserves volume through a forward bend', () => {
-  for (const build of [12, 13, 15]) {
-    const shape = applyBuild({ ...defaults, gender: 1 }, build);
+  for (const build of [12, 13, 15, 16, 18]) {
+    const shape = applyBuild({ ...defaults, gender: Number(build !== 16) }, build);
     const { prepared, rig, mask } = prepare(asset, { shape });
-    for (const bend of [0, 0.5, 0.9, 1]) {
+    for (const bend of [0, 0.15, 0.2, 0.5, 0.9, 1]) {
       const pose = compose(
         prepared,
         {

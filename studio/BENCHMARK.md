@@ -52,3 +52,11 @@ The 90 fixed pilot poses had zero detected crossings, down from 11. Pose hashes 
 A separate forward bend sweep used builds 15, 13, 16, 12 and 18 at 0%, 50%, 90% and 100% of the pilot bend with default settings. Crossings remained in three cases, build 16 at both intermediate levels and build 18 at full bend. The automated volume test covers 12 of the sweep cases. It checks total volume drift below 2 mL before subdivision and 0.1% after, plus exact wrist and finger positions on the base mesh. That cannot certify regional conservation.
 
 The full bend on build 15 still produces a broad depression where fingers previously passed through the thigh. This fails visual review. In a separate arm sweep the correction changed by up to 7.33 mm in half a degree. A single desktop Node probe measured 9.36 ms p95 for the added step on that build across 57 samples, above budget. Phone evidence remains pending.
+
+## Relief-aware contact (a15)
+
+The new detection stage estimates muscle relief before subdivision. Search bins exclude separated skin, and the pressure bound propagates only from vertices changed on the previous pass. A slower onset (a14) reduced a jump on build 16 but restored a finger crossing on validation build 18. Rejected. The shorter a15 transition cleared all 90 original cases with identical pose hashes and standing scores. Wrist scores and the four outstanding reference misses were unchanged.
+
+On a separate stress sweep of the same five builds at 5% intervals through the forward bend, d6292f8 had 15 crossing cases in 105 and a15 had zero. These cases were used in development. The automated geometry test now checks both volume bounds, hand positions and crossings in 30 cases across the five builds.
+
+In the 57-sample arm sweep the maximum correction change on build 16 was 2.03 mm per half degree. Build 15 still reached 7.33 mm, with incremental p95 at 5.66 ms in one desktop Node run during testing. Mobile performance remains unverified. The comparison in .local/forma-gates/contact-a15.html still shows a deep hollow under the fingers on build 15. Retain this as a contact milestone only.

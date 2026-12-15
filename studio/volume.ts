@@ -448,6 +448,7 @@ function lateralLayout({ asset }: Prepared) {
   const kinds = new Uint8Array(count),
     group = new Uint8Array(count),
     weight = new Float32Array(count);
+  const membership = new Int8Array(count);
   const hinges = new Map<number, number>();
   for (let q = 0; q < count; q++) {
     const i = q * 3,
@@ -462,7 +463,10 @@ function lateralLayout({ asset }: Prepared) {
         ? 2
         : 0;
     kinds[q] = kind;
-    if (x >= 0.042 && y <= 0.445 && y >= -0.45) (kind ? arm : body).push(i);
+    if (x >= 0.042 && y <= 0.445 && y >= -0.45) {
+      (kind ? arm : body).push(i);
+      membership[q] = kind === 2 ? 0 : (kind ? 1 : -1) * (side + 1);
+    }
     const influence =
       1 - ((x - 0.16) / 0.049) ** 2 - ((y - 0.392) / 0.045) ** 2 - ((z + 0.016) / 0.076) ** 2;
     if (influence > 0) fold.push(i, influence);
@@ -521,6 +525,13 @@ function lateralLayout({ asset }: Prepared) {
     asset.adjacent[i / 3].map((e) => asset.pairs[e] + asset.pairs[e + 1] - i),
   );
   return {
+    heads: new Int32Array(128 * 128),
+    next: new Int32Array(count),
+    outer: new Float64Array(128 * 128),
+    frontier: new Uint32Array(count),
+    pending: new Uint32Array(count),
+    mark: new Uint8Array(count),
+    membership,
     sides,
     kinds,
     group,
@@ -547,6 +558,7 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
     lateralCache.set(chart, layout);
   }
   const { sides, kinds, group, weight, faces, area, direction, work, push, mobile, links } = layout;
+  const { heads, next, outer, frontier, pending, mark, membership } = layout;
   const axis = rig.position('upperarm01.L').sub(rig.position('upperarm01.R')).normalize();
   // A twisted ribcage no longer supplies a separating axis for the pelvis.
   // Fade to the existing support constraints before the arm crosses the lap.
@@ -562,9 +574,15 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
   dir.addScaledVector(axis, -axis.dot(dir)).normalize();
   const cell = 0.05 * scale;
   const cross = new Vector3().crossVectors(axis, dir);
+  // Project onto the plane perpendicular to the separating axis. Leave one
+  // cell around the perimeter so the neighbour search is always in range.
+  const root = rig.position('root');
+  const y0 = root.dot(dir),
+    z0 = root.dot(cross);
   const bin = (point: Vector3) =>
-    Math.floor(point.dot(dir) / cell) * 256 + Math.floor(point.dot(cross) / cell);
-  const relief = model.settings.muscle * model.settings.relief;
+    128 * Math.max(1, Math.min(126, 64 + Math.floor((point.dot(dir) - y0) / cell))) +
+    Math.max(1, Math.min(126, 64 + Math.floor((point.dot(cross) - z0) / cell)));
+  const relief = prepared.relief;
   push.fill(0);
   let active = false;
   for (const [id, side] of ['L', 'R'].entries()) {
@@ -584,18 +602,17 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
     const lower = MathUtils.smoothstep(leg.dot(down), 0.16, 0.39);
     let deepest = -1;
     if (angle) {
-      const bins = new Map<number, number[]>();
+      heads.fill(-1);
+      outer.fill(-Infinity);
       for (const j of body) {
         const key = bin(p.fromArray(v, j));
-        let bucket = bins.get(key);
-        if (!bucket) {
-          bucket = [];
-          bins.set(key, bucket);
-        }
-        bucket.push(j);
+        next[j / 3] = heads[key];
+        heads[key] = j;
+        outer[key] = Math.max(outer[key], p.dot(n));
       }
       for (const i of arm) {
-        const key = bin(p.fromArray(v, i));
+        const key = bin(p.fromArray(v, i)),
+          at = p.dot(n);
         const blend =
           angle *
           (1 - MathUtils.smoothstep(chart[i + 1], 0.389, 0.414)) *
@@ -608,11 +625,10 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
             (kinds[i / 3] === 2 ? 0.002 : 0) +
             0.011 * model.settings.muscle * MathUtils.smoothstep(chart[i + 1], 0.18, 0.29)) *
           scale;
-        for (let row = key - 256; row <= key + 256; row += 256)
+        for (let row = key - 128; row <= key + 128; row += 128)
           for (let k = row - 1; k <= row + 1; k++) {
-            const bucket = bins.get(k);
-            if (!bucket) continue;
-            for (const j of bucket) {
+            if (outer[k] < at - margin) continue;
+            for (let j = heads[k]; j !== -1; j = next[j / 3]) {
               const dx = v[i] - v[j],
                 dy = v[i + 1] - v[j + 1],
                 dz = v[i + 2] - v[j + 2];
@@ -625,13 +641,16 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
                 (lower + (1 - lower) * MathUtils.smoothstep(chart[j + 1], 0.025, 0.105)) *
                 MathUtils.smoothstep(gap / scale, -0.135, -0.102);
               if (!influence) continue;
-              if (Math.abs(chart[i] - chart[j]) > 0.07)
+              if (Math.abs(chart[i] - chart[j]) > 0.07) {
+                // Allow for the display subdivision smoothing small relief details.
+                const depth = (relief[i / 3] + relief[j / 3]) / scale;
                 deepest = Math.max(
                   deepest,
                   (-gap - radial / (0.045 * scale)) / scale +
-                    0.005 * relief ** 2 -
+                    depth * (0.75 + 0.25 * MathUtils.smoothstep(depth, 0.002, 0.006)) -
                     (1 - influence) * 0.05,
                 );
+              }
               const move = (margin - gap - radial / (0.095 * scale)) * influence;
               if (move <= 0) continue;
               push[i / 3] = Math.max(push[i / 3], move * frac);
@@ -640,7 +659,10 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
           }
       }
     }
-    const alpha = MathUtils.smoothstep(deepest, 0.001, 0.004);
+    // Ease through the initial skin clearance before applying the full compression margin.
+    const alpha =
+      0.18 * MathUtils.smoothstep(deepest, 0, 0.00072) +
+      0.82 * MathUtils.smoothstep(deepest, 0, 0.004);
     // A sharp reversal at the root can occur even when the rest of the arm clears.
     let amount = alpha;
     for (let j = 0; j < hinges.length; j += 4) {
@@ -663,21 +685,35 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
       // Bound displacement gradients without pulling the two surfaces back together.
       for (const list of [arm, body]) {
         const sign = list === arm ? 1 : -1;
-        for (let pass = 0; pass < 5; pass++) {
-          for (const i of list) {
-            let limit = sign * push[i / 3];
+        // Only propagate from vertices whose bound changed on the last pass.
+        let size = 0;
+        for (const i of list) if (push[i / 3]) frontier[size++] = i;
+        const region = (id + 1) * sign;
+        for (let pass = 0; pass < 5 && size; pass++) {
+          let count = 0;
+          for (let h = 0; h < size; h++) {
+            const i = frontier[h],
+              value = sign * push[i / 3];
             for (const e of adjacent[i / 3]) {
-              const j = pairs[e] + pairs[e + 1] - i;
-              const value = sign * push[j / 3];
-              if (value > limit)
-                limit = Math.max(
-                  limit,
-                  value - 0.66 * p.fromArray(v, j).distanceTo(q.fromArray(v, i)),
-                );
+              const j = pairs[e] + pairs[e + 1] - i,
+                a = j / 3;
+              if (membership[a] !== region || value <= sign * push[a]) continue;
+              const limit = value - 0.66 * p.fromArray(v, j).distanceTo(q.fromArray(v, i));
+              if (limit <= sign * push[a]) continue;
+              if (!mark[a]) {
+                mark[a] = 1;
+                pending[count++] = j;
+                work[j] = limit;
+              } else work[j] = Math.max(work[j], limit);
             }
-            work[i] = kinds[i / 3] === 2 ? 0 : sign * limit;
           }
-          for (const i of list) push[i / 3] = work[i];
+          for (let h = 0; h < count; h++) {
+            const j = pending[h];
+            mark[j / 3] = 0;
+            push[j / 3] = sign * work[j];
+            frontier[h] = j;
+          }
+          size = count;
         }
         for (const i of list) {
           const move = push[i / 3] * alpha;

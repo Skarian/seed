@@ -5,25 +5,17 @@ import type { Prepared, Rig, Shape } from './types.ts';
 
 export const trial = { joints: false, contact: false, compare: false };
 const reliefCache = new WeakMap<Float32Array, ReturnType<typeof reliefMap>>();
-const thickness = new WeakMap<Prepared, Float32Array>();
 const restAreas = new WeakMap<Prepared, Float32Array>();
 export function bindAreas(body: Prepared, v: Float32Array) {
-  if (trial.contact || trial.compare) {
-    const { chart, arrays } = body.asset;
-    let relief = reliefCache.get(chart);
-    if (!relief) {
-      relief = reliefMap(chart, Uint32Array.from(arrays.triangles));
-      reliefCache.set(chart, relief);
-    }
-    const layer = new Float32Array(v.length / 3);
-    relief(v, body.model.settings, layer);
-    thickness.set(body, layer);
+  const { chart, arrays } = body.asset;
+  let relief = reliefCache.get(chart);
+  if (!relief) {
+    relief = reliefMap(chart, Uint32Array.from(arrays.triangles));
+    reliefCache.set(chart, relief);
   }
+  relief(v, body.model.settings, body.relief);
   if (!trial.joints && !trial.compare) return;
-  const {
-    chart,
-    arrays: { triangles },
-  } = body.asset;
+  const { triangles } = arrays;
   const rows: number[] = [];
   const a = new Vector3(),
     b = new Vector3(),
@@ -108,8 +100,7 @@ export function supportHand(
 }
 function solve(v: Float32Array, rig: Rig, source: Rig, mask: Float32Array, s: Shape) {
   const scale = s.height / 170;
-  const layer = thickness.get(rig.prepared);
-  if (!layer) return 0;
+  const layer = rig.prepared.relief;
   let moved = 0;
   const radius = (0.022 * source.prepared.model.settings.height) / 170;
   const delta = new Vector3(),
@@ -224,8 +215,7 @@ function loadSeat(v: Float32Array, rig: Rig, s: Shape, plane: number) {
     if (!/^(pelvis|root|upperleg)/.test(dominant[i / 3])) continue;
     if (Math.abs(v[i + 2] - root.z) < 0.33 * size) support.push(i);
   }
-  const layer = thickness.get(rig.prepared);
-  if (!layer) return;
+  const layer = rig.prepared.relief;
   const depth = 0.115 + 0.06 * s.gluteSoft;
   // Broaden the footprint as the mobile pad yields. The centre stays
   // anchored at the plane and displaced tissue follows the outer rim.

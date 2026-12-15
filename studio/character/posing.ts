@@ -106,6 +106,7 @@ export function prepareCharacter(asset: Asset, settings: Shape) {
     scale,
     floor: lo,
     standingHeads: 0,
+    relief: new Float32Array(asset.chart.length / 3),
     chestProfile: new Float32Array(asset.chart.length),
     chestLoft,
     chestCenters: [new Vector3(), new Vector3()],
