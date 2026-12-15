@@ -705,10 +705,12 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
             }
         }
       }
-      // Ease through the initial skin clearance before applying the full compression margin.
+      // The leading edge of a swinging arm can pass between vertex samples.
+      // Ease in the first fraction of pressure before that edge reaches the ribs.
+      const lead = 0.0035 * MathUtils.smoothstep(u.dot(cross), 0.065, 0.18);
       const alpha = lap
         ? MathUtils.smoothstep(deepest, -0.014, 0.004)
-        : 0.18 * MathUtils.smoothstep(deepest, 0, 0.00072) +
+        : 0.18 * MathUtils.smoothstep(deepest, -lead, 0.00072) +
           0.82 * MathUtils.smoothstep(deepest, 0, 0.004);
       // A sharp reversal at the root can occur even when the rest of the arm clears.
       const close = reach * MathUtils.smoothstep(deepest, -0.035, -0.012);

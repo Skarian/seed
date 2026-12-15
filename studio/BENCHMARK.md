@@ -88,3 +88,20 @@ Baseline 60b9e4c. The two late M15 failures were within the abdominal wall. In t
 - Run node .local/audit-allwall.mjs for all 15 affected fixed builds at 25 squat depths (40% through 100% inclusive). For the previous source add --import ./.local/old-wall.mjs. The split baseline runs audit-wall and audit-pluswall had six failures across 375 frames (four M15, two F44). The revision had zero. These are development samples. The four-build abdomen.html comparison uses the same angles and depths. The horizontal abdominal roll still looks exaggerated on some builds, particularly M13.
 - The local volume-wall.mjs sweep measured enclosed display volume at 0, 65, 80, 90, 95 and 100 percent. Mean absolute deviation from each standing volume over all 90 samples, including standing, fell from 0.327% to 0.219%. Worst rose from 1.518% to 1.519%. This is not a regional volume test. The per-pose difference versus the previous mesh includes both wall and hip corrections.
 - Automatic fitting changed six of the original 90 poses, indices 6 and 7 on builds 12, 13 and 15, up to 1.29 degrees. The local lock-pose.mjs import checks the original pose hashes and supplies those exact poses to the pilot before surface evaluation. All 90 remained clear with the same wrist scores. The six newly fitted poses also passed the crossing check. The studio suite passed 200 tests including the expanded squat regression, which failed on the previous source. Standing reference errors remain unchanged, including all five outstanding chest checks. No measured phone or continuous motion claim.
+
+## Chest attachment and arm clearance (c3)
+
+Signed errors on the 22 three-view builds showed a narrow lower front combined with too much reach at 45 degrees. Fifteen finite-difference probes tested width, projection and vertical displacement separately. Direct widening at the rim regressed hip profile error through the shared depth normalization. An unrestricted correction also failed the support sweep, the lower return chord and sprint strain. The retained correction widens the attachment while returning its outer surface towards the ribs. It fades as the compact suspension takes over. The front outline still reads somewhat square on compact builds.
+
+The first protected version passed all 200 tests but introduced an upper arm crossing on F42. At 22.5 percent squat the vertex search estimated 0.78 mm of clearance when the displayed triangles already crossed. Lead the pressure ramp in forward arm swing. Disabling that change reproduces the failure in the expanded geometry regression. The retained version cleared all 17 F42 samples from 10 to 50 percent, the 310 five-depth samples, the overlapping 100 board samples and the original 90 pose cases with locked transforms. Nine automatic fits differ from the original poses and also passed a separate crossing check. Typecheck and all 200 tests passed.
+
+| Region         | Baseline mean | Revised mean | Revised p90 | Mean reduction |
+| -------------- | ------------: | -----------: | ----------: | -------------: |
+| Front chest    |        1.9610 |       1.8000 |      3.0167 |          8.21% |
+| Oblique chest  |        1.9114 |       1.7564 |      3.6665 |          8.11% |
+| Profile chest  |        1.6241 |       1.5041 |      2.3162 |          7.39% |
+| Profile glutes |        2.2614 |       1.8064 |      3.1976 |         20.12% |
+
+All three chest means still fail. The other automatic gates passed. The glute score worsened from 1.7987 on 29729b2. Relative to 93272af the largest chest regressions were F51 front (+0.156), F40 oblique (+0.168) and F51 profile (+0.518). No motion improvement is claimed. The peak correction step at 2 percent intervals on F42 increased from 2.72 mm on sq14 to 3.03 mm and M16 remains at 9.92 mm.
+
+Local evidence in .local/forma-gates includes contours.csv with all measured errors and contours.html with the 29729b2 and revised clay, plus 86 contour comparisons for the views with numerical targets. The 62 builds are development examples. The board is labelled and cannot stand in for blind review.

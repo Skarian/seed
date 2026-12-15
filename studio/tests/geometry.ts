@@ -402,6 +402,15 @@ await test('the elbow clears the rising thigh and shoulder folds stay open in a 
   const builds = [
     body(0, 190, [1, 0.6, 0, 1, 0.9, 0.9, -0.5, 0.7, 0.8, 0.6, 0.6, 0.4, 0.7, 0.1, 0, -0.4]),
     body(
+      1,
+      170,
+      [
+        1, 0.205, -0.338, 0.334, -0.81, 0.4, -0.1, 0, 0.97, 0.42, -0.99, 0.107, 0.411, -0.203,
+        -0.397, -0.26, 0, -0.06, -1, 0.3, -0.66, 0.923, -1, -0.458, -0.751, -1, 0.688, 1, 0.728, 1,
+        0.157,
+      ],
+    ),
+    body(
       0,
       173,
       [
@@ -417,7 +426,7 @@ await test('the elbow clears the rising thigh and shoulder folds stay open in a 
   ];
   for (const shape of builds) {
     const { prepared, rig, mask } = prepare(asset, { shape });
-    for (const t of [0.5, 0.65, 0.675, 0.75, 0.9, 0.925, 0.95, 0.98, 1]) {
+    for (const t of [0.2, 0.225, 0.25, 0.5, 0.65, 0.675, 0.75, 0.9, 0.925, 0.95, 0.98, 1]) {
       const joints: Record<string, number[]> = { spine03: [21 * t] };
       for (const side of ['L', 'R']) {
         const turn = side === 'L' ? t : -t;

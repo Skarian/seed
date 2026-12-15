@@ -1,4 +1,5 @@
 import { roundChest } from './strain.ts';
+import { supportStrength } from './chest.ts';
 
 import { MathUtils, Vector3 } from 'three';
 import type { Asset, Shape } from './types.ts';
@@ -444,6 +445,62 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
       v[i + 1] -= dz * delta + 0.003 * tail;
       v[i + 2] += dy * delta + 0.003 * returnArc;
     }
+  }
+  // Separate the width of the attachment from projection of the outer
+  // quadrant. In the authored mesh +Y points back and +Z points up.
+  const spread = (s.bustArc + s.bustWidth) * 0.5;
+  const broad = ease((s.adipose - 0.23) / 0.65) * ease((0.71 - s.projection) / 0.46);
+  // The suspended compact surface already supplies its own attachment.
+  // Crossfade before applying the free shape to avoid a double lift.
+  const frame =
+    0.001 *
+    strength *
+    ease((size - 0.32) / 0.25) *
+    ease(Math.hypot(s.bustArc, s.bustWidth) / 0.7) *
+    ease(1 - supportStrength(s) / 0.42);
+  if (!frame) return;
+  const gather = ease((s.bustGuide + 1) / 0.82);
+  const slope = 1 + 7 * spread + 3 * broad + 3 * (s.bustWall - s.bustRoot);
+  for (let i = 0; i < v.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (x > 0.21 || y < 0.11 || y > 0.59) continue;
+    const band = (center: number, radius: number) => Math.exp(-(((y - center) / radius) ** 2));
+    const side =
+      ease((x - 0.066) / 0.063) *
+      ease((0.21 - x) / 0.06) *
+      ease((z + 0.133) / 0.1) *
+      ease((0.135 - z) / 0.073);
+    const rim =
+      gather * ease((x - 0.06) / 0.064) * ease((0.19 - x) / 0.05) * ease((z - 0.048) / 0.057);
+    const front = ease((0.149 - x) / 0.058) * ease((z - 0.019) / 0.076) * ease((0.59 - y) / 0.055);
+    const cup =
+      ease((0.197 - x) / 0.067) *
+      ease((z - 0.015) / 0.087) *
+      ease((y - 0.212) / 0.108) *
+      ease((0.493 - y) / 0.109);
+    v[i] +=
+      Math.sign(chart[i]) *
+      frame *
+      (side * (1 + 1.5 * spread + broad) * band(0.35, 0.061) +
+        rim * ((spread + 3 * broad) * band(0.335, 0.068) + spread * band(0.394, 0.047)));
+    v[i + 1] +=
+      frame *
+      cup *
+      (-2 -
+        2 * spread +
+        s.bustRoot +
+        (6 + 8 * spread + 5 * broad) * ease((x - 0.05) / 0.07) -
+        (4 + 4 * spread) * band(0.303, 0.067));
+    v[i + 2] +=
+      frame *
+      (front *
+        (-slope * band(0.485, 0.069) +
+          2 * band(0.41, 0.064) -
+          1.5 * spread * band(0.347, 0.062) -
+          2 * band(0.273, 0.067)) +
+        rim * ((1 + 1.5 * spread) * band(0.375, 0.052) + (3 + 5 * spread) * band(0.43, 0.052)));
   }
 }
 
