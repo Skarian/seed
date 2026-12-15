@@ -15,7 +15,7 @@ import {
 import { Stage, sets } from './scene.ts';
 import { panel, $, setup, defaults, filter } from './panel.ts';
 import { library } from './library.ts';
-import { pinsFor, dragJoint } from './poses.ts';
+import { freeArms, pinsFor, dragJoint } from './poses.ts';
 import { fitPins as constrain } from './contacts.ts';
 import * as study from './study.ts';
 import { markers } from './gestures.ts';
@@ -214,6 +214,13 @@ function action(id: string) {
     resetJoint: () => turn(() => [0, 0, 0]),
     feet: () => togglePin(['foot.L', 'foot.R']),
     pin: () => togglePin([s.joint]),
+    freeArms: () => {
+      const next = freeArms(app.rig, s, app.mask);
+      if (next === s.pose) return message('No free arm needs adjustment');
+      s.pose = next;
+      s.edited = true;
+      message('Adjusted free arms at the shoulders');
+    },
     ground: () => {
       s.pose = groundPose(app.prepared, s.pose);
       s.pins = pinsFor(app.rig, s.pose, Object.keys(s.pins));

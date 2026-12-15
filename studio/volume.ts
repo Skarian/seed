@@ -469,7 +469,8 @@ function lateralLayout({ asset }: Prepared) {
   const kinds = new Uint8Array(count),
     group = new Uint8Array(count),
     weight = new Float32Array(count);
-  const spread = new Float32Array(count);
+  const spread = new Float32Array(count),
+    thigh = new Float32Array(count);
   const membership = new Int8Array(count);
   const hinges = new Map<number, number>();
   for (let q = 0; q < count; q++) {
@@ -493,6 +494,7 @@ function lateralLayout({ asset }: Prepared) {
         ? 2
         : 0;
     kinds[q] = kind;
+    thigh[q] = MathUtils.smoothstep(-y, 0.07, 0.16) * (1 - MathUtils.smoothstep(-y, 0.39, 0.45));
     // Taper the compliant part of the flank before the central folds,
     // ribs and knee. The hand and arm retain the original gradient.
     if (!kind)
@@ -611,6 +613,7 @@ function lateralLayout({ asset }: Prepared) {
     mark: new Uint8Array(count),
     membership,
     spread,
+    thigh,
     sides,
     kinds,
     group,
@@ -726,6 +729,15 @@ export function lateralContact(
     );
     const reachHand = lift * aligned * MathUtils.smoothstep(wrist.dot(n) / scale, 0.115, 0.18);
     const lower = MathUtils.smoothstep(leg.dot(down), 0.16, 0.39);
+    // A relaxed hand can still press the outside of a raised thigh.
+    // Blend out before a forward reach hands the load to the lap.
+    const hanging =
+      (1 - lower) *
+      (1 - reach) *
+      (1 - lift) *
+      aligned *
+      MathUtils.smoothstep(wrist.dot(n) / scale, 0.12, 0.19) *
+      MathUtils.smoothstep(u.dot(down), 0.55, 0.8);
     const lapWeight = reach * (1 - MathUtils.smoothstep(leg.dot(down), -0.16, 0.23));
     const hip = MathUtils.smoothstep(leg.dot(cross), 0.38, 0.8) * aligned;
     // The forearm bears down onto a raised thigh. Project that contact
@@ -792,11 +804,14 @@ export function lateralContact(
                 if (gap > extent || gap < -0.135 * scale) continue;
                 const radial = dx * dx + dy * dy + dz * dz - gap * gap;
                 if (radial > cell * cell) continue;
+                const sideLoad = lap ? 0 : hanging * layout.thigh[j / 3];
                 const influence =
                   blend *
                   (lap
                     ? MathUtils.smoothstep(-chart[j + 1], 0.09, 0.18)
-                    : lower + (1 - lower) * MathUtils.smoothstep(chart[j + 1], 0.025, 0.105)) *
+                    : lower +
+                      sideLoad +
+                      (1 - lower) * MathUtils.smoothstep(chart[j + 1], 0.025, 0.105)) *
                   MathUtils.smoothstep(gap / scale, -0.135, -0.102);
                 if (!influence) continue;
                 const hand =
@@ -858,7 +873,10 @@ export function lateralContact(
                   // oblique fingers passing between coarse thigh samples.
                   overlap -= 0.5 * hand * Math.max(0, overlap - Math.max(0, cap));
                 }
-                const move = overlap * influence * fall;
+                // Cap the extra indentation. Deep conflicts require a shoulder edit.
+                let move = overlap * influence * fall;
+                if (sideLoad)
+                  move = Math.min(move, Math.max(0.028 * scale, lower * overlap * blend * fall));
                 push[i / 3] = Math.max(push[i / 3], move * frac);
                 push[j / 3] = Math.min(push[j / 3], -move * (1 - frac));
               }

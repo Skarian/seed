@@ -1,5 +1,5 @@
 import { trial } from './correctives.ts';
-import type { Prepared, Rig, Pose, Pins, Shape, Entry } from './types.ts';
+import type { Actor, Prepared, Rig, Pose, Pins, Shape, Entry } from './types.ts';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { AnnyRig, groundPose, handPose, presetPose, CHAINS } from './character/posing.ts';
 import { avoidTorso, fitPins, plantFeet } from './contacts.ts';
@@ -146,6 +146,85 @@ function plantPalm(
   }
   return supported;
 }
+// Explicit pose edit only. Never change animation samples or pinned wrists.
+export function freeArms(
+  rig: Rig,
+  actor: Pick<Actor, 'pose' | 'pins' | 'shape' | 'seated'>,
+  mask: Float32Array,
+) {
+  const { pose, pins, shape, seated } = actor;
+  const { prepared } = rig;
+  const { chart, dominant } = prepared.asset;
+  const { unloaded, vertices } = surface(prepared, rig, pose, mask, shape, seated);
+  const scale = shape.height / 170;
+  const axis = rig.position('upperarm01.L').sub(rig.position('upperarm01.R')).normalize();
+  const down = rig.position('root').sub(rig.position('spine03')).normalize();
+  const p = new Vector3(),
+    q = new Vector3();
+  let out = pose;
+  for (const side of ['L', 'R']) {
+    const key = 'upperarm01.' + side;
+    if (
+      Object.keys(pins).some(
+        (k) => k.endsWith('.' + side) && /^(upperarm|wrist|lowerarm|finger|metacarpal)/.test(k),
+      )
+    )
+      continue;
+    const sign = side === 'L' ? 1 : -1,
+      n = axis.clone().multiplyScalar(sign);
+    const shoulder = rig.position(key);
+    const wrist = rig.position('wrist.' + side).sub(shoulder);
+    if (wrist.dot(down) < 0.65 * wrist.length() || wrist.dot(n) < -0.08 * scale) continue;
+    const turn = down.clone().cross(n).normalize();
+    const arm: number[] = [],
+      leg: number[] = [];
+    for (let i = 0; i < chart.length; i += 3) {
+      if (chart[i] * sign < 0.045) continue;
+      if (/^(wrist|finger|metacarpal|lowerarm)/.test(dominant[i / 3])) arm.push(i);
+      else if (chart[i + 1] < -0.035 && chart[i + 1] > -0.55) leg.push(i);
+    }
+    // Project the hanging arm along a shoulder arc against the fitted leg.
+    // Re-evaluate the rigid sweep as the contact point changes.
+    let angle = 0;
+    // Check the already compressed skin before editing. Resolve only an
+    // active contact, then use the unloaded shape for the clearance target.
+    for (let step = -1; step < 3; step++) {
+      const v = step < 0 ? vertices : unloaded;
+      let next = 0;
+      for (const i of arm) {
+        p.fromArray(v, i).sub(shoulder).applyAxisAngle(turn, angle).add(shoulder);
+        const speed = q.subVectors(p, shoulder).cross(n).dot(turn);
+        if (speed < 0.15 * scale) continue;
+        let depth = -Infinity;
+        for (const j of leg) {
+          const x = v[j] - p.x,
+            y = v[j + 1] - p.y,
+            z = v[j + 2] - p.z;
+          const along = x * n.x + y * n.y + z * n.z;
+          if (along < -0.014 * scale) continue;
+          const radial = x * x + y * y + z * z - along * along;
+          depth = Math.max(depth, along - radial / ((step < 0 ? 0.06 : 0.096) * scale));
+        }
+        const margin = step < 0 ? 0.002 : 0.007;
+        next = Math.max(next, (depth + margin * scale) / speed);
+        if (step < 0 && next >= 0.001) break;
+      }
+      if (next < 0.001) break;
+      if (step >= 0) angle += next;
+    }
+    if (angle > 0)
+      out = rig.setWorldOrientation(
+        out,
+        key,
+        new Quaternion()
+          .setFromAxisAngle(turn, Math.min(0.32, angle))
+          .multiply(rig.orientation(key)),
+        true,
+      );
+  }
+  return out;
+}
+
 export function pinsFor(rig: Rig, pose: Pose, keys: string[]) {
   rig.apply(pose);
   return Object.fromEntries(keys.map((key) => [key, rig.position(key).toArray()]));

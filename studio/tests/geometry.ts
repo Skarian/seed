@@ -15,9 +15,15 @@ import {
 } from './model.ts';
 import { config, createRestModel } from '../character/kernel.ts';
 import { redistributeThighs } from '../tissue.ts';
-import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
+import {
+  evaluatePose,
+  prepareCharacter,
+  presetPose,
+  mirrorPose,
+  CHAINS,
+} from '../character/posing.ts';
 import { library } from '../library.ts';
-import { compose, dragJoint, pinsFor } from '../poses.ts';
+import { compose, dragJoint, freeArms, pinsFor } from '../poses.ts';
 import { surface, yieldArm } from '../surface.ts';
 import { applyBuild, readStudy, initial } from '../study.ts';
 import { prepare } from '../cast.ts';
@@ -742,4 +748,162 @@ await test('a sliding wrist stays on the displayed abdomen and releases without 
     surface(prepared, rig, pose, mask, shape, false, undefined, partner).vertices,
     base.vertices,
   );
+});
+
+// Integrate intervals with multiple layers of solid along lateral rays.
+// Count only the outer hip and hand region, in millimetres around the root.
+function armOverlap(root: Vector3, h: number) {
+  const t = sub.triangles,
+    p = sub.positions,
+    grid = new Map<number, [number, number][]>();
+
+  for (let j = 0; j < t.length; j += 3) {
+    const a = t[j] * 3,
+      b = t[j + 1] * 3,
+      c = t[j + 2] * 3;
+    const y = ((p[a + 1] - root.y) * 1000) / h,
+      z = ((p[a + 2] - root.z) * 1000) / h;
+    const by = ((p[b + 1] - p[a + 1]) * 1000) / h,
+      bz = ((p[b + 2] - p[a + 2]) * 1000) / h;
+    const cy = ((p[c + 1] - p[a + 1]) * 1000) / h,
+      cz = ((p[c + 2] - p[a + 2]) * 1000) / h;
+    const den = by * cz - bz * cy;
+    if (!den) continue;
+    const max = Math.min(200 / h, Math.floor(y + Math.max(0, by, cy)));
+    const end = Math.floor(z + Math.max(0, bz, cz));
+    for (let k = Math.max(-450 / h, Math.ceil(y + Math.min(0, by, cy))); k <= max; k++)
+      for (let l = Math.ceil(z + Math.min(0, bz, cz)); l <= end; l++) {
+        const u = ((k - y) * cz - (l - z) * cy) / den,
+          w = ((l - z) * by - (k - y) * bz) / den;
+        if (u < 0 || w < 0 || u + w > 1) continue;
+        const key = k * 4096 + l;
+        let ray = grid.get(key);
+        if (!ray) {
+          ray = [];
+          grid.set(key, ray);
+        }
+        ray.push([(p[a] + u * (p[b] - p[a]) + w * (p[c] - p[a]) - root.x) * 1000, Math.sign(den)]);
+      }
+  }
+  let volume = 0,
+    peak = 0,
+    invalid = 0;
+  for (const list of grid.values()) {
+    if (list.length < 4) continue;
+    list.sort((a, b) => a[0] - b[0]);
+    let level = 0,
+      last = 0,
+      local = 0,
+      deep = 0;
+    for (const [x, sgn] of list) {
+      if (Math.abs(level) > 1 && Math.abs((x + last) / 2) > 115) {
+        local += x - last;
+        deep = Math.max(deep, x - last);
+      }
+      level += sgn;
+      last = x;
+    }
+    if (level) {
+      invalid++;
+      continue;
+    }
+    volume += (local * h * h) / 1000;
+    peak = Math.max(peak, deep);
+  }
+  assert.equal(invalid, 0);
+  return { volume, peak };
+}
+
+await test('Free arm edit clears raised thighs without rewriting the leg or pinned hand', () => {
+  const audit = process.argv.includes('--arm-overlap');
+  let total = 0,
+    peak = 0,
+    edited = 0;
+  for (const gender of [0, 1])
+    for (const weight of [0.45, 0.7, 1]) {
+      const shape = {
+        ...defaults,
+        gender,
+        weight,
+        adipose: weight,
+        thighs: 0.7,
+        belly: 0.67,
+        roundBelly: 0.35,
+        quadMass: 0.42,
+        hips: -0.2,
+      };
+      const { prepared, rig, mask } = prepare(asset, { shape });
+      for (const x of [30, 40, 50, 60, 70, 80, 90, 100]) {
+        let pose = presetPose();
+        for (const side of ['R', 'L']) {
+          pose = rig.setAngles(pose, 'upperleg01.' + side, [-x, 0, side === 'R' ? 16 : -16], false);
+          pose = rig.setAngles(pose, 'lowerleg01.' + side, [x * 0.55, 0, 0], false);
+        }
+        const actor = { pose, shape, seated: false, pins: {} };
+        const initial = structuredClone(pose);
+        // Score light contact on the original joint transforms separately.
+        const clear =
+          x <= 50 ||
+          (weight < 1 && x === 60) ||
+          (gender === 1 && weight < 1 && x === 70) ||
+          (gender === 1 && weight === 0.45 && x === 80);
+        if (clear || audit) {
+          const fixed = surface(prepared, rig, pose, mask, shape, false);
+          sub.update(fixed.vertices, fixed.settings);
+          if (clear) assertClear('Body');
+          if (audit) {
+            const overlap = armOverlap(rig.position('root'), 2);
+            total += overlap.volume;
+            peak = Math.max(peak, overlap.peak);
+          }
+        }
+        const next = freeArms(rig, actor, mask);
+        assert.deepEqual(pose, initial);
+        if (x === 30) assert.equal(next, pose);
+        for (const [key, value] of Object.entries(next.rotations))
+          if (!key.startsWith('upperarm01.')) assert.deepEqual(value, pose.rotations[key]);
+        const result = surface(prepared, rig, next, mask, shape, false);
+        sub.update(result.vertices, result.settings);
+        assertClear('Body');
+        if (audit) edited += armOverlap(rig.position('root'), 2).volume;
+        if (x === 90) {
+          const pins = pinsFor(rig, pose, ['wrist.R']);
+          const pinned = freeArms(rig, { ...actor, pins }, mask);
+          rig.apply(pinned);
+          assert.ok(rig.position('wrist.R').distanceTo(new Vector3(...pins['wrist.R'])) < 1e-6);
+          assert.deepEqual(pinned.rotations['upperarm01.L'], next.rotations['upperarm01.L']);
+        }
+      }
+    }
+  if (audit) {
+    console.log({ fixedOverlapMl: total, peakSpanMm: peak, editedOverlapMl: edited });
+    assert.ok(total < 7300 && peak < 73 && edited < 1);
+  }
+});
+
+await test('Clearing free arms respects existing skin contact in an asymmetric stance', () => {
+  const shape = {
+    ...defaults,
+    gender: 1,
+    weight: 0.93,
+    adipose: 0.93,
+    thighs: 0.7,
+    belly: 0.67,
+    roundBelly: 0.35,
+    quadMass: 0.42,
+    hips: -0.2,
+  };
+  const { prepared, rig, mask } = prepare(asset, { shape });
+  for (const x of [45, 65, 75, 85, 95]) {
+    let pose = presetPose();
+    for (const side of ['R', 'L']) {
+      pose = rig.setAngles(pose, 'upperleg01.' + side, [-x, 0, side === 'R' ? 10 : -20], false);
+      pose = rig.setAngles(pose, 'lowerleg01.' + side, [x * 0.55, 0, 0], false);
+    }
+    const next = freeArms(rig, { pose, shape, seated: false, pins: {} }, mask);
+    if (x === 45) assert.equal(next, pose);
+    const result = surface(prepared, rig, next, mask, shape, false);
+    sub.update(result.vertices, result.settings);
+    assertClear('Body');
+  }
 });

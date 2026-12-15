@@ -289,6 +289,7 @@ function posePanel(state: State, rig: Rig) {
     '<section class="buttons">' +
     button('mirror', 'mirror', 'Mirror pose', true) +
     button('ground', 'grid', 'Place on floor', true) +
+    button('freeArms', 'pose', 'Move free arms clear of thighs', true) +
     '</section>'
   );
 }
