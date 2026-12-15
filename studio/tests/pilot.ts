@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Type } from 'typebox';
+import { Check } from 'typebox/value';
 import { Vector3, Triangle } from 'three';
 import { asset, sub, navelDepth, assertClear } from './model.ts';
 import { prepare } from '../cast.ts';
@@ -14,6 +18,33 @@ import { trial } from '../correctives.ts';
 trial.joints = process.argv.includes('--joints');
 trial.contact = process.argv.includes('--contact');
 const validation = process.argv.includes('--validation');
+function frozenPoses() {
+  if (!process.argv.includes('--frozen')) return;
+  const bytes = readFileSync(validation ? '.local/val-pose.json' : '.local/dev-pose.json');
+  assert.equal(
+    createHash('sha256').update(bytes).digest('hex'),
+    validation
+      ? 'e8287f8c4fc0d3ff5be57ae2f927096878bc0778e10021b981ea8b010165171d'
+      : '96dc1843fe78ebd06396290d9d0fd55ec4d1c4faca1e0ee107cbe9b3f47c7e4f',
+  );
+  const poses: unknown = JSON.parse(bytes.toString());
+  const vector = Type.Array(Type.Number());
+  assert.ok(
+    Check(
+      Type.Record(
+        Type.String(),
+        Type.Object({
+          version: Type.Number(),
+          position: vector,
+          rotations: Type.Record(Type.String(), vector),
+        }),
+      ),
+      poses,
+    ),
+  );
+  return poses;
+}
+const locked = frozenPoses();
 const split = validation ? 1 : 0;
 const ids = [
   [1, 16, 15, 13, 17, 21],
@@ -168,7 +199,8 @@ function evaluate(k: number, id: number) {
   for (const [index, entry] of conditions(delta).entries()) {
     const { contact, joints } = trial;
     trial.contact = trial.joints = false;
-    const pose = compose(prepared, entry, shape, mask);
+    const pose = locked ? locked[id + ' ' + index] : compose(prepared, entry, shape, mask);
+    assert.ok(pose);
     const partner = index === 9;
     const base = surface(prepared, rig, pose, mask, shape, entry.seat);
     Object.assign(trial, { contact, joints });
@@ -265,6 +297,7 @@ function checkCrossing(k: number, index: number) {
       if (!(error instanceof assert.AssertionError)) throw error;
       console.log('CROSS', k, index, error.message);
     }
+    if (locked) console.log('CHECKED', k, index);
   }
 }
 

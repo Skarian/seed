@@ -23,7 +23,7 @@ Require at least 20% lower mean error separately on front chest half-width and 4
 
 ## Reproduction
 
-Run node .local/score-fit.mjs LABEL, node studio/tests/pilot.ts --crossings and node studio/tests/pilot.ts --validation --crossings. Save both pilot outputs as dev-LABEL.txt and validation-LABEL.txt within .local/forma-gates, then run node .local/score-report.mjs LABEL. The pilot must include --crossings. The geometry script handles only the automatic gates. Retain per-run results, source revision and failures. Hashes in hashes.json pin the input and baseline scores.
+From the repository root run `node studio/tests/benchmark.mjs LABEL` with a fresh label. The local numerical pack is required. Keep `.local/dev-pose.json`, `.local/val-pose.json` and the files listed in `.local/forma-gates/hashes.json` on this machine. Missing data, altered hashes or changes to the profile or intersection measurement modules stop the run. The runner uses the original joint transforms and checks all 126 load samples across the 90 cases, including four additional samples per partner case. It rejects missing and duplicate check counts and exits unsuccessfully on any missed automatic target. Per-character results and both pose reports remain in `.local/forma-gates`. Record the source revision and failures. Recomputed poses are a separate regression test. A passing geometry run still leaves external measurements, visual review and device performance to verify.
 
 # Numerical reference protocol v1
 
@@ -142,3 +142,7 @@ Compared with a1b4bc7. The fitted upper thigh was already angular before contact
 - Whole-body side error improved from 2.3488 to 2.2661. F44 improved by 0.500 and F19 worsened by 0.287. Oblique chest error increased from 1.6501 to 1.6708, including +0.212 on F44. The framing bounds include the entire mesh. All three chest means remain above their targets. Original baseline comparisons are in hp6.csv.
 - Sprint on build 48 exceeded the edge stretch bound after lateral separation. Changing the propagation gradient did not help because propagation stops at the arm boundary. Relax excessive stretch before volume recovery and reuse the edge queues between synchronous evaluations. No phone timing claim.
 - All 202 studio tests and typecheck passed. No detected body crossings in the 90 locked poses, 90 recomposed pose checks, 310 standard squat samples, 100 denser board samples, 17 F42 checks or 100 displayed squat poses in hip.html. These sets overlap. The latter uses four builds at 25 evenly spaced joint fractions from zero to full depth. It illustrates pose deformation without timed dynamics.
+
+## Frozen runner audit on 8f278aa
+
+Runs locktest1 and locktest2 reproduced all three chest failures. The 62 rows matched hp6 byte for byte. Removing one CHECKED record from each replayed pilot output made the runner reject the incomplete data. The largest increases in front chest and side chest error occurred on F51 (+0.1558 and +0.5184). F52 had the largest increase at 45 degrees (+0.1827) and across the whole side (+0.7052). F50 worsened in glute profile (+0.2070) despite the 20.46% mean improvement. These are development comparisons.
