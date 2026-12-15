@@ -323,7 +323,7 @@ export function sculpt(
   let leg = 0,
     hand = Infinity;
   asset.dominant.forEach((label, i) => {
-    const radius = Math.abs(result.vertices[i * 3]);
+    const radius = Math.abs(result.unloaded[i * 3]);
     if (label.startsWith('upperleg') && asset.chart[3 * i + 1] > -0.24) leg = Math.max(leg, radius);
     if (/^(metacarpal|finger|wrist)/.test(label)) hand = Math.min(hand, radius);
   });

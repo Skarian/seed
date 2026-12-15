@@ -364,6 +364,37 @@ for (const [build, index, gender, maturity = 0] of [
   });
 }
 
+await test('flank compression clears the arm and preserves volume through a forward bend', () => {
+  for (const build of [12, 13, 15]) {
+    const shape = applyBuild({ ...defaults, gender: 1 }, build);
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    for (const bend of [0, 0.5, 0.9, 1]) {
+      const pose = compose(
+        prepared,
+        {
+          name: 'Bend',
+          group: 'Standing',
+          joints: { spine05: [24 * bend], spine03: [26 * bend], spine02: [12 * bend] },
+        },
+        shape,
+        mask,
+      );
+      const { unloaded, vertices } = surface(prepared, rig, pose, mask, shape, false);
+      const triangles = asset.arrays.triangles;
+      assert.ok(Math.abs(enclosed(vertices, triangles) - enclosed(unloaded, triangles)) < 2);
+      for (const [i, bone] of asset.dominant.entries()) {
+        if (!/^(finger|wrist|metacarpal)/.test(bone)) continue;
+        for (let j = i * 3; j < i * 3 + 3; j++) assert.equal(vertices[j], unloaded[j], bone);
+      }
+      sub.update(unloaded, shape);
+      const volume = enclosed(sub.positions, sub.triangles);
+      sub.update(vertices, shape);
+      assert.ok(Math.abs(enclosed(sub.positions, sub.triangles) / volume - 1) < 0.001);
+      assertClear('Body');
+    }
+  }
+});
+
 await test('a second hand transfers local pressure without moving the receiving skeleton', () => {
   const shape = { ...defaults, gender: 1, bellySoft: 1 };
   const { prepared, rig, mask } = prepare(asset, { shape });

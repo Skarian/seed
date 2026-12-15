@@ -96,7 +96,8 @@ export function compose(
   if (!entry.support) return planted;
   const band = masks ?? weights(prepared, shape.headSize);
   const initial = surface(prepared, rig, planted, band, shape, true);
-  const { seat } = initial;
+  // Pose targets must be independent of any arm pressure they later induce.
+  const { unloadedSeat: seat } = initial;
   if (seat === null) return planted;
   let leaning = planted;
   const side = entry.support;
@@ -118,7 +119,7 @@ export function compose(
       (side === 'L' ? -1 : 1) * Math.min(5, (gap * 340 * 170) / shape.height),
     ]);
   }
-  const { seat: height, vertices } =
+  const { unloadedSeat: height, unloaded: vertices } =
     leaning === planted ? initial : surface(prepared, rig, leaning, band, shape, true);
   const supported = plantPalm(rig, leaning, side, height ?? seat, band, shape);
   return entry.name === 'Seated' ? palmOnThigh(rig, supported, vertices) : supported;
@@ -138,8 +139,8 @@ function plantPalm(
   if (trial.contact) {
     for (let pass = 0; pass < 3; pass++) {
       const landed = surface(prepared, rig, supported, band, shape, true);
-      if (landed.seat === null || Math.abs(landed.seat - target) < 0.0005) break;
-      target = landed.seat;
+      if (landed.unloadedSeat === null || Math.abs(landed.unloadedSeat - target) < 0.0005) break;
+      target = landed.unloadedSeat;
       supported = palmOnSeat(rig, leaning, side, target);
     }
   }

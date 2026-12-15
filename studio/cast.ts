@@ -29,7 +29,7 @@ export function prepare(asset: Asset, state: { shape: Shape }) {
   // Fitting a moving frame would cancel inertia and contact displacement.
   if (supportStrength(state.shape)) {
     const neutral = surface(prepared, rig, presetPose(), mask, state.shape, false);
-    prepared.chestLoft = chestLoft(neutral.vertices, asset, state.shape);
+    prepared.chestLoft = chestLoft(neutral.unloaded, asset, state.shape);
   }
   return { prepared, mask, rig };
 }

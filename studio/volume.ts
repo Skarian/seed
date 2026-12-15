@@ -1,5 +1,5 @@
 import { fairThighs } from './relief.ts';
-import { MathUtils, Vector3 } from 'three';
+import { MathUtils, Quaternion, Vector3 } from 'three';
 import type { Shape, Rig, Prepared } from './types.ts';
 
 // Integrate the signed volume swept by each moving triangle. Its oriented
@@ -428,4 +428,341 @@ export function recoverVolume(rig: Rig, v: Float32Array, seat: number | null) {
     });
   }
   fairThighs(v, prepared.asset, scale, bends);
+}
+// Cache the material coordinates independently of the current build. Displacements
+// are cold-started for each pose, including when the timeline runs backwards.
+const lateralCache = new WeakMap<Float32Array, ReturnType<typeof lateralLayout>>();
+function lateralLayout({ asset }: Prepared) {
+  const {
+    chart,
+    dominant,
+    arrays: { triangles },
+  } = asset;
+  const count = chart.length / 3;
+  const sides = [0, 1].map(() => ({
+    arm: [] as number[],
+    body: [] as number[],
+    fold: [] as number[],
+    hinges: [] as number[],
+  }));
+  const kinds = new Uint8Array(count),
+    group = new Uint8Array(count),
+    weight = new Float32Array(count);
+  const hinges = new Map<number, number>();
+  for (let q = 0; q < count; q++) {
+    const i = q * 3,
+      x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2],
+      side = Number(chart[i] < 0);
+    const { arm, body, fold } = sides[side];
+    const kind = /^(upperarm|lowerarm)/.test(dominant[q])
+      ? 1
+      : /^(wrist|metacarpal|finger)/.test(dominant[q])
+        ? 2
+        : 0;
+    kinds[q] = kind;
+    if (x >= 0.042 && y <= 0.445 && y >= -0.45) (kind ? arm : body).push(i);
+    const influence =
+      1 - ((x - 0.16) / 0.049) ** 2 - ((y - 0.392) / 0.045) ** 2 - ((z + 0.016) / 0.076) ** 2;
+    if (influence > 0) fold.push(i, influence);
+    group[q] = (kind ? 4 : y < 0.065 ? 2 : 0) + side;
+    if (kind !== 2)
+      weight[q] =
+        MathUtils.smoothstep(x, 0.02, 0.094) *
+        MathUtils.smoothstep(y, -0.44, -0.26) *
+        (1 - MathUtils.smoothstep(y, 0.28, 0.367)) *
+        (kind
+          ? MathUtils.smoothstep(y, 0.14, 0.24)
+          : 1 - MathUtils.smoothstep(z, 0.02, 0.104) * MathUtils.smoothstep(y, 0.13, 0.24));
+  }
+  const faces = Uint32Array.from(triangles, (i) => 3 * i);
+  for (let j = 0; j < faces.length; j += 3) {
+    const i = faces[j];
+    if (
+      Math.abs(Math.abs(chart[i]) - 0.16) > 0.026 ||
+      Math.abs(chart[i + 1] - 0.392) > 0.024 ||
+      Math.abs(chart[i + 2] + 0.016) > 0.048
+    )
+      continue;
+    for (let k = 0; k < 3; k++) {
+      const a = faces[j + k],
+        b = faces[j + ((k + 1) % 3)],
+        c = faces[j + ((k + 2) % 3)];
+      const key = Math.min(a, b) * chart.length + Math.max(a, b),
+        other = hinges.get(key);
+      if (other !== undefined) sides[Number(chart[i] < 0)].hinges.push(a, b, c, other);
+      else hinges.set(key, c);
+    }
+  }
+
+  // Only triangles touching a displaced vertex contribute to its volume gradient.
+  // Include four rings for the normal averaging stencil.
+  const zone = new Set<number>();
+  for (let i = 0; i < count; i++) if (weight[i]) zone.add(i * 3);
+  for (let ring = 0; ring < 4; ring++) {
+    for (const i of Array.from(zone)) {
+      for (const e of asset.adjacent[i / 3]) {
+        const j = asset.pairs[e] + asset.pairs[e + 1] - i;
+        if (kinds[j / 3] !== 2) zone.add(j);
+      }
+    }
+  }
+  for (const side of sides) {
+    for (const i of [...side.body, ...side.arm]) if (kinds[i / 3] !== 2) zone.add(i);
+    for (let j = 0; j < side.fold.length; j += 2) zone.add(side.fold[j]);
+  }
+  const subset: number[] = [];
+  for (let i = 0; i < faces.length; i += 3)
+    if (zone.has(faces[i]) || zone.has(faces[i + 1]) || zone.has(faces[i + 2]))
+      subset.push(faces[i], faces[i + 1], faces[i + 2]);
+  const mobile = Array.from(zone);
+  const links = mobile.map((i) =>
+    asset.adjacent[i / 3].map((e) => asset.pairs[e] + asset.pairs[e + 1] - i),
+  );
+  return {
+    sides,
+    kinds,
+    group,
+    weight,
+    faces: Uint32Array.from(subset),
+    mobile,
+    links,
+    area: new Float32Array(chart.length),
+    direction: new Float32Array(chart.length),
+    work: new Float32Array(chart.length),
+    push: new Float32Array(count),
+  };
+}
+
+// Separate adducted arms from the body in the shoulder frame. The hand is
+// rigid. Compression is shared higher on the arm and carried into free skin.
+export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial: Float32Array) {
+  const { prepared } = rig,
+    { asset, model } = prepared,
+    { chart, pairs, adjacent } = asset;
+  let layout = lateralCache.get(chart);
+  if (!layout) {
+    layout = lateralLayout(prepared);
+    lateralCache.set(chart, layout);
+  }
+  const { sides, kinds, group, weight, faces, area, direction, work, push, mobile, links } = layout;
+  const axis = rig.position('upperarm01.L').sub(rig.position('upperarm01.R')).normalize();
+  // A twisted ribcage no longer supplies a separating axis for the pelvis.
+  // Fade to the existing support constraints before the arm crosses the lap.
+  const pelvic = rig.position('upperleg01.L').sub(rig.position('upperleg01.R')).normalize();
+  const aligned = MathUtils.smoothstep(axis.dot(pelvic), 0.86, 0.94);
+  const p = new Vector3(),
+    q = new Vector3(),
+    r = new Vector3(),
+    s = new Vector3();
+  const dir = new Vector3(0, 1, 0).applyQuaternion(
+    rig.nodes.root.getWorldQuaternion(new Quaternion()),
+  );
+  dir.addScaledVector(axis, -axis.dot(dir)).normalize();
+  const cell = 0.05 * scale;
+  const cross = new Vector3().crossVectors(axis, dir);
+  const bin = (point: Vector3) =>
+    Math.floor(point.dot(dir) / cell) * 256 + Math.floor(point.dot(cross) / cell);
+  const relief = model.settings.muscle * model.settings.relief;
+  push.fill(0);
+  let active = false;
+  for (const [id, side] of ['L', 'R'].entries()) {
+    const { arm, body, fold, hinges } = sides[id];
+    const n = axis.clone().multiplyScalar(id ? -1 : 1);
+    const origin = rig.position('upperarm01.' + side);
+    const u = rig
+      .position('lowerarm01.' + side)
+      .sub(origin)
+      .normalize();
+    const down = rig.position('root').sub(origin).normalize();
+    const leg = rig
+      .position('lowerleg01.' + side)
+      .sub(rig.position('upperleg01.' + side))
+      .normalize();
+    const angle = aligned * MathUtils.smoothstep(u.dot(down), 0.12, 0.36);
+    const lower = MathUtils.smoothstep(leg.dot(down), 0.16, 0.39);
+    let deepest = -1;
+    if (angle) {
+      const bins = new Map<number, number[]>();
+      for (const j of body) {
+        const key = bin(p.fromArray(v, j));
+        let bucket = bins.get(key);
+        if (!bucket) {
+          bucket = [];
+          bins.set(key, bucket);
+        }
+        bucket.push(j);
+      }
+      for (const i of arm) {
+        const key = bin(p.fromArray(v, i));
+        const blend =
+          angle *
+          (1 - MathUtils.smoothstep(chart[i + 1], 0.389, 0.414)) *
+          MathUtils.smoothstep(p.sub(origin).dot(n) / scale, -0.134, -0.087);
+        if (!blend) continue;
+        const frac =
+          kinds[i / 3] === 2 ? 0 : 0.36 * MathUtils.smoothstep(chart[i + 1], 0.125, 0.29);
+        const margin =
+          (0.008 +
+            (kinds[i / 3] === 2 ? 0.002 : 0) +
+            0.011 * model.settings.muscle * MathUtils.smoothstep(chart[i + 1], 0.18, 0.29)) *
+          scale;
+        for (let row = key - 256; row <= key + 256; row += 256)
+          for (let k = row - 1; k <= row + 1; k++) {
+            const bucket = bins.get(k);
+            if (!bucket) continue;
+            for (const j of bucket) {
+              const dx = v[i] - v[j],
+                dy = v[i + 1] - v[j + 1],
+                dz = v[i + 2] - v[j + 2];
+              const gap = dx * n.x + dy * n.y + dz * n.z;
+              if (gap > margin || gap < -0.135 * scale) continue;
+              const radial = dx * dx + dy * dy + dz * dz - gap * gap;
+              if (radial > cell * cell) continue;
+              const influence =
+                blend *
+                (lower + (1 - lower) * MathUtils.smoothstep(chart[j + 1], 0.025, 0.105)) *
+                MathUtils.smoothstep(gap / scale, -0.135, -0.102);
+              if (!influence) continue;
+              if (Math.abs(chart[i] - chart[j]) > 0.07)
+                deepest = Math.max(
+                  deepest,
+                  (-gap - radial / (0.045 * scale)) / scale +
+                    0.005 * relief ** 2 -
+                    (1 - influence) * 0.05,
+                );
+              const move = (margin - gap - radial / (0.095 * scale)) * influence;
+              if (move <= 0) continue;
+              push[i / 3] = Math.max(push[i / 3], move * frac);
+              push[j / 3] = Math.min(push[j / 3], -move * (1 - frac));
+            }
+          }
+      }
+    }
+    const alpha = MathUtils.smoothstep(deepest, 0.001, 0.004);
+    // A sharp reversal at the root can occur even when the rest of the arm clears.
+    let amount = alpha;
+    for (let j = 0; j < hinges.length; j += 4) {
+      p.fromArray(v, hinges[j]);
+      q.fromArray(v, hinges[j + 1]).sub(p);
+      r.fromArray(v, hinges[j + 2])
+        .sub(p)
+        .cross(q)
+        .normalize();
+      s.fromArray(v, hinges[j + 3])
+        .sub(p)
+        .cross(q)
+        .normalize();
+      amount = Math.max(amount, MathUtils.smoothstep(r.dot(s), 0.93, 0.97));
+    }
+    if (!amount) continue;
+    if (!active) initial.set(v);
+    active = true;
+    if (alpha) {
+      // Bound displacement gradients without pulling the two surfaces back together.
+      for (const list of [arm, body]) {
+        const sign = list === arm ? 1 : -1;
+        for (let pass = 0; pass < 5; pass++) {
+          for (const i of list) {
+            let limit = sign * push[i / 3];
+            for (const e of adjacent[i / 3]) {
+              const j = pairs[e] + pairs[e + 1] - i;
+              const value = sign * push[j / 3];
+              if (value > limit)
+                limit = Math.max(
+                  limit,
+                  value - 0.66 * p.fromArray(v, j).distanceTo(q.fromArray(v, i)),
+                );
+            }
+            work[i] = kinds[i / 3] === 2 ? 0 : sign * limit;
+          }
+          for (const i of list) push[i / 3] = work[i];
+        }
+        for (const i of list) {
+          const move = push[i / 3] * alpha;
+          v[i] += move * n.x;
+          v[i + 1] += move * n.y;
+          v[i + 2] += move * n.z;
+        }
+      }
+    }
+    for (let pass = 0; pass < 4; pass++) {
+      for (let j = 0; j < fold.length; j += 2) {
+        const i = fold[j],
+          list = adjacent[i / 3];
+        for (let l = 0; l < 3; l++) {
+          let sum = 0;
+          for (const e of list) sum += v[pairs[e] + pairs[e + 1] - i + l];
+          work[i + l] = v[i + l] + amount * fold[j + 1] * 0.78 * (sum / list.length - v[i + l]);
+        }
+      }
+      for (let j = 0; j < fold.length; j += 2) {
+        const i = fold[j];
+        for (let l = 0; l < 3; l++) v[i + l] = work[i + l];
+      }
+    }
+  }
+  if (!active) return false;
+  // Return each region's swept volume through uncompressed skin, preferentially
+  // across the load. Blend the two trunk pressures through the waist.
+  flux(initial, v, faces, area);
+  direction.fill(0);
+  work.fill(0);
+  for (const i of mobile) {
+    const a = i / 3;
+    if (!weight[a]) continue;
+    p.fromArray(area, i).normalize();
+    p.addScaledVector(axis, -p.dot(axis) * (kinds[a] ? 0.35 : 0.86));
+    p.multiplyScalar(weight[a] * (1 - MathUtils.smoothstep(Math.abs(push[a]), 0, 0.005))).toArray(
+      direction,
+      i,
+    );
+  }
+  for (let k = 0; k < 4; k++) {
+    const src = k % 2 ? work : direction,
+      dst = k % 2 ? direction : work;
+
+    for (let j = 0; j < mobile.length; j++) {
+      const i = mobile[j],
+        list = links[j];
+      let x = 0,
+        y = 0,
+        z = 0;
+      for (let q = 0; q < list.length; q++) {
+        const e = list[q];
+        x += src[e];
+        y += src[e + 1];
+        z += src[e + 2];
+      }
+      dst[i] = x / list.length;
+      dst[i + 1] = y / list.length;
+      dst[i + 2] = z / list.length;
+    }
+  }
+  const vol = new Float64Array(6),
+    der = new Float64Array(6);
+  for (let pass = 0; pass < 4; pass++) {
+    if (pass) flux(initial, v, faces, area);
+    vol.fill(0);
+    der.fill(0);
+    for (const i of mobile) {
+      const g = group[i / 3];
+      for (let k = i; k < i + 3; k++) {
+        vol[g] += (v[k] - initial[k]) * area[k];
+        der[g] += direction[k] * area[k];
+      }
+    }
+    if (vol.every((x) => Math.abs(x) < 0.000002)) break;
+    for (let g = 0; g < 6; g++)
+      vol[g] = MathUtils.clamp(vol[g] / Math.max(0.01, der[g]), -0.05 * scale, 0.05 * scale);
+    for (const i of mobile) {
+      const g = group[i / 3],
+        side = g % 2,
+        z = MathUtils.smoothstep(chart[i + 1], -0.016, 0.15);
+      const change = g >= 4 ? vol[g] : vol[side] * z + vol[side + 2] * (1 - z);
+      for (let k = i; k < i + 3; k++) v[k] -= direction[k] * change;
+    }
+  }
+  return true;
 }

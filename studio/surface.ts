@@ -2,6 +2,7 @@ import { type inertia, chestTravel, compressChest } from './dynamics.ts';
 import { suspendChest } from './chest.ts';
 import {
   bindVolume,
+  lateralContact,
   recoverVolume,
   conserveTissue,
   volumeConstraint,
@@ -321,13 +322,17 @@ export function surface(
   relaxSkin(v, prepared, 1.35);
   suspendChest(v, prepared.asset.chart, prepared.chestLoft, thorax, shape);
   compressChest(rig, anchor, v, thorax, shape, restraint);
+  const compressed = lateralContact(v, rig, factor, anchor);
   const clear = !partner || resolvePalm(v, rig, partner, masks, shape);
+  const height = supportHeight(v, prepared, root.z, factor, seat);
   return {
     ...result,
+    unloaded: compressed ? anchor : v,
+    unloadedSeat: compressed ? supportHeight(anchor, prepared, root.z, factor, seat) : height,
     settings: { ...result.settings, gluteSoft: shape.gluteSoft },
     supportPlane: seat,
     settled: settled && clear,
-    seat: supportHeight(v, prepared, root.z, factor, seat),
+    seat: height,
   };
 }
 
