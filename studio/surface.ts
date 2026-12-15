@@ -353,11 +353,12 @@ export function surface(
   compressChest(rig, anchor, v, thorax, shape, restraint);
   const compressed = lateralContact(v, rig, factor, anchor, motion?.pressure, motion?.moving);
   if (compressed && !partner) {
-    const depth = [0, 0, 0, 0];
+    const depth = [0, 0, 0, 0, 0, 0];
     const chart = prepared.asset.chart;
     for (let i = 0; i < v.length; i += 3)
-      if (chart[i + 1] < 0.21 && chart[i + 1] > -0.34 && Math.abs(chart[i]) < 0.24) {
-        const side = Number(chart[i] < 0) + (chart[i + 1] < -0.08 ? 0 : 2);
+      if (chart[i + 1] < 0.49 && chart[i + 1] > -0.34 && Math.abs(chart[i]) < 0.24) {
+        const side =
+          Number(chart[i] < 0) + (chart[i + 1] < -0.08 ? 0 : chart[i + 1] < 0.21 ? 2 : 4);
         depth[side] = Math.max(
           depth[side],
           (v[i] - anchor[i]) ** 2 +
@@ -365,7 +366,11 @@ export function surface(
             (v[i + 2] - anchor[i + 2]) ** 2,
         );
       }
-    const load = depth.map((d) => MathUtils.smoothstep(Math.sqrt(d) / factor, 0.009, 0.027));
+    const load = depth.map((d, i) =>
+      i >= 4
+        ? MathUtils.smoothstep(Math.sqrt(d) / factor, 0.001, 0.008)
+        : MathUtils.smoothstep(Math.sqrt(d) / factor, 0.009, 0.027),
+    );
     if (load.some(Boolean)) {
       // Record only this stage's displacement. Later edits such as breathing
       // must affect both sides of the display-volume comparison equally.
@@ -1026,15 +1031,21 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
     // Use a separate return region above the pelvis for hand contact
     // on the abdomen. Keep the navel, spine and hip fold stationary.
     const thigh = y < -0.08;
-    const w =
-      MathUtils.smoothstep(x, 0.035, 0.085) *
-      (thigh
-        ? MathUtils.smoothstep(y, -0.4, -0.3) * (1 - MathUtils.smoothstep(y, -0.17, -0.08))
-        : MathUtils.smoothstep(y, 0, 0.075) *
-          (1 - MathUtils.smoothstep(y, 0.15, 0.23)) *
-          (1 - MathUtils.smoothstep(x, 0.155, 0.19)));
+    const upper = y >= 0.23;
+    const w = upper
+      ? MathUtils.smoothstep(y, 0.23, 0.32) *
+        (1 - MathUtils.smoothstep(y, 0.44, 0.51)) *
+        MathUtils.smoothstep(x, 0.03, 0.085) *
+        (1 - MathUtils.smoothstep(x, 0.19, 0.26)) *
+        (1 - MathUtils.smoothstep(positions[i + 2], -0.04, 0.015))
+      : MathUtils.smoothstep(x, 0.035, 0.085) *
+        (thigh
+          ? MathUtils.smoothstep(y, -0.4, -0.3) * (1 - MathUtils.smoothstep(y, -0.17, -0.08))
+          : MathUtils.smoothstep(y, 0, 0.075) *
+            (1 - MathUtils.smoothstep(y, 0.15, 0.23)) *
+            (1 - MathUtils.smoothstep(x, 0.155, 0.19)));
     if (w) {
-      free.push(i, w, Number(positions[i] < 0) + (thigh ? 0 : 2));
+      free.push(i, w, Number(positions[i] < 0) + (thigh ? 0 : upper ? 4 : 2));
       area[i] = 1;
     }
   }

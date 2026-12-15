@@ -459,6 +459,7 @@ function lateralLayout({ asset }: Prepared) {
     arm: [] as number[],
     body: [] as number[],
     fold: [] as number[],
+    rear: [] as number[],
     groin: [] as number[],
     crease: [] as number[],
     tips: Array.from({ length: 5 }, () => [] as number[]),
@@ -511,7 +512,10 @@ function lateralLayout({ asset }: Prepared) {
     }
     const influence =
       1 - ((x - 0.16) / 0.065) ** 2 - ((y - 0.392) / 0.065) ** 2 - ((z + 0.016) / 0.076) ** 2;
+    const rear =
+      1 - ((x - 0.16) / 0.095) ** 2 - ((y - 0.392) / 0.115) ** 2 - ((z + 0.016) / 0.115) ** 2;
     if (influence > 0) fold.push(i, influence);
+    if (rear > 0) sides[side].rear.push(i, rear);
     const crease =
       1 - ((x - 0.12) / 0.096) ** 2 - ((y + 0.044) / 0.132) ** 2 - ((z - 0.092) / 0.073) ** 2;
     if (crease > 0) groin.push(i, crease * MathUtils.smoothstep(x, 0.055, 0.087));
@@ -573,7 +577,7 @@ function lateralLayout({ asset }: Prepared) {
   }
   for (const side of sides) {
     for (const i of [...side.body, ...side.arm]) if (kinds[i / 3] !== 2) zone.add(i);
-    for (const patch of [side.fold, side.groin])
+    for (const patch of [side.fold, side.rear, side.groin])
       for (let j = 0; j < patch.length; j += 2) zone.add(patch[j]);
   }
   const subset: number[] = [];
@@ -696,7 +700,7 @@ export function lateralContact(
   vertical.fill(0);
   let active = false;
   for (const [id, side] of ['L', 'R'].entries()) {
-    const { arm, body, fold, groin, hinges } = sides[id];
+    const { arm, body, fold, rear, groin, hinges } = sides[id];
     const n = axis.clone().multiplyScalar(id ? -1 : 1);
     const origin = rig.position('upperarm01.' + side);
     const u = rig
@@ -714,6 +718,14 @@ export function lateralContact(
       aligned *
       MathUtils.smoothstep(u.dot(cross), 0.12, 0.46) *
       MathUtils.smoothstep(u.dot(n), 0.02, 0.2);
+    // The axilla follows the shoulder even when pelvic twist disables flank contact.
+    const back = MathUtils.smoothstep(-u.dot(cross), 0.65, 0.94);
+    const shoulder = Math.max(
+      back,
+      MathUtils.smoothstep(u.dot(down), 0.5, 0.72) *
+        MathUtils.smoothstep(-u.dot(cross), -0.02, 0.06),
+    );
+    const rearSwing = MathUtils.smoothstep(-u.dot(cross), 0.72, 0.9);
     const angle =
       aligned * MathUtils.smoothstep(u.dot(down), 0.12 - 0.06 * reach, 0.36 - 0.09 * reach);
 
@@ -749,7 +761,7 @@ export function lateralContact(
       const normal = lap ? dir : n,
         push = lap ? vertical : lateral;
       let deepest = -1;
-      if (lap || angle || reachHand || pressure?.size) {
+      if (lap || angle || shoulder || reachHand || pressure?.size) {
         heads.fill(-1);
         outer.fill(-Infinity);
         for (const j of body) {
@@ -776,7 +788,9 @@ export function lateralContact(
             at = p.dot(normal);
           const blend = lap
             ? lapWeight * (1 - MathUtils.smoothstep(chart[i + 1], 0.255, 0.34))
-            : (kinds[i / 3] === 2 ? Math.max(angle, reachHand) : angle) *
+            : (kinds[i / 3] === 2
+                ? Math.max(angle, reachHand)
+                : Math.max(angle, shoulder * MathUtils.smoothstep(chart[i + 1], 0.24, 0.3))) *
               (1 - MathUtils.smoothstep(chart[i + 1], 0.389, 0.414)) *
               MathUtils.smoothstep(p.sub(origin).dot(n) / scale, -0.134, -0.087);
           if (!blend) continue;
@@ -828,7 +842,13 @@ export function lateralContact(
                         : 0) +
                       depth * (0.75 + 0.25 * MathUtils.smoothstep(depth, 0.002, 0.006)) -
                       (1 - influence) * 0.05 +
-                      (lap ? 0 : reach * 0.01),
+                      (lap
+                        ? 0
+                        : reach * 0.01 +
+                          0.004 *
+                            (1 - reach) *
+                            shoulder *
+                            MathUtils.smoothstep(chart[i + 1], 0.25, 0.31)),
                   );
                 }
                 // Under deep compression the parabola can still exert pressure
@@ -892,6 +912,7 @@ export function lateralContact(
           0.82 * MathUtils.smoothstep(deepest, 0, 0.004);
       // A sharp reversal at the root can occur even when the rest of the arm clears.
       const close = reach * MathUtils.smoothstep(deepest, -0.035, -0.012);
+      let worst = -1;
       let amount = lap ? alpha : Math.max(alpha, close * 0.65);
       for (let j = 0; !lap && j < hinges.length; j += 4) {
         p.fromArray(v, hinges[j]);
@@ -904,11 +925,16 @@ export function lateralContact(
           .sub(p)
           .cross(q)
           .normalize();
+        worst = Math.max(worst, r.dot(s));
         amount = Math.max(
           amount,
           MathUtils.smoothstep(r.dot(s), 0.93 - 0.63 * reach, 0.97 - 0.11 * close),
         );
       }
+      // Hinge normals coincide as the local skin folds back on itself.
+      // Even a large backward swing can leave a healthy fold unchanged.
+      const roll = rearSwing * MathUtils.smoothstep(worst, -0.73, 0.03);
+      amount = Math.max(amount, roll);
       const recovering = !lap && pressure?.size && body.some((i) => pressure.has(i));
       if (!amount && (lap || !hip) && !recovering) continue;
       if (!active) initial.set(v);
@@ -997,9 +1023,14 @@ export function lateralContact(
       }
       if (lap) continue;
 
-      for (const patch of [fold, groin]) {
-        for (let pass = 0; pass < 15; pass++) {
-          const power = patch === groin ? hip : pass < 4 ? amount : amount * reach;
+      for (const patch of [fold, rear, groin]) {
+        for (let pass = 0; pass < (patch === rear ? 25 : 15); pass++) {
+          const power =
+            patch === groin
+              ? hip
+              : patch === rear
+                ? amount * roll
+                : amount * (1 - roll) * (pass < 4 ? 1 : reach);
           if (!power) break;
           for (let j = 0; j < patch.length; j += 2) {
             const i = patch[j],

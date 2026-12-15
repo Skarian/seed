@@ -638,3 +638,52 @@ await test('Deep hip flexion separates the thigh and abdomen without losing volu
     }
   }
 });
+await test('Backward reach clears the shoulder fold without losing display volume', () => {
+  for (const gender of [0, 1])
+    for (const weight of [0.6, 1]) {
+      const shape = {
+        ...defaults,
+        gender,
+        weight,
+        adipose: weight * 0.46,
+        muscle: 0.84,
+        shoulders: 0.55,
+        arms: 0.37,
+      };
+      const { prepared, rig, mask } = prepare(asset, { shape });
+      for (const bend of [false, true])
+        for (const x of [0.36, 0.42, 0.48]) {
+          const pose = presetPose();
+          pose.rotations = {};
+          if (bend)
+            for (const k of ['spine01', 'spine03', 'spine05'])
+              pose.rotations[k] = new Quaternion(0.04, 0.01, 0.01, 0.999).normalize().toArray();
+          for (const sign of [-1, 1]) {
+            const side = sign > 0 ? 'L' : 'R';
+            pose.rotations['upperarm01.' + side] = new Quaternion(
+              x,
+              -0.02 * sign,
+              0.395 * sign,
+              0.81,
+            )
+              .normalize()
+              .toArray();
+            if (bend)
+              pose.rotations['lowerarm01.' + side] = new Quaternion(
+                -0.155,
+                0.216 * sign,
+                -0.428 * sign,
+                0.864,
+              )
+                .normalize()
+                .toArray();
+          }
+          const { vertices, settings, unloaded } = surface(prepared, rig, pose, mask, shape, false);
+          sub.update(unloaded, settings);
+          const ref = enclosed(sub.positions, sub.triangles);
+          sub.update(vertices, settings);
+          assertClear('Body');
+          assert.ok(Math.abs(enclosed(sub.positions, sub.triangles) - ref) < 1);
+        }
+    }
+});
