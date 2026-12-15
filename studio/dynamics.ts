@@ -99,9 +99,13 @@ export function inertia(
     moving,
   };
   if (running) {
-    const decay = Math.exp(-elapsed / 0.0163);
+    // Let deep dents release gradually while small residuals settle in
+    // finite time. Decay the shifted load so subdividing a tick gives
+    // the same unloaded result as taking it in one step.
+    const decay = Math.exp(-elapsed / 0.034);
+    const tail = 0.0045 * scale;
     for (const [i, load] of previous.pressure) {
-      const residual = load * decay;
+      const residual = (load - tail) * decay + tail;
       if (-residual > 0.00015 * scale) pressure.set(i, residual);
     }
   }

@@ -307,6 +307,27 @@ await test('Fingertips clear the displayed outer thigh during an oblique press',
     }
   }
 });
+await test('Pressure release is independent of tick subdivision and settles without a long tail', () => {
+  for (const height of [155, 195]) {
+    const shape = { ...defaults, height };
+    const { rig } = prepare(asset, { shape });
+    const actor = { shape, pose: presetPose(), seated: false };
+    const scale = height / 170;
+    const sample = (steps: number[]) => {
+      let tick = inertia(rig, actor, false, true, 0);
+      tick.pressure.set(0, -0.05 * scale);
+      tick.pressure.set(3, -0.002 * scale);
+      for (const time of steps) tick = inertia(rig, actor, false, false, time);
+      assert.ok(!tick.pressure.has(3));
+      const load = tick.pressure.get(0);
+      return load === undefined ? 0 : -load / scale;
+    };
+    const depth = sample([20]);
+    assert.ok(depth > 0.02 && depth < 0.03);
+    assert.ok(Math.abs(depth - sample([2, 7, 13, 20])) < 1e-12);
+    assert.equal(sample([20, 50, 100]), 0);
+  }
+});
 await test('Thigh indentation recovers after the hand leaves and holding still settles', () => {
   const shape = applyBuild(defaults, 'lineup3');
   const { prepared, rig, mask } = prepare(asset, { shape });

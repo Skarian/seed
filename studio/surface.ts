@@ -352,11 +352,11 @@ export function surface(
   compressChest(rig, anchor, v, thorax, shape, restraint);
   const compressed = lateralContact(v, rig, factor, anchor, motion?.pressure, motion?.moving);
   if (compressed && !partner) {
-    const depth = [0, 0];
+    const depth = [0, 0, 0, 0];
     const chart = prepared.asset.chart;
     for (let i = 0; i < v.length; i += 3)
-      if (chart[i + 1] < -0.08 && chart[i + 1] > -0.34 && Math.abs(chart[i]) < 0.24) {
-        const side = Number(chart[i] < 0);
+      if (chart[i + 1] < 0.21 && chart[i + 1] > -0.34 && Math.abs(chart[i]) < 0.24) {
+        const side = Number(chart[i] < 0) + (chart[i + 1] < -0.08 ? 0 : 2);
         depth[side] = Math.max(
           depth[side],
           (v[i] - anchor[i]) ** 2 +
@@ -365,12 +365,12 @@ export function surface(
         );
       }
     const load = depth.map((d) => MathUtils.smoothstep(Math.sqrt(d) / factor, 0.009, 0.027));
-    if (load[0] || load[1]) {
+    if (load.some(Boolean)) {
       // Record only this stage's displacement. Later edits such as breathing
       // must affect both sides of the display-volume comparison equally.
       const delta = new Float32Array(v.length);
       for (let i = 0; i < v.length; i++) delta[i] = v[i] - anchor[i];
-      thighPress.set(v, { delta, load });
+      flankPress.set(v, { delta, load });
     }
   }
   const clear = !partner || resolvePalm(v, rig, partner, masks, shape);
@@ -1008,7 +1008,7 @@ function refinement(indices: ArrayLike<number>, chart: Float32Array) {
 }
 // A pose evaluation owns a fresh vertex buffer. Unloaded controls, copied
 // meshes and unrelated renders must not inherit a previous frame's dent.
-const thighPress = new WeakMap<Float32Array, { delta: Float32Array; load: number[] }>();
+const flankPress = new WeakMap<Float32Array, { delta: Float32Array; load: number[] }>();
 export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   const { refine, displace, positions, triangles } = refinement(indices, chart);
   const contact = volumeConstraint(positions, triangles, true);
@@ -1018,12 +1018,18 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   for (let i = 0; i < positions.length; i += 3) {
     const x = Math.abs(positions[i]),
       y = positions[i + 1];
+    // Use a separate return region above the pelvis for hand contact
+    // on the abdomen. Keep the navel, spine and hip fold stationary.
+    const thigh = y < -0.08;
     const w =
       MathUtils.smoothstep(x, 0.035, 0.085) *
-      MathUtils.smoothstep(y, -0.4, -0.3) *
-      (1 - MathUtils.smoothstep(y, -0.17, -0.08));
+      (thigh
+        ? MathUtils.smoothstep(y, -0.4, -0.3) * (1 - MathUtils.smoothstep(y, -0.17, -0.08))
+        : MathUtils.smoothstep(y, 0, 0.075) *
+          (1 - MathUtils.smoothstep(y, 0.15, 0.23)) *
+          (1 - MathUtils.smoothstep(x, 0.155, 0.19)));
     if (w) {
-      free.push(i, w, Number(positions[i] < 0));
+      free.push(i, w, Number(positions[i] < 0) + (thigh ? 0 : 2));
       area[i] = 1;
     }
   }
@@ -1087,7 +1093,7 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
     triangles,
     positions,
     update(input: Float32Array, shape?: Shape, seat: number | null = null, root?: Vector3) {
-      const press = shape && thighPress.get(input);
+      const press = shape && flankPress.get(input);
       let sample = active;
       if (press && shape) {
         for (let i = 0; i < input.length; i += 3)
@@ -1106,7 +1112,7 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
       if (press) {
         // Loop smoothing removes volume, while normal relief on stretched
         // triangles adds it. Return the net difference on unloaded skin of
-        // the affected thigh, leaving the fingertip contact area alone.
+        // the affected regions, leaving the fingertip contact area alone.
         flux(positions, positions, offsets, area);
         const change = volume(positions, sample) - volume(before, sample);
         let derivative = 0;

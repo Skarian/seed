@@ -468,6 +468,7 @@ function lateralLayout({ asset }: Prepared) {
   const kinds = new Uint8Array(count),
     group = new Uint8Array(count),
     weight = new Float32Array(count);
+  const spread = new Float32Array(count);
   const membership = new Int8Array(count);
   const hinges = new Map<number, number>();
   for (let q = 0; q < count; q++) {
@@ -483,6 +484,14 @@ function lateralLayout({ asset }: Prepared) {
         ? 2
         : 0;
     kinds[q] = kind;
+    // Taper the compliant part of the flank before the central folds,
+    // ribs and knee. The hand and arm retain the original gradient.
+    if (!kind)
+      spread[q] =
+        MathUtils.smoothstep(z, -0.01, 0.065) *
+        MathUtils.smoothstep(x, 0.075, 0.126) *
+        MathUtils.smoothstep(y, -0.39, -0.265) *
+        (1 - MathUtils.smoothstep(y, 0.145, 0.21));
     const tip = /^finger([1-5])-3\./.exec(dominant[q]);
     if (tip) sides[side].tips[Number(tip[1]) - 1].push(i);
     if (x >= 0.042 && y <= 0.445 && y >= -0.45) {
@@ -592,6 +601,7 @@ function lateralLayout({ asset }: Prepared) {
     pending: new Uint32Array(count),
     mark: new Uint8Array(count),
     membership,
+    spread,
     sides,
     kinds,
     group,
@@ -843,7 +853,19 @@ export function lateralContact(
                 const j = pairs[e] + pairs[e + 1] - i,
                   a = j / 3;
                 if (membership[a] !== region || value <= sign * push[a]) continue;
-                const limit = value - 0.66 * p.fromArray(v, j).distanceTo(q.fromArray(v, i));
+                // Carry lateral compression around the front curve. The
+                // tissue ahead of the contact shares the load before the
+                // deepest point arrives. Confine deeper loads to keep the
+                // crease free. Never relax the obstacle bound.
+                const forward = lap
+                  ? 0
+                  : layout.spread[a] *
+                    MathUtils.smoothstep(chart[j + 2] - chart[i + 2], -0.01, 0.01);
+                const limit =
+                  value -
+                  (0.66 -
+                    0.46 * forward * (1 - MathUtils.smoothstep(value / scale, 0.022, 0.055))) *
+                    p.fromArray(v, j).distanceTo(q.fromArray(v, i));
                 if (limit <= sign * push[a]) continue;
                 if (!mark[a]) {
                   mark[a] = 1;
@@ -862,10 +884,10 @@ export function lateralContact(
           }
           for (const i of list) {
             let move = push[i / 3] * alpha;
-            if (pressure && !lap && sign < 0 && chart[i + 1] < -0.04) {
+            if (pressure && !lap && sign < 0 && chart[i + 1] < 0.2) {
               const bound = Math.min(move, pressure.get(i) ?? 0);
               if (bound < -0.00015 * scale) pressure.set(i, bound);
-              const residual = (move - bound) * MathUtils.smoothstep(-chart[i + 1], 0.04, 0.125);
+              const residual = (move - bound) * MathUtils.smoothstep(-chart[i + 1], -0.2, 0.125);
               moving?.(residual);
               move -= residual;
               // Keep the instantaneous volume mask intact when no
@@ -941,6 +963,13 @@ export function lateralContact(
       dst[i + 2] = z / list.length;
     }
   }
+  // Diffusion can carry the return past its original mask. Keep
+  // displaced volume out of the knee crease on a bent leg.
+  for (const i of mobile)
+    if (chart[i + 1] < -0.36)
+      p.fromArray(direction, i)
+        .multiplyScalar(MathUtils.smoothstep(chart[i + 1], -0.43, -0.36))
+        .toArray(direction, i);
   // Release the lower row along the torso before returning volume.
   // Route the return away from the crease so it cannot re-close the fold.
   const up = rig.position('spine03').sub(root).normalize();
@@ -1030,6 +1059,10 @@ export function lateralContact(
     for (let t = 0; t < bridge.length; t += 5) {
       const i = mobile[bridge[t]];
       p.fromArray(area, i).lerp(q.fromArray(v, i), compression).toArray(v, i);
+      // Do not return displaced volume through the fold just opened.
+      p.fromArray(direction, i)
+        .multiplyScalar(1 - compression * bridge[t + 1])
+        .toArray(direction, i);
     }
   }
   const vol = new Float64Array(6),
