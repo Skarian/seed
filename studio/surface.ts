@@ -431,7 +431,7 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
     p.fromArray(v, i);
     const d = Math.min(p.distanceToSquared(wrists[0].wrist), p.distanceToSquared(wrists[1].wrist));
     if (d < (radius + 0.058 * scale) ** 2) near = true;
-    if (d < (radius + 0.19 * scale) ** 2) mobile.push(i);
+    if (d < (radius + 0.25 * scale) ** 2) mobile.push(i);
   }
   if (!near) return true;
   let mesh = contactSkin.get(chart);
@@ -453,10 +453,17 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
     if (!pass) baseline.set(x);
     let depth = 0;
     for (const { wrist, axis, pole, elbow } of wrists) {
-      let best = (radius + 0.012 * scale) ** 2;
+      let best = (pass ? radius + 0.012 * scale : 0.06 * scale) ** 2;
       const q = new Vector3(),
         n = new Vector3();
+      const reach = pass ? radius + 0.012 * scale : 0.065 * scale;
+      const lo = wrist.y - reach,
+        hi = wrist.y + reach;
       for (let j = 0; j < mesh.end; j += 3) {
+        const y0 = x[3 * f[j] + 1],
+          y1 = x[3 * f[j + 1] + 1],
+          y2 = x[3 * f[j + 2] + 1];
+        if ((y0 < lo && y1 < lo && y2 < lo) || (y0 > hi && y1 > hi && y2 > hi)) continue;
         tri.a.fromArray(x, 3 * f[j]);
         tri.b.fromArray(x, 3 * f[j + 1]);
         tri.c.fromArray(x, 3 * f[j + 2]);
@@ -471,11 +478,58 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
         q.copy(p);
         tri.getNormal(n);
       }
-      if (!n.lengthSq()) {
-        if (pass === 0) axis.setScalar(0);
+      // Resolve the arm against the incoming skin before narrowing the
+      // search to the wrist. The contact frame is fixed for the solve.
+      if (!pass) {
+        if (axis.lengthSq() < 1e-14) continue;
+        axis.normalize();
+        const dir = arm.subVectors(elbow, wrist).normalize();
+        const tilt = axis.dot(dir);
+        const load =
+          (1 - MathUtils.smoothstep(Math.sqrt(best) / scale, 0.029, 0.057)) *
+          (1 - MathUtils.smoothstep(tilt, -0.1, 0.35)) *
+          MathUtils.smoothstep(tilt, -0.98, -0.75);
+        if (!load) continue;
+        const push = axis.clone().addScaledVector(dir, -tilt).normalize();
+        const cross = push.clone().cross(dir);
+        const tangent = dir.clone().addScaledVector(axis, -tilt).normalize();
+        // Let the flank slide around a tapered forearm. Integrate in
+        // short steps to avoid folding the skin across the contact line.
+        const slide = push
+          .clone()
+          .addScaledVector(axis, -0.81 * push.dot(axis))
+          .normalize();
+        for (const i of mobile) {
+          const weight = (load * MathUtils.smoothstep(masks[(4 * i) / 3], 0.001, 0.14)) / 5;
+          for (let j = 0; j < 5; j++) {
+            p.fromArray(v, i).sub(wrist);
+            const along = p.dot(dir),
+              h = p.dot(axis);
+            const radial = Math.max(0, p.lengthSq() - h * h);
+            const heel =
+              weight *
+              MathUtils.clamp(h + 1.45 * radius, 0, 0.018 * scale) *
+              MathUtils.smoothstep(-p.dot(tangent), 0, 0.025 * scale) *
+              Math.max(0, 1 - radial / (0.136 * scale) ** 2) ** 4;
+            const reach = radius * (0.034 / 0.022) + 0.09 * along;
+            const travel =
+              weight *
+              MathUtils.clamp(1.8 * (reach + p.dot(push)), 0, 0.06 * scale) *
+              MathUtils.smoothstep(along, 0.01 * scale, 0.064 * scale) *
+              (1 - MathUtils.smoothstep(along, 0.13 * scale, 0.205 * scale)) *
+              Math.max(0, 1 - (p.dot(cross) / (0.128 * scale)) ** 2) ** 4;
+            if (!heel && !travel) break;
+            depth = Math.max(depth, heel, travel);
+            p.fromArray(v, i)
+              .addScaledVector(axis, -heel)
+              .addScaledVector(slide, -travel)
+              .toArray(v, i);
+          }
+        }
         continue;
       }
-      if (!pass || !axis.lengthSq()) {
+      if (!n.lengthSq()) continue;
+      if (pass === 1 || !axis.lengthSq()) {
         if (!axis.lengthSq()) axis.copy(n);
         axis.normalize();
         pole.copy(wrist).addScaledVector(axis, away.subVectors(q, wrist).dot(axis));
@@ -485,33 +539,23 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
       if (overlap <= 0) continue;
       depth = Math.max(depth, overlap);
       arm.subVectors(elbow, wrist).normalize();
-      // Spread the initial load down the forearm only when it lies along
-      // or enters the skin. Later iterations resolve the wrist residual.
+      // Broaden the first wrist correction at shallow approach angles.
       const tilt = arm.dot(axis);
       arm.addScaledVector(axis, -tilt);
-      const pressure = pass
-        ? 0
-        : MathUtils.smoothstep(arm.length(), 0.12, 0.55) *
-          (1 - MathUtils.smoothstep(tilt, -0.12, 0.37));
-      arm.normalize();
+      const pressure =
+        pass > 1
+          ? 0
+          : MathUtils.smoothstep(arm.length(), 0.12, 0.55) *
+            (1 - MathUtils.smoothstep(tilt, -0.12, 0.37));
       const step = Math.min(0.015 * scale, overlap);
       for (const i of mobile) {
         p.fromArray(v, i).sub(pole);
         const d2 = p.addScaledVector(axis, -p.dot(axis) * 0.7).lengthSq();
-        const along = Math.max(0, p.dot(arm));
-        const radial = Math.max(0, d2 - along * along);
-        const load =
-          1.3 *
-          pressure *
-          MathUtils.smoothstep(along, 0, 0.06 * scale) *
-          (1 - MathUtils.smoothstep(along, 0.055 * scale, 0.165 * scale)) *
-          Math.max(0, 1 - radial / (5.6 * width * width)) ** 4;
         const palm = Math.max(0, 1 - d2 / (4 * width * width * (1 + 2.86 * pressure))) ** 4;
-        if (!palm && !load) continue;
+        if (!palm) continue;
         const weight = MathUtils.smoothstep(masks[4 * (i / 3)], 0, 0.27);
-        const travel = step * weight * (palm + load * (1 - palm));
-        p.addScaledVector(arm, (-along * load) / (load + 0.15))
-          .addScaledVector(axis, -p.dot(axis))
+        const travel = step * weight * palm;
+        p.addScaledVector(axis, -p.dot(axis))
           .multiplyScalar((0.24 * travel) / width)
           .addScaledVector(axis, -travel);
         v[i] += p.x;
@@ -519,7 +563,40 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
         v[i + 2] += p.z;
       }
     }
-    if (!pass && !depth) return true;
+    if (!pass) {
+      // Smooth displacement only. Avoid changing the contact point or
+      // selecting a different stencil as the arm slides over the body.
+      if (depth) {
+        const { adjacent, pairs } = rig.prepared.asset;
+        for (let k = 0; k < 3; k++) {
+          for (let j = 0; j < source.length; j += 3) {
+            const i = source[j];
+            local[j] = v[i];
+            local[j + 1] = v[i + 1];
+            local[j + 2] = v[i + 2];
+            if (masks[(4 * i) / 3] <= 0.001) continue;
+            p.fromArray(start, i);
+            const distance = Math.min(p.distanceTo(wrists[0].wrist), p.distanceTo(wrists[1].wrist));
+            const weight =
+              0.72 *
+              MathUtils.smoothstep(distance / scale, 0.022, 0.068) *
+              MathUtils.smoothstep(masks[(4 * i) / 3], 0.001, 0.08);
+            if (!weight) continue;
+            const edges = adjacent[i / 3];
+            for (let a = 0; a < 3; a++) {
+              let sum = 0;
+              for (const e of edges) {
+                const index = pairs[e] + pairs[e + 1] - i + a;
+                sum += v[index] - start[index];
+              }
+              local[j + a] += weight * (sum / edges.length - (v[i + a] - start[i + a]));
+            }
+          }
+          for (let j = 0; j < source.length; j++) v[source[j]] = local[j];
+        }
+      }
+      continue;
+    }
     // The abdomen shares one pressure across its two flanks. Measure
     // the swept volume after relief and refine its return direction
     // through the same stencil. Keep pressure off the loaded skin.

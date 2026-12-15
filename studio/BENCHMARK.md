@@ -213,3 +213,20 @@ Mean of the per-load peak embedded depth, mm. Twelve development loads on six bu
 - Extending every projection down the forearm overcorrected near the wrist. A wider first step alone lost up to 386 mL of displayed volume on build 16. Sharing return pressure across the abdomen restored the base mesh to within 1 mL there, yet display relief and subdivision still added about 50 mL. The retained solve integrates swept volume directly on the subdivided contact patch including relief and projects a smooth flank return through the subdivision stencil. Peak whole-body volume difference from the unloaded display is 8.21 mL development and 2.51 mL validation, including changes before this stage. Both exceed some prior results. The earlier wrist slide test still holds its 2 mL gate.
 - All 18 forearm peaks decreased versus 6258517, but build 16 still embeds 52.7 mm at full load. The forearm enters the torso at a steep angle. The wrist sphere can clear even with severe clipping farther up the arm. A pressure field inferred from wrist tilt cannot independently resolve the elbow. Actual contact remains a blocking defect.
 - The locked benchmark retained all four silhouette targets, zero crossing cases and development/validation mean wrist proxy error of 0.0018/0.0054 mm. All 205 studio tests passed and typecheck passed. After strengthening the slide test, that test passed again and failed against 6258517. The 60 mm forearm section yielded 14.6 mm versus 4.9 mm. The new bounds are a regression guard, not measured human tissue. Mobile timing and visual sign-off remain pending.
+
+### Independent forearm and heel pass (arm40)
+
+The shoulder and wrist on the nine frozen poses permit an elbow swivel in principle. The actual elbow is 113–166 mm behind the wrist along the press direction. The geometric maximum is 53–66 mm in front, ignoring joint limits. A swivel to that extreme would change the reference pose. All joints stay fixed. The new prepass samples a tapered forearm in the incoming tangent frame and sweeps the heel and forearm separately. A wrist correction follows. This only engages near the wrist. It does not cover independent elbow, finger or partner torso collisions.
+
+Use the arm9 diagnostic command above. Same two loads per actor. Local viewer arm40.html compares 2957927 with this change. The arm cut was identical in all 18 pairs. The two full-load views isolate the partner arm, with a hide option for inspecting the receiving surface.
+
+| Mean peak embedded depth (mm) | 93272af | 2957927 | arm40 |
+| ----------------------------- | ------: | ------: | ----: |
+| Development hand              |   14.02 |    1.74 |  1.32 |
+| Development forearm           |   33.77 |   21.77 | 10.42 |
+| Validation hand               |   14.55 |    0.07 |  0.00 |
+| Validation forearm            |   29.52 |   16.36 |  6.67 |
+
+- Forearm peaks improved at all 18 loads over 2957927. Worst peaks remain 35.15 mm (build 16) and 10.17 mm (build 12). No embedded hand vertex was detected on validation. That does not certify triangle clearance. Whole-body volume drift peaked at 8.28 and 2.81 mL, slightly up from 8.21 and 2.50. The one-way response still has visible overlap.
+- A single strong displacement produced a diagonal crease on build 16. Five smaller steps and three passes smoothing displacement reduced the crease. A changing smoothing stencil produced 3.49 mm travel on a 1 mm slide. The final version uses fixed neighbours and fades near the wrist. No greater-than-90-degree normal changes were detected in sampled full-load abdominal triangles within 200 mm, but a local normal rotated nearly 80 degrees on build 22. Strong local strains remain a concern.
+- Added a 115-depth approach sweep to the existing slide and release test. Maximum vertex travel on 1 mm steps was 1.37 mm (previous 1.06 mm), within the 1.5 mm limit. Enclosed volume drift stayed below 0.78 mL there. Typecheck and all 205 tests passed. The frozen benchmark retained the four shape gains, zero crossing cases, and wrist proxy errors of 0.0015 and 0.0012 mm. No device, independent material or blind visual verdict.

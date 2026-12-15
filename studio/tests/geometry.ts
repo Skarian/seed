@@ -629,6 +629,22 @@ await test('a sliding wrist stays on the displayed abdomen and releases without 
   const origin = new Vector3().fromArray(positions, target);
   const unloaded = positions.slice();
   let previous: Float32Array | undefined;
+  function checkStep() {
+    let peak = 0;
+    if (previous)
+      for (let i = 0; i < positions.length; i += 3)
+        peak = Math.max(
+          peak,
+          Math.hypot(
+            positions[i] - previous[i],
+            positions[i + 1] - previous[i + 1],
+            positions[i + 2] - previous[i + 2],
+          ),
+        );
+    assert.ok(peak < 0.0015, 'peak travel ' + peak);
+    assert.ok(Math.abs(enclosed(positions, triangles) - volume) < 2, 'net volume drift above 2 mL');
+    previous = positions.slice();
+  }
   partner.apply(arm);
   for (const offset of [-4, -3, -2, -1, 0, 1, 2, 3, 4]) {
     const wrist = origin.clone().add(new Vector3(offset * 0.001, 0, radius - 0.012));
@@ -648,17 +664,6 @@ await test('a sliding wrist stays on the displayed abdomen and releases without 
       triangle.c.fromArray(positions, 3 * triangles[j + 2]);
       distance = Math.min(distance, triangle.closestPointToPoint(wrist, nearest).distanceTo(wrist));
     }
-    let peak = 0;
-    if (previous)
-      for (let i = 0; i < positions.length; i += 3)
-        peak = Math.max(
-          peak,
-          Math.hypot(
-            positions[i] - previous[i],
-            positions[i + 1] - previous[i + 1],
-            positions[i + 2] - previous[i + 2],
-          ),
-        );
     assert.ok(result.settled);
     if (offset === 0) {
       // The elbow points into the receiver. Six centimetres along its
@@ -680,9 +685,20 @@ await test('a sliding wrist stays on the displayed abdomen and releases without 
       assert.ok(count >= 4 && sum / count > 0.01 && sum / count < 0.022);
     }
     assert.ok(Math.abs(distance - radius) < 0.0005, 'surface clearance ' + (distance - radius));
-    assert.ok(peak < 0.0015, 'peak travel ' + peak);
-    assert.ok(Math.abs(enclosed(positions, triangles) - volume) < 2, 'net volume drift above 2 mL');
-    previous = positions.slice();
+    checkStep();
+  }
+  // Sweep through the forearm, heel and wrist pressure transitions.
+  // A changing smoothing neighbourhood can pop even at a slow approach.
+  previous = undefined;
+  arm.position[0] += origin.x - partner.position('wrist.R').x;
+  const maximum = origin.z + radius;
+  for (let depth = -94; depth <= 20; depth++) {
+    arm.position[2] += maximum - depth * 0.001 - partner.position('wrist.R').z;
+    partner.apply(arm);
+    const contact = surface(prepared, rig, pose, mask, shape, false, undefined, partner);
+    assert.ok(contact.settled);
+    sub.update(contact.vertices, contact.settings);
+    checkStep();
   }
   arm.position[2] += 1;
   partner.apply(arm);
