@@ -300,6 +300,10 @@ await test('Fingertips clear the displayed outer thigh during an oblique press',
       assertClear('Body');
       const change = Math.abs(enclosed(sub.positions, sub.triangles) - initial);
       assert.ok(change < 1, 'volume drift in mL ' + change);
+      const first = sub.positions.slice();
+      sub.update(asset.chart);
+      sub.update(result.vertices, result.settings);
+      assert.deepEqual(sub.positions, first);
     }
   }
 });

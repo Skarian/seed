@@ -965,8 +965,10 @@ function refinement(indices: ArrayLike<number>, chart: Float32Array) {
     offsets.set([3 * a, 3 * b, 3 * c, 3 * d], 4 * i);
   }
   const positions = new Float32Array((count + edges.length) * 3);
-  function refine(input: Float32Array) {
-    for (let i = 0; i < count; i++) {
+  function refine(input: Float32Array, region?: { old: Uint32Array; edges: Uint32Array }) {
+    const oldCount = region?.old.length ?? count;
+    for (let j = 0; j < oldCount; j++) {
+      const i = region ? region.old[j] : j;
       const list = stencils[i];
       const weight = list.length === 3 ? 3 / 16 : 3 / (8 * list.length);
       let x = 0,
@@ -984,7 +986,11 @@ function refinement(indices: ArrayLike<number>, chart: Float32Array) {
       positions[p + 1] = input[p + 1] * keep + y * weight;
       positions[p + 2] = input[p + 2] * keep + z * weight;
     }
-    for (let i = 0, p = 3 * count; i < offsets.length; i += 4, p += 3) {
+    const end = region ? region.edges.length : offsets.length / 4;
+    for (let k = 0; k < end; k++) {
+      const edge = region ? region.edges[k] : k;
+      const i = edge * 4,
+        p = (count + edge) * 3;
       const a = offsets[i],
         b = offsets[i + 1],
         c = offsets[i + 2],
@@ -1028,9 +1034,43 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
       c = 3 * triangles[j + 2];
     if (area[a] || area[b] || area[c]) patch.push(a, b, c);
   }
+
   const offsets = Uint32Array.from(patch);
+  // Find every display point influenced by the typical contact region.
+  // Subdivision weights are positive, so refining a binary mask gives
+  // its exact support. Include one ring for the relief normal, another
+  // for incident volume triangles and a last ring for boundary normals.
+  const mask = new Float32Array(chart.length);
+  for (let i = 0; i < chart.length; i += 3)
+    if (Math.abs(chart[i]) < 0.51 && chart[i + 1] < 0.53 && chart[i + 1] > -0.6) mask[i] = 1;
+  area.fill(0);
+  refine(mask);
+  const region: number[] = [];
+  for (let ring = 0; ring < 3; ring++) {
+    for (let i = 0; i < triangles.length; i += 3) {
+      const a = triangles[i],
+        b = triangles[i + 1],
+        c = triangles[i + 2];
+      if (positions[3 * a] || positions[3 * b] || positions[3 * c]) {
+        area[3 * a] = area[3 * b] = area[3 * c] = 1;
+        if (ring === 1) region.push(a, b, c);
+      }
+    }
+    positions.set(area);
+  }
+  const old: number[] = [],
+    edges: number[] = [];
+  for (let i = 0; i < positions.length; i += 3)
+    if (area[i]) {
+      if (i < chart.length) old.push(i / 3);
+      else edges.push((i - chart.length) / 3);
+    }
+  const partial = { old: Uint32Array.from(old), edges: Uint32Array.from(edges) };
+  const active = Uint32Array.from(region);
+  refine(chart);
+
   // Six times signed volume, matching the scale of the flux gradient.
-  function volume(v: Float32Array) {
+  function volume(v: Float32Array, triangles: Uint32Array) {
     let sum = 0;
     for (let j = 0; j < triangles.length; j += 3) {
       const a = 3 * triangles[j],
@@ -1048,9 +1088,15 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
     positions,
     update(input: Float32Array, shape?: Shape, seat: number | null = null, root?: Vector3) {
       const press = shape && thighPress.get(input);
+      let sample = active;
       if (press && shape) {
+        for (let i = 0; i < input.length; i += 3)
+          if (!mask[i] && (press.delta[i] || press.delta[i + 1] || press.delta[i + 2])) {
+            sample = triangles;
+            break;
+          }
         for (let i = 0; i < input.length; i++) before[i] = input[i] - press.delta[i];
-        refine(before);
+        refine(before, sample === active ? partial : undefined);
         displace(positions, shape);
         before.set(positions);
       }
@@ -1062,7 +1108,7 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
         // triangles adds it. Return the net difference on unloaded skin of
         // the affected thigh, leaving the fingertip contact area alone.
         flux(positions, positions, offsets, area);
-        const change = volume(positions) - volume(before);
+        const change = volume(positions, sample) - volume(before, sample);
         let derivative = 0;
         for (let j = 0; j < free.length; j += 3) {
           const i = free[j],
