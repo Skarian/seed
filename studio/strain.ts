@@ -160,6 +160,12 @@ export function separate(
   }
 }
 
+// Shared material coordinates and scratch buffers for the two adductors.
+const saddles = new WeakMap<
+  Float32Array,
+  { rows: number[]; start: Float32Array; next: Float32Array }
+>();
+
 // A plane following corresponding points on both femurs separates inner
 // thigh tissue. Carry the final guard past the knee. This leaves the
 // pose and skeleton untouched when an artist brings the legs together.
@@ -244,6 +250,100 @@ export function innerThighs(
     v[i + 1] += dy * shift;
     v[i + 2] += dz * shift;
   }
+  if (clearance) return;
+  // In a stride, opposite points on the two thighs can belong to very
+  // different rest rows. Project onto a common section of the posed legs.
+  // Relax the shared root during projection, before volume recovery.
+  let patch = saddles.get(chart);
+  if (!patch) {
+    const rows: number[] = [];
+    const ramp = MathUtils.smoothstep;
+    for (let i = 0; i < chart.length; i += 3) {
+      const x = Math.abs(chart[i]),
+        y = -chart[i + 1],
+        z = Math.abs(chart[i + 2]);
+      const fair =
+        ramp(y, 0.04, 0.105) *
+        (1 - ramp(y, 0.156, 0.225)) *
+        (1 - ramp(x, 0.034, 0.081)) *
+        (1 - ramp(z, 0.05, 0.109));
+      const w =
+        ramp(y, 0.06, 0.121) *
+        (1 - ramp(y, 0.405, 0.46)) *
+        ramp(x, 0, 0.009) *
+        (1 - ramp(x, 0.09, 0.15)) *
+        (1 - ramp(z, 0.073, 0.12));
+      if (!w && !fair) continue;
+      const pad = 0.003 + 0.007 * ramp(x, 0, 0.04) * (1 - ramp(y, 0.09, 0.18));
+      rows.push(i, w, 0.7 * fair, ramp(y, 0.055, 0.18), pad);
+    }
+    patch = { rows, start: new Float32Array(rows.length), next: new Float32Array(rows.length) };
+    saddles.set(chart, patch);
+  }
+  const { rows, start, next } = patch;
+  const across = left.clone().sub(right),
+    turn = axisL.clone().sub(axisR),
+    normal = new Vector3();
+  let depth = 0;
+  for (let j = 0; j < rows.length; j += 5) {
+    const i = rows[j],
+      x = Math.abs(chart[i]),
+      y = -chart[i + 1];
+    if (x < 0.018 || x > 0.092 || y < 0.122 || y > 0.38) continue;
+    const h = MathUtils.clamp(point.fromArray(v, i).sub(mid).dot(path) * invLength, 0, 1);
+    normal.copy(across).addScaledVector(turn, h).normalize();
+    depth = Math.max(
+      depth,
+      -Math.sign(chart[i]) * rows[j + 1] * point.addScaledVector(path, -h).dot(normal),
+    );
+  }
+  // A fast stride can unload 5 mm in one 120 Hz tick. Limit the slope
+  // of the response. Full projection can open a gap under compression.
+  // As knee spacing closes relative to hip spacing along the pelvic
+  // axis, the legs can bear against each other over the full patch.
+  const convergence = -turn.dot(across) / Math.max(1e-8, across.lengthSq());
+  const load = MathUtils.lerp(
+    0.88 * Math.tanh(depth / (0.015 * scale)),
+    MathUtils.smoothstep(depth / scale, 0, 0.018),
+    MathUtils.smoothstep(convergence, 0.1, 0.45),
+  );
+  if (!load) return;
+  const { adjacent, pairs } = rig.prepared.asset;
+  for (let j = 0; j < rows.length; j += 5) point.fromArray(v, rows[j]).toArray(start, j);
+  for (let pass = 0; pass < 12; pass++) {
+    for (let j = 0; j < rows.length; j += 5) {
+      const i = rows[j];
+      point.fromArray(v, i);
+      if (rows[j + 2]) {
+        const ring = adjacent[i / 3];
+        normal.set(0, 0, 0);
+        for (const k of ring) {
+          const n = pairs[k] + pairs[k + 1] - i;
+          normal.x += v[n];
+          normal.y += v[n + 1];
+          normal.z += v[n + 2];
+        }
+        point.lerp(normal.multiplyScalar(1 / ring.length), rows[j + 2]);
+      }
+      const h = MathUtils.clamp(point.sub(mid).dot(path) * invLength, 0, 1);
+      normal
+        .copy(across)
+        .addScaledVector(turn, h * rows[j + 3])
+        .normalize()
+        .multiplyScalar(Math.sign(chart[i]));
+      const gap = point.dot(normal) - path.dot(normal) * h;
+      point.add(mid).addScaledVector(normal, rows[j + 1] * Math.max(0, rows[j + 4] * scale - gap));
+      normal.fromArray(start, j);
+      point
+        .sub(normal)
+        .clampLength(0, 0.032 * scale)
+        .add(normal)
+        .toArray(next, j);
+    }
+    for (let j = 0; j < rows.length; j += 5) point.fromArray(next, j).toArray(v, rows[j]);
+  }
+  for (let j = 0; j < rows.length; j += 5)
+    point.fromArray(start, j).lerp(normal.fromArray(next, j), load).toArray(v, rows[j]);
 }
 
 // Estimate two support planes from the skin above and below the fold.

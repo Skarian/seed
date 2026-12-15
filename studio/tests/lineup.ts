@@ -307,6 +307,28 @@ await test('Fingertips clear the displayed outer thigh during an oblique press',
     }
   }
 });
+await test('Staggered thighs close without crossing or losing bulk through the stride', () => {
+  for (const weight of [0.55, 0.78, 1]) {
+    const shape = { ...defaults, gender: 1, weight, thighs: 0.7, adipose: 0.33 };
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    const volumes = [];
+    for (const turn of [0, -5, -9, -12, -16, -20]) {
+      let pose = presetPose();
+      for (const [key, angles] of Object.entries({
+        'upperleg01.L': [-16, 5, turn],
+        'upperleg01.R': [-8, 4, turn - 5],
+        'lowerleg01.L': [105, 13, 9],
+        'lowerleg01.R': [32, 0, 2],
+      }))
+        pose = rig.setAngles(pose, key, angles, false);
+      const result = surface(prepared, rig, pose, mask, shape, false);
+      sub.update(result.vertices, result.settings);
+      assertClear('Body');
+      volumes.push(enclosed(sub.positions, sub.triangles));
+    }
+    assert.ok(Math.max(...volumes) - Math.min(...volumes) < 65);
+  }
+});
 await test('Pressure release is independent of tick subdivision and settles without a long tail', () => {
   for (const height of [155, 195]) {
     const shape = { ...defaults, height };
