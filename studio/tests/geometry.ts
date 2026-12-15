@@ -22,6 +22,7 @@ import { applyBuild, readStudy, initial } from '../study.ts';
 import { prepare } from '../cast.ts';
 import { tissueContact, touching } from '../contacts.ts';
 import { defaults } from '../panel.ts';
+import { body } from '../creator.ts';
 
 trial.contact = trial.joints = process.argv.includes('--candidate');
 for (const [i, { label, target }] of config.survey.entries()) {
@@ -393,6 +394,36 @@ await test('seat controls move the lower pad monotonically without affecting the
         assert.ok(n && sum / n > previous, key + ' at ' + j / 10);
         previous = sum / n;
       }
+    }
+  }
+});
+
+await test('the elbow clears the rising thigh and shoulder folds stay open in a squat', () => {
+  const builds = [
+    body(0, 190, [1, 0.6, 0, 1, 0.9, 0.9, -0.5, 0.7, 0.8, 0.6, 0.6, 0.4, 0.7, 0.1, 0, -0.4]),
+    body(
+      1,
+      162,
+      [0.9, 0.5, -0.8, 0.3, 0.4, 0.5, -0.1, 0.2, 0.7, 0.7, -0.6, 0.4, 0.6, -0.5, -0.6, -0.5],
+    ),
+  ];
+  for (const shape of builds) {
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    for (const t of [0.5, 0.75, 0.9, 0.98, 1]) {
+      const joints: Record<string, number[]> = { spine03: [21 * t] };
+      for (const side of ['L', 'R']) {
+        const turn = side === 'L' ? t : -t;
+        joints['upperleg01.' + side] = [-90 * t, 0, 15 * turn];
+        joints['lowerleg01.' + side] = [118 * t];
+        joints['foot.' + side] = [-28 * t];
+        joints['upperarm01.' + side] = [-62 * t, 0, 10 * turn];
+      }
+      const pose = compose(prepared, { name: 'Squat', group: 'Standing', joints }, shape, mask);
+      const { vertices, unloaded } = surface(prepared, rig, pose, mask, shape, false);
+      const { triangles } = asset.arrays;
+      assert.ok(Math.abs(enclosed(vertices, triangles) - enclosed(unloaded, triangles)) < 2);
+      sub.update(vertices, shape);
+      assertClear('Body');
     }
   }
 });

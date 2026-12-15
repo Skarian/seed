@@ -443,6 +443,7 @@ function lateralLayout({ asset }: Prepared) {
     arm: [] as number[],
     body: [] as number[],
     fold: [] as number[],
+    groin: [] as number[],
     hinges: [] as number[],
   }));
   const kinds = new Uint8Array(count),
@@ -456,7 +457,7 @@ function lateralLayout({ asset }: Prepared) {
       y = chart[i + 1],
       z = chart[i + 2],
       side = Number(chart[i] < 0);
-    const { arm, body, fold } = sides[side];
+    const { arm, body, fold, groin } = sides[side];
     const kind = /^(upperarm|lowerarm)/.test(dominant[q])
       ? 1
       : /^(wrist|metacarpal|finger)/.test(dominant[q])
@@ -468,8 +469,11 @@ function lateralLayout({ asset }: Prepared) {
       membership[q] = kind === 2 ? 0 : (kind ? 1 : -1) * (side + 1);
     }
     const influence =
-      1 - ((x - 0.16) / 0.049) ** 2 - ((y - 0.392) / 0.045) ** 2 - ((z + 0.016) / 0.076) ** 2;
+      1 - ((x - 0.16) / 0.065) ** 2 - ((y - 0.392) / 0.065) ** 2 - ((z + 0.016) / 0.076) ** 2;
     if (influence > 0) fold.push(i, influence);
+    const crease =
+      1 - ((x - 0.12) / 0.096) ** 2 - ((y + 0.044) / 0.132) ** 2 - ((z - 0.092) / 0.073) ** 2;
+    if (crease > 0) groin.push(i, crease * MathUtils.smoothstep(x, 0.055, 0.087));
     group[q] = (kind ? 4 : y < 0.065 ? 2 : 0) + side;
     if (kind !== 2)
       weight[q] =
@@ -514,7 +518,8 @@ function lateralLayout({ asset }: Prepared) {
   }
   for (const side of sides) {
     for (const i of [...side.body, ...side.arm]) if (kinds[i / 3] !== 2) zone.add(i);
-    for (let j = 0; j < side.fold.length; j += 2) zone.add(side.fold[j]);
+    for (const patch of [side.fold, side.groin])
+      for (let j = 0; j < patch.length; j += 2) zone.add(patch[j]);
   }
   const subset: number[] = [];
   for (let i = 0; i < faces.length; i += 3)
@@ -543,6 +548,7 @@ function lateralLayout({ asset }: Prepared) {
     direction: new Float32Array(chart.length),
     work: new Float32Array(chart.length),
     push: new Float32Array(count),
+    vertical: new Float32Array(count),
   };
 }
 
@@ -557,7 +563,20 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
     layout = lateralLayout(prepared);
     lateralCache.set(chart, layout);
   }
-  const { sides, kinds, group, weight, faces, area, direction, work, push, mobile, links } = layout;
+  const {
+    sides,
+    kinds,
+    group,
+    weight,
+    faces,
+    area,
+    direction,
+    work,
+    push: lateral,
+    vertical,
+    mobile,
+    links,
+  } = layout;
   const { heads, next, outer, frontier, pending, mark, membership } = layout;
   const axis = rig.position('upperarm01.L').sub(rig.position('upperarm01.R')).normalize();
   // A twisted ribcage no longer supplies a separating axis for the pelvis.
@@ -577,16 +596,16 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
   // Project onto the plane perpendicular to the separating axis. Leave one
   // cell around the perimeter so the neighbour search is always in range.
   const root = rig.position('root');
-  const y0 = root.dot(dir),
-    z0 = root.dot(cross);
-  const bin = (point: Vector3) =>
-    128 * Math.max(1, Math.min(126, 64 + Math.floor((point.dot(dir) - y0) / cell))) +
+  const z0 = root.dot(cross);
+  const bin = (point: Vector3, plane: Vector3, y0: number) =>
+    128 * Math.max(1, Math.min(126, 64 + Math.floor((point.dot(plane) - y0) / cell))) +
     Math.max(1, Math.min(126, 64 + Math.floor((point.dot(cross) - z0) / cell)));
   const relief = prepared.relief;
-  push.fill(0);
+  lateral.fill(0);
+  vertical.fill(0);
   let active = false;
   for (const [id, side] of ['L', 'R'].entries()) {
-    const { arm, body, fold, hinges } = sides[id];
+    const { arm, body, fold, groin, hinges } = sides[id];
     const n = axis.clone().multiplyScalar(id ? -1 : 1);
     const origin = rig.position('upperarm01.' + side);
     const u = rig
@@ -598,144 +617,183 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
       .position('lowerleg01.' + side)
       .sub(rig.position('upperleg01.' + side))
       .normalize();
-    const angle = aligned * MathUtils.smoothstep(u.dot(down), 0.12, 0.36);
+    // When the upper arm swings forward, the axillary crease rolls under
+    // the deltoid. Reduce the lateral contact threshold through that turn.
+    const reach =
+      aligned *
+      MathUtils.smoothstep(u.dot(cross), 0.12, 0.46) *
+      MathUtils.smoothstep(u.dot(n), 0.02, 0.2);
+    const angle =
+      aligned * MathUtils.smoothstep(u.dot(down), 0.12 - 0.06 * reach, 0.36 - 0.09 * reach);
     const lower = MathUtils.smoothstep(leg.dot(down), 0.16, 0.39);
-    let deepest = -1;
-    if (angle) {
-      heads.fill(-1);
-      outer.fill(-Infinity);
-      for (const j of body) {
-        const key = bin(p.fromArray(v, j));
-        next[j / 3] = heads[key];
-        heads[key] = j;
-        outer[key] = Math.max(outer[key], p.dot(n));
-      }
-      for (const i of arm) {
-        const key = bin(p.fromArray(v, i)),
-          at = p.dot(n);
-        const blend =
-          angle *
-          (1 - MathUtils.smoothstep(chart[i + 1], 0.389, 0.414)) *
-          MathUtils.smoothstep(p.sub(origin).dot(n) / scale, -0.134, -0.087);
-        if (!blend) continue;
-        const frac =
-          kinds[i / 3] === 2 ? 0 : 0.36 * MathUtils.smoothstep(chart[i + 1], 0.125, 0.29);
-        const margin =
-          (0.008 +
-            (kinds[i / 3] === 2 ? 0.002 : 0) +
-            0.011 * model.settings.muscle * MathUtils.smoothstep(chart[i + 1], 0.18, 0.29)) *
-          scale;
-        for (let row = key - 128; row <= key + 128; row += 128)
-          for (let k = row - 1; k <= row + 1; k++) {
-            if (outer[k] < at - margin) continue;
-            for (let j = heads[k]; j !== -1; j = next[j / 3]) {
-              const dx = v[i] - v[j],
-                dy = v[i + 1] - v[j + 1],
-                dz = v[i + 2] - v[j + 2];
-              const gap = dx * n.x + dy * n.y + dz * n.z;
-              if (gap > margin || gap < -0.135 * scale) continue;
-              const radial = dx * dx + dy * dy + dz * dz - gap * gap;
-              if (radial > cell * cell) continue;
-              const influence =
-                blend *
-                (lower + (1 - lower) * MathUtils.smoothstep(chart[j + 1], 0.025, 0.105)) *
-                MathUtils.smoothstep(gap / scale, -0.135, -0.102);
-              if (!influence) continue;
-              if (Math.abs(chart[i] - chart[j]) > 0.07) {
-                // Allow for the display subdivision smoothing small relief details.
-                const depth = (relief[i / 3] + relief[j / 3]) / scale;
-                deepest = Math.max(
-                  deepest,
-                  (-gap - radial / (0.045 * scale)) / scale +
-                    depth * (0.75 + 0.25 * MathUtils.smoothstep(depth, 0.002, 0.006)) -
-                    (1 - influence) * 0.05,
-                );
+    const lapWeight = reach * (1 - MathUtils.smoothstep(leg.dot(down), -0.16, 0.23));
+    const hip = MathUtils.smoothstep(leg.dot(cross), 0.38, 0.8) * aligned;
+    // The forearm bears down onto a raised thigh. Project that contact
+    // along the torso rather than forcing the elbow past the outer thigh.
+    for (const lap of [false, true]) {
+      if (lap && !lapWeight) break;
+      const plane = lap ? axis : dir,
+        y0 = root.dot(plane);
+      const normal = lap ? dir : n,
+        push = lap ? vertical : lateral;
+      let deepest = -1;
+      if (lap || angle) {
+        heads.fill(-1);
+        outer.fill(-Infinity);
+        for (const j of body) {
+          if (lap && chart[j + 1] > -0.09) continue;
+          const key = bin(p.fromArray(v, j), plane, y0);
+          next[j / 3] = heads[key];
+          heads[key] = j;
+          outer[key] = Math.max(outer[key], p.dot(normal));
+        }
+        for (const i of arm) {
+          const key = bin(p.fromArray(v, i), plane, y0),
+            at = p.dot(normal);
+          const blend = lap
+            ? lapWeight * (1 - MathUtils.smoothstep(chart[i + 1], 0.255, 0.34))
+            : angle *
+              (1 - MathUtils.smoothstep(chart[i + 1], 0.389, 0.414)) *
+              MathUtils.smoothstep(p.sub(origin).dot(n) / scale, -0.134, -0.087);
+          if (!blend) continue;
+          const frac =
+            kinds[i / 3] === 2
+              ? 0
+              : lap
+                ? 0.4
+                : 0.36 * MathUtils.smoothstep(chart[i + 1], 0.125, 0.29);
+          const margin = lap
+            ? 0.017 * scale
+            : (0.008 +
+                (kinds[i / 3] === 2 ? 0.002 : 0) +
+                0.011 * model.settings.muscle * MathUtils.smoothstep(chart[i + 1], 0.18, 0.29)) *
+              scale;
+          for (let row = key - 128; row <= key + 128; row += 128)
+            for (let k = row - 1; k <= row + 1; k++) {
+              if (outer[k] < at - margin) continue;
+              for (let j = heads[k]; j !== -1; j = next[j / 3]) {
+                const dx = v[i] - v[j],
+                  dy = v[i + 1] - v[j + 1],
+                  dz = v[i + 2] - v[j + 2];
+                const gap = dx * normal.x + dy * normal.y + dz * normal.z;
+                if (gap > margin || gap < -0.135 * scale) continue;
+                const radial = dx * dx + dy * dy + dz * dz - gap * gap;
+                if (radial > cell * cell) continue;
+                const influence =
+                  blend *
+                  (lap
+                    ? MathUtils.smoothstep(-chart[j + 1], 0.09, 0.18)
+                    : lower + (1 - lower) * MathUtils.smoothstep(chart[j + 1], 0.025, 0.105)) *
+                  MathUtils.smoothstep(gap / scale, -0.135, -0.102);
+                if (!influence) continue;
+                if (lap || Math.abs(chart[i] - chart[j]) > 0.07) {
+                  // Allow for the display subdivision smoothing small relief details.
+                  const depth = (relief[i / 3] + relief[j / 3]) / scale;
+                  deepest = Math.max(
+                    deepest,
+                    (-gap - radial / (0.045 * scale)) / scale +
+                      depth * (0.75 + 0.25 * MathUtils.smoothstep(depth, 0.002, 0.006)) -
+                      (1 - influence) * 0.05 +
+                      (lap ? 0 : reach * 0.01),
+                  );
+                }
+                const move = (margin - gap - radial / (0.095 * scale)) * influence;
+                if (move <= 0) continue;
+                push[i / 3] = Math.max(push[i / 3], move * frac);
+                push[j / 3] = Math.min(push[j / 3], -move * (1 - frac));
               }
-              const move = (margin - gap - radial / (0.095 * scale)) * influence;
-              if (move <= 0) continue;
-              push[i / 3] = Math.max(push[i / 3], move * frac);
-              push[j / 3] = Math.min(push[j / 3], -move * (1 - frac));
+            }
+        }
+      }
+      // Ease through the initial skin clearance before applying the full compression margin.
+      const alpha = lap
+        ? MathUtils.smoothstep(deepest, -0.014, 0.004)
+        : 0.18 * MathUtils.smoothstep(deepest, 0, 0.00072) +
+          0.82 * MathUtils.smoothstep(deepest, 0, 0.004);
+      // A sharp reversal at the root can occur even when the rest of the arm clears.
+      const close = reach * MathUtils.smoothstep(deepest, -0.035, -0.012);
+      let amount = lap ? alpha : Math.max(alpha, close * 0.65);
+      for (let j = 0; !lap && j < hinges.length; j += 4) {
+        p.fromArray(v, hinges[j]);
+        q.fromArray(v, hinges[j + 1]).sub(p);
+        r.fromArray(v, hinges[j + 2])
+          .sub(p)
+          .cross(q)
+          .normalize();
+        s.fromArray(v, hinges[j + 3])
+          .sub(p)
+          .cross(q)
+          .normalize();
+        amount = Math.max(
+          amount,
+          MathUtils.smoothstep(r.dot(s), 0.93 - 0.63 * reach, 0.97 - 0.11 * close),
+        );
+      }
+      if (!amount && (lap || !hip)) continue;
+      if (!active) initial.set(v);
+      active = true;
+      if (alpha) {
+        // Bound displacement gradients without pulling the two surfaces back together.
+        for (const list of [arm, body]) {
+          const sign = list === arm ? 1 : -1;
+          // Only propagate from vertices whose bound changed on the last pass.
+          let size = 0;
+          for (const i of list) if (push[i / 3]) frontier[size++] = i;
+          const region = (id + 1) * sign;
+          for (let pass = 0; pass < 5 && size; pass++) {
+            let count = 0;
+            for (let h = 0; h < size; h++) {
+              const i = frontier[h],
+                value = sign * push[i / 3];
+              for (const e of adjacent[i / 3]) {
+                const j = pairs[e] + pairs[e + 1] - i,
+                  a = j / 3;
+                if (membership[a] !== region || value <= sign * push[a]) continue;
+                const limit = value - 0.66 * p.fromArray(v, j).distanceTo(q.fromArray(v, i));
+                if (limit <= sign * push[a]) continue;
+                if (!mark[a]) {
+                  mark[a] = 1;
+                  pending[count++] = j;
+                  work[j] = limit;
+                } else work[j] = Math.max(work[j], limit);
+              }
+            }
+            for (let h = 0; h < count; h++) {
+              const j = pending[h];
+              mark[j / 3] = 0;
+              push[j / 3] = sign * work[j];
+              frontier[h] = j;
+            }
+            size = count;
+          }
+          for (const i of list) {
+            const move = push[i / 3] * alpha;
+            v[i] += move * normal.x;
+            v[i + 1] += move * normal.y;
+            v[i + 2] += move * normal.z;
+          }
+        }
+      }
+      if (lap) continue;
+
+      for (const patch of [fold, groin]) {
+        for (let pass = 0; pass < 15; pass++) {
+          const power = patch === groin ? hip : pass < 4 ? amount : amount * reach;
+          if (!power) break;
+          for (let j = 0; j < patch.length; j += 2) {
+            const i = patch[j],
+              list = adjacent[i / 3];
+            for (let l = 0; l < 3; l++) {
+              let sum = 0;
+              for (const e of list) sum += v[pairs[e] + pairs[e + 1] - i + l];
+              work[i + l] = v[i + l] + power * patch[j + 1] * 0.78 * (sum / list.length - v[i + l]);
             }
           }
-      }
-    }
-    // Ease through the initial skin clearance before applying the full compression margin.
-    const alpha =
-      0.18 * MathUtils.smoothstep(deepest, 0, 0.00072) +
-      0.82 * MathUtils.smoothstep(deepest, 0, 0.004);
-    // A sharp reversal at the root can occur even when the rest of the arm clears.
-    let amount = alpha;
-    for (let j = 0; j < hinges.length; j += 4) {
-      p.fromArray(v, hinges[j]);
-      q.fromArray(v, hinges[j + 1]).sub(p);
-      r.fromArray(v, hinges[j + 2])
-        .sub(p)
-        .cross(q)
-        .normalize();
-      s.fromArray(v, hinges[j + 3])
-        .sub(p)
-        .cross(q)
-        .normalize();
-      amount = Math.max(amount, MathUtils.smoothstep(r.dot(s), 0.93, 0.97));
-    }
-    if (!amount) continue;
-    if (!active) initial.set(v);
-    active = true;
-    if (alpha) {
-      // Bound displacement gradients without pulling the two surfaces back together.
-      for (const list of [arm, body]) {
-        const sign = list === arm ? 1 : -1;
-        // Only propagate from vertices whose bound changed on the last pass.
-        let size = 0;
-        for (const i of list) if (push[i / 3]) frontier[size++] = i;
-        const region = (id + 1) * sign;
-        for (let pass = 0; pass < 5 && size; pass++) {
-          let count = 0;
-          for (let h = 0; h < size; h++) {
-            const i = frontier[h],
-              value = sign * push[i / 3];
-            for (const e of adjacent[i / 3]) {
-              const j = pairs[e] + pairs[e + 1] - i,
-                a = j / 3;
-              if (membership[a] !== region || value <= sign * push[a]) continue;
-              const limit = value - 0.66 * p.fromArray(v, j).distanceTo(q.fromArray(v, i));
-              if (limit <= sign * push[a]) continue;
-              if (!mark[a]) {
-                mark[a] = 1;
-                pending[count++] = j;
-                work[j] = limit;
-              } else work[j] = Math.max(work[j], limit);
-            }
+          for (let j = 0; j < patch.length; j += 2) {
+            const i = patch[j];
+            for (let l = 0; l < 3; l++) v[i + l] = work[i + l];
           }
-          for (let h = 0; h < count; h++) {
-            const j = pending[h];
-            mark[j / 3] = 0;
-            push[j / 3] = sign * work[j];
-            frontier[h] = j;
-          }
-          size = count;
         }
-        for (const i of list) {
-          const move = push[i / 3] * alpha;
-          v[i] += move * n.x;
-          v[i + 1] += move * n.y;
-          v[i + 2] += move * n.z;
-        }
-      }
-    }
-    for (let pass = 0; pass < 4; pass++) {
-      for (let j = 0; j < fold.length; j += 2) {
-        const i = fold[j],
-          list = adjacent[i / 3];
-        for (let l = 0; l < 3; l++) {
-          let sum = 0;
-          for (const e of list) sum += v[pairs[e] + pairs[e + 1] - i + l];
-          work[i + l] = v[i + l] + amount * fold[j + 1] * 0.78 * (sum / list.length - v[i + l]);
-        }
-      }
-      for (let j = 0; j < fold.length; j += 2) {
-        const i = fold[j];
-        for (let l = 0; l < 3; l++) v[i + l] = work[i + l];
       }
     }
   }
@@ -750,10 +808,10 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
     if (!weight[a]) continue;
     p.fromArray(area, i).normalize();
     p.addScaledVector(axis, -p.dot(axis) * (kinds[a] ? 0.35 : 0.86));
-    p.multiplyScalar(weight[a] * (1 - MathUtils.smoothstep(Math.abs(push[a]), 0, 0.005))).toArray(
-      direction,
-      i,
-    );
+    p.multiplyScalar(
+      weight[a] *
+        (1 - MathUtils.smoothstep(Math.max(Math.abs(lateral[a]), Math.abs(vertical[a])), 0, 0.005)),
+    ).toArray(direction, i);
   }
   for (let k = 0; k < 4; k++) {
     const src = k % 2 ? work : direction,

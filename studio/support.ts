@@ -122,7 +122,9 @@ export function recline(rig: Rig, start: Pose, mask: Float32Array, s: Shape) {
   let pose = start;
   const axis = new Vector3(1, 0, 0);
   for (let pass = 0; pass <= 5; pass++) {
-    const { vertices: v } = surface(prepared, rig, pose, mask, s, false);
+    // Fit the skeleton against the uncompressed support surface. Local
+    // arm and hip pressure must not feed back into the floor pose.
+    const { unloaded: v } = surface(prepared, rig, pose, mask, s, false);
     let low = Infinity,
       base = Infinity,
       back = Infinity,
