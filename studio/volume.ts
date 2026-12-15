@@ -13,30 +13,37 @@ export function flux(
   area: Float32Array,
 ) {
   area.fill(0);
-  const u = new Vector3(),
-    v = new Vector3(),
-    p = new Vector3(),
-    q = new Vector3(),
-    base = new Vector3(),
-    n = new Vector3(),
-    d = new Vector3();
+
   for (let t = 0; t < faces.length; t += 3) {
     const a = faces[t],
       b = faces[t + 1],
       c = faces[t + 2];
-    base.fromArray(before, a);
-    u.fromArray(before, b).sub(base);
-    v.fromArray(before, c).sub(base);
-    base.fromArray(after, a);
-    p.fromArray(after, b).sub(base);
-    q.fromArray(after, c).sub(base);
-    n.crossVectors(u, v).add(d.crossVectors(p, q)).multiplyScalar(0.5);
-    n.addScaledVector(d.crossVectors(p.sub(u), q.sub(v)), -1 / 6);
+    const ux = before[b] - before[a],
+      uy = before[b + 1] - before[a + 1],
+      uz = before[b + 2] - before[a + 2],
+      vx = before[c] - before[a],
+      vy = before[c + 1] - before[a + 1],
+      vz = before[c + 2] - before[a + 2],
+      px = after[b] - after[a],
+      py = after[b + 1] - after[a + 1],
+      pz = after[b + 2] - after[a + 2],
+      qx = after[c] - after[a],
+      qy = after[c + 1] - after[a + 1],
+      qz = after[c + 2] - after[a + 2];
+    const dx = px - ux,
+      ex = qx - vx,
+      dy = py - uy,
+      ey = qy - vy,
+      dz = pz - uz,
+      ez = qz - vz;
+    const nx = (uy * vz - uz * vy + (py * qz - pz * qy)) * 0.5 + (dy * ez - dz * ey) * (-1 / 6);
+    const ny = (uz * vx - ux * vz + (pz * qx - px * qz)) * 0.5 + (dz * ex - dx * ez) * (-1 / 6);
+    const nz = (ux * vy - uy * vx + (px * qy - py * qx)) * 0.5 + (dx * ey - dy * ex) * (-1 / 6);
     for (let j = t; j < t + 3; j++) {
       const i = faces[j];
-      area[i] += n.x;
-      area[i + 1] += n.y;
-      area[i + 2] += n.z;
+      area[i] += nx;
+      area[i + 1] += ny;
+      area[i + 2] += nz;
     }
   }
 }

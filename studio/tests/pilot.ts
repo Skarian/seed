@@ -10,7 +10,7 @@ import { defaults } from '../panel.ts';
 import { applyBuild } from '../study.ts';
 import { compose } from '../poses.ts';
 import { library } from '../library.ts';
-import { surface, yieldArm } from '../surface.ts';
+import { resolvePalm, surface, yieldArm } from '../surface.ts';
 import { evaluatePose, presetPose } from '../character/posing.ts';
 import type { Entry } from '../types.ts';
 
@@ -364,6 +364,23 @@ function evaluate(k: number, id: number) {
       if (partner && process.argv.includes('--arm')) {
         const receiver = sub.positions.slice();
         const otherBody = surface(other.prepared, other, arm, mask, shape, false);
+        if (pressure === load && process.argv.includes('--timing')) {
+          // Time only the paired correction from fixed unloaded bodies.
+          // Keep the input copies and the audit subdivision outside the timer.
+          const times = [];
+          for (let i = 0; i < 100; i++) {
+            const abdomen = base.vertices.slice(),
+              forearm = otherBody.vertices.slice();
+            const start = performance.now();
+            const settled = resolvePalm(abdomen, rig, other, mask, shape);
+            yieldArm(other, forearm, rig, shape, abdomen, mask);
+            const elapsed = performance.now() - start;
+            assert.ok(settled);
+            if (i >= 20) times.push(elapsed);
+          }
+          times.sort((a, b) => a - b);
+          console.log('TIMING', JSON.stringify({ id, medianMs: times[39], p95Ms: times[75] }));
+        }
         sub.update(otherBody.vertices, otherBody.settings);
         let armMl = 0;
         if (process.argv.includes('--paired')) {

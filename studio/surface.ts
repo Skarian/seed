@@ -425,6 +425,8 @@ function contactPatch(body: Prepared, tissue: Float32Array) {
     source,
     local,
     links,
+    weights: new Float64Array(local.length),
+    direction: new Float32Array(mesh.positions.length),
     restore: new Float32Array(local.length),
     area: new Float32Array(mesh.positions.length),
     baseline: new Float32Array(mesh.positions.length),
@@ -440,7 +442,13 @@ function contactPatch(body: Prepared, tissue: Float32Array) {
 
 // A wrist can enter between samples, and skin relaxation can erase the
 // indentation. Measure the residual against the same surface the artist sees.
-function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Array, shape: Shape) {
+export function resolvePalm(
+  v: Float32Array,
+  rig: Rig,
+  partner: Rig,
+  tissue: Float32Array,
+  shape: Shape,
+) {
   const { chart } = rig.prepared.asset;
   let mesh = contactSkin.get(chart);
   if (!mesh) {
@@ -455,14 +463,22 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Arr
   const wrists = ['L', 'R'].map((side) => ({
     wrist: partner.position('wrist.' + side),
     elbow: partner.position('lowerarm01.' + side),
+    near: false,
     axis: new Vector3(),
     pole: new Vector3(),
+    prior: 0,
+    travel: 0,
   }));
   const p = new Vector3();
   for (let i = 0; i < v.length; i += 3) {
     if (masks[4 * (i / 3)] < 0.001) continue;
     p.fromArray(v, i);
-    const d = Math.min(p.distanceToSquared(wrists[0].wrist), p.distanceToSquared(wrists[1].wrist));
+    const dl = p.distanceToSquared(wrists[0].wrist),
+      dr = p.distanceToSquared(wrists[1].wrist);
+    const d = Math.min(dl, dr);
+    const range = (radius + 0.2 * scale) ** 2;
+    if (dl < range) wrists[0].near = true;
+    if (dr < range) wrists[1].near = true;
     if (d < (radius + 0.086 * scale) ** 2) near = true;
     if (d < (radius + 0.25 * scale) ** 2) mobile.push(i);
   }
@@ -480,18 +496,23 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Arr
   // Diffuse vectors over connected skin. During indentation the central
   // contact is pinned. During return the boundary absorbs displacement.
   const diffuse = (recovery: boolean) => {
+    const weights = mesh.weights;
+    for (let j = 0; j < source.length; j += 3) {
+      const i = source[j],
+        m = masks[(i / 3) * 4];
+      let weight = 0.74 * MathUtils.smoothstep(m, 0.001, 0.065);
+      if (!recovery) {
+        p.fromArray(start, i);
+        const d = Math.min(p.distanceTo(wrists[0].wrist), p.distanceTo(wrists[1].wrist));
+        weight =
+          0.72 * MathUtils.smoothstep(d / scale, 0, 0.052) * MathUtils.smoothstep(m, 0.001, 0.08);
+      }
+      weights[j] = weight;
+    }
     for (let k = 0; k < (recovery ? 5 : 6); k++) {
       for (let j = 0; j < source.length; j += 3) {
-        const i = source[j],
-          edges = mesh.links[j / 3],
-          m = masks[(i / 3) * 4];
-        let weight = 0.74 * MathUtils.smoothstep(m, 0.001, 0.065);
-        if (!recovery) {
-          p.fromArray(start, i);
-          const d = Math.min(p.distanceTo(wrists[0].wrist), p.distanceTo(wrists[1].wrist));
-          weight =
-            0.72 * MathUtils.smoothstep(d / scale, 0, 0.052) * MathUtils.smoothstep(m, 0.001, 0.08);
-        }
+        const edges = mesh.links[j / 3],
+          weight = weights[j];
         for (let a = 0; a < 3; a++) {
           let sum = 0;
           for (const next of edges) if (next >= 0) sum += restore[next + a];
@@ -508,7 +529,9 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Arr
     const { triangles: f, positions: x } = mesh;
     if (!pass) baseline.set(x);
     let depth = 0;
-    for (const { wrist, axis, pole, elbow } of wrists) {
+    for (const probe of wrists) {
+      if (!probe.near) continue;
+      const { wrist, axis, pole, elbow } = probe;
       let best = (pass ? radius + 0.012 * scale : 0.086 * scale) ** 2;
       const q = new Vector3(),
         n = new Vector3();
@@ -520,9 +543,21 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Arr
           y1 = x[3 * f[j + 1] + 1],
           y2 = x[3 * f[j + 2] + 1];
         if ((y0 < lo && y1 < lo && y2 < lo) || (y0 > hi && y1 > hi && y2 > hi)) continue;
-        tri.a.fromArray(x, 3 * f[j]);
-        tri.b.fromArray(x, 3 * f[j + 1]);
-        tri.c.fromArray(x, 3 * f[j + 2]);
+        const a = 3 * f[j],
+          b = 3 * f[j + 1],
+          c = 3 * f[j + 2];
+        if (
+          (x[a] < wrist.x - reach && x[b] < wrist.x - reach && x[c] < wrist.x - reach) ||
+          (x[a] > wrist.x + reach && x[b] > wrist.x + reach && x[c] > wrist.x + reach) ||
+          (x[a + 2] < wrist.z - reach &&
+            x[b + 2] < wrist.z - reach &&
+            x[c + 2] < wrist.z - reach) ||
+          (x[a + 2] > wrist.z + reach && x[b + 2] > wrist.z + reach && x[c + 2] > wrist.z + reach)
+        )
+          continue;
+        tri.a.fromArray(x, a);
+        tri.b.fromArray(x, b);
+        tri.c.fromArray(x, c);
         tri.closestPointToPoint(wrist, p);
         const d = p.distanceToSquared(wrist);
         if (pass === 0) {
@@ -606,7 +641,17 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Arr
           ? 0
           : MathUtils.smoothstep(arm.length(), 0.12, 0.55) *
             (1 - MathUtils.smoothstep(tilt, -0.12, 0.37));
-      const step = Math.min(0.03 * scale, overlap) * (pass === 1 ? 0.84 : 1);
+
+      // After the broad first push, estimate the fraction of the last
+      // narrow correction that reached the displayed skin. Bound the
+      // secant step when the closest triangle changes.
+      const gain =
+        pass > 2 && probe.prior > overlap
+          ? MathUtils.clamp(probe.travel / (probe.prior - overlap), 1, 2.5)
+          : 1;
+      const step = Math.min(0.03 * scale, overlap) * (pass === 1 ? 0.84 : gain);
+      probe.prior = overlap;
+      probe.travel = step;
       for (const i of mobile) {
         p.fromArray(v, i).sub(pole);
         const d2 = p.addScaledVector(axis, p.dot(axis) * 0.32).lengthSq();
@@ -635,6 +680,10 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Arr
     // The abdomen shares one pressure across its two flanks. Measure
     // the swept volume after relief and refine its return direction
     // through the same stencil. Keep pressure off the loaded skin.
+    // Keep the first volume solve coupled to the broad press. Let
+    // subsequent small wrist corrections settle before integrating
+    // again, reserving the final three passes for volume and contact.
+    if (pass >= 2 && depth > 0.0001 * scale && pass < 7) continue;
     if (depth || pass === 1) mesh.update(v, shape);
     flux(baseline, x, faces, area);
     let error = 0;
@@ -670,12 +719,15 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, tissue: Float32Arr
           .multiplyScalar(w)
           .toArray(restore, j);
       }
-    if (pass === 1) diffuse(true);
-    mesh.refine(restore);
+    if (pass === 1) {
+      diffuse(true);
+      mesh.refine(restore);
+      mesh.direction.set(x);
+    }
     let slope = 0;
-    for (let j = 0; j < x.length; j++) slope += x[j] * area[j];
+    for (let j = 0; j < x.length; j++) slope += mesh.direction[j] * area[j];
     if (slope <= 1e-6) return false;
-    const amount = MathUtils.clamp(-error / slope, -0.012 * scale, 0.012 * scale);
+    const amount = MathUtils.clamp(-error / slope, -0.06 * scale, 0.06 * scale);
     for (let j = 0; j < source.length; j++) v[source[j]] += amount * restore[j];
   }
   return false;
@@ -767,6 +819,7 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   };
 }
 
+const forearms = new WeakMap<Float32Array, { side: string; vertices: number[] }[]>();
 // Fit a smooth pressure field along the forearm. Each transverse section
 // shortens along the load and widens across it with unit area determinant.
 export function yieldArm(
@@ -784,11 +837,22 @@ export function yieldArm(
     contactSkin.set(chart, mesh);
   }
   mesh.update(body, shape);
-  const { dominant } = arm.prepared.asset;
+
   const scale = arm.prepared.model.settings.height / 170;
   const p = new Vector3(),
     n = new Vector3();
-  for (const side of ['L', 'R']) {
+  const { asset } = arm.prepared;
+  let arms = forearms.get(asset.chart);
+  if (!arms) {
+    arms = ['L', 'R'].map((side) => ({
+      side,
+      vertices: asset.dominant.flatMap((bone, i) =>
+        bone.endsWith(side) && /^(lowerarm|wrist|metacarpal|finger)/.test(bone) ? [i] : [],
+      ),
+    }));
+    forearms.set(asset.chart, arms);
+  }
+  for (const { side, vertices } of arms) {
     const wrist = arm.position('wrist.' + side),
       axis = arm.position('lowerarm01.' + side).sub(wrist);
     const length = axis.length() / scale;
@@ -804,44 +868,64 @@ export function yieldArm(
       if (p.lengthSq() < 0.065 ** 2) samples.push({ t, r: p.clone() });
     }
     if (!samples.length) continue;
-    const points = [];
-    for (let i = 0; i < dominant.length; i++) {
-      const bone = dominant[i];
-      if (!bone.endsWith(side) || !/^(lowerarm|wrist|metacarpal|finger)/.test(bone)) continue;
+    // Only sections within 55 mm can contribute to the support radius.
+    // Preserve the original skin order for displacement accumulation.
+    const bins = Array.from(
+      { length: Math.ceil((length + 0.11) / 0.055) + 2 },
+      () => [] as number[],
+    );
+    const points: { i: number; t: number; r: Vector3; penalty: number }[] = [];
+    for (const i of vertices) {
       p.fromArray(skin, 3 * i)
         .sub(wrist)
         .multiplyScalar(1 / scale);
       const t = p.dot(axis);
       if (t < -0.09 || t > length) continue;
       p.addScaledVector(axis, -t);
-      if (p.lengthSq() < 0.09 ** 2) points.push({ i, t, r: p.clone() });
+      if (p.lengthSq() < 0.09 ** 2) {
+        const bin = Math.floor(t / 0.055) + 2;
+        bins[bin].push(points.length);
+        points.push({
+          i,
+          t,
+          r: p.clone(),
+          penalty: 0.06 * MathUtils.smoothstep(p.length(), 0.062, 0.09),
+        });
+      }
     }
+    let active = 0;
     for (const sample of samples) {
       const d = sample.r.length();
       n.copy(sample.r).normalize();
       let radius = 0;
-      for (const point of points) {
-        const dt = point.t - sample.t;
-        if (Math.abs(dt) < 0.055)
-          radius = Math.max(
-            radius,
-            Math.min(0.06, point.r.dot(n)) -
-              (dt * dt) / 0.05 -
-              0.06 * MathUtils.smoothstep(point.r.length(), 0.062, 0.09),
-          );
-      }
+      const bin = Math.floor(sample.t / 0.055) + 2;
+      for (let j = Math.max(0, bin - 1); j <= bin + 1; j++)
+        for (const index of bins[j]) {
+          const point = points[index];
+          const dt = point.t - sample.t;
+          if (Math.abs(dt) < 0.055)
+            radius = Math.max(
+              radius,
+              Math.min(0.06, point.r.dot(n)) - (dt * dt) / 0.05 - point.penalty,
+            );
+        }
       const influence =
         MathUtils.smoothstep(sample.t, -0.065, -0.025) *
         (1 - MathUtils.smoothstep(sample.t, length * 0.86, length)) *
         MathUtils.smoothstep(d, 0, 0.009) *
         (1 - MathUtils.smoothstep(d, 0.055, 0.065));
       sample.r.copy(n).multiplyScalar(-influence * MathUtils.clamp(radius - d - 0.0002, 0, 0.019));
+      if (sample.r.lengthSq()) samples[active++] = sample;
     }
+    samples.length = active;
+    if (!active) continue;
     for (const { i, t, r } of points) {
       n.setScalar(0);
       let weight = 0;
       for (const sample of samples) {
-        const w = Math.max(0, 1 - ((sample.t - t) / 0.057) ** 2) ** 3 * sample.r.lengthSq();
+        if (Math.abs(sample.t - t) >= 0.057) continue;
+        const a = 1 - ((sample.t - t) / 0.057) ** 2;
+        const w = a ** 3 * sample.r.lengthSq();
         n.addScaledVector(sample.r, w);
         weight += w;
       }

@@ -166,25 +166,36 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       return;
     }
     normals.fill(0);
-    const a = new Vector3(),
-      b = new Vector3(),
-      c = new Vector3();
     for (let i = 0; i < faces.length; i += 3) {
-      a.fromArray(v, faces[i]);
-      b.fromArray(v, faces[i + 1]);
-      c.fromArray(v, faces[i + 2]);
-      b.sub(a).cross(c.sub(a));
-      for (let k = 0; k < 3; k++) {
-        const j = faces[i + k];
-        normals[j] += b.x;
-        normals[j + 1] += b.y;
-        normals[j + 2] += b.z;
+      const a = faces[i],
+        b = faces[i + 1],
+        c = faces[i + 2];
+      const x = v[b] - v[a],
+        y = v[b + 1] - v[a + 1],
+        z = v[b + 2] - v[a + 2];
+      const u = v[c] - v[a],
+        w = v[c + 1] - v[a + 1],
+        h = v[c + 2] - v[a + 2];
+      const nx = y * h - z * w,
+        ny = z * u - x * h,
+        nz = x * w - y * u;
+      for (let k = i; k < i + 3; k++) {
+        const j = faces[k];
+        normals[j] += nx;
+        normals[j + 1] += ny;
+        normals[j + 2] += nz;
       }
     }
     for (let i = 0; i < marks.length; i += 6) {
       const j = marks[i];
       const d = height(i);
-      a.fromArray(v, j).addScaledVector(b.fromArray(normals, j).normalize(), d).toArray(v, j);
+      const x = normals[j],
+        y = normals[j + 1],
+        z = normals[j + 2];
+      const inv = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+      v[j] += x * inv * d;
+      v[j + 1] += y * inv * d;
+      v[j + 2] += z * inv * d;
     }
   };
 }

@@ -278,3 +278,19 @@ Run the paired and sweep commands from arm54. STRAIN compares the angle between 
 - Broadening the return mask alone left a 27.75 degree bend on build 16. Diffusing recovery alone still allowed area collapse to 0.28. Applying the same graph stencil to displacement after the initial wrist solve reduced both. An unpinned variant opened a 3.56 mm gap on build 13. Pinning near the wrist and sharing the remaining pressure across the heel removed that gap. The exposed flank rounds into the torso more gradually. A diagonal band remains visible on 16.
 - Both bend metrics improved in all 18 loaded comparisons. Peak embedded forearm depth reached 2.77 mm. No embedded hand vertices detected to two decimal places. The half-load wrist proxy opened by 0.95 mm on build 15. V1 full-load average wrist error reached 0.0231 and 0.0121 mm. Zero crossing cases detected. The largest development volume drift increased from 7.89 to 8.09 mL. All sweeps passed with maximum torso travel 1.43 mm rounded up and arm deformation 1.30 mm. Typecheck and all 205 tests passed.
 - Performance remains a blocker. Local perf71.mjs times resolvePalm followed by yieldArm on copies of unloaded bodies under the frozen full-load transform, 20 warmup and 80 timed calls per build in Node. A single run measured median/p95 of 10.53/16.90 ms for 16 and 6.14/9.67 ms for 15 (previously 9.36/14.35 and 4.82/5.91). This excludes animation and rendering. It exceeds the 1.5 ms desktop target even in isolation. No phone timing.
+
+## arm78 · Cost of paired correction
+
+Run `node studio/tests/pilot.ts --arm --paired --frozen --timing` and repeat with `--validation`. TIMING measures resolvePalm plus yieldArm starting at fixed unloaded geometry under the full transform. 20 warmups then 80 calls per build, excluding copying and display audits. The inputs isolate these stages and differ from the complete pose pipeline. Local matched runs used the same evaluator with full load only, loading eff9190 with resolvePalm exposed for the baseline. Measurements vary with host load. These are single runs, in Node, with no device evidence.
+
+| Time in ms                   | eff9190 | arm78 |
+| ---------------------------- | ------: | ----: |
+| Median of nine build medians |   10.20 |  2.84 |
+| Median of nine build p95s    |   14.87 |  4.38 |
+| Build 16 median              |   15.14 |  3.07 |
+| Build 16 p95                 |   24.07 |  5.05 |
+| Build 15 p95                 |   10.54 |  3.12 |
+
+- First stage. Scalar normal and flux calculations, filtering the triangle search on all axes, caching the pressure direction, and longitudinal bins for the pressing skin reproduced the same SHA-256 hashes of the two base surfaces in all 1,044 sweep samples. An early cache mistake increased iterations on build 15 and was fixed before comparison.
+- Second stage. A bounded secant estimate accelerates the narrow contact solve. Integrate volume after the broad press and again near convergence. Delaying all integration until the end took extra iterations on the isolated load and was rejected. The final version uses cached smoothing weights and bone membership. Run the arm54 sweeps and paired audits as usual. Across the sweeps the largest coordinate changes measured as Euclidean vertex distances versus eff9190 were 0.236 mm receiving and 0.172 mm pressing, both on build 16. The final version is not bit-exact.
+- On the 18 original paired loads the largest difference in peak forearm penetration was under 0.004 mm. Peak bend stayed at 12.53 degrees or less. Maximum absolute receiver volume drift increased from 8.09 to 8.54 mL on development and 2.64 to 2.90 mL on validation. Full-load wrist proxy error means were 0.0034 and 0.0039 mm and v1 detected zero self-crossing cases. The 1.5 ms desktop p95 budget is still missed on all nine builds before tick work or rendering.
