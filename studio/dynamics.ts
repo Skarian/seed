@@ -14,6 +14,7 @@ const movement = new WeakMap<
     offsets: Vector3[];
     velocity: Vector3[];
     memory: Float64Array;
+    pressure: Map<number, number>;
   }
 >();
 // Exact response to a linear ramp. Store input and filtered output for
@@ -77,9 +78,34 @@ export function inertia(
     ? previous
     : { offsets: vectors(), velocity: vectors(6), memory: new Float64Array(16) };
   const anchors = vectors();
-  const next = { time: now, dragging: !stop && !quality, anchors, offsets, velocity, memory };
+  // Retain local indentation in material coordinates. The next contact
+  // solve can deepen it immediately, but unloading takes finite time.
+  const pressure = new Map<number, number>();
+  const next = {
+    time: now,
+    dragging: !stop && !quality,
+    anchors,
+    offsets,
+    velocity,
+    memory,
+    pressure,
+  };
+  const motion = {
+    active: false,
+    offsets: offsets.slice(0, 6),
+    respond,
+    displace,
+    pressure,
+    moving,
+  };
+  if (running) {
+    const decay = Math.exp(-elapsed / 0.0163);
+    for (const [i, load] of previous.pressure) {
+      const residual = load * decay;
+      if (-residual > 0.00015 * scale) pressure.set(i, residual);
+    }
+  }
   movement.set(rig, next);
-  const motion = { active: false, offsets: offsets.slice(0, 6), respond, displace };
 
   function moving(distance: number, threshold = 0.00015) {
     if (distance <= threshold * scale) return false;
@@ -214,7 +240,7 @@ export function inertia(
 export const supportLevels = [0, 35, 70, 100];
 export function replayContact(
   motion: ReturnType<typeof inertia>,
-  histories: number[][],
+  histories: { forces: number[]; pressure: [number, number][][] }[],
   frame: number,
   level: number,
 ) {
@@ -226,11 +252,19 @@ export function replayContact(
       : (level - supportLevels[lower]) / (supportLevels[upper] - supportLevels[lower]);
   const a = new Vector3(),
     b = new Vector3();
+  const pressure = new Map<number, number>();
+  for (const [i, x] of histories[lower].pressure[frame]) pressure.set(i, x * (1 - mix));
+  if (mix)
+    for (const [i, x] of histories[upper].pressure[frame])
+      pressure.set(i, (pressure.get(i) ?? 0) + x * mix);
   return {
+    pressure,
     displace: motion.displace,
     respond(force: Vector3, k: number) {
       const i = 18 * frame + 3 * k;
-      force.add(a.fromArray(histories[lower], i).lerp(b.fromArray(histories[upper], i), mix));
+      force.add(
+        a.fromArray(histories[lower].forces, i).lerp(b.fromArray(histories[upper].forces, i), mix),
+      );
     },
   };
 }

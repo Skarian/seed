@@ -585,7 +585,14 @@ function lateralLayout({ asset }: Prepared) {
 
 // Separate adducted arms from the body in the shoulder frame. The hand is
 // rigid. Compression is shared higher on the arm and carried into free skin.
-export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial: Float32Array) {
+export function lateralContact(
+  v: Float32Array,
+  rig: Rig,
+  scale: number,
+  initial: Float32Array,
+  pressure?: Map<number, number>,
+  moving?: (distance: number) => void,
+) {
   const { prepared } = rig,
     { asset, model } = prepared,
     { chart, pairs, adjacent } = asset;
@@ -791,10 +798,11 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
           MathUtils.smoothstep(r.dot(s), 0.93 - 0.63 * reach, 0.97 - 0.11 * close),
         );
       }
-      if (!amount && (lap || !hip)) continue;
+      const recovering = !lap && pressure?.size && body.some((i) => pressure.has(i));
+      if (!amount && (lap || !hip) && !recovering) continue;
       if (!active) initial.set(v);
       active = true;
-      if (alpha) {
+      if (alpha || recovering) {
         // Bound displacement gradients without pulling the two surfaces back together.
         for (const list of [arm, body]) {
           const sign = list === arm ? 1 : -1;
@@ -829,7 +837,17 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
             size = count;
           }
           for (const i of list) {
-            const move = push[i / 3] * alpha;
+            let move = push[i / 3] * alpha;
+            if (pressure && !lap && sign < 0 && chart[i + 1] < -0.04) {
+              const bound = Math.min(move, pressure.get(i) ?? 0);
+              if (bound < -0.00015 * scale) pressure.set(i, bound);
+              const residual = (move - bound) * MathUtils.smoothstep(-chart[i + 1], 0.04, 0.125);
+              moving?.(residual);
+              move -= residual;
+              // Keep the instantaneous volume mask intact when no
+              // residual is present, including partially engaged contact.
+              push[i / 3] = Math.min(push[i / 3], move);
+            }
             v[i] += move * normal.x;
             v[i + 1] += move * normal.y;
             v[i + 2] += move * normal.z;

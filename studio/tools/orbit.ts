@@ -12,7 +12,12 @@ import { Check } from 'typebox/value';
 const vector = S.Array(S.Number(), { minItems: 3, maxItems: 3 });
 const rotations = S.Record(S.String(), S.Array(S.Number(), { minItems: 4, maxItems: 4 }));
 const clip = S.Object({
-  histories: S.Array(S.Array(S.Number())),
+  histories: S.Array(
+    S.Object({
+      forces: S.Array(S.Number()),
+      pressure: S.Array(S.Array(S.Tuple([S.Integer({ minimum: 0 }), S.Number({ maximum: 0 })]))),
+    }),
+  ),
   shape: S.Record(S.String(), S.Number()),
   offset: S.Integer(),
   base: rotations,
@@ -37,7 +42,9 @@ const clips = all;
 for (const { histories, poses } of Object.values(clips)) {
   if (
     ![1, supportLevels.length].includes(histories.length) ||
-    histories.some((h) => h.length !== 18 * poses.length)
+    histories.some(
+      (h) => h.forces.length !== 18 * poses.length || h.pressure.length !== poses.length,
+    )
   )
     throw Error('Incomplete contact history');
 }

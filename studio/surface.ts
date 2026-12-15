@@ -186,10 +186,13 @@ function gravity(rig: Rig, key: string) {
 // travels with the clip. Instantaneous indentation still uses the live skin.
 export function contactHistory(rig: Rig, masks: Float32Array, shape: Shape, poses: Pose[]) {
   const history: number[] = [];
+  const pressure: [number, number][][] = [];
   const initial = new Vector3();
   for (const [j, pose] of poses.entries()) {
     const tick = inertia(rig, { pose, shape, seated: false }, false, j === 0, (j * 1000) / 120);
+    pressure.push([...tick.pressure]);
     surface(rig.prepared, rig, pose, masks, shape, false, {
+      pressure: tick.pressure,
       displace() {},
       respond(force, k, soft) {
         initial.copy(force);
@@ -199,7 +202,7 @@ export function contactHistory(rig: Rig, masks: Float32Array, shape: Shape, pose
       },
     });
   }
-  return history;
+  return { forces: history, pressure };
 }
 
 export function surface(
@@ -209,7 +212,9 @@ export function surface(
   masks: Float32Array,
   shape: Shape,
   seated: boolean | undefined,
-  motion?: Pick<ReturnType<typeof inertia>, 'displace' | 'respond'>,
+  motion?: Pick<ReturnType<typeof inertia>, 'displace' | 'respond' | 'pressure'> & {
+    moving?: (distance: number) => void;
+  },
   partner?: Rig,
   inspect?: (step: string, points: Float32Array) => void,
   supportOffset = 0,
@@ -345,7 +350,7 @@ export function surface(
   relaxSkin(v, prepared, 1.35);
   suspendChest(v, prepared.asset.chart, prepared.chestLoft, thorax, shape);
   compressChest(rig, anchor, v, thorax, shape, restraint);
-  const compressed = lateralContact(v, rig, factor, anchor);
+  const compressed = lateralContact(v, rig, factor, anchor, motion?.pressure, motion?.moving);
   const clear = !partner || resolvePalm(v, rig, partner, masks, shape);
   const height = supportHeight(v, prepared, root.z, factor, seat);
   return {

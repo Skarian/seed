@@ -277,6 +277,45 @@ await test('One-sided pressure creeps under load, releases without suction and r
   }
   assert.equal(last, 0);
 });
+await test('Thigh indentation recovers after the hand leaves and holding still settles', () => {
+  const shape = applyBuild(defaults, 'lineup3');
+  const { prepared, rig, mask } = prepare(asset, { shape });
+  const press = presetPose(),
+    open = presetPose();
+  press.rotations['upperarm01.R'] = [0.0795191753, -0.3922804074, -0.1820609891, 0.8981350561];
+  const poses = [press, press, ...Array.from({ length: 12 }, () => open)];
+  const h = contactHistory(rig, mask, shape, poses);
+  const depths = h.pressure.map((row) => Math.max(0, ...row.map(([, x]) => -x)));
+  assert.equal(depths[0], 0);
+  assert.ok(depths[2] > 0.01);
+  assert.equal(depths.at(-1), 0);
+  for (let t = 3; t < depths.length; t++) assert.ok(depths[t] <= depths[t - 1]);
+  const still = { shape, pose: press, seated: false };
+  for (let j = 0; j < 3; j++) {
+    const tick = inertia(rig, still, false, j === 0, 10 * j);
+    surface(prepared, rig, press, mask, shape, false, tick);
+    assert.equal(tick.active, false);
+  }
+  const tick = inertia(rig, { ...still, pose: open }, false, false, 30);
+  const end = surface(prepared, rig, open, mask, shape, false, tick);
+  assert.ok(tick.active);
+  const render = (i: number) =>
+    surface(
+      prepared,
+      rig,
+      open,
+      mask,
+      shape,
+      false,
+      replayContact(tick, [h], i, 0),
+    ).vertices.slice();
+  const first = render(2);
+  const rested = render(13);
+  assert.deepEqual(render(2), first);
+  assert.ok(first.some((x, i) => Math.abs(x - rested[i]) > 0.005));
+  assert.ok(end.vertices.every(Number.isFinite));
+  assert.equal(inertia(rig, still, false, true, 40).pressure.size, 0);
+});
 await test('Clip pressure builds up and releases identically across seeks and skipped draws', () => {
   const shape = { ...applyBuild(defaults, 'lineup3'), bellySoft: 1, gluteSoft: 1, bustSoft: 1 };
   const { prepared, rig, mask } = prepare(asset, { shape });
@@ -284,9 +323,9 @@ await test('Clip pressure builds up and releases identically across seeks and sk
   const loaded = compose(prepared, library[4], shape, mask);
   const poses = [open, loaded, loaded, loaded, open, open, open, open, open];
   const h = contactHistory(rig, mask, shape, poses);
-  assert.ok(h.slice(0, 18).every((x) => x === 0));
-  assert.ok(h.slice(18, 36).some((x) => Math.abs(x) > 0.001));
-  assert.ok(h.slice(72, 90).some((x) => Math.abs(x) > 0.00015));
+  assert.ok(h.forces.slice(0, 18).every((x) => x === 0));
+  assert.ok(h.forces.slice(18, 36).some((x) => Math.abs(x) > 0.001));
+  assert.ok(h.forces.slice(72, 90).some((x) => Math.abs(x) > 0.00015));
   const expected = new Map<number, Float32Array>();
   for (const order of [
     poses.map((_, j) => j),
