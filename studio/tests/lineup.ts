@@ -4,7 +4,7 @@ import { asset, assertClear, sub, enclosed } from './model.ts';
 import { library } from '../library.ts';
 import { compose, pinsFor, sway } from '../poses.ts';
 import { contactHistory, surface } from '../surface.ts';
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 import assert from 'node:assert/strict';
@@ -575,5 +575,22 @@ await test('Fitted finger pads stay clear in closed grips without moving the ope
     }
     sub.update(result.vertices, result.settings);
     assertClear('Body');
+  }
+});
+
+await test('A bent elbow keeps wrist contact active as the upper arm swings back', () => {
+  for (const weight of [0.65, 0.9, 1]) {
+    const shape = { ...defaults, gender: 0, weight, muscle: 0.1, adipose: weight };
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    for (const x of [0.33, 0.38, 0.42, 0.46]) {
+      const pose = handPose(rig, presetPose(), 'R', 'relaxed');
+      pose.rotations['upperarm01.R'] = new Quaternion(x, 0, -0.38, 0.82).normalize().toArray();
+      pose.rotations['lowerarm01.R'] = new Quaternion(-0.13, -0.26, 0.49, 0.82)
+        .normalize()
+        .toArray();
+      const result = surface(prepared, rig, pose, mask, shape, false);
+      sub.update(result.vertices, result.settings);
+      assertClear('Body');
+    }
   }
 });

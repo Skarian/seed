@@ -612,6 +612,7 @@ function lateralLayout({ asset }: Prepared) {
     area: new Float32Array(chart.length),
     direction: new Float32Array(chart.length),
     work: new Float32Array(chart.length),
+    twist: new Float32Array(count),
     push: new Float32Array(count),
     vertical: new Float32Array(count),
   };
@@ -669,6 +670,11 @@ export function lateralContact(
   // cell around the perimeter so the neighbour search is always in range.
   const root = rig.position('root');
   const z0 = root.dot(cross);
+  const twist = layout.twist;
+  // Tilt the flank response around the spine. Use a smooth frame rather
+  // than triangle normals, which can reverse in a compressed fold.
+  const center = rig.position('spine03');
+
   const bin = (point: Vector3, plane: Vector3, y0: number) =>
     128 * Math.max(1, Math.min(126, 64 + Math.floor((point.dot(plane) - y0) / cell))) +
     Math.max(1, Math.min(126, 64 + Math.floor((point.dot(cross) - z0) / cell)));
@@ -698,6 +704,18 @@ export function lateralContact(
       MathUtils.smoothstep(u.dot(n), 0.02, 0.2);
     const angle =
       aligned * MathUtils.smoothstep(u.dot(down), 0.12 - 0.06 * reach, 0.36 - 0.09 * reach);
+
+    // The wrist can still sweep the flank while the upper arm points up.
+    const wrist = rig.position('wrist.' + side);
+    // Rotate the load only as the wrist rises from the hip to the ribs.
+    // A low hand must still compress the thigh along the pelvic plane.
+    wrist.sub(root);
+    const lift = MathUtils.smoothstep(
+      wrist.dot(q.subVectors(center, root).normalize()) / scale,
+      0.02,
+      0.09,
+    );
+    const reachHand = lift * aligned * MathUtils.smoothstep(wrist.dot(n) / scale, 0.115, 0.18);
     const lower = MathUtils.smoothstep(leg.dot(down), 0.16, 0.39);
     const lapWeight = reach * (1 - MathUtils.smoothstep(leg.dot(down), -0.16, 0.23));
     const hip = MathUtils.smoothstep(leg.dot(cross), 0.38, 0.8) * aligned;
@@ -710,11 +728,23 @@ export function lateralContact(
       const normal = lap ? dir : n,
         push = lap ? vertical : lateral;
       let deepest = -1;
-      if (lap || angle) {
+      if (lap || angle || reachHand || pressure?.size) {
         heads.fill(-1);
         outer.fill(-Infinity);
         for (const j of body) {
           if (lap && chart[j + 1] > -0.09) continue;
+
+          if (!lap) {
+            const profile =
+              MathUtils.smoothstep(chart[j + 1], -0.035, 0.085) *
+              (1 - MathUtils.smoothstep(chart[j + 1], 0.225, 0.32));
+            const pos = q.fromArray(v, j).sub(center);
+            twist[j / 3] =
+              lift *
+              profile *
+              0.8 *
+              MathUtils.clamp((pos.dot(cross) - 0.03 * scale) / (0.21 * scale), -0.95, 0.95);
+          }
           const key = bin(p.fromArray(v, j), plane, y0);
           next[j / 3] = heads[key];
           heads[key] = j;
@@ -725,7 +755,7 @@ export function lateralContact(
             at = p.dot(normal);
           const blend = lap
             ? lapWeight * (1 - MathUtils.smoothstep(chart[i + 1], 0.255, 0.34))
-            : angle *
+            : (kinds[i / 3] === 2 ? Math.max(angle, reachHand) : angle) *
               (1 - MathUtils.smoothstep(chart[i + 1], 0.389, 0.414)) *
               MathUtils.smoothstep(p.sub(origin).dot(n) / scale, -0.134, -0.087);
           if (!blend) continue;
@@ -741,15 +771,16 @@ export function lateralContact(
                 (kinds[i / 3] === 2 ? 0.002 : 0) +
                 0.011 * model.settings.muscle * MathUtils.smoothstep(chart[i + 1], 0.18, 0.29)) *
               scale;
+          const extent = !lap && kinds[i / 3] === 2 ? margin + 0.045 * scale : margin;
           for (let row = key - 128; row <= key + 128; row += 128)
             for (let k = row - 1; k <= row + 1; k++) {
-              if (outer[k] < at - margin) continue;
+              if (outer[k] < at - extent) continue;
               for (let j = heads[k]; j !== -1; j = next[j / 3]) {
                 const dx = v[i] - v[j],
                   dy = v[i + 1] - v[j + 1],
                   dz = v[i + 2] - v[j + 2];
                 const gap = dx * normal.x + dy * normal.y + dz * normal.z;
-                if (gap > margin || gap < -0.135 * scale) continue;
+                if (gap > extent || gap < -0.135 * scale) continue;
                 const radial = dx * dx + dy * dy + dz * dz - gap * gap;
                 if (radial > cell * cell) continue;
                 const influence =
@@ -761,13 +792,16 @@ export function lateralContact(
                 if (!influence) continue;
                 const hand =
                   !lap && kinds[i / 3] === 2 ? MathUtils.smoothstep(-chart[j + 1], 0.04, 0.11) : 0;
-                if (lap || Math.abs(chart[i] - chart[j]) > 0.07) {
+                if (gap <= margin && (lap || Math.abs(chart[i] - chart[j]) > 0.07)) {
                   // Allow for the display subdivision smoothing small relief details.
                   const depth = (relief[i / 3] + relief[j / 3]) / scale;
                   deepest = Math.max(
                     deepest,
                     (-gap - radial / (0.045 * scale)) / scale +
                       0.007 * hand +
+                      (!lap && kinds[i / 3] === 2
+                        ? lift * 0.004 * MathUtils.smoothstep(chart[j + 1], 0, 0.055)
+                        : 0) +
                       depth * (0.75 + 0.25 * MathUtils.smoothstep(depth, 0.002, 0.006)) -
                       (1 - influence) * 0.05 +
                       (lap ? 0 : reach * 0.01),
@@ -777,7 +811,26 @@ export function lateralContact(
                 // at the search radius. Bring both force and slope to zero
                 // before a pair leaves the neighbourhood.
                 let overlap = margin - gap - radial / (0.095 * scale);
-                if (overlap <= 0) continue;
+
+                // Measure pad depth along the same oblique axis used to displace
+                // the flank. The tangential penalty brings pressure to zero at the edge.
+                const turn = lap ? 0 : twist[j / 3];
+                let fall = 1 - MathUtils.smoothstep(radial, 0.36 * cell * cell, cell * cell);
+                if (turn && kinds[i / 3] === 2) {
+                  const h =
+                    (gap + turn * (dx * cross.x + dy * cross.y + dz * cross.z)) /
+                    Math.sqrt(1 + turn * turn);
+                  const tangent = radial + gap * gap - h * h;
+                  const value = 0.011 * scale - h - tangent / (0.12 * scale);
+                  const w = MathUtils.smoothstep(Math.abs(turn), 0, 0.24);
+                  overlap =
+                    Math.max(0, overlap) * fall * (1 - w) +
+                    w *
+                      Math.max(0, value) *
+                      (1 - MathUtils.smoothstep(radial, 0.49 * cell * cell, cell * cell));
+                  fall = 1;
+                }
+                if (overlap <= 0 || !fall) continue;
                 // A passing fingertip can be behind the outermost thigh
                 // while clear of the curved surface. Bound lateral travel
                 // by the local tissue normal and tangential separation.
@@ -796,10 +849,7 @@ export function lateralContact(
                   // oblique fingers passing between coarse thigh samples.
                   overlap -= 0.5 * hand * Math.max(0, overlap - Math.max(0, cap));
                 }
-                const move =
-                  overlap *
-                  influence *
-                  (1 - MathUtils.smoothstep(radial, 0.36 * cell * cell, cell * cell));
+                const move = overlap * influence * fall;
                 push[i / 3] = Math.max(push[i / 3], move * frac);
                 push[j / 3] = Math.min(push[j / 3], -move * (1 - frac));
               }
@@ -857,14 +907,24 @@ export function lateralContact(
                 // tissue ahead of the contact shares the load before the
                 // deepest point arrives. Confine deeper loads to keep the
                 // crease free. Never relax the obstacle bound.
+                const flank =
+                  !lap && sign < 0
+                    ? MathUtils.smoothstep(chart[j + 1], 0.005, 0.12) *
+                      (1 - MathUtils.smoothstep(chart[j + 1], 0.235, 0.33)) *
+                      MathUtils.smoothstep(value / scale, 0.006, 0.022)
+                    : 0;
                 const forward = lap
                   ? 0
                   : layout.spread[a] *
                     MathUtils.smoothstep(chart[j + 2] - chart[i + 2], -0.01, 0.01);
                 const limit =
                   value -
-                  (0.66 -
-                    0.46 * forward * (1 - MathUtils.smoothstep(value / scale, 0.022, 0.055))) *
+                  Math.max(
+                    0.18,
+                    0.66 -
+                      0.24 * lift * flank -
+                      0.46 * forward * (1 - MathUtils.smoothstep(value / scale, 0.022, 0.055)),
+                  ) *
                     p.fromArray(v, j).distanceTo(q.fromArray(v, i));
                 if (limit <= sign * push[a]) continue;
                 if (!mark[a]) {
@@ -884,15 +944,23 @@ export function lateralContact(
           }
           for (const i of list) {
             let move = push[i / 3] * alpha;
-            if (pressure && !lap && sign < 0 && chart[i + 1] < 0.2) {
+            if (pressure && !lap && sign < 0 && chart[i + 1] < 0.33) {
               const bound = Math.min(move, pressure.get(i) ?? 0);
               if (bound < -0.00015 * scale) pressure.set(i, bound);
-              const residual = (move - bound) * MathUtils.smoothstep(-chart[i + 1], -0.2, 0.125);
+              const residual = (move - bound) * MathUtils.smoothstep(-chart[i + 1], -0.33, -0.16);
               moving?.(residual);
               move -= residual;
               // Keep the instantaneous volume mask intact when no
               // residual is present, including partially engaged contact.
               push[i / 3] = Math.min(push[i / 3], move);
+            }
+
+            const turn = lap ? 0 : twist[i / 3];
+            if (turn) {
+              move /= Math.sqrt(1 + turn * turn);
+              p.fromArray(v, i)
+                .addScaledVector(cross, turn * move)
+                .toArray(v, i);
             }
             v[i] += move * normal.x;
             v[i + 1] += move * normal.y;
