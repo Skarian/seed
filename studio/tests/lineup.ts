@@ -277,6 +277,32 @@ await test('One-sided pressure creeps under load, releases without suction and r
   }
   assert.equal(last, 0);
 });
+await test('Fingertips clear the displayed outer thigh during an oblique press', () => {
+  for (const id of [3, 6]) {
+    const shape = {
+      ...applyBuild(defaults, 'lineup' + id),
+      bellySoft: 1,
+      gluteSoft: 1,
+      bustSoft: 1,
+    };
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    const pose = presetPose();
+    for (const rotation of [
+      [0.1047864234, -0.4376610241, -0.2079318672, 0.8684681756],
+      [0.1011317564, -0.4223965916, -0.2097336972, 0.8759938718],
+    ]) {
+      pose.rotations['upperarm01.R'] = rotation;
+      const result = surface(prepared, rig, pose, mask, shape, false);
+      sub.update(result.unloaded, result.settings);
+      const initial = enclosed(sub.positions, sub.triangles);
+      assert.throws(() => assertClear('Body'), /Body crossing/);
+      sub.update(result.vertices, result.settings);
+      assertClear('Body');
+      const change = Math.abs(enclosed(sub.positions, sub.triangles) - initial);
+      assert.ok(change < 1, 'volume drift in mL ' + change);
+    }
+  }
+});
 await test('Thigh indentation recovers after the hand leaves and holding still settles', () => {
   const shape = applyBuild(defaults, 'lineup3');
   const { prepared, rig, mask } = prepare(asset, { shape });

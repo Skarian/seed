@@ -351,6 +351,28 @@ export function surface(
   suspendChest(v, prepared.asset.chart, prepared.chestLoft, thorax, shape);
   compressChest(rig, anchor, v, thorax, shape, restraint);
   const compressed = lateralContact(v, rig, factor, anchor, motion?.pressure, motion?.moving);
+  if (compressed && !partner) {
+    const depth = [0, 0];
+    const chart = prepared.asset.chart;
+    for (let i = 0; i < v.length; i += 3)
+      if (chart[i + 1] < -0.08 && chart[i + 1] > -0.34 && Math.abs(chart[i]) < 0.24) {
+        const side = Number(chart[i] < 0);
+        depth[side] = Math.max(
+          depth[side],
+          (v[i] - anchor[i]) ** 2 +
+            (v[i + 1] - anchor[i + 1]) ** 2 +
+            (v[i + 2] - anchor[i + 2]) ** 2,
+        );
+      }
+    const load = depth.map((d) => MathUtils.smoothstep(Math.sqrt(d) / factor, 0.009, 0.027));
+    if (load[0] || load[1]) {
+      // Record only this stage's displacement. Later edits such as breathing
+      // must affect both sides of the display-volume comparison equally.
+      const delta = new Float32Array(v.length);
+      for (let i = 0; i < v.length; i++) delta[i] = v[i] - anchor[i];
+      thighPress.set(v, { delta, load });
+    }
+  }
   const clear = !partner || resolvePalm(v, rig, partner, masks, shape);
   const height = supportHeight(v, prepared, root.z, factor, seat);
   return {
@@ -978,16 +1000,89 @@ function refinement(indices: ArrayLike<number>, chart: Float32Array) {
   const displace = reliefMap(positions, triangles);
   return { refine, displace, positions, triangles };
 }
+// A pose evaluation owns a fresh vertex buffer. Unloaded controls, copied
+// meshes and unrelated renders must not inherit a previous frame's dent.
+const thighPress = new WeakMap<Float32Array, { delta: Float32Array; load: number[] }>();
 export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   const { refine, displace, positions, triangles } = refinement(indices, chart);
   const contact = volumeConstraint(positions, triangles, true);
+  const before = new Float32Array(positions.length),
+    area = before.slice();
+  const free: number[] = [];
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = Math.abs(positions[i]),
+      y = positions[i + 1];
+    const w =
+      MathUtils.smoothstep(x, 0.035, 0.085) *
+      MathUtils.smoothstep(y, -0.4, -0.3) *
+      (1 - MathUtils.smoothstep(y, -0.17, -0.08));
+    if (w) {
+      free.push(i, w, Number(positions[i] < 0));
+      area[i] = 1;
+    }
+  }
+  const patch: number[] = [];
+  for (let j = 0; j < triangles.length; j += 3) {
+    const a = 3 * triangles[j],
+      b = 3 * triangles[j + 1],
+      c = 3 * triangles[j + 2];
+    if (area[a] || area[b] || area[c]) patch.push(a, b, c);
+  }
+  const offsets = Uint32Array.from(patch);
+  // Six times signed volume, matching the scale of the flux gradient.
+  function volume(v: Float32Array) {
+    let sum = 0;
+    for (let j = 0; j < triangles.length; j += 3) {
+      const a = 3 * triangles[j],
+        b = 3 * triangles[j + 1],
+        c = 3 * triangles[j + 2];
+      sum +=
+        v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) +
+        v[a + 1] * (v[b + 2] * v[c] - v[b] * v[c + 2]) +
+        v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c]);
+    }
+    return sum;
+  }
   return {
     triangles,
     positions,
     update(input: Float32Array, shape?: Shape, seat: number | null = null, root?: Vector3) {
+      const press = shape && thighPress.get(input);
+      if (press && shape) {
+        for (let i = 0; i < input.length; i++) before[i] = input[i] - press.delta[i];
+        refine(before);
+        displace(positions, shape);
+        before.set(positions);
+      }
       refine(input);
       if (!shape) return;
       displace(positions, shape);
+      if (press) {
+        // Loop smoothing removes volume, while normal relief on stretched
+        // triangles adds it. Return the net difference on unloaded skin of
+        // the affected thigh, leaving the fingertip contact area alone.
+        flux(positions, positions, offsets, area);
+        const change = volume(positions) - volume(before);
+        let derivative = 0;
+        for (let j = 0; j < free.length; j += 3) {
+          const i = free[j],
+            normal = Math.hypot(area[i], area[i + 1], area[i + 2]);
+          const d =
+            ((before[i] - positions[i]) * area[i] +
+              (before[i + 1] - positions[i + 1]) * area[i + 1] +
+              (before[i + 2] - positions[i + 2]) * area[i + 2]) /
+            (normal || 1);
+          const w =
+            press.load[free[j + 2]] * free[j + 1] * (1 - MathUtils.smoothstep(d, 0.002, 0.01));
+          derivative += w * normal;
+          before[i] = w / (normal || 1);
+        }
+        const step = MathUtils.clamp(change / Math.max(derivative, 0.001), -0.001, 0.001);
+        for (let j = 0; j < free.length; j += 3) {
+          const i = free[j];
+          for (let k = i; k < i + 3; k++) positions[k] -= step * before[i] * area[k];
+        }
+      }
       if (seat === null || !root) return;
       contact.seat(positions, shape, seat, root);
     },

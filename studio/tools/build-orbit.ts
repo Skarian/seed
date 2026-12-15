@@ -2,7 +2,7 @@ import { lineup } from './lineup.ts';
 import { body, dials } from '../creator.ts';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
-import { assertClear, asset, sub } from '../tests/model.ts';
+import { assertClear, asset, sub, enclosed } from '../tests/model.ts';
 import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 
@@ -376,13 +376,15 @@ builds.forEach((params, idx) => {
         at = 0,
         vertex = 0;
       const failures: number[] = [];
+      const displayDriftMl: number[] = [],
+        stepsMm: number[] = [];
       let first = '';
       let last: Float32Array | undefined;
       for (let i = 0; i <= offset + 124; i++) {
         const pose = poses[i];
         const tick = inertia(rig, { shape, pose, seated: false }, false, i === 0, (i * 1000) / 120);
         const delta = new Float32Array(asset.chart.length);
-        const { vertices, settings } = surface(
+        const { vertices, settings, unloaded } = surface(
           prepared,
           rig,
           pose,
@@ -396,7 +398,10 @@ builds.forEach((params, idx) => {
           },
         );
         if (i < offset + 90) continue;
+        sub.update(unloaded, settings);
+        const baseline = enclosed(sub.positions, sub.triangles);
         sub.update(vertices, settings);
+        displayDriftMl.push(enclosed(sub.positions, sub.triangles) - baseline);
         try {
           assertClear('Body');
         } catch (error) {
@@ -406,19 +411,23 @@ builds.forEach((params, idx) => {
           failures.push(i - offset);
         }
         for (let j = 0; j < delta.length; j++) delta[j] = vertices[j] - delta[j];
-        if (last)
+        if (last) {
+          let step = 0;
           for (let j = 0; j < delta.length; j += 3) {
             const change = Math.hypot(
               delta[j] - last[j],
               delta[j + 1] - last[j + 1],
               delta[j + 2] - last[j + 2],
             );
+            step = Math.max(step, change);
             if (change > peak) {
               peak = change;
               at = i - offset;
               vertex = j / 3;
             }
           }
+          stepsMm.push(step * 1000);
+        }
         last = delta;
       }
       crossings += failures.length;
@@ -427,6 +436,8 @@ builds.forEach((params, idx) => {
           build: labels[idx] ?? id,
           frames: 35,
           failures,
+          displayDriftMl,
+          stepsMm,
           first,
           peakMm: peak * 1000,
           at,

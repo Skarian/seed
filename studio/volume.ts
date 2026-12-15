@@ -1,6 +1,6 @@
 import { fairThighs } from './relief.ts';
 import { relaxSkin } from './strain.ts';
-import { MathUtils, Quaternion, Vector3 } from 'three';
+import { Box3, MathUtils, Quaternion, Triangle, Vector3 } from 'three';
 import type { Shape, Rig, Prepared } from './types.ts';
 
 // Integrate the signed volume swept by each moving triangle. Its oriented
@@ -461,6 +461,8 @@ function lateralLayout({ asset }: Prepared) {
     fold: [] as number[],
     groin: [] as number[],
     crease: [] as number[],
+    tips: Array.from({ length: 5 }, () => [] as number[]),
+    thigh: [] as number[],
     hinges: [] as number[],
   }));
   const kinds = new Uint8Array(count),
@@ -481,6 +483,8 @@ function lateralLayout({ asset }: Prepared) {
         ? 2
         : 0;
     kinds[q] = kind;
+    const tip = /^finger([1-5])-3\./.exec(dominant[q]);
+    if (tip) sides[side].tips[Number(tip[1]) - 1].push(i);
     if (x >= 0.042 && y <= 0.445 && y >= -0.45) {
       (kind ? arm : body).push(i);
       membership[q] = kind === 2 ? 0 : (kind ? 1 : -1) * (side + 1);
@@ -553,9 +557,14 @@ function lateralLayout({ asset }: Prepared) {
       for (let j = 0; j < patch.length; j += 2) zone.add(patch[j]);
   }
   const subset: number[] = [];
-  for (let i = 0; i < faces.length; i += 3)
+  for (let i = 0; i < faces.length; i += 3) {
+    const a = faces[i],
+      y = chart[a + 1];
+    if (!kinds[a / 3] && y < -0.015 && y > -0.39 && Math.abs(chart[a]) > 0.04)
+      sides[Number(chart[a] < 0)].thigh.push(a, faces[i + 1], faces[i + 2]);
     if (zone.has(faces[i]) || zone.has(faces[i + 1]) || zone.has(faces[i + 2]))
       subset.push(faces[i], faces[i + 1], faces[i + 2]);
+  }
   const mobile = Array.from(zone);
   const links = mobile.map((i) =>
     asset.adjacent[i / 3].map((e) => asset.pairs[e] + asset.pairs[e + 1] - i),
@@ -961,6 +970,89 @@ export function lateralContact(
   const vol = new Float64Array(6),
     der = new Float64Array(6);
   for (let pass = 0; pass < 4; pass++) {
+    // Once the bulk of the displaced volume has returned, test the
+    // fingertips against the curved thigh instead of the shoulder axis.
+    if (pass === 1)
+      for (const { body, thigh, tips } of sides) {
+        let load = 0;
+        for (const i of body) if (chart[i + 1] < -0.06) load = Math.max(load, -lateral[i / 3]);
+        if (load <= 0.004 * scale) continue;
+        const blend = MathUtils.smoothstep(load / scale, 0.004, 0.012);
+        // Approximate the displayed Loop patch on the old vertices. Keep
+        // the original indices so the load returns to the same material.
+        work.set(v);
+        for (const i of body) {
+          if (chart[i + 1] > 0.04) continue;
+          const ring = adjacent[i / 3];
+          p.set(0, 0, 0);
+          for (const e of ring) p.add(q.fromArray(v, pairs[e] + pairs[e + 1] - i));
+          q.fromArray(v, i)
+            .lerp(p.multiplyScalar(1 / ring.length), 0.45)
+            .toArray(work, i);
+        }
+        const tri = new Triangle();
+        let contacts = 0;
+        const box = new Box3(),
+          bounds = new Box3();
+        for (const digit of tips) {
+          box.makeEmpty();
+          for (const i of digit) box.expandByPoint(p.fromArray(v, i));
+          box.expandByScalar(0.019 * scale);
+          let size = 0;
+          for (let j = 0; j < thigh.length; j += 3) {
+            bounds.makeEmpty();
+            for (let k = j; k < j + 3; k++) bounds.expandByPoint(p.fromArray(work, thigh[k]));
+            if (box.intersectsBox(bounds)) frontier[size++] = j;
+          }
+          for (const i of digit) {
+            p.fromArray(v, i);
+            let best = (0.019 * scale) ** 2,
+              depth = 0;
+            for (let k = 0; k < size; k++) {
+              const j = frontier[k];
+              tri.a.fromArray(work, thigh[j]);
+              tri.b.fromArray(work, thigh[j + 1]);
+              tri.c.fromArray(work, thigh[j + 2]);
+              tri.closestPointToPoint(p, q);
+              const d = p.distanceToSquared(q);
+              if (d >= best) continue;
+              best = d;
+              tri.getNormal(r);
+              depth = s.subVectors(q, p).dot(r) + relief[thigh[j] / 3] + 0.001 * scale;
+              if (depth > 0) {
+                q.toArray(area, contacts);
+                r.toArray(area, contacts + 3);
+              }
+            }
+            if (depth > 0) {
+              area[contacts + 6] = depth;
+              contacts += 7;
+            }
+          }
+        }
+        if (!contacts) continue;
+        // Overlapping fingers share one displacement envelope. Blend their
+        // normals so the direction does not jump at the nearest finger.
+        for (const i of body) {
+          if (chart[i + 1] > 0) continue;
+          p.fromArray(v, i);
+          q.set(0, 0, 0);
+          let amount = 0;
+          for (let j = 0; j < contacts; j += 7) {
+            const d = p.distanceToSquared(r.fromArray(area, j)) / (0.1 * scale) ** 2;
+            if (d >= 1) continue;
+            const l = area[j + 6] * (1 - d) ** 2;
+            amount = Math.max(amount, l);
+            q.addScaledVector(r.fromArray(area, j + 3), l * l * l);
+          }
+          if (!amount) continue;
+          amount *= blend;
+          p.addScaledVector(q.normalize(), -1.15 * amount).toArray(v, i);
+          q.fromArray(direction, i)
+            .multiplyScalar(1 - MathUtils.smoothstep(amount / scale, 0, 0.002))
+            .toArray(direction, i);
+        }
+      }
     if (pass || displaced) flux(initial, v, faces, area);
     vol.fill(0);
     der.fill(0);
