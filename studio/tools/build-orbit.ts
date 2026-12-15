@@ -2,7 +2,7 @@ import { lineup } from './lineup.ts';
 import { body, dials } from '../creator.ts';
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
-import { asset } from '../tests/model.ts';
+import { assertClear, asset, sub } from '../tests/model.ts';
 import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
 
@@ -11,7 +11,7 @@ import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js';
 import { Vector3 as V, Quaternion as Q, AnimationMixer, LoopOnce, Matrix4, MathUtils } from 'three';
 import { handPose } from '../character/posing.ts';
 import { surface, contactHistory } from '../surface.ts';
-import { supportLevels, chestTravel } from '../dynamics.ts';
+import { inertia, supportLevels, chestTravel } from '../dynamics.ts';
 import { bundle } from './bundle.ts';
 import { gzipSync } from 'node:zlib';
 // Run from the repository root. Only the local HTML contains clip data.
@@ -301,6 +301,7 @@ function retarget(
 // Keep each offline viewer to five bodies to bound memory on mobile.
 const group = process.argv[2];
 const review = process.argv.includes('--review');
+const checkJump = process.argv.includes('--check-jump');
 let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
 if (group) {
   const wave = /^W[1-4]$/.test(group);
@@ -362,8 +363,51 @@ builds.forEach((params, idx) => {
     ['leap', '118_20', 131, 431, 0],
   ] as const;
   clips.forEach(([name, n, start, end, turn]) => {
+    if (checkJump && name !== 'jump') return;
     const id = name + idx;
     const { poses, base, offset } = retarget(rig, shape, name, n, start, end, turn);
+    if (checkJump) {
+      // Advance the same 120 Hz clock through the lead-in. The measured
+      // window includes the entire hand pass and both knees closing.
+      let peak = 0;
+      let last: Float32Array | undefined;
+      for (let i = 0; i <= offset + 124; i++) {
+        const pose = poses[i];
+        const tick = inertia(rig, { shape, pose, seated: false }, false, i === 0, (i * 1000) / 120);
+        const delta = new Float32Array(asset.chart.length);
+        const { vertices, settings } = surface(
+          prepared,
+          rig,
+          pose,
+          mask,
+          shape,
+          false,
+          tick,
+          undefined,
+          (stage, v) => {
+            if (stage === 'skin') delta.set(v);
+          },
+        );
+        if (i < offset + 90) continue;
+        sub.update(vertices, settings);
+        assertClear('Body');
+        for (let j = 0; j < delta.length; j++) delta[j] = vertices[j] - delta[j];
+        if (last)
+          for (let j = 0; j < delta.length; j += 3) {
+            peak = Math.max(
+              peak,
+              Math.hypot(
+                delta[j] - last[j],
+                delta[j + 1] - last[j + 1],
+                delta[j + 2] - last[j + 2],
+              ),
+            );
+          }
+        last = delta;
+      }
+      console.log(id, '35 frames clear, peak correction change (mm)', peak * 1000);
+      return;
+    }
     // Frame the entire clip once so the camera never absorbs the jump.
 
     const lo = [Infinity, Infinity, Infinity],
@@ -399,6 +443,7 @@ builds.forEach((params, idx) => {
     };
   });
 });
+if (checkJump) process.exit(0);
 const { script, licenses } = await bundle('orbit');
 const data = JSON.stringify(tracks, (_, v: unknown) => (typeof v === 'number' ? +v.toFixed(7) : v));
 const credits =

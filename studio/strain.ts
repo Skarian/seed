@@ -161,7 +161,7 @@ export function separate(
 }
 
 // A plane following corresponding points on both femurs separates inner
-// thigh tissue. Blend out towards the perineum and knee. This leaves the
+// thigh tissue. Carry the final guard past the knee. This leaves the
 // pose and skeleton untouched when an artist brings the legs together.
 export function innerThighs(
   v: Float32Array,
@@ -183,9 +183,15 @@ export function innerThighs(
     parallel ** 4 *
     Math.max(0, 0.044 * Math.tanh(2.7 * s.thighs) + 0.012 * s.weight + 0.008 * s.adipose);
   for (let i = 0; i < chart.length; i += 3) {
-    if (!dominant[i / 3].startsWith('upperleg')) continue;
+    const knee = clearance && chart[i + 1] < -0.36 && chart[i + 1] > -0.59;
+    const bone = dominant[i / 3];
+    if (!bone.startsWith('upperleg') && !(knee && bone.startsWith('lowerleg'))) continue;
     const t = Math.min(1, Math.max(0, (-chart[i + 1] - 0.014) / 0.418));
-    const blend = Math.min(1, Math.max(0, (t - 0.11) * 6), (1 - t) * 6);
+    const blend = Math.min(
+      1,
+      Math.max(0, (t - 0.11) * 6),
+      knee ? (0.59 + chart[i + 1]) * 12 : (1 - t) * 6,
+    );
     if (blend <= 0) continue;
     const x = left.x + t * axisL.x,
       y = left.y + t * axisL.y,

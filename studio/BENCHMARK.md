@@ -308,3 +308,16 @@ Secondary diagnostic against 1559adf. Rebuild with `node studio/tools/build-orbi
 The former world-up cross product lost roll as the toes swung through vertical. The recorded rotation carries the bind frame continuously. All other exported joint rotations matched the earlier A5 pack. Floor estimates moved by up to about 3 mm. For each lower-leg, foot and toe vertex on the base mesh, subtract skinned from final world position and take the norm of the change in that vector between consecutive displayed ticks at zero support. Across 2,718 transitions including squat, jump and leap, none exceeded 10 mm after the change. This diagnostic also captures genuine movement and is excluded from multiplier claims.
 
 On the new export, 18 sampled F51 run and 39 F52 fall display meshes agreed within 0.000001 mm across full replay, strides 2, 4 and 8, direct seeks, reverse and irregular replay. The separate F52 jump thigh correction at frame 107 still reached 31.62 mm. Motion realism and phone playback remain unverified.
+
+## Knee and hand contact during the jump
+
+Secondary development window selected after observing an error. Compare against d97190b on CMU 143_06 with A5, support off, displayed ticks 90 through 124 inclusive at 120 Hz. Reproduce the current check with `node studio/tools/build-orbit.ts A5 --review --check-jump`. It evaluates full precision poses and ticks before export. The comparison used the same seven-decimal exported inputs for both solvers. The independent variable is the mesh correction, with all joints fixed. Adjacent frames are correlated. The existing Body detector covers the chart from -0.46 to 0.625 and can miss crossings farther down the shin.
+
+| Build | Frames with a detected crossing before | After | Peak frame change in correction before (mm) | After (mm) |
+| ----- | -------------------------------------: | ----: | ------------------------------------------: | ---------: |
+| F51   |                                   7/35 |  0/35 |                                       11.84 |      11.84 |
+| F52   |                                  13/35 |  0/35 |                                       31.68 |      21.53 |
+
+Use the same final-minus-skin change as the foot diagnostic over all base vertices. F52 tick 107 fell to 15.77 mm. The maximum moved to tick 106. The number of F52 changes above 10 mm rose from three to four and F51 above 5 mm rose from five to eight. The contact can still release quickly. A plane extended past the knees can overcompress a crossed shin. No claim of measured tissue fidelity.
+
+The first surface-normal bound (ct82) restored an intersection in development case 2/2 and failed the forward bend test. Retaining half the original lateral travel in the bound (ct83) cleared both. All 205 tests, typecheck and the frozen geometry runner passed. The glute profile improvement eased from 20.22% to 20.14%. The four shape gates are close to their thresholds. The local motion83.png shows F52 run tick 48 compared with the previous A5 recording and jump tick 106 against d97190b.

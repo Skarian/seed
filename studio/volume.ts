@@ -614,6 +614,7 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
     128 * Math.max(1, Math.min(126, 64 + Math.floor((point.dot(plane) - y0) / cell))) +
     Math.max(1, Math.min(126, 64 + Math.floor((point.dot(cross) - z0) / cell)));
   const relief = prepared.relief;
+  let normalsReady = false;
   lateral.fill(0);
   vertical.fill(0);
   let active = false;
@@ -699,12 +700,15 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
                     : lower + (1 - lower) * MathUtils.smoothstep(chart[j + 1], 0.025, 0.105)) *
                   MathUtils.smoothstep(gap / scale, -0.135, -0.102);
                 if (!influence) continue;
+                const hand =
+                  !lap && kinds[i / 3] === 2 ? MathUtils.smoothstep(-chart[j + 1], 0.04, 0.11) : 0;
                 if (lap || Math.abs(chart[i] - chart[j]) > 0.07) {
                   // Allow for the display subdivision smoothing small relief details.
                   const depth = (relief[i / 3] + relief[j / 3]) / scale;
                   deepest = Math.max(
                     deepest,
                     (-gap - radial / (0.045 * scale)) / scale +
+                      0.007 * hand +
                       depth * (0.75 + 0.25 * MathUtils.smoothstep(depth, 0.002, 0.006)) -
                       (1 - influence) * 0.05 +
                       (lap ? 0 : reach * 0.01),
@@ -713,8 +717,26 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
                 // Under deep compression the parabola can still exert pressure
                 // at the search radius. Bring both force and slope to zero
                 // before a pair leaves the neighbourhood.
-                const overlap = margin - gap - radial / (0.095 * scale);
+                let overlap = margin - gap - radial / (0.095 * scale);
                 if (overlap <= 0) continue;
+                // A passing fingertip can be behind the outermost thigh
+                // while clear of the curved surface. Bound lateral travel
+                // by the local tissue normal and tangential separation.
+                if (hand) {
+                  if (!normalsReady) {
+                    flux(v, v, faces, area);
+                    normalsReady = true;
+                  }
+                  q.fromArray(area, j).normalize();
+                  const height = q.x * dx + q.y * dy + q.z * dz;
+                  const tangent2 = radial + gap * gap - height * height;
+                  const cap =
+                    (0.008 * scale - height - tangent2 / (0.075 * scale)) /
+                    Math.max(0.65, q.dot(normal));
+                  // Keep half the shoulder-axis estimate as a guard against
+                  // oblique fingers passing between coarse thigh samples.
+                  overlap -= 0.5 * hand * Math.max(0, overlap - Math.max(0, cap));
+                }
                 const move =
                   overlap *
                   influence *
