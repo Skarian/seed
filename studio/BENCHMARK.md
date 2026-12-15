@@ -178,3 +178,20 @@ The fixed comparison is against 93272af. The local .local/forma-gates/wrap9.html
 - Removing the final suspension pass isolated an existing lower hollow on F41. A test hook accidentally limited radial tension as well as depth. Repeating them separately showed the two interact. Limiting both on low, wide-set forms preserves the original supported overhang check. A new synthetic section test measures bow over 60 mm at 95 mm either side of centre. Prior failed at 6.45 mm, revised lies between 10 and 20 mm. This is a sculpt regression guard, not human ground truth.
 - F51 remains the largest front and profile regression against 93272af (+0.1570 and +0.5218). F52 regressed by 0.1753 at 45 degrees. Versus the preceding revision F14 profile worsened by 0.24. Whole-body front and rear errors rose slightly compared with 8f19877, remaining below the original baseline. Front and profile chest still fail.
 - Typecheck passed. All 203 existing tests passed, including the expanded dial test. After adding the section guard, the seven impact tests passed separately. No detected crossings in the 90 frozen poses, 310 squat samples or 100 denser squat samples across F44, F42, M15 and F50. The sets overlap. No updated motion or phone verdict.
+
+### Thorax and vertical fullness (thorax11)
+
+Frozen inputs, 93272af to thorax11. Units per 500 standing height. Each improved count compares the same character and region.
+
+| Region        | Baseline | Revised | Error reduction | Improved | Worst increase |
+| ------------- | -------: | ------: | --------------: | -------: | -------------: |
+| Chest front   |   1.9610 |  1.5575 |          20.57% |    18/22 |    F33 +0.1316 |
+| Chest oblique |   1.9114 |  1.4508 |          24.10% |    18/22 |    F36 +0.3353 |
+| Chest profile |   1.6241 |  1.2942 |          20.32% |    31/42 |    F24 +0.2544 |
+| Glute profile |   2.2614 |  1.8041 |          20.22% |    40/42 |    F50 +0.2069 |
+
+- All four means clear the target for the first time. Profile margins are small. All seven p90 checks pass. Whole-body front, side and back errors are 2.7217, 2.2901 and 2.7792. Each is better than 93272af but worse than c585a20. F52 side worsened by 0.6479 versus baseline. Only six male chest profiles have targets. These are development comparisons after repeated optimization on the sheets.
+- The first combined candidate (thorax10) passed the frozen geometry checks but failed both attachment slider sweeps. Removing just the vertical axillary shift or just the collar adjustment did not fix them. Limit the high-lift adjustment to short torsos and fade the rib adjustment with forward projection. The revised sweeps pass. Vertical fullness previously moved the compact profile peak forward 3.77 and 3.76 units for two synthetic masses. The new test requires less than 2 while retaining more than 1 unit of upper slope change.
+- Local comparisons baseline11.html (93272af) and thorax11.html (c585a20) use the same 62 dial sets and 186 angle pairs. Reconstructed mean errors on the 86 available chest traces match within 0.000022 units after display rounding. The F37 profile change is easier to see than the F32 change. Some bulky upper arms and hard lower contours remain. No blind verdict.
+- Zero detected self-crossing cases in the frozen 90. Mean absolute wrist proxy errors are 0.0468 mm and 0.0422 mm. No new claim about actual hand clearance, motion response or phone cost.
+- Typecheck and 205 studio tests passed. Peak travel measured 1.82 and 1.77 units. Zero crossings detected in the 310 squat samples and the overlapping 100 denser samples.

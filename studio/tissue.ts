@@ -319,6 +319,48 @@ export function fitTissue(asset: Asset, v: Float64Array, heads: Float64Array, s:
   spacing(asset, v, s);
   shapeChest(asset, v, s, work);
 
+  // Blend the clavicular slope into the pectoral plane after fitting the
+  // mobile surface. The two overlap on muscular builds. Preserve the lower
+  // outline of the muscle and let the covering layer soften the transition.
+  const tone = ease((s.muscle - 0.43) / 0.39);
+  const layer = ease((0.28 - s.projection) / 0.09) * ease((s.adipose - 0.05) / 0.4);
+  const thick = ease((s.adipose - 0.58) / 0.32);
+  const length = ease((s.torsoLength + 0.03) / 0.315);
+  const collar =
+    s.gender *
+    (12 * length * ease((s.muscle - 0.18) / 0.36) + 8 * tone * layer) *
+    ease((s.bustWall + 1) / 0.96);
+  const pec = (1 - s.gender) * tone;
+  const breadth = ease((s.ribcage + 0.06) / 0.36);
+  for (let i = 0; i < chart.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < 0.09 || y > 0.69 || x > 0.23) continue;
+    const band = (center: number, radius: number) => Math.exp(-(((y - center) / radius) ** 2));
+    const core = ease((0.16 - x) / 0.089) * ease((z - 0.006) / 0.052);
+    v[i + 1] +=
+      0.001 *
+      core *
+      (collar * band(0.518, 0.052) +
+        pec * (14 * (1 - thick) * band(0.384, 0.089) - 10 * breadth * band(0.5, 0.052)));
+    // Raise the axillary transition and carry width lower onto the ribs.
+    const side = ease((x - 0.118) / 0.038) * ease((0.216 - x) / 0.054) * ease((z + 0.13) / 0.065);
+    const ribs =
+      ease((x - 0.04) / 0.08) *
+      ease((0.19 - x) / 0.035) *
+      ease((z + 0.12) / 0.08) *
+      ease((0.131 - z) / 0.051);
+    v[i] +=
+      0.001 *
+      s.gender *
+      Math.sign(chart[i]) *
+      layer *
+      (-13 * side * band(0.412, 0.046) * (1 - 0.75 * thick) +
+        8 * ribs * band(0.285 + 0.09 * thick, 0.061));
+    v[i + 2] += 0.009 * s.gender * layer * side * band(0.41, 0.064);
+  }
+
   // Redistribute posterior depth between the upper attachment, seat and
   // hamstring as the fold or fullness changes. The neutral blend leaves
   // the measured base intact. Offsets below are in millimetres.
@@ -567,7 +609,8 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
     strength *
     ease((size - 0.32) / 0.25) *
     ease(Math.hypot(s.bustArc, s.bustWidth) / 0.7) *
-    ease(1 - supportStrength(s) / 0.42);
+    ease(1 - supportStrength(s) / 0.42) *
+    (1 - 0.87 * ease((s.bustLift - 0.12) / 0.43) * ease(-s.torsoLength / 0.16));
   // A wider attachment wraps around the ribs. Move the axillary crease up
   // and spread the base below it, returning the outside quadrant in
   // depth independently of the apex. Fade on lifted and projecting caps.

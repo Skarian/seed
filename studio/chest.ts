@@ -411,10 +411,10 @@ export function suspendChest(
           MathUtils.smoothstep(chart[i + 1], 0.27, 0.32) *
           MathUtils.smoothstep(axial, -0.036, 0.031);
         change.y +=
-          fill * bell((x - 0.071) / 0.068) * bell((y - 0.008) / 0.069) * (0.005 + 0.31 * y);
+          fill * bell((x - 0.071) / 0.068) * bell((y - 0.008) / 0.069) * (0.001 + 0.24 * y);
         change.z +=
           fill *
-          (0.014 * bell((x - 0.071) / 0.073) * bell((y - 0.027) / 0.047) +
+          (0.004 * bell((x - 0.071) / 0.073) * bell((y - 0.027) / 0.047) +
             0.006 * bell((x - 0.038) / 0.046) * bell((y + 0.02) / 0.029));
       }
       change.applyQuaternion(thorax);

@@ -170,6 +170,24 @@ await test('Bust controls place the apex and fold independently and fill the low
   assert.ok(sample(28, 1).edge[70] > sample(28, -1).edge[70] + 4);
 });
 
+await test('Compact vertical fullness fills the slope with limited forward travel', () => {
+  for (const mass of [0, 0.6]) {
+    const x = dials.map(() => 0);
+    x[0] = mass;
+    x[dials.indexOf('Projection')] = -0.5;
+    x[dials.indexOf('Inward support')] = 0.75;
+    const [start, end] = [0, 1].map((round) => {
+      x[dials.indexOf('Vertical fullness')] = round;
+      const { result } = sculpt(asset, 1, 170, x, { stance: 0.18, reach: 0.38 });
+      sub.update(result.vertices, result.settings);
+      assertClear('Body');
+      return silhouette(sub.positions, sub.triangles, 'chest');
+    });
+    assert.ok(end[24] > start[24] + 1);
+    assert.ok(Math.abs(Math.max(...end) - Math.max(...start)) < 2);
+  }
+});
+
 await test('Outer fullness changes frontal and oblique support without shifting the apex', () => {
   const sample = (arc: number, guide = 0, mass = 0, lift = 0) => {
     const x = dials.map(() => 0);
