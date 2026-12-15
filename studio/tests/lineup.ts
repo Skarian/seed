@@ -687,3 +687,64 @@ await test('Backward reach clears the shoulder fold without losing display volum
         }
     }
 });
+
+await test('A staggered stride clears the opposite groin on both sides', () => {
+  for (const gender of [0, 1])
+    for (const weight of [0.75, 1]) {
+      const shape = {
+        ...defaults,
+        gender,
+        weight,
+        adipose: weight,
+        hipDepth: 0.67,
+        legFat: 0.28,
+        hips: -0.22,
+        belly: 0.69,
+        glutes: 0.27,
+        thighs: 0.7,
+        quadMass: 0.43,
+      };
+      const { prepared, rig, mask } = prepare(asset, { shape });
+      for (const side of ['L', 'R']) {
+        for (const x of [0.44, 0.56, 0.62]) {
+          const pose = presetPose();
+          pose.rotations = {};
+          const sign = side === 'R' ? 1 : -1;
+          const other = side === 'R' ? 'L' : 'R';
+          pose.rotations['upperleg01.' + side] = new Quaternion(
+            -x,
+            -0.06 * sign,
+            0.08 * sign,
+            Math.sqrt(1 - x * x),
+          )
+            .normalize()
+            .toArray();
+          pose.rotations['lowerleg01.' + side] = new Quaternion(0.08, -0.03 * sign, -0.01 * sign, 1)
+            .normalize()
+            .toArray();
+          pose.rotations['upperleg01.' + other] = new Quaternion(
+            0.09,
+            0.06 * sign,
+            0.01 * sign,
+            0.99,
+          )
+            .normalize()
+            .toArray();
+          pose.rotations['lowerleg01.' + other] = new Quaternion(
+            0.41,
+            0.12 * sign,
+            0.06 * sign,
+            0.9,
+          )
+            .normalize()
+            .toArray();
+          const { vertices, settings, unloaded } = surface(prepared, rig, pose, mask, shape, false);
+          sub.update(unloaded, settings);
+          const ref = enclosed(sub.positions, sub.triangles);
+          sub.update(vertices, settings);
+          assert.ok(Math.abs(enclosed(sub.positions, sub.triangles) - ref) < 1);
+          assertClear('Body');
+        }
+      }
+    }
+});

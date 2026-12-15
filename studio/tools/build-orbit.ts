@@ -303,6 +303,9 @@ const group = process.argv[2];
 const review = process.argv.includes('--review');
 const checkJump = process.argv.includes('--check-jump');
 const sampleBuild = process.argv.find((arg) => arg.startsWith('--sample-motion='))?.split('=')[1];
+const auditClip = process.argv.find((arg) => arg.startsWith('--audit-clip='))?.slice(13);
+if (auditClip !== undefined && !sampleBuild)
+  throw Error('Select a build with --sample-motion for a full-rate audit');
 const labels: string[] = [];
 let crossings = 0;
 let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
@@ -369,7 +372,10 @@ builds.forEach((params, idx) => {
     ['run', '09_01', 5, 145, 0],
     ['leap', '118_20', 131, 431, 0],
   ] as const;
+  if (auditClip !== undefined && !clips.some(([name]) => name === auditClip))
+    throw Error('Unknown motion clip for --audit-clip');
   clips.forEach(([name, n, start, end, turn]) => {
+    if (auditClip && name !== auditClip) return;
     if (checkJump && name !== 'jump') return;
     const id = name + idx;
     const { poses, base, offset } = retarget(rig, shape, name, n, start, end, turn);
@@ -387,7 +393,7 @@ builds.forEach((params, idx) => {
       let last: Float32Array | undefined;
       const startTick = checkJump ? 90 : 0;
       const endTick = checkJump ? 125 : poses.length - offset;
-      const stride = checkJump ? 1 : 12;
+      const stride = checkJump || auditClip ? 1 : 12;
       for (let i = 0; i < offset + endTick; i++) {
         const pose = poses[i];
         const tick = inertia(rig, { shape, pose, seated: false }, false, i === 0, (i * 1000) / 120);
