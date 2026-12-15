@@ -74,6 +74,8 @@ The same thirteen controls drive every body. Height is an artistic estimate in c
 
 With the five local motion files available, run `node studio/tools/build-orbit.ts F1` to build `.local/Forma-Orbit-F1.html` from the first five fits. Repeat for `F2`, `M1` and `M2`. Each viewer groups five characters to limit the number of decoded clips on mobile. These use the saved fits before any manual slider edits.
 
+Rebuild the viewer after changing a fit, motion clip or tissue response. Building can take several minutes because each clip includes contact history sampled at 120 Hz from the beginning of its pre-roll. Each tick stores six three-component delayed displacements in metres. The filter uses a linear load ramp between ticks. Playback uses whole clip ticks and computes the instantaneous contact on the animated surface at that tick. The support button selects one of four baked levels. Intermediate URL values interpolate the delayed displacement between adjacent levels. Bodies with zero restraint use a single track. Live editing in Studio still evaluates contact on each interactive update.
+
 ## Offline motion viewer
 
 Place the [CMU BVH conversions](https://github.com/una-dinosauria/cmu-mocap) named `09_01.bvh`, `13_30.bvh`, `90_17.bvh`, `118_20.bvh` and `143_06.bvh` under `.local/` at the repository root. Run `node studio/tools/build-orbit.ts` from that root after installing the studio dependencies. Open `.local/Forma-Orbit.html` locally. Keep the generated file and input clips out of Git.

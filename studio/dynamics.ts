@@ -211,6 +211,30 @@ export function inertia(
   return motion;
 }
 
+export const supportLevels = [0, 35, 70, 100];
+export function replayContact(
+  motion: ReturnType<typeof inertia>,
+  histories: number[][],
+  frame: number,
+  level: number,
+) {
+  const upper = histories.length === 1 ? 0 : supportLevels.findIndex((x) => x >= level);
+  const lower = Math.max(0, upper - 1);
+  const mix =
+    upper === lower
+      ? 0
+      : (level - supportLevels[lower]) / (supportLevels[upper] - supportLevels[lower]);
+  const a = new Vector3(),
+    b = new Vector3();
+  return {
+    displace: motion.displace,
+    respond(force: Vector3, k: number) {
+      const i = 18 * frame + 3 * k;
+      force.add(a.fromArray(histories[lower], i).lerp(b.fromArray(histories[upper], i), mix));
+    },
+  };
+}
+
 // Excursions are tape changes in millimetres. Keep the posterior attachment
 // nearly still, with more of the expansion on the anterior abdominal wall.
 export function breathe(rig: Rig, v: Float32Array, waist = 0, ribs = (waist * 17) / 24) {

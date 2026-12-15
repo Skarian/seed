@@ -2,7 +2,7 @@ import { sculptLights } from '../light.ts';
 import { gestures } from './gestures.ts';
 import * as T from 'three';
 import { prepare } from '../cast.ts';
-import { inertia } from '../dynamics.ts';
+import { inertia, replayContact, supportLevels } from '../dynamics.ts';
 import { unpack } from '../character/kernel.ts';
 import meta from '../character/anny.json' with { type: 'json' };
 import { surface, subdivision } from '../surface.ts';
@@ -12,6 +12,7 @@ import { Check } from 'typebox/value';
 const vector = S.Array(S.Number(), { minItems: 3, maxItems: 3 });
 const rotations = S.Record(S.String(), S.Array(S.Number(), { minItems: 4, maxItems: 4 }));
 const clip = S.Object({
+  histories: S.Array(S.Array(S.Number())),
   shape: S.Record(S.String(), S.Number()),
   offset: S.Integer(),
   base: rotations,
@@ -33,6 +34,13 @@ const asset = unpack(meta, await inflate('BINARY_HERE')),
   all: unknown = JSON.parse(new TextDecoder().decode(await inflate('POSES_HERE')));
 if (!Check(S.Record(S.String(), clip), all)) throw Error('Invalid motion clips');
 const clips = all;
+for (const { histories, poses } of Object.values(clips)) {
+  if (
+    ![1, supportLevels.length].includes(histories.length) ||
+    histories.some((h) => h.length !== 18 * poses.length)
+  )
+    throw Error('Incomplete contact history');
+}
 const sub = subdivision(asset.arrays.triangles, asset.chart);
 const r = new T.WebGLRenderer({ antialias: true, alpha: true });
 const el = r.domElement;
@@ -126,7 +134,7 @@ function show(i: number) {
       mask,
       { ...shape, bustSupport: shape.gender ? support / 100 : 0 },
       false,
-      motion,
+      replayContact(motion, track.histories, n, support),
     );
   $('support').textContent = 'Support ' + support + '%';
   sub.update(o.vertices, o.settings);
@@ -213,7 +221,7 @@ const choice = select('#build', HTMLSelectElement);
 const [build, action, at, yaw, level] = location.hash.slice(1).split('/');
 let support = /^(\d{1,2}|100)$/.test(level) ? Number(level) : 0;
 $('support').onclick = () => {
-  support = [35, 70, 100].find((n) => n > support) ?? 0;
+  support = supportLevels.find((n) => n > support) ?? 0;
   show(frame);
 };
 if (/^[0-4]$/.test(build) && Number(build) < choice.length) choice.value = build;

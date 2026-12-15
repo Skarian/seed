@@ -1,9 +1,9 @@
 import { standingMeasures } from '../measure.ts';
-import { breathe, inertia } from '../dynamics.ts';
+import { breathe, inertia, replayContact } from '../dynamics.ts';
 import { asset, assertClear, sub, enclosed } from './model.ts';
 import { library } from '../library.ts';
 import { compose, pinsFor, sway } from '../poses.ts';
-import { surface } from '../surface.ts';
+import { contactHistory, surface } from '../surface.ts';
 import { Vector3 } from 'three';
 import { prepare } from '../cast.ts';
 import { defaults } from '../panel.ts';
@@ -276,6 +276,53 @@ await test('One-sided pressure creeps under load, releases without suction and r
     last = force.x;
   }
   assert.equal(last, 0);
+});
+await test('Clip pressure builds up and releases identically across seeks and skipped draws', () => {
+  const shape = { ...applyBuild(defaults, 'lineup3'), bellySoft: 1, gluteSoft: 1, bustSoft: 1 };
+  const { prepared, rig, mask } = prepare(asset, { shape });
+  const open = compose(prepared, library[8], shape, mask);
+  const loaded = compose(prepared, library[4], shape, mask);
+  const poses = [open, loaded, loaded, loaded, open, open, open, open, open];
+  const h = contactHistory(rig, mask, shape, poses);
+  assert.ok(h.slice(0, 18).every((x) => x === 0));
+  assert.ok(h.slice(18, 36).some((x) => Math.abs(x) > 0.001));
+  assert.ok(h.slice(72, 90).some((x) => Math.abs(x) > 0.00015));
+  const expected = new Map<number, Float32Array>();
+  for (const order of [
+    poses.map((_, j) => j),
+    [0, 2, 4, 6, 8],
+    [0, 4, 8],
+    [0, 8],
+    [8, 6, 4, 3, 3, 2, 0, 3, 8],
+  ]) {
+    let last = -1;
+    let motion: ReturnType<typeof inertia> | undefined;
+    for (const i of order) {
+      if (i < last) last = -1;
+      for (let j = last + 1; j <= i; j++)
+        motion = inertia(
+          rig,
+          { shape, pose: poses[j], seated: false },
+          false,
+          j === 0,
+          (j * 1000) / 120,
+        );
+      last = i;
+      assert.ok(motion);
+      const o = surface(
+        prepared,
+        rig,
+        poses[i],
+        mask,
+        shape,
+        false,
+        replayContact(motion, [h], i, 0),
+      );
+      sub.update(o.vertices, o.settings);
+      if (expected.has(i)) assert.deepEqual(sub.positions, expected.get(i));
+      else expected.set(i, sub.positions.slice());
+    }
+  }
 });
 for (const i of [3, 6]) {
   await test(

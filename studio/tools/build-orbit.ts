@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js';
 import { Vector3 as V, Quaternion as Q, AnimationMixer, LoopOnce, Matrix4, MathUtils } from 'three';
 import { handPose } from '../character/posing.ts';
-import { surface } from '../surface.ts';
+import { surface, contactHistory } from '../surface.ts';
+import { supportLevels, chestTravel } from '../dynamics.ts';
 import { bundle } from './bundle.ts';
 import { gzipSync } from 'node:zlib';
 // Run from the repository root. Only the local HTML contains clip data.
@@ -353,12 +354,17 @@ builds.forEach((params, idx) => {
       }
       feet.push(low);
     }
+    const levels = chestTravel({ ...shape, bustSupport: 1 }).restraint ? supportLevels : [0];
+    const histories = levels.map((level) =>
+      contactHistory(rig, mask, { ...shape, bustSupport: level / 100 }, poses),
+    );
     for (const pose of poses) {
       pose.rotations = Object.fromEntries(
         Object.entries(pose.rotations).filter(([k]) => !k.startsWith('finger')),
       );
     }
     tracks[id] = {
+      histories,
       shape,
       base: base.rotations,
       poses,

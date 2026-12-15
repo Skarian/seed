@@ -146,3 +146,19 @@ Compared with a1b4bc7. The fitted upper thigh was already angular before contact
 ## Frozen runner audit on 8f278aa
 
 Runs locktest1 and locktest2 reproduced all three chest failures. The 62 rows matched hp6 byte for byte. Removing one CHECKED record from each replayed pilot output made the runner reject the incomplete data. The largest increases in front chest and side chest error occurred on F51 (+0.1558 and +0.5184). F52 had the largest increase at 45 degrees (+0.1827) and across the whole side (+0.7052). F50 worsened in glute profile (+0.2070) despite the 20.46% mean improvement. These are development comparisons.
+
+## Clip contact clock against 2e9280b
+
+Secondary timing diagnostic only. The offline Orbit viewer advanced anchors on every 120 Hz tick, but updated contact history only when drawing. Holding the exact pose stream fixed, compare every eighth displayed frame against drawing all frames. Include strides 2, 4 and 8, direct seeks, reverse scrubs and a deterministic irregular schedule. Measure maximum Euclidean distance across corresponding subdivided vertices in millimetres. On zero-based build 3 in the default five-body viewer, the two local probes path-probe.mjs and path-after.mjs used the same saved clip inputs.
+
+| Motion | Compared frames per schedule | Worst prior drift (mm) | Revised drift (mm) |
+| ------ | ---------------------------: | ---------------------: | -----------------: |
+| Fall   |                           39 |               5.592536 |                  0 |
+| Run    |                           18 |                      0 |                  0 |
+| Jump   |                           39 |               0.154345 |                  0 |
+| Squat  |                           38 |               4.334035 |                  0 |
+| Leap   |                           38 |               0.826604 |                  0 |
+
+The motion filter now samples loads at 120 Hz on the kinematic pose during export, keeping the full tick rate instead of estimating at 30 Hz. During playback, the delayed response is read once per displayed frame. The immediate force still depends on the current animated surface. The old history included feedback from dynamic offsets, so use this post-clock output as the reference for subsequent Orbit solver comparisons. Keep 93272af for the original contract. No change to the live editor clock. This result tests repeatability, not motion accuracy against humans. The synthetic regression in tests/lineup.ts separately checks a nonzero pressure response under loading and release and bit-identical displayed positions through repeated seeks.
+
+Packaging check. The A5 review export contains ten clips for F51 and F52. At 70% support the midpoint mesh of each clip matched exactly between direct seek and skipping draws. Re-evaluating both complete fall histories after decoding rounded clip data gave maximum component errors below 0.000053 mm. The four levels added 25,021 gzip bytes and 248,976 decoded numbers. Desktop Node p95 for six history lookups and vector additions was 0.0012 ms in isolation. This excludes rendering, clip loading and the rest of the solver. No phone timing claim. All 203 studio tests and typecheck passed.

@@ -1,4 +1,4 @@
-import { type inertia, chestTravel, compressChest } from './dynamics.ts';
+import { inertia, chestTravel, compressChest } from './dynamics.ts';
 import { suspendChest } from './chest.ts';
 import {
   bindVolume,
@@ -177,6 +177,27 @@ function gravity(rig: Rig, key: string) {
     motion.addScaledVector(normal, -0.88 * normal.dot(motion));
   }
   return motion;
+}
+
+// Sample the pressure history on the kinematic skin, without feeding the
+// previous oscillator response back into the load. Only the delayed part
+// travels with the clip. Instantaneous indentation still uses the live skin.
+export function contactHistory(rig: Rig, masks: Float32Array, shape: Shape, poses: Pose[]) {
+  const history: number[] = [];
+  const initial = new Vector3();
+  for (const [j, pose] of poses.entries()) {
+    const tick = inertia(rig, { pose, shape, seated: false }, false, j === 0, (j * 1000) / 120);
+    surface(rig.prepared, rig, pose, masks, shape, false, {
+      displace() {},
+      respond(force, k, soft) {
+        initial.copy(force);
+        tick.respond(force, k, soft);
+        force.sub(initial).toArray(history, 18 * j + 3 * k);
+        force.copy(initial);
+      },
+    });
+  }
+  return history;
 }
 
 export function surface(
