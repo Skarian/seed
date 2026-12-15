@@ -368,12 +368,22 @@ function contactPatch(body: Prepared, tissue: Float32Array) {
     chart,
     arrays: { triangles: t },
   } = body.asset;
+  // Extend only the contact response down the front of both thighs.
   // The soft abdomen mask stops at the front of the rib cage. Allow a
   // broad press to carry the adjacent flank along without extending the
   // gravity or inertia fields into the back.
   const masks = tissue.slice();
   for (let i = 0; i < chart.length; i += 3) {
-    if (!body.asset.dominant[i / 3].startsWith('spine')) continue;
+    const bone = body.asset.dominant[i / 3];
+    if (/^(upperleg|pelvis|root|spine)/.test(bone)) {
+      const front = MathUtils.smoothstep(chart[i + 2], -0.008, 0.063);
+      const amount =
+        front *
+        MathUtils.smoothstep(chart[i + 1], -0.4, -0.28) *
+        (1 - MathUtils.smoothstep(chart[i + 1], -0.03, 0.065));
+      masks[(4 * i) / 3] = Math.max(masks[(4 * i) / 3], amount);
+    }
+    if (!bone.startsWith('spine')) continue;
     const x = Math.abs(chart[i]),
       y = chart[i + 1],
       z = chart[i + 2];
@@ -420,8 +430,21 @@ function contactPatch(body: Prepared, tissue: Float32Array) {
     }),
   );
   const mesh = refinement(indices, local);
+  // Average the material coordinate over each refined triangle before
+  // the first pose overwrites the chart. A press can span the hip crease.
+  const legWeight = new Float32Array(end / 3);
+  for (let j = 0; j < end; j += 3) {
+    const { triangles, positions } = mesh;
+    const y =
+      (positions[3 * triangles[j] + 1] +
+        positions[3 * triangles[j + 1] + 1] +
+        positions[3 * triangles[j + 2] + 1]) /
+      3;
+    legWeight[j / 3] = MathUtils.smoothstep(-y, 0.01, 0.105);
+  }
   return {
     end,
+    legWeight,
     masks,
     source,
     local,
@@ -467,6 +490,8 @@ export function resolvePalm(
     near: false,
     axis: new Vector3(),
     pole: new Vector3(),
+    thigh: 0,
+    mass: 0,
     prior: 0,
     travel: 0,
   }));
@@ -493,6 +518,7 @@ export function resolvePalm(
   const side = new Vector3(1, 0, 0).transformDirection(rig.nodes.root.matrixWorld);
   const { baseline, source, local, area, faces } = mesh;
   const { restore } = mesh;
+  const returnNormal = new Vector3();
 
   // Diffuse vectors over connected skin. During indentation the central
   // contact is pinned. During return the boundary absorbs displacement.
@@ -563,7 +589,12 @@ export function resolvePalm(
         const d = p.distanceToSquared(wrist);
         if (pass === 0) {
           const a = tri.getMidpoint(away).distanceToSquared(wrist) / (0.091 * scale) ** 2;
-          if (a < 1) axis.addScaledVector(tri.getNormal(away), tri.getArea() * (1 - a) ** 3);
+          if (a < 1) {
+            const w = tri.getArea() * (1 - a) ** 3;
+            probe.mass += w;
+            probe.thigh += w * mesh.legWeight[j / 3];
+            axis.addScaledVector(tri.getNormal(away), w);
+          }
         }
         if (d >= best) continue;
         best = d;
@@ -574,6 +605,7 @@ export function resolvePalm(
       // search to the wrist. The contact frame is fixed for the solve.
       if (!pass) {
         if (axis.lengthSq() < 1e-14) continue;
+        probe.thigh /= probe.mass;
         axis.normalize();
         const dir = arm.subVectors(elbow, wrist).normalize();
         const tilt = axis.dot(dir);
@@ -677,7 +709,7 @@ export function resolvePalm(
           p.lerp(away, direct);
           const j = Math.floor(r);
           const response = !profile
-            ? Math.exp(-0.5 * ((r * spacing) / radius) ** 2)
+            ? Math.exp(-0.5 * ((r * spacing) / (radius * (1 + 0.6 * probe.thigh))) ** 2)
             : j + 1 < profile.length
               ? (profile[j] + (profile[j + 1] - profile[j]) * (r - j)) / profile[0]
               : 0;
@@ -704,6 +736,7 @@ export function resolvePalm(
       diffuse(false);
       for (let j = 0; j < source.length; j++) v[source[j]] = start[source[j]] + restore[j];
     }
+    // Return a thigh load locally along the posed surface normals.
     // The abdomen shares one pressure across its two flanks. Measure
     // the swept volume after relief and refine its return direction
     // through the same stencil. Keep pressure off the loaded skin.
@@ -727,9 +760,18 @@ export function resolvePalm(
           y = chart[i + 1],
           z = chart[i + 2];
 
-        let clearance = 1;
-        for (const { wrist, elbow } of wrists) {
+        let clearance = 1,
+          leg = 0,
+          nearby = 0;
+        for (const { wrist, elbow, thigh, travel } of wrists) {
           p.fromArray(start, i).sub(wrist);
+          if (travel && thigh) {
+            leg = Math.max(leg, thigh);
+            nearby = Math.max(
+              nearby,
+              thigh * (1 - MathUtils.smoothstep(p.length() / scale, 0.09, 0.21)),
+            );
+          }
           arm.subVectors(elbow, wrist).normalize();
           p.addScaledVector(arm, -MathUtils.clamp(p.dot(arm), -0.03 * scale, 0.205 * scale));
           clearance = Math.min(clearance, p.length() / scale);
@@ -743,8 +785,16 @@ export function resolvePalm(
           MathUtils.smoothstep(0.32 - y, 0, 0.14);
         p.copy(forward)
           .addScaledVector(side, Math.tanh(a / 0.122))
-          .multiplyScalar(w)
-          .toArray(restore, j);
+          .multiplyScalar(w * (1 - leg));
+        if (nearby) {
+          const norm = returnNormal.fromArray(area, j).normalize();
+          const strength =
+            nearby *
+            MathUtils.smoothstep(clearance, 0.036, 0.085) *
+            MathUtils.smoothstep(masks[(4 * i) / 3], 0.01, 0.28);
+          p.addScaledVector(norm, strength);
+        }
+        p.toArray(restore, j);
       }
     if (pass === 1) {
       diffuse(true);

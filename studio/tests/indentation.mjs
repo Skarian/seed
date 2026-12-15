@@ -1,4 +1,5 @@
-import { asset, sub } from './model.ts';
+import { applyBuild } from '../study.ts';
+import { asset, sub, assertClear, enclosed } from './model.ts';
 import { defaults } from '../panel.ts';
 import { surface, resolvePalm } from '../surface.ts';
 import { prepare } from '../cast.ts';
@@ -229,17 +230,7 @@ for (const r of rows) {
     [-0.047, 0.075],
     [-0.094, 0.14],
   ][Number(r.site[1]) - 1];
-  let best = Infinity,
-    idx = 0;
-  for (let i = 0; i < asset.chart.length; i += 3) {
-    const c = asset.chart;
-    if (c[i + 2] < 0.04) continue;
-    const d = (c[i] - cx) ** 2 + (c[i + 1] - cy) ** 2;
-    if (d < best) {
-      idx = i;
-      best = d;
-    }
-  }
+  const idx = landmark(cx, cy);
   sub.update(rest.vertices, shape);
   center.fromArray(x, idx);
   const { x: a, z: b } = center;
@@ -293,3 +284,98 @@ fs.writeFileSync(
     skin,
   }),
 );
+
+function landmark(cx, cy) {
+  let best = Infinity,
+    idx = 0;
+  for (let i = 0; i < asset.chart.length; i += 3) {
+    const c = asset.chart;
+    if (c[i + 2] < 0.04) continue;
+    const d = (c[i] - cx) ** 2 + (c[i + 1] - cy) ** 2;
+    if (d < best) {
+      idx = i;
+      best = d;
+    }
+  }
+  return idx;
+}
+
+// Test the final surface independently of the contact patch. The solver
+// can report success when a triangle was never included in its search.
+if (process.argv.includes('--thigh')) {
+  const normal = new Vector3(),
+    point = new Vector3();
+  const wrist = new Vector3(),
+    elbow = new Vector3(),
+    farAway = new Vector3(0, 20, 0);
+  const load = {
+    prepared: { model: { settings: { height: 170 } } },
+    position: (key) => (key === 'wrist.L' ? wrist : key === 'lowerarm01.L' ? elbow : farAway),
+  };
+  for (const id of [0, 12, 16, 13, 15, 17, 18, 21, 22]) {
+    const build = id ? applyBuild({ ...defaults, gender: Number(id !== 16) }, id) : shape;
+    const actor = prepare(asset, { shape: build });
+    const flat = compose(
+      actor.prepared,
+      { name: 'Supine', group: 'Low', joints: { root: [-90] } },
+      build,
+      actor.mask,
+    );
+    const unloaded = surface(actor.prepared, actor.rig, flat, actor.mask, build, false);
+    sub.update(unloaded.vertices, build);
+    const initial = x.slice(),
+      volume = enclosed(initial, t);
+    for (const [cx, cy] of [
+      [-0.082, -0.074],
+      [-0.12, -0.14],
+      [0.13, -0.21],
+      [0.1, -0.015],
+      [0.095, 0.045],
+    ]) {
+      const start = new Vector3().fromArray(initial, landmark(cx, cy));
+      if (!id && cy === -0.074) start.set(-0.05, 0.17147419782307205, 0.06);
+      let previous,
+        gap = 0,
+        drift = 0,
+        step = 0,
+        remote = 0;
+      for (let depth = 0; depth <= 36; depth++) {
+        wrist.copy(start);
+        wrist.y += (22 - depth) / 1000;
+        elbow.copy(wrist);
+        elbow.y += 0.28;
+        const skinVertices = unloaded.vertices.slice();
+        assert.ok(
+          resolvePalm(skinVertices, actor.rig, load, actor.mask, build),
+          [id, cy, depth].join('/'),
+        );
+        sub.update(skinVertices, build);
+        if (depth === 36) assertClear('Body');
+        drift = Math.max(drift, Math.abs(enclosed(x, t) - volume));
+        for (let i = 0; i < x.length; i += 3) {
+          if (previous)
+            step = Math.max(
+              step,
+              point.fromArray(x, i).distanceTo(q.fromArray(previous, i)) * 1000,
+            );
+          if (point.fromArray(initial, i).distanceToSquared(start) > 0.15 ** 2)
+            remote = Math.max(remote, point.distanceTo(q.fromArray(x, i)) * 1000);
+        }
+        previous = x.slice();
+        if (depth < 9) continue;
+        let closest = Infinity;
+        for (let j = 0; j < t.length; j += 3) {
+          tri.a.fromArray(x, 3 * t[j]);
+          tri.b.fromArray(x, 3 * t[j + 1]);
+          tri.c.fromArray(x, 3 * t[j + 2]);
+          tri.closestPointToPoint(wrist, q);
+          const d = q.distanceTo(wrist);
+          if (d < Math.abs(closest)) closest = tri.getNormal(normal).dot(q.sub(wrist)) > 0 ? -d : d;
+        }
+        gap = Math.max(gap, Math.abs(1000 * closest - 22));
+      }
+      console.log('thigh', id, cy, { gap, drift, step, remote });
+      assert.ok(gap <= 1 && drift < 2 && step <= 1.5);
+    }
+  }
+}
