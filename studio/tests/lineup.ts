@@ -594,3 +594,47 @@ await test('A bent elbow keeps wrist contact active as the upper arm swings back
     }
   }
 });
+
+await test('Deep hip flexion separates the thigh and abdomen without losing volume', () => {
+  for (const weight of [0.7, 0.95, 1]) {
+    const shape = {
+      ...defaults,
+      gender: 0,
+      weight,
+      torsoDepth: 0.35,
+      hipDepth: 0.67,
+      legFat: 0.28,
+      abdomen: 0.44,
+      muscle: 0.065,
+      lowerFold: 0.27,
+      adipose: weight,
+      thighs: 0.7,
+      belly: 0.67,
+      roundBelly: 0.35,
+      quadMass: 0.42,
+      hips: -0.2,
+    };
+    const { prepared, rig, mask } = prepare(asset, { shape });
+    for (const x of [0.72, 0.74]) {
+      let pose = presetPose();
+      pose.rotations = {};
+      for (const key of ['spine01', 'spine03', 'spine05'])
+        pose = rig.setAngles(pose, key, [10, 0, 0], false);
+      for (const side of ['R', 'L']) {
+        const sign = side === 'R' ? 1 : -1;
+        pose.rotations['upperleg01.' + side] = new Quaternion(-x, sign * 0.23, sign * 0.09, 0.66)
+          .normalize()
+          .toArray();
+        pose.rotations['lowerleg01.' + side] = new Quaternion(0.41, 0, 0, 0.91)
+          .normalize()
+          .toArray();
+      }
+      const { vertices, settings, unloaded } = surface(prepared, rig, pose, mask, shape, false);
+      sub.update(unloaded, settings);
+      const ref = enclosed(sub.positions, sub.triangles);
+      sub.update(vertices, settings);
+      assert.ok(Math.abs(enclosed(sub.positions, sub.triangles) - ref) < 1);
+      assertClear('Body');
+    }
+  }
+});

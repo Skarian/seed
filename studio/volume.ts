@@ -463,6 +463,7 @@ function lateralLayout({ asset }: Prepared) {
     crease: [] as number[],
     tips: Array.from({ length: 5 }, () => [] as number[]),
     flank: [] as number[],
+    lap: [] as number[],
     hinges: [] as number[],
   }));
   const kinds = new Uint8Array(count),
@@ -478,6 +479,14 @@ function lateralLayout({ asset }: Prepared) {
       z = chart[i + 2],
       side = Number(chart[i] < 0);
     const { arm, body, fold, groin } = sides[side];
+
+    if (z > 0.002 && x < 0.221 && y > -0.422 && y < 0.34) {
+      for (const id of [0, 1]) {
+        const width = (id ? -1 : 1) * chart[i];
+        const material = y + 0.075 - 0.043 * MathUtils.smoothstep(width, 0.02, 0.14);
+        if (width > -0.12 && (material > 0 || width > -0.017)) sides[id].lap.push(i, material);
+      }
+    }
     const kind = /^(upperarm|lowerarm)/.test(dominant[q])
       ? 1
       : /^(wrist|metacarpal|finger)/.test(dominant[q])
@@ -989,6 +998,104 @@ export function lateralContact(
           }
         }
       }
+    }
+  }
+  // Test the two material sheets in the plane that bisects the bent hip.
+  // A skin fold can cross even when neither arm is near the lap.
+  const spine = rig.position('spine02').sub(root).normalize();
+  for (const [id, side] of ['L', 'R'].entries()) {
+    const hip = rig.position('upperleg01.' + side);
+    const leg = rig
+      .position('lowerleg01.' + side)
+      .sub(hip)
+      .normalize();
+    const bend = leg.dot(spine);
+    const flex = MathUtils.smoothstep(bend, -0.94, -0.76);
+    if (!flex) continue;
+    const normal = spine.clone().sub(leg).normalize();
+    const inside = leg.add(spine).normalize();
+    const { lap } = sides[id];
+    let count = 0,
+      thighs = 0,
+      minimum = Infinity,
+      maximum = -Infinity;
+    work.fill(0);
+    for (let k = 0; k < lap.length; k += 2) {
+      const i = lap[k],
+        u = lap[k + 1];
+      if (p.fromArray(v, i).sub(hip).dot(inside) <= 0) continue;
+      const h = p.dot(normal);
+      work[i + 1] = u;
+      work[i + 2] = h;
+      if (u > 0) {
+        frontier[count++] = i;
+        minimum = Math.min(minimum, h);
+      } else {
+        pending[thighs++] = i;
+        maximum = Math.max(maximum, h);
+      }
+    }
+    if (minimum >= maximum) continue;
+    let peak = 0;
+    for (let a = 0; a < count; a++) {
+      const i = frontier[a];
+      if (work[i + 2] >= maximum + 0.008 * scale) continue;
+      for (let b = 0; b < thighs; b++) {
+        const j = pending[b],
+          diff = work[i + 1] - work[j + 1];
+        if (diff <= 0.04) continue;
+        const gap = work[i + 2] - work[j + 2];
+        if (gap >= 0.008 * scale || gap < -0.19 * scale) continue;
+        const radial =
+          (v[i] - v[j]) ** 2 + (v[i + 1] - v[j + 1]) ** 2 + (v[i + 2] - v[j + 2]) ** 2 - gap * gap;
+        const depth = 0.008 * scale - gap - radial / (0.1 * scale);
+        if (depth <= 0) continue;
+        const amount =
+          depth *
+          MathUtils.smoothstep(diff, 0.04, 0.11) *
+          MathUtils.smoothstep(gap / scale, -0.19, -0.15);
+        peak = Math.max(peak, amount);
+        work[i] = Math.max(work[i], amount);
+        work[j] = Math.max(work[j], amount);
+      }
+    }
+    // Leave a shallow fold to the existing crease correction until the hip
+    // closes further or the two sheets overlap by more than a skin row.
+    const gain =
+      flex *
+      MathUtils.smoothstep(peak / scale, 0.008, 0.018) *
+      Math.max(
+        MathUtils.smoothstep(bend, -0.625, -0.46),
+        MathUtils.smoothstep(peak / scale, 0.021, 0.065),
+      );
+    if (!gain) continue;
+    if (!active) initial.set(v);
+    active = true;
+    // Carry the pressure one ring on the same side of the crease.
+    for (let k = 0; k < lap.length; k += 2) {
+      const i = lap[k],
+        u = work[i + 1];
+      if (!u) continue;
+      let load = work[i];
+      for (const e of adjacent[i / 3]) {
+        const j = pairs[e] + pairs[e + 1] - i;
+        if (u * work[j + 1] > 0 && work[j] > load)
+          load = Math.max(load, work[j] - 0.4 * p.fromArray(v, i).distanceTo(q.fromArray(v, j)));
+      }
+      work[i + 2] =
+        gain *
+        MathUtils.smoothstep(p.fromArray(v, i).sub(hip).dot(inside) / scale, 0, 0.04) *
+        MathUtils.smoothstep(Math.abs(u), 0, 0.045) *
+        (u > 0 ? 0.55 : -0.45) *
+        Math.min(load, 0.08 * scale);
+    }
+    for (let k = 0; k < lap.length; k += 2) {
+      const i = lap[k],
+        travel = work[i + 2];
+      if (!travel) continue;
+      p.fromArray(v, i).addScaledVector(normal, travel).toArray(v, i);
+      // Restore swept volume on the free surface, away from the contact.
+      lateral[i / 3] = Math.min(lateral[i / 3], -Math.abs(travel));
     }
   }
   if (!active) return false;
