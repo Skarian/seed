@@ -121,14 +121,14 @@ function armVolumes(rig: Rig) {
         elbow = joint('lowerarm01'),
         hand = joint('wrist');
       return [
-        { a: arm.lerp(elbow, 0.21), b: elbow, r: reach * 1.17, taper: 0.25 },
-        { a: elbow, b: hand, r: reach, taper: 0.42 },
-        { a: hand, b: joint('finger3-1'), r: 0.022 * scale, taper: 0 },
+        { wrist: hand, a: arm.lerp(elbow, 0.21), b: elbow, r: reach * 1.17, taper: 0.25 },
+        { wrist: hand, a: elbow, b: hand, r: reach, taper: 0.42 },
+        { wrist: hand, a: hand, b: joint('finger3-1'), r: 0.022 * scale, taper: 0 },
       ];
     })
-    .map(({ a, b, r, taper }) => {
+    .map(({ wrist, a, b, r, taper }) => {
       const axis = b.clone().sub(a);
-      return { a, axis, r, taper, inv: 1 / Math.max(1e-8, axis.lengthSq()) };
+      return { wrist, a, axis, r, taper, inv: 1 / Math.max(1e-8, axis.lengthSq()) };
     });
 }
 // Broad phase for a stationary second figure. Include the full length of
@@ -159,6 +159,9 @@ export function tissueContact(
   const scale = s.height / 170;
   const { chart } = rig.prepared.asset;
   const segments = armVolumes(rig);
+  const localCount = segments.length;
+  const hitPoint = new Vector3();
+  const inward = new Vector3(0, 0, -1).transformDirection(rig.nodes.spine03.matrixWorld);
   if (partner) segments.push(...armVolumes(partner));
   const clamp = (x: number) => Math.max(0, Math.min(1, x));
   const patches = [s.bellySoft, s.gluteSoft, s.bustSoft * (1 - 0.5 * s.firmness)].flatMap((soft) =>
@@ -204,12 +207,23 @@ export function tissueContact(
     if (w < 0.001) continue;
     const id = 2 * k + Number(chart[i] > 0);
     let depth = -0.045 * scale;
-    for (const { a, axis, r, taper, inv } of segments) {
+    for (let h = 0; h < segments.length; h++) {
+      const { a, axis, r, taper, inv } = segments[h];
       p.set(v[i] - a.x, v[i + 1] - a.y, v[i + 2] - a.z);
       const t = clamp(p.dot(axis) * inv);
       p.addScaledVector(axis, -t);
       const dist = p.length();
-      const overlap = r * (1 - taper * t) - dist;
+      let overlap = r * (1 - taper * t) - dist;
+      if (k === 0 && h >= localCount && overlap > depth) {
+        // Hand off the wrist neighborhood to the final skin constraint.
+        // Keep the rest of the partner arm active, with no hard mask boundary.
+        const wrist = segments[h].wrist;
+        const u = clamp((hitPoint.fromArray(v, i).distanceTo(wrist) / scale - 0.025) / 0.085);
+        const w = u * u * (3 - 2 * u);
+        overlap = Math.max(0, overlap) * w + Math.min(0, overlap) - (1 - w) * 0.01 * scale;
+        p.addScaledVector(inward, 0.7 * r);
+        p.multiplyScalar(dist / Math.max(p.length(), 0.6 * r));
+      }
       if (overlap <= depth || dist < 1e-6) continue;
       depth = overlap;
       hit.copy(p).divideScalar(dist);

@@ -2,8 +2,17 @@ import { fitMeasures } from '../measure.ts';
 import { trial } from '../correctives.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Vector3 } from 'three';
-import { asset, sub, assertClear, navelDepth, builds, presetCount, studies } from './model.ts';
+import { Triangle, Vector3 } from 'three';
+import {
+  asset,
+  sub,
+  assertClear,
+  navelDepth,
+  builds,
+  presetCount,
+  studies,
+  enclosed,
+} from './model.ts';
 import { config, createRestModel } from '../character/kernel.ts';
 import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
 import { library } from '../library.ts';
@@ -384,6 +393,87 @@ await test('a second hand transfers local pressure without moving the receiving 
   assert.ok(!touching(other, rig));
   assert.deepEqual(
     surface(prepared, rig, pose, mask, shape, false, undefined, other).vertices,
+    base.vertices,
+  );
+});
+
+await test('a sliding wrist stays on the displayed abdomen and releases without memory', () => {
+  const shape = applyBuild({ ...defaults, gender: 1, bellySoft: 0.7 }, 13);
+  const { prepared, rig, mask } = prepare(asset, { shape });
+  const pose = compose(prepared, library[8], shape, mask);
+  const partner = prepare(asset, { shape: { ...shape, height: 176 } }).rig;
+  const arm = structuredClone(pose);
+  const base = surface(prepared, rig, pose, mask, shape, false);
+  const radius = (0.022 * 176) / 170;
+  const triangle = new Triangle(),
+    nearest = new Vector3();
+  const { triangles, positions } = sub;
+  sub.update(asset.chart);
+  const faces: number[] = [];
+  for (let j = 0; j < triangles.length; j += 3) {
+    const i = 3 * triangles[j];
+    if (
+      Math.abs(positions[i]) < 0.21 &&
+      positions[i + 1] > 0 &&
+      positions[i + 1] < 0.28 &&
+      positions[i + 2] > 0
+    )
+      faces.push(j);
+  }
+  sub.update(base.vertices, base.settings);
+  const volume = enclosed(positions, triangles);
+  let target = -1;
+  for (let i = 0; i < asset.chart.length; i += 3) {
+    if (
+      mask[(4 * i) / 3] > 0.7 &&
+      asset.chart[i] > 0.035 &&
+      (target < 0 || positions[i + 2] > positions[target + 2])
+    )
+      target = i;
+  }
+  assert.ok(target >= 0);
+  const origin = new Vector3().fromArray(positions, target);
+  let previous: Float32Array | undefined;
+  partner.apply(arm);
+  for (const offset of [-4, -3, -2, -1, 0, 1, 2, 3, 4]) {
+    const wrist = origin.clone().add(new Vector3(offset * 0.001, 0, radius - 0.012));
+    arm.position = wrist
+      .clone()
+      .sub(partner.position('wrist.R'))
+      .add(new Vector3(...arm.position))
+      .toArray();
+    partner.apply(arm);
+    const result = surface(prepared, rig, pose, mask, shape, false, undefined, partner);
+    assert.deepEqual(result.joints, base.joints);
+    sub.update(result.vertices, result.settings);
+    let distance = Infinity;
+    for (const j of faces) {
+      triangle.a.fromArray(positions, 3 * triangles[j]);
+      triangle.b.fromArray(positions, 3 * triangles[j + 1]);
+      triangle.c.fromArray(positions, 3 * triangles[j + 2]);
+      distance = Math.min(distance, triangle.closestPointToPoint(wrist, nearest).distanceTo(wrist));
+    }
+    let peak = 0;
+    if (previous)
+      for (let i = 0; i < positions.length; i += 3)
+        peak = Math.max(
+          peak,
+          Math.hypot(
+            positions[i] - previous[i],
+            positions[i + 1] - previous[i + 1],
+            positions[i + 2] - previous[i + 2],
+          ),
+        );
+    assert.ok(result.settled);
+    assert.ok(Math.abs(distance - radius) < 0.0005, 'surface clearance ' + (distance - radius));
+    assert.ok(peak < 0.0015, 'peak travel ' + peak);
+    assert.ok(Math.abs(enclosed(positions, triangles) - volume) < 2, 'net volume drift above 2 mL');
+    previous = positions.slice();
+  }
+  arm.position[2] += 1;
+  partner.apply(arm);
+  assert.deepEqual(
+    surface(prepared, rig, pose, mask, shape, false, undefined, partner).vertices,
     base.vertices,
   );
 });

@@ -13,7 +13,7 @@ import { fairChest, reliefMap } from './relief.ts';
 import { smoothFolds, shapeFolds, tuck } from './folds.ts';
 import { tissueMasks } from './tissue.ts';
 import type { Prepared, Rig, Pose, Shape } from './types.ts';
-import { Vector3, Quaternion, MathUtils } from 'three';
+import { Vector3, Quaternion, MathUtils, Triangle } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
 import {
@@ -321,13 +321,156 @@ export function surface(
   relaxSkin(v, prepared, 1.35);
   suspendChest(v, prepared.asset.chart, prepared.chestLoft, thorax, shape);
   compressChest(rig, anchor, v, thorax, shape, restraint);
+  const clear = !partner || resolvePalm(v, rig, partner, masks, shape);
   return {
     ...result,
     settings: { ...result.settings, gluteSoft: shape.gluteSoft },
     supportPlane: seat,
-    settled,
+    settled: settled && clear,
     seat: supportHeight(v, prepared, root.z, factor, seat),
   };
+}
+
+const contactSkin = new WeakMap<Float32Array, ReturnType<typeof contactPatch>>();
+
+// Two rings supply the surrounding faces for relief normals and the
+// neighboring base vertices for Loop stencils. Never query the cut edge.
+function contactPatch(body: Prepared, masks: Float32Array) {
+  const {
+    chart,
+    arrays: { triangles: t },
+  } = body.asset;
+  const faces = new Set<number>(),
+    points = new Set<number>();
+  for (let j = 0; j < t.length; j += 3) {
+    if (masks[4 * t[j]] > 0.01 || masks[4 * t[j + 1]] > 0.01 || masks[4 * t[j + 2]] > 0.01)
+      faces.add(j);
+  }
+  const end = faces.size * 12;
+  for (let ring = 0; ring < 2; ring++) {
+    for (const j of faces) for (let i = j; i < j + 3; i++) points.add(t[i]);
+    for (let j = 0; j < t.length; j += 3)
+      if (points.has(t[j]) || points.has(t[j + 1]) || points.has(t[j + 2])) faces.add(j);
+  }
+  const remap = new Map<number, number>(),
+    source: number[] = [],
+    indices: number[] = [];
+  for (const j of faces)
+    for (let i = j; i < j + 3; i++) {
+      const id = t[i];
+      let index = remap.get(id);
+      if (index === undefined) {
+        index = remap.size;
+        remap.set(id, index);
+        source.push(3 * id, 3 * id + 1, 3 * id + 2);
+      }
+      indices.push(index);
+    }
+  const local = Float32Array.from(source, (i) => chart[i]);
+  const mesh = refinement(indices, local);
+  return {
+    end,
+    ...mesh,
+    update(v: Float32Array, shape: Shape) {
+      for (let i = 0; i < source.length; i++) local[i] = v[source[i]];
+      mesh.refine(local);
+      mesh.displace(mesh.positions, shape);
+    },
+  };
+}
+
+// A wrist can enter between samples, and skin relaxation can erase the
+// indentation. Measure the residual against the same surface the artist sees.
+function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Array, shape: Shape) {
+  const { chart } = rig.prepared.asset;
+  const scale = shape.height / 170;
+  const radius = (0.022 * partner.prepared.model.settings.height) / 170;
+  const mobile: number[] = [];
+  let near = false;
+  const wrists = ['L', 'R'].map((side) => ({
+    wrist: partner.position('wrist.' + side),
+    axis: new Vector3(),
+    pole: new Vector3(),
+  }));
+  const p = new Vector3();
+  for (let i = 0; i < v.length; i += 3) {
+    if (masks[4 * (i / 3)] < 0.001) continue;
+    p.fromArray(v, i);
+    const d = Math.min(p.distanceToSquared(wrists[0].wrist), p.distanceToSquared(wrists[1].wrist));
+    if (d < (radius + 0.058 * scale) ** 2) near = true;
+    if (d < (radius + 0.19 * scale) ** 2) mobile.push(i);
+  }
+  if (!near) return true;
+  let mesh = contactSkin.get(chart);
+  if (!mesh) {
+    mesh = contactPatch(rig.prepared, masks);
+    contactSkin.set(chart, mesh);
+  }
+  const tri = new Triangle(),
+    center = new Vector3(),
+    normal = new Vector3(),
+    away = new Vector3();
+  const width = scale * (0.042 + 0.027 * shape.bellySoft);
+  const start = v.slice();
+  for (let pass = 0; pass < 6; pass++) {
+    mesh.update(v, shape);
+    const { triangles: f, positions: x } = mesh;
+    let depth = 0;
+    for (const { wrist, axis, pole } of wrists) {
+      let best = (radius + 0.012 * scale) ** 2;
+      const q = new Vector3(),
+        n = new Vector3();
+      for (let j = 0; j < mesh.end; j += 3) {
+        tri.a.fromArray(x, 3 * f[j]);
+        tri.b.fromArray(x, 3 * f[j + 1]);
+        tri.c.fromArray(x, 3 * f[j + 2]);
+        tri.closestPointToPoint(wrist, p);
+        const d = p.distanceToSquared(wrist);
+        if (pass === 0) {
+          const a = tri.getMidpoint(away).distanceToSquared(wrist) / (0.065 * scale) ** 2;
+          if (a < 1) axis.addScaledVector(tri.getNormal(away), tri.getArea() * (1 - a) ** 3);
+        }
+        if (d >= best) continue;
+        best = d;
+        q.copy(p);
+        tri.getNormal(n);
+      }
+      if (!n.lengthSq()) {
+        if (pass === 0) axis.setScalar(0);
+        continue;
+      }
+      if (!pass || !axis.lengthSq()) {
+        if (!axis.lengthSq()) axis.copy(n);
+        axis.normalize();
+        pole.copy(wrist).addScaledVector(axis, away.subVectors(q, wrist).dot(axis));
+      }
+      away.subVectors(wrist, q);
+      const overlap = radius - (away.dot(n) < 0 ? -1 : 1) * Math.sqrt(best);
+      if (overlap > depth) {
+        center.copy(pole);
+        normal.copy(axis);
+        depth = overlap;
+      }
+    }
+    if (depth < 0.0001 * scale) return true;
+    if (pass === 5) return depth < 0.0005 * scale;
+    const step = Math.min(0.015 * scale, depth);
+    for (const i of mobile) {
+      p.fromArray(v, i).sub(center);
+      const u = p.addScaledVector(normal, -p.dot(normal) * 0.7).lengthSq() / (width * width);
+      if (u >= 4) continue;
+      const weight = MathUtils.smoothstep(masks[4 * (i / 3)], 0, 0.27);
+      const travel = step * weight * (1 - u / 4) ** 4;
+      p.addScaledVector(normal, -p.dot(normal))
+        .multiplyScalar((0.24 * travel) / width)
+        .addScaledVector(normal, -travel);
+      v[i] += p.x;
+      v[i + 1] += p.y;
+      v[i + 2] += p.z;
+    }
+    conserveTissue(rig, start, v, masks, scale, 'contact');
+  }
+  return false;
 }
 function supportHeight(
   v: Float32Array,
@@ -347,7 +490,7 @@ function supportHeight(
   return Number.isFinite(minimum) ? minimum : seat;
 }
 // Loop subdivision with shared edge indices. Build the stencil once for every pose.
-export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
+function refinement(indices: ArrayLike<number>, chart: Float32Array) {
   const count = chart.length / 3;
   const neighbors = Array.from({ length: count }, () => new Set<number>());
   const lookup = new Map<number, number>(),
@@ -390,7 +533,7 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
       }
     }
     for (let i = 0; i < offsets.length; i++) {
-      const [a, b, c, d] = offsets[i];
+      const [a, b, c, d = c] = offsets[i];
       for (let k = 0; k < 3; k++)
         positions[3 * (count + i) + k] =
           (input[a + k] + input[b + k]) * 0.375 + (input[c + k] + input[d + k]) * 0.125;
@@ -398,6 +541,10 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
   }
   refine(chart);
   const displace = reliefMap(positions, triangles);
+  return { refine, displace, positions, triangles };
+}
+export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
+  const { refine, displace, positions, triangles } = refinement(indices, chart);
   const contact = volumeConstraint(positions, triangles, true);
   return {
     triangles,
