@@ -39,12 +39,15 @@ export function flux(
     const nx = (uy * vz - uz * vy + (py * qz - pz * qy)) * 0.5 + (dy * ez - dz * ey) * (-1 / 6);
     const ny = (uz * vx - ux * vz + (pz * qx - px * qz)) * 0.5 + (dz * ex - dx * ez) * (-1 / 6);
     const nz = (ux * vy - uy * vx + (px * qy - py * qx)) * 0.5 + (dx * ey - dy * ex) * (-1 / 6);
-    for (let j = t; j < t + 3; j++) {
-      const i = faces[j];
-      area[i] += nx;
-      area[i + 1] += ny;
-      area[i + 2] += nz;
-    }
+    area[a] += nx;
+    area[a + 1] += ny;
+    area[a + 2] += nz;
+    area[b] += nx;
+    area[b + 1] += ny;
+    area[b + 2] += nz;
+    area[c] += nx;
+    area[c + 1] += ny;
+    area[c + 2] += nz;
   }
 }
 

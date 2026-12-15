@@ -594,19 +594,30 @@ export function resolvePalm(
       for (let j = 0; j < source.length; j += 3) {
         const edges = mesh.links[j / 3],
           weight = weights[j];
-        for (let a = 0; a < 3; a++) {
-          let sum = 0;
-          for (const next of edges) if (next >= 0) sum += restore[next + a];
-          local[j + a] =
-            (recovery ? 0.26 : 1 - weight) * restore[j + a] + (weight * sum) / edges.length;
-        }
+        const keep = recovery ? 0.26 : 1 - weight;
+        let x = 0,
+          y = 0,
+          z = 0;
+        if (weight)
+          for (let e = 0; e < edges.length; e++) {
+            const next = edges[e];
+            if (next < 0) continue;
+            x += restore[next];
+            y += restore[next + 1];
+            z += restore[next + 2];
+          }
+        local[j] = keep * restore[j] + (weight * x) / edges.length;
+        local[j + 1] = keep * restore[j + 1] + (weight * y) / edges.length;
+        local[j + 2] = keep * restore[j + 2] + (weight * z) / edges.length;
       }
       restore.set(local);
     }
   };
   let loaded = false;
   for (let pass = 0; pass < 10; pass++) {
-    mesh.update(v, shape);
+    // The broad forearm pass often leaves the skin untouched. The wrist
+    // can query that same refined surface until a load actually lands.
+    if (pass !== 1 || loaded) mesh.update(v, shape);
     const { triangles: f, positions: x } = mesh;
     if (!pass) baseline.set(x);
     let depth = 0;
@@ -794,7 +805,8 @@ export function resolvePalm(
       loaded = depth > 0;
       continue;
     }
-    if (pass === 1 && (depth || loaded)) {
+    if (pass === 1) {
+      if (!depth && !loaded) return free;
       for (let j = 0; j < source.length; j++) restore[j] = v[source[j]] - start[source[j]];
       diffuse(false);
       for (let j = 0; j < source.length; j++) v[source[j]] = start[source[j]] + restore[j];
@@ -920,23 +932,41 @@ function refinement(indices: ArrayLike<number>, chart: Float32Array) {
     triangles.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], i * 4);
   }
   const stencils = neighbors.map((set) => Array.from(set, (n) => 3 * n));
-  const offsets = edges.map((row) => row.map((n) => 3 * n));
+  const offsets = new Uint32Array(edges.length * 4);
+  for (let i = 0; i < edges.length; i++) {
+    const [a, b, c, d = c] = edges[i];
+    offsets.set([3 * a, 3 * b, 3 * c, 3 * d], 4 * i);
+  }
   const positions = new Float32Array((count + edges.length) * 3);
   function refine(input: Float32Array) {
     for (let i = 0; i < count; i++) {
       const list = stencils[i];
       const weight = list.length === 3 ? 3 / 16 : 3 / (8 * list.length);
-      for (let axis = 0; axis < 3; axis++) {
-        let value = 0;
-        for (const n of list) value += input[n + axis];
-        positions[i * 3 + axis] = input[i * 3 + axis] * (1 - list.length * weight) + value * weight;
+      let x = 0,
+        y = 0,
+        z = 0;
+      for (let j = 0; j < list.length; j++) {
+        const n = list[j];
+        x += input[n];
+        y += input[n + 1];
+        z += input[n + 2];
       }
+      const keep = 1 - list.length * weight,
+        p = i * 3;
+      positions[p] = input[p] * keep + x * weight;
+      positions[p + 1] = input[p + 1] * keep + y * weight;
+      positions[p + 2] = input[p + 2] * keep + z * weight;
     }
-    for (let i = 0; i < offsets.length; i++) {
-      const [a, b, c, d = c] = offsets[i];
-      for (let k = 0; k < 3; k++)
-        positions[3 * (count + i) + k] =
-          (input[a + k] + input[b + k]) * 0.375 + (input[c + k] + input[d + k]) * 0.125;
+    for (let i = 0, p = 3 * count; i < offsets.length; i += 4, p += 3) {
+      const a = offsets[i],
+        b = offsets[i + 1],
+        c = offsets[i + 2],
+        d = offsets[i + 3];
+      positions[p] = (input[a] + input[b]) * 0.375 + (input[c] + input[d]) * 0.125;
+      positions[p + 1] =
+        (input[a + 1] + input[b + 1]) * 0.375 + (input[c + 1] + input[d + 1]) * 0.125;
+      positions[p + 2] =
+        (input[a + 2] + input[b + 2]) * 0.375 + (input[c + 2] + input[d + 2]) * 0.125;
     }
   }
   refine(chart);

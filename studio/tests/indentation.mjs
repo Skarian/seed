@@ -347,6 +347,25 @@ if (process.argv.includes('--thigh')) {
     ]) {
       const start = new Vector3().fromArray(initial, landmark(cx, cy));
       if (!id && cy === -0.074) start.set(-0.05, 0.17147419782307205, 0.06);
+      if (process.argv.includes('--timing') && [0, 16, 15].includes(id)) {
+        wrist.copy(start);
+        elbow.copy(start);
+        elbow.y += 0.28;
+        const samples = [];
+        for (let j = 0; j < 110; j++) {
+          const input = unloaded.vertices.slice();
+          const before = performance.now();
+          const solved = resolvePalm(input, actor.rig, load, actor.mask, build);
+          const elapsed = performance.now() - before;
+          assert.ok(solved);
+          if (j >= 30) samples.push(elapsed);
+        }
+        samples.sort((a, b) => a - b);
+        console.log('wrist-ms', id, cy, {
+          median: (samples[39] + samples[40]) / 2,
+          p95: samples[75],
+        });
+      }
       let previous,
         gap = 0,
         drift = 0,

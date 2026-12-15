@@ -138,14 +138,20 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
     marks.push(i, tone, pec, bone, base, contour - base);
     active[i / 3] = 1;
   }
-  const faces: number[] = [];
+  const offsets: number[] = [];
   for (let i = 0; i < indices.length; i += 3) {
     const a = indices[i],
       b = indices[i + 1],
       c = indices[i + 2];
-    if (active[a] + active[b] + active[c]) faces.push(a * 3, b * 3, c * 3);
+    if (active[a] + active[b] + active[c]) offsets.push(a * 3, b * 3, c * 3);
   }
+  const faces = Uint32Array.from(offsets);
   const normals = new Float32Array(chart.length);
+  // Pose changes rotate the normals but do not change the signed relief.
+  // Compare the coefficients directly because the editor mutates Shape.
+  const heights = new Float64Array(marks.length / 6);
+  const vertices = Uint32Array.from(heights, (_, i) => marks[6 * i]);
+  const previous = new Float64Array(5).fill(NaN);
   return (v: Float32Array, s: Shape, thickness?: Float32Array) => {
     const force = reliefScale(s);
     const landmark = (s.height / 170) * (1 - 0.45 * s.weight - 0.28 * s.adipose);
@@ -157,12 +163,18 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       (1 - s.muscle * 0.65) *
       (1 - MathUtils.smoothstep(s.cupsize, 0.72, 0.92));
     const support = supportStrength(s);
-    const height = (i: number) =>
-      force * (marks[i + 1] + flat * marks[i + 2]) +
-      landmark * marks[i + 3] +
-      frame * (marks[i + 4] + support * marks[i + 5]);
+    const factors = [force, flat, landmark, frame, support];
+    if (factors.some((value, i) => value !== previous[i])) {
+      previous.set(factors);
+      for (let i = 0; i < marks.length; i += 6)
+        heights[i / 6] =
+          force * (marks[i + 1] + flat * marks[i + 2]) +
+          landmark * marks[i + 3] +
+          frame * (marks[i + 4] + support * marks[i + 5]);
+    }
     if (thickness) {
-      for (let i = 0; i < marks.length; i += 6) thickness[marks[i] / 3] = Math.max(0, height(i));
+      for (let i = 0; i < vertices.length; i++)
+        thickness[vertices[i] / 3] = Math.max(0, heights[i]);
       return;
     }
     normals.fill(0);
@@ -179,16 +191,19 @@ export function reliefMap(chart: Float32Array, indices: Uint32Array) {
       const nx = y * h - z * w,
         ny = z * u - x * h,
         nz = x * w - y * u;
-      for (let k = i; k < i + 3; k++) {
-        const j = faces[k];
-        normals[j] += nx;
-        normals[j + 1] += ny;
-        normals[j + 2] += nz;
-      }
+      normals[a] += nx;
+      normals[a + 1] += ny;
+      normals[a + 2] += nz;
+      normals[b] += nx;
+      normals[b + 1] += ny;
+      normals[b + 2] += nz;
+      normals[c] += nx;
+      normals[c + 1] += ny;
+      normals[c + 2] += nz;
     }
-    for (let i = 0; i < marks.length; i += 6) {
-      const j = marks[i];
-      const d = height(i);
+    for (let i = 0; i < vertices.length; i++) {
+      const j = vertices[i];
+      const d = heights[i];
       const x = normals[j],
         y = normals[j + 1],
         z = normals[j + 2];

@@ -27,6 +27,19 @@ import { body } from '../creator.ts';
 import type { Entry } from '../types.ts';
 
 trial.contact = trial.joints = process.argv.includes('--candidate');
+await test('Surface detail follows in-place dial edits and actor switches', () => {
+  const shape = { ...defaults };
+  sub.update(asset.chart, shape);
+  const first = sub.positions.slice();
+  shape.muscle = shape.muscle > 0.5 ? 0 : 1;
+  sub.update(asset.chart, shape);
+  const second = sub.positions.slice();
+  assert.ok(second.some((v, i) => Math.abs(v - first[i]) > 0.0001));
+  sub.update(asset.chart, { ...defaults });
+  assert.ok(sub.positions.every((v, i) => v === first[i]));
+  sub.update(asset.chart, shape);
+  assert.ok(sub.positions.every((v, i) => v === second[i]));
+});
 for (const [i, { label, target }] of config.survey.entries()) {
   await test('Standing circumferences for ' + label, () => {
     const shape = applyBuild(defaults, config.builds.length + i);
