@@ -282,7 +282,14 @@ function evaluate(k: number, id: number) {
     const anchor = new Vector3().fromArray(base.vertices, target);
     const arm = structuredClone(pose);
     let held: Float32Array | undefined;
-    for (const pressure of partner ? [-500, load / 2, load, load, -500] : [0]) {
+    const sweep = partner && process.argv.includes('--sweep');
+    let previous: Float32Array | undefined, lastArm: Float32Array | undefined;
+    let torsoPeak = 0,
+      armPeak = 0;
+    const depths = sweep
+      ? Array.from({ length: 116 }, (_, i) => i - 95)
+      : [-500, load / 2, load, load, -500];
+    for (const pressure of partner ? depths : [0]) {
       if (partner) {
         other.apply(arm);
         arm.position = anchor
@@ -310,6 +317,29 @@ function evaluate(k: number, id: number) {
       if (!result.settled) console.log('CAP', k, index, pressure);
       const v = result.vertices;
       assert.ok(v.every(Number.isFinite));
+      if (sweep) {
+        assert.ok(result.settled);
+        // Remove rigid travel from the pressing arm. The receiver stays fixed.
+        const skin = surface(other.prepared, other, arm, mask, shape, false).vertices;
+        const offset = skin.slice();
+        yieldArm(other, skin, rig, shape, v, mask);
+        for (let i = 0; i < skin.length; i++) offset[i] = skin[i] - offset[i];
+        if (previous && lastArm) {
+          const change = (a: Float32Array, b: Float32Array, i: number) =>
+            Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) * 1000;
+          for (let i = 0; i < v.length; i += 3) {
+            torsoPeak = Math.max(torsoPeak, change(v, previous, i));
+            armPeak = Math.max(armPeak, change(offset, lastArm, i));
+          }
+        }
+        previous = v.slice();
+        lastArm = offset;
+        if (pressure === 20) {
+          console.log('SWEEP', JSON.stringify({ id, stepMm: scale, torsoPeak, armPeak }));
+          assert.ok(torsoPeak < 1.5 && armPeak < 1.5);
+        }
+        continue;
+      }
       sub.update(v, shape, result.seat, rig.position('root'));
       const wrist = partner ? other.position('wrist.R') : rig.position('wrist.L');
       const { distance, gap } = contactMetrics(

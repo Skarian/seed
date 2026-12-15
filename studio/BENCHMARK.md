@@ -245,3 +245,20 @@ Run `node studio/tests/pilot.ts --arm --paired --frozen --crossings` and repeat 
 Every loaded forearm peak decreased from bd2056f. Build 16 still clips by 29.21 mm at full load. The other 16 loads are below 3 mm. On bd2056f the torso came within 3 mm of that build's forearm centerline at a station 140 mm from the wrist. Crushing the arm alone to clear it would be implausible. The arm now samples pressure from the deformed abdomen and yields in cross-section while the pose remains fixed. The transverse map trades depth for breadth. Blending and subdivision still change volume. Maximum absolute source volume changes were 3.70 and 0.52 mL, receiving body changes 8.28 and 2.81 mL. This is a sequential geometric response. It has no calibrated force, independent finger contact or feedback to the receiving surface.
 
 The more aggressive arm43 receiver reached 4.33 mm development mean but failed the 1.5 mm step limit. An early test also fed incomplete shape parameters to the arm and produced invalid coordinates. The updated sweep verifies finite source coordinates, exact unloaded release in the pilot, and relative deformation steps on the moving arm as well as absolute travel on the abdomen. The retained version passed the sweep. The v1 geometry run arm45 retained the shape scores, zero detected self-crossing cases and wrist errors 0.0008 and 0.0012 mm. In the paired renders the wrist edge is smoother on build 16, but from some angles the change is hard to see. No human motion, blind visual or device pass is implied.
+
+## arm54 · Flank continuity under moving load
+
+Repeat the arm45 commands, then run `node studio/tests/pilot.ts --arm --frozen --sweep` with and without `--validation`. The sweep checks 116 positions from −95 through 20 normalized mm. The step is height/170 mm (0.947–1.118 mm here). It requires convergence and caps both peak receiver vertex travel and peak arm deformation after subtracting rigid motion at 1.5 mm per step on the base surface. This is a new regression test, separate from the unscaled sliding wrist test. The validation cases informed refinement. They are no longer independent.
+
+Build 16 exposed a mask edge near the lateral ribs. At full load a point 186 mm along the forearm lay within 6 mm of its axis and moved less than 1 mm. Extending the contact patch alone reduced full-load penetration to 6.23 mm but increased peak approach travel from 5.56 to 8.15 mm. The volume return was amplifying its own response on successive passes. Fixing that field relative to the incoming arm, broadening the onset of forearm contact and limiting the heel and wrist pressure overlap kept all nine sweeps below the cap. Maximum travel was 1.43 mm torso and 1.23 mm relative arm deformation.
+
+| Mean peak penetration (mm) | 93272af | 549026d | arm54 |
+| -------------------------- | ------: | ------: | ----: |
+| Development forearm        |   33.77 |    5.39 |  1.92 |
+| Validation forearm         |   29.52 |    1.86 |  1.46 |
+| Development hand           |   14.02 |    0.05 |  0.05 |
+| Validation hand            |   14.55 |    0.00 |  0.00 |
+
+The local arm54.html comparison uses 549026d as previous. Worst forearm overlap is 4.66 mm on build 16 and 2.15 mm on validation. Some peaks rose slightly, including build 21 at full load. The wrist sphere means also rose to 0.0117 and 0.0102 mm. V1 passed all shape and geometry checks, including zero detected self-crossing cases. Maximum whole-body volume drift in the loaded tests was 7.90 mL for the receiver and 0.31 mL for the pressing figure.
+
+The hidden-arm view shows a deeper rounded indentation on build 16 but a pronounced diagonal ridge below it. Within 230 mm of the wrist at full load no sampled receiver triangle normal turned more than 90 degrees from unloaded. Build 16 triangle areas range from 0.29 to 2.33 times unloaded. Material plausibility and contact clearance are unresolved.
