@@ -302,6 +302,8 @@ function retarget(
 const group = process.argv[2];
 const review = process.argv.includes('--review');
 const checkJump = process.argv.includes('--check-jump');
+const labels: string[] = [];
+let crossings = 0;
 let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
 if (group) {
   const wave = /^W[1-4]$/.test(group);
@@ -335,6 +337,7 @@ if (group) {
       ),
     );
     if (!Check(preset, data)) throw Error('Invalid character ' + id);
+    labels.push(id);
     builds[i] = body(data.gender, data.height, data.values);
     return '<option value="' + i + '">' + id + ' ' + data.name + '</option>';
   });
@@ -369,7 +372,11 @@ builds.forEach((params, idx) => {
     if (checkJump) {
       // Advance the same 120 Hz clock through the lead-in. The measured
       // window includes the entire hand pass and both knees closing.
-      let peak = 0;
+      let peak = 0,
+        at = 0,
+        vertex = 0;
+      const failures: number[] = [];
+      let first = '';
       let last: Float32Array | undefined;
       for (let i = 0; i <= offset + 124; i++) {
         const pose = poses[i];
@@ -390,22 +397,43 @@ builds.forEach((params, idx) => {
         );
         if (i < offset + 90) continue;
         sub.update(vertices, settings);
-        assertClear('Body');
+        try {
+          assertClear('Body');
+        } catch (error) {
+          if (!(error instanceof Error) || !error.message.startsWith('Body crossing at '))
+            throw error;
+          if (!first) first = error.message;
+          failures.push(i - offset);
+        }
         for (let j = 0; j < delta.length; j++) delta[j] = vertices[j] - delta[j];
         if (last)
           for (let j = 0; j < delta.length; j += 3) {
-            peak = Math.max(
-              peak,
-              Math.hypot(
-                delta[j] - last[j],
-                delta[j + 1] - last[j + 1],
-                delta[j + 2] - last[j + 2],
-              ),
+            const change = Math.hypot(
+              delta[j] - last[j],
+              delta[j + 1] - last[j + 1],
+              delta[j + 2] - last[j + 2],
             );
+            if (change > peak) {
+              peak = change;
+              at = i - offset;
+              vertex = j / 3;
+            }
           }
         last = delta;
       }
-      console.log(id, '35 frames clear, peak correction change (mm)', peak * 1000);
+      crossings += failures.length;
+      console.log(
+        JSON.stringify({
+          build: labels[idx] ?? id,
+          frames: 35,
+          failures,
+          first,
+          peakMm: peak * 1000,
+          at,
+          vertex,
+          bone: asset.dominant[vertex],
+        }),
+      );
       return;
     }
     // Frame the entire clip once so the camera never absorbs the jump.
@@ -443,7 +471,7 @@ builds.forEach((params, idx) => {
     };
   });
 });
-if (checkJump) process.exit(0);
+if (checkJump) process.exit(crossings ? 1 : 0);
 const { script, licenses } = await bundle('orbit');
 const data = JSON.stringify(tracks, (_, v: unknown) => (typeof v === 'number' ? +v.toFixed(7) : v));
 const credits =

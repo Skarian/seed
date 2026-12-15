@@ -374,3 +374,21 @@ Keep the original quality gates. Reject speedups that change vertex data in matc
 - Reuse the initial refinement when the broad contact pass did no work. Accumulate all three coordinates in one traversal of each neighbourhood. Cache signed relief by its five scalar coefficients, keeping normals pose-dependent. The cache is tested across in-place edits and actor changes. On five builds switching every ten calls, full figure subdivision with relief matched byte for byte in 450 alternating pairs. P95 after 50 warmups went from 1.507 to 1.007 ms. This excludes seating and rendering.
 - On 150 seated and deep squat loads across builds 0, 15 and 16 (five sites, travel every 9 mm through 36 mm), concatenated base vertex SHA-256 matched a1ba80b. Frozen geometry perf100 passed, as did the supine and lap regressions and 35-frame A5 jump check.
 - The arm78 paired timing command on development and validation measured 5.043 ms median of nine build p95s with a range of 3.484 to 8.477 ms. These are separate full partner loads. The 1.5 ms desktop target is unmet even before adding tick work. No phone, rendering or thermal measurements.
+
+## Jump extension across all 62 builds
+
+Development diagnostic against d06e53c. Same CMU 143_06 window and pose inputs as the earlier A5 diagnostic. No pose edits. Count frames with at least one detected Body intersection. Frames within a character are correlated. This is an extension chosen after seeing failures, outside the two locked multiplier claims.
+
+Run node studio/tools/build-orbit.ts GROUP --review --check-jump for F1, F2, M1, M2, W1 through W4 and A1 through A5. The local review pack is required. The command now reports every character in the requested group before returning nonzero on any crossing. The 62-build runs used an isolated instrumented copy of the same check, recording every failed tick, first crossing per frame and peak correction by vertex. A5 passed and W1 returned failure as expected on F14 tick 105 and F15 tick 90 with the tracked command.
+
+| Variant                         | Affected builds | Affected frames of 2,170 | Steps over 10 mm |
+| ------------------------------- | --------------: | -----------------------: | ---------------: |
+| d06e53c                         |              33 |                      355 |              288 |
+| Reserve quadriceps relief       |              18 |                      122 |              288 |
+| Also use a shared posed section |              18 |                       58 |              288 |
+
+The final failed frame set is a subset of the original. F03 went from 15 to zero, M11 from 30 to three. The guard accounts for relief added after solving and compares opposing skin in a common section along the mean femur when the legs are close to parallel. A shared section alone left 12 failures on F03. Increasing fingertip pressure and spreading it farther reduced M16 peak travel from 62.95 to 48.46 mm but still left seven crossing frames and exposed other collisions. That experiment was excluded.
+
+The local Jump-clearance.html shows all frames and synthetic sections at 77% along the femur for F03, M11 and F52. The smallest horizontal clearance at tick 106 changed from -5.78 to +3.68 mm on F03, -6.27 to +3.91 mm on M11, and +1.57 to +3.74 mm on F52. The extra gap on F52 can look like floating contact. A single slice is not a minimum 3D distance. Node checked 210 detail and overview combinations and 413 timeline marks, with no browser or device inspection.
+
+The worst correction remains 62.95 mm on M16. Remaining crossings include fingers, the outer thigh folding into itself and the torso. Only the first pair per frame is known. The detector omits lower shins and feet. The leg109 frozen geometry run passed, as did typecheck, all 206 studio tests and the supine and obstructed lap regressions.

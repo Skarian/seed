@@ -177,6 +177,13 @@ export function innerThighs(
   const s = rig.prepared.model.settings;
   // As the legs split, the adductors lengthen and lose transverse bulk.
   const parallel = Math.max(0, Math.cos(axisL.angleTo(axisR)));
+  // On flexed, nearly parallel legs, matching rest rows need not meet at
+  // the same height. Evaluate both sides against the same posed section.
+  const mid = left.clone().lerp(right, 0.5);
+  const path = axisL.clone().lerp(axisR, 0.5);
+  const invLength = 1 / Math.max(1e-8, path.lengthSq());
+  const aligned = clearance ? MathUtils.smoothstep(parallel, 0.85, 0.96) : 0;
+  const point = new Vector3();
   const close = MathUtils.smoothstep(parallel, 0.96, 1);
   const mass =
     scale *
@@ -193,12 +200,20 @@ export function innerThighs(
       knee ? (0.59 + chart[i + 1]) * 12 : (1 - t) * 6,
     );
     if (blend <= 0) continue;
-    const x = left.x + t * axisL.x,
-      y = left.y + t * axisL.y,
-      z = left.z + t * axisL.z;
-    const dx = x - right.x - t * axisR.x,
-      dy = y - right.y - t * axisR.y,
-      dz = z - right.z - t * axisR.z;
+    const distal = MathUtils.smoothstep(t, 0.28, 0.61);
+    const h = aligned
+      ? MathUtils.lerp(
+          t,
+          MathUtils.clamp(point.fromArray(v, i).sub(mid).dot(path) * invLength, 0, 1),
+          aligned * distal,
+        )
+      : t;
+    const x = left.x + h * axisL.x,
+      y = left.y + h * axisL.y,
+      z = left.z + h * axisL.z;
+    const dx = x - right.x - h * axisR.x,
+      dy = y - right.y - h * axisR.y,
+      dz = z - right.z - h * axisR.z;
     const length = Math.hypot(dx, dy, dz);
     if (length < 0.05 * scale) continue;
     const inverse = Math.sign(chart[i]) / length;
@@ -216,11 +231,15 @@ export function innerThighs(
     const free = gap - fullness;
     // Recovery can refill the narrow gap between nearly parallel legs.
     // Enforce minimum separation without inflating an already clear gap.
+    // Subdivision adds the quadriceps relief after contact. Reserve that
+    // thickness at the distal thigh even when the base skin already clears.
+    const pad = clearance ? distal * (rig.prepared.relief[i / 3] + 0.002 * scale) : 0;
     const lift =
       clearance === 'guard'
-        ? Math.max(0, 0.002 * scale - gap)
+        ? Math.max(0, Math.max(0.002 * scale, pad) - gap)
         : 0.5 * (Math.sqrt(free * free + 0.000048 * scale * scale) - free) - fullness;
-    const shift = lift * blend * blend * (3 - 2 * blend) * inverse;
+    const travel = clearance === 'fold' ? Math.max(lift, pad - gap) : lift;
+    const shift = travel * blend * blend * (3 - 2 * blend) * inverse;
     v[i] += dx * shift;
     v[i + 1] += dy * shift;
     v[i + 2] += dz * shift;
