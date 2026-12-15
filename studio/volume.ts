@@ -907,3 +907,20 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
   }
   return true;
 }
+
+// Radial equilibrium (r u')' = r u / length^2, u(end * h) = 0.
+// Eliminate exterior annuli inwards. Outside a contiguous contact
+// disc each ratio gives the free solution relative to the previous node.
+export function indentation(depth: number, length: number, h: number, radius: number, end: number) {
+  const ratio = new Float64Array(end + 1);
+  for (let i = end - 1; i > 0; i--)
+    ratio[i] = (i - 0.5) / (2 * i + i * (h / length) ** 2 - (i + 0.5) * ratio[i + 1]);
+  const u = new Float64Array(end + 1);
+  for (let i = 0; i <= end; i++) {
+    const x = h * i,
+      obstacle =
+        i <= radius / h ? depth - radius + Math.sqrt(Math.max(0, radius * radius - x * x)) : 0;
+    u[i] = Math.max(obstacle, i ? ratio[i] * u[i - 1] : 0);
+  }
+  return u;
+}

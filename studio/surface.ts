@@ -1,6 +1,7 @@
 import { inertia, chestTravel, compressChest } from './dynamics.ts';
 import { suspendChest } from './chest.ts';
 import {
+  indentation,
   bindVolume,
   flux,
   lateralContact,
@@ -642,9 +643,21 @@ export function resolvePalm(
           : MathUtils.smoothstep(arm.length(), 0.12, 0.55) *
             (1 - MathUtils.smoothstep(tilt, -0.12, 0.37));
 
-      // After the broad first push, estimate the fraction of the last
-      // narrow correction that reached the displayed skin. Bound the
-      // secant step when the closest triangle changes.
+      // The axial response uses the fitted abdominal decay length.
+      // Blend it out for a glancing forearm, which loads a broader patch.
+      const direct = MathUtils.smoothstep(tilt, 0.4, 0.85);
+      const spacing = radius / 24;
+      const profile =
+        pass === 1 && direct
+          ? indentation(
+              overlap,
+              0.03 * scale,
+              spacing,
+              radius,
+              Math.ceil((radius + 0.1 * scale) / spacing),
+            )
+          : null;
+      // Bound the secant step when the closest triangle changes.
       const gain =
         pass > 2 && probe.prior > overlap
           ? MathUtils.clamp(probe.travel / (probe.prior - overlap), 1, 2.5)
@@ -655,7 +668,21 @@ export function resolvePalm(
       for (const i of mobile) {
         p.fromArray(v, i).sub(pole);
         const d2 = p.addScaledVector(axis, p.dot(axis) * 0.32).lengthSq();
-        const palm = Math.max(0, 1 - d2 / (4 * width * width * (1 + 2.86 * pressure))) ** 4;
+        let palm = Math.max(0, 1 - d2 / (4 * width * width * (1 + 2.86 * pressure))) ** 4;
+
+        // Only the initial normal press displaces the surrounding membrane.
+        // Subsequent steps correct the residual directly under the tip.
+        if (direct) {
+          const r = away.fromArray(start, i).sub(pole).length() / spacing;
+          p.lerp(away, direct);
+          const j = Math.floor(r);
+          const response = !profile
+            ? Math.exp(-0.5 * ((r * spacing) / radius) ** 2)
+            : j + 1 < profile.length
+              ? (profile[j] + (profile[j + 1] - profile[j]) * (r - j)) / profile[0]
+              : 0;
+          palm += direct * (response - palm);
+        }
         if (!palm) continue;
         const weight = MathUtils.smoothstep(masks[4 * (i / 3)], 0, 0.27);
         const travel = step * weight * palm;
