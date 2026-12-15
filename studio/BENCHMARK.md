@@ -392,3 +392,14 @@ The final failed frame set is a subset of the original. F03 went from 15 to zero
 The local Jump-clearance.html shows all frames and synthetic sections at 77% along the femur for F03, M11 and F52. The smallest horizontal clearance at tick 106 changed from -5.78 to +3.68 mm on F03, -6.27 to +3.91 mm on M11, and +1.57 to +3.74 mm on F52. The extra gap on F52 can look like floating contact. A single slice is not a minimum 3D distance. Node checked 210 detail and overview combinations and 413 timeline marks, with no browser or device inspection.
 
 The worst correction remains 62.95 mm on M16. Remaining crossings include fingers, the outer thigh folding into itself and the torso. Only the first pair per frame is known. The detector omits lower shins and feet. The leg109 frozen geometry run passed, as did typecheck, all 206 studio tests and the supine and obstructed lap regressions.
+
+### Hip fold during a jump (thigh131)
+
+Compare af6043a on the same CMU 143_06 ticks 90 through 124, all 62 builds. Reproduce with node studio/tools/build-orbit.ts GROUP --review --check-jump for F1�F2, M1�M2, W1�W4 and A1�A5. Collect all groups even when one reports crossings. The development run used four partitions of the same presets and captured the first detected pair at each tick.
+
+The front hip crease can fold back onto itself under partial flexion. Compare the projected heights of two weighted rows of material. When their order collapses, release the lower row down the torso and return the swept volume away from that crease. The first version passed the 90 frozen cases but failed seven studio tests including Sprint and Lunge. Fade out in deep flexion where the crease wraps around the joint and vertical ordering loses meaning.
+
+- Failed frames fell from 58 to 37 of 2,170, with no newly affected frames. Affected builds fell from 18 to 16. Frames cleared by build were M16 (3), M12 (3), F44 (3), M15 (2), M02 (2), M13 (3), M09 (3), F45 (2).
+- Local Hip-sections.html cuts both display meshes through the midpoint of the original triangle intersection parallel to the sagittal plane of the hips. At M16 ticks 101, 102 and 103 the exported polylines have 1, 3 and 3 strict crossings before and zero after. The comparisons are diagnostic slices selected from known failures.
+- Correction steps over 10 mm stayed at 288. Peak correction change was 62.94 mm versus 62.95 mm. M16 still intersects the hand at 104�107. Stronger pressure and wider propagation reduced this to one frame in a separate trial but raised peak movement on M14 from 38.48 to 44.57 mm and F52 from 21.53 to 26.46 mm. Excluded.
+- All 206 studio tests, typecheck, A5, thigh indentation and frozen geometry passed. This result establishes neither contact realism nor a multiplier on the held reference comparisons.

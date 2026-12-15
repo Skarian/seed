@@ -460,6 +460,7 @@ function lateralLayout({ asset }: Prepared) {
     body: [] as number[],
     fold: [] as number[],
     groin: [] as number[],
+    crease: [] as number[],
     hinges: [] as number[],
   }));
   const kinds = new Uint8Array(count),
@@ -490,6 +491,20 @@ function lateralLayout({ asset }: Prepared) {
     const crease =
       1 - ((x - 0.12) / 0.096) ** 2 - ((y + 0.044) / 0.132) ** 2 - ((z - 0.092) / 0.073) ** 2;
     if (crease > 0) groin.push(i, crease * MathUtils.smoothstep(x, 0.055, 0.087));
+    // Two material rows straddle the inguinal crease. A pressure load
+    // can reverse their order even when the opposite thigh is clear.
+    const radius =
+      ((x - 0.067) / 0.122) ** 2 + ((y + 0.122) / 0.126) ** 2 + ((z - 0.086) / 0.12) ** 2;
+    if (!kind && radius < 1 && x > 0.014 && y < -0.015 && z > 0.042) {
+      const d = ((x - 0.06) / 0.035) ** 2 + ((z - 0.1) / 0.038) ** 2;
+      sides[side].crease.push(
+        i,
+        Math.max(0, 1 - d - ((y + 0.134) / 0.028) ** 2),
+        Math.max(0, 1 - d - ((y + 0.084) / 0.028) ** 2),
+        1 - radius,
+        MathUtils.smoothstep(-y, 0.044, 0.14),
+      );
+    }
     group[q] = (kind ? 4 : y < 0.065 ? 2 : 0) + side;
     if (kind !== 2)
       weight[q] =
@@ -884,10 +899,51 @@ export function lateralContact(v: Float32Array, rig: Rig, scale: number, initial
       dst[i + 2] = z / list.length;
     }
   }
+  // Release the lower row along the torso before returning volume.
+  // Route the return away from the crease so it cannot re-close the fold.
+  const up = rig.position('spine03').sub(root).normalize();
+  let displaced = false;
+  for (const [id, side] of ['L', 'R'].entries()) {
+    const leg = rig
+      .position('lowerleg01.' + side)
+      .sub(rig.position('upperleg01.' + side))
+      .normalize();
+    const flex = MathUtils.smoothstep(leg.dot(up), -0.98, -0.78);
+    // In deep flexion the skin wraps over the joint and torso height no longer measures row order.
+    const axial = 1 - MathUtils.smoothstep(leg.dot(up), -0.71, -0.5);
+    if (!flex || !axial) continue;
+    const rows = sides[id].crease;
+    let low = 0,
+      high = 0,
+      a = 0,
+      b = 0;
+    for (let j = 0; j < rows.length; j += 5) {
+      const h = p.fromArray(v, rows[j]).sub(root).dot(up);
+      low += h * rows[j + 1];
+      high += h * rows[j + 2];
+      a += rows[j + 1];
+      b += rows[j + 2];
+    }
+    if (!a || !b) continue;
+    const amount =
+      0.017 * flex * axial * MathUtils.smoothstep((low / a - high / b) / scale, -0.008, 0.001);
+    if (!amount) continue;
+    displaced = true;
+    for (let j = 0; j < rows.length; j += 5) {
+      const i = rows[j],
+        w = amount * rows[j + 3];
+      p.fromArray(v, i)
+        .addScaledVector(up, -scale * w * rows[j + 4])
+        .toArray(v, i);
+      p.fromArray(direction, i)
+        .multiplyScalar(1 - MathUtils.smoothstep(w, 0.001, 0.009))
+        .toArray(direction, i);
+    }
+  }
   const vol = new Float64Array(6),
     der = new Float64Array(6);
   for (let pass = 0; pass < 4; pass++) {
-    if (pass) flux(initial, v, faces, area);
+    if (pass || displaced) flux(initial, v, faces, area);
     vol.fill(0);
     der.fill(0);
     for (const i of mobile) {
