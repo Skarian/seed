@@ -10,7 +10,7 @@ import { defaults } from '../panel.ts';
 import { applyBuild } from '../study.ts';
 import { compose } from '../poses.ts';
 import { library } from '../library.ts';
-import { surface } from '../surface.ts';
+import { surface, yieldArm } from '../surface.ts';
 import { evaluatePose, presetPose } from '../character/posing.ts';
 import type { Entry } from '../types.ts';
 
@@ -335,10 +335,23 @@ function evaluate(k: number, id: number) {
         const receiver = sub.positions.slice();
         const otherBody = surface(other.prepared, other, arm, mask, shape, false);
         sub.update(otherBody.vertices, otherBody.settings);
+        let armMl = 0;
+        if (process.argv.includes('--paired')) {
+          const before = enclosed(sub.positions, sub.triangles);
+          const original = otherBody.vertices.slice();
+          yieldArm(other, otherBody.vertices, rig, shape, v, mask);
+          if (pressure < 0) assert.deepEqual(otherBody.vertices, original);
+          sub.update(otherBody.vertices, otherBody.settings);
+          if (process.argv.includes('--crossings')) assertClear('Body');
+          armMl = enclosed(sub.positions, sub.triangles) - before;
+        }
         const measured = embeddedArm(receiver, wrist, scale);
         sub.update(base.vertices, base.settings);
         const driftMl = enclosed(receiver, sub.triangles) - enclosed(sub.positions, sub.triangles);
-        console.log('ARM', JSON.stringify({ id, pressure, clearanceMm, driftMl, ...measured }));
+        console.log(
+          'ARM',
+          JSON.stringify({ id, pressure, clearanceMm, armMl, driftMl, ...measured }),
+        );
         sub.update(v, shape);
       }
       if (partner && pressure !== load) {

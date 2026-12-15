@@ -12,7 +12,7 @@ import {
 import { library } from './library.ts';
 import { compose, sway } from './poses.ts';
 import { chestLoft, supportStrength } from './chest.ts';
-import { weights, surface } from './surface.ts';
+import { weights, surface, yieldArm } from './surface.ts';
 import { meetPalm } from './support.ts';
 import { $, defaults } from './panel.ts';
 import { fitPins, touching } from './contacts.ts';
@@ -133,7 +133,27 @@ export function drawCast(
   const { state: s, rig, mask, prepared } = app;
   const drift = inertia(rig, s, quality, stop, sample);
   let moving = false;
-  let partner: Rig | undefined;
+  function primary(incoming?: Rig) {
+    let snapshot: Float32Array | undefined;
+    const result = surface(
+      prepared,
+      rig,
+      s.pose,
+      mask,
+      s.shape,
+      s.seated,
+      drift,
+      incoming,
+      review.step
+        ? (step, v) => {
+            if (step === review.step) snapshot = v.slice();
+          }
+        : undefined,
+    );
+    breathe(rig, result.vertices, breath);
+    return { result, snapshot };
+  }
+  let frame: ReturnType<typeof primary> | undefined;
   stage.other.visible = Boolean(s.partner);
   if (s.partner) {
     let other = partners.get(s.partner);
@@ -143,9 +163,10 @@ export function drawCast(
     }
     const { shape, pose, seated, color } = s.partner;
     const second = other.rig.apply(pose);
-    if (s.contact && touching(second, rig)) partner = second;
+    const partner = s.contact && touching(second, rig);
+    frame = primary(partner ? second : undefined);
     const pressure = s.contact && touching(rig, second);
-    if (stage.cached !== s.partner || pressure) {
+    if (stage.cached !== s.partner || pressure || partner) {
       const animation = inertia(second, s.partner, quality, stop, sample);
       const result = surface(
         other.prepared,
@@ -157,6 +178,9 @@ export function drawCast(
         animation,
         pressure ? rig : undefined,
       );
+      if (partner) yieldArm(second, result.vertices, rig, s.shape, frame.result.vertices, mask);
+      if (pressure)
+        yieldArm(rig, frame.result.vertices, second, shape, result.vertices, other.mask);
       moving = animation.active;
       const redraw = !pressure;
       stage.update(
@@ -167,26 +191,10 @@ export function drawCast(
         stage.other,
       );
       stage.other.figure.material.color.set(stage.palette[color]);
-      stage.cached = pressure || moving ? undefined : s.partner;
+      stage.cached = partner || pressure || moving ? undefined : s.partner;
     }
   } else stage.cached = null;
-  let snapshot: Float32Array | undefined;
-  const result = surface(
-    prepared,
-    rig,
-    s.pose,
-    mask,
-    s.shape,
-    s.seated,
-    drift,
-    partner,
-    review.step
-      ? (step, v) => {
-          if (step === review.step) snapshot = v.slice();
-        }
-      : undefined,
-  );
-  breathe(rig, result.vertices, breath);
+  const { result, snapshot } = frame ?? primary();
   if (snapshot) result.vertices.set(snapshot);
   if (sample === undefined && (drift.active || moving))
     motionFrame = requestAnimationFrame(() => {

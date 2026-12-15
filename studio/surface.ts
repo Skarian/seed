@@ -516,8 +516,8 @@ function resolvePalm(v: Float32Array, rig: Rig, partner: Rig, masks: Float32Arra
               weight *
               MathUtils.clamp(1.8 * (reach + p.dot(push)), 0, 0.06 * scale) *
               MathUtils.smoothstep(along, 0.01 * scale, 0.064 * scale) *
-              (1 - MathUtils.smoothstep(along, 0.13 * scale, 0.205 * scale)) *
-              Math.max(0, 1 - (p.dot(cross) / (0.128 * scale)) ** 2) ** 4;
+              (1 - MathUtils.smoothstep(along, 0.174 * scale, 0.238 * scale)) *
+              Math.max(0, 1 - (p.dot(cross) / (0.13 * scale)) ** 2) ** 4;
             if (!heel && !travel) break;
             depth = Math.max(depth, heel, travel);
             p.fromArray(v, i)
@@ -718,4 +718,104 @@ export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
       contact.seat(positions, shape, seat, root);
     },
   };
+}
+
+// Fit a smooth pressure field along the forearm. Each transverse section
+// shortens along the load and widens across it with unit area determinant.
+export function yieldArm(
+  arm: Rig,
+  skin: Float32Array,
+  torso: Rig,
+  shape: Shape,
+  body: Float32Array,
+  mask: Float32Array,
+) {
+  const { chart } = torso.prepared.asset;
+  let mesh = contactSkin.get(chart);
+  if (!mesh) {
+    mesh = contactPatch(torso.prepared, mask);
+    contactSkin.set(chart, mesh);
+  }
+  mesh.update(body, shape);
+  const { dominant } = arm.prepared.asset;
+  const scale = arm.prepared.model.settings.height / 170;
+  const p = new Vector3(),
+    n = new Vector3();
+  for (const side of ['L', 'R']) {
+    const wrist = arm.position('wrist.' + side),
+      axis = arm.position('lowerarm01.' + side).sub(wrist);
+    const length = axis.length() / scale;
+    axis.normalize();
+    const samples = [];
+    for (let j = 0; j < mesh.positions.length; j += 3) {
+      p.fromArray(mesh.positions, j)
+        .sub(wrist)
+        .multiplyScalar(1 / scale);
+      const t = p.dot(axis);
+      if (t < -0.065 || t > length) continue;
+      p.addScaledVector(axis, -t);
+      if (p.lengthSq() < 0.065 ** 2) samples.push({ t, r: p.clone() });
+    }
+    if (!samples.length) continue;
+    const points = [];
+    for (let i = 0; i < dominant.length; i++) {
+      const bone = dominant[i];
+      if (!bone.endsWith(side) || !/^(lowerarm|wrist|metacarpal|finger)/.test(bone)) continue;
+      p.fromArray(skin, 3 * i)
+        .sub(wrist)
+        .multiplyScalar(1 / scale);
+      const t = p.dot(axis);
+      if (t < -0.09 || t > length) continue;
+      p.addScaledVector(axis, -t);
+      if (p.lengthSq() < 0.09 ** 2) points.push({ i, t, r: p.clone() });
+    }
+    for (const sample of samples) {
+      const d = sample.r.length();
+      n.copy(sample.r).normalize();
+      let radius = 0;
+      for (const point of points) {
+        const dt = point.t - sample.t;
+        if (Math.abs(dt) < 0.055)
+          radius = Math.max(
+            radius,
+            Math.min(0.06, point.r.dot(n)) -
+              (dt * dt) / 0.05 -
+              0.06 * MathUtils.smoothstep(point.r.length(), 0.062, 0.09),
+          );
+      }
+      const influence =
+        MathUtils.smoothstep(sample.t, -0.065, -0.025) *
+        (1 - MathUtils.smoothstep(sample.t, length * 0.86, length)) *
+        MathUtils.smoothstep(d, 0, 0.009) *
+        (1 - MathUtils.smoothstep(d, 0.055, 0.065));
+      sample.r.copy(n).multiplyScalar(-influence * MathUtils.clamp(radius - d - 0.001, 0, 0.019));
+    }
+    for (const { i, t, r } of points) {
+      n.setScalar(0);
+      let weight = 0;
+      for (const sample of samples) {
+        const w = Math.max(0, 1 - ((sample.t - t) / 0.057) ** 2) ** 3 * sample.r.lengthSq();
+        n.addScaledVector(sample.r, w);
+        weight += w;
+      }
+      const fade =
+        (1 - MathUtils.smoothstep(r.length(), 0.057, 0.09)) *
+        MathUtils.smoothstep(t, -0.068, -0.002) *
+        (1 - MathUtils.smoothstep(t, length * 0.66, length * 0.96));
+      if (!weight || !fade) continue;
+      n.multiplyScalar(fade / (weight + 0.000001));
+      const shift = n.length();
+      if (!shift) continue;
+      n.normalize();
+      const k = Math.min(0.23, shift / (0.044 + 0.135 * Math.max(0, t)));
+      const x = r.dot(n);
+      p.copy(r)
+        .addScaledVector(n, -x)
+        .multiplyScalar(k / (1 - k))
+        .addScaledVector(n, 0.62 * shift - k * x);
+      p.multiplyScalar(scale)
+        .add(n.fromArray(skin, 3 * i))
+        .toArray(skin, 3 * i);
+    }
+  }
 }

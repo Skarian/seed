@@ -230,3 +230,18 @@ Use the arm9 diagnostic command above. Same two loads per actor. Local viewer ar
 - Forearm peaks improved at all 18 loads over 2957927. Worst peaks remain 35.15 mm (build 16) and 10.17 mm (build 12). No embedded hand vertex was detected on validation. That does not certify triangle clearance. Whole-body volume drift peaked at 8.28 and 2.81 mL, slightly up from 8.21 and 2.50. The one-way response still has visible overlap.
 - A single strong displacement produced a diagonal crease on build 16. Five smaller steps and three passes smoothing displacement reduced the crease. A changing smoothing stencil produced 3.49 mm travel on a 1 mm slide. The final version uses fixed neighbours and fades near the wrist. No greater-than-90-degree normal changes were detected in sampled full-load abdominal triangles within 200 mm, but a local normal rotated nearly 80 degrees on build 22. Strong local strains remain a concern.
 - Added a 115-depth approach sweep to the existing slide and release test. Maximum vertex travel on 1 mm steps was 1.37 mm (previous 1.06 mm), within the 1.5 mm limit. Enclosed volume drift stayed below 0.78 mL there. Typecheck and all 205 tests passed. The frozen benchmark retained the four shape gains, zero crossing cases, and wrist proxy errors of 0.0015 and 0.0012 mm. No device, independent material or blind visual verdict.
+
+## arm45 · Both displayed figures
+
+Run `node studio/tests/pilot.ts --arm --paired --frozen --crossings` and repeat with `--validation`. Without `--paired` the arm stays rigid for the one-way comparison. The local arm45.html board compares bd2056f with the paired result at the same 18 loads. This diagnostic was added after v1 and earns no multiplier. The v1 target remains unchanged.
+
+| Mean of peak depth (mm) | 93272af | bd2056f | arm45 |
+| ----------------------- | ------: | ------: | ----: |
+| Development hand        |   14.02 |    1.32 |  0.05 |
+| Development forearm     |   33.77 |   10.42 |  5.39 |
+| Validation hand         |   14.55 |    0.00 |  0.00 |
+| Validation forearm      |   29.52 |    6.67 |  1.86 |
+
+Every loaded forearm peak decreased from bd2056f. Build 16 still clips by 29.21 mm at full load. The other 16 loads are below 3 mm. On bd2056f the torso came within 3 mm of that build's forearm centerline at a station 140 mm from the wrist. Crushing the arm alone to clear it would be implausible. The arm now samples pressure from the deformed abdomen and yields in cross-section while the pose remains fixed. The transverse map trades depth for breadth. Blending and subdivision still change volume. Maximum absolute source volume changes were 3.70 and 0.52 mL, receiving body changes 8.28 and 2.81 mL. This is a sequential geometric response. It has no calibrated force, independent finger contact or feedback to the receiving surface.
+
+The more aggressive arm43 receiver reached 4.33 mm development mean but failed the 1.5 mm step limit. An early test also fed incomplete shape parameters to the arm and produced invalid coordinates. The updated sweep verifies finite source coordinates, exact unloaded release in the pilot, and relative deformation steps on the moving arm as well as absolute travel on the abdomen. The retained version passed the sweep. The v1 geometry run arm45 retained the shape scores, zero detected self-crossing cases and wrist errors 0.0008 and 0.0012 mm. In the paired renders the wrist edge is smoother on build 16, but from some angles the change is hard to see. No human motion, blind visual or device pass is implied.

@@ -18,7 +18,7 @@ import { redistributeThighs } from '../tissue.ts';
 import { evaluatePose, prepareCharacter, mirrorPose, CHAINS } from '../character/posing.ts';
 import { library } from '../library.ts';
 import { compose, dragJoint, pinsFor } from '../poses.ts';
-import { surface } from '../surface.ts';
+import { surface, yieldArm } from '../surface.ts';
 import { applyBuild, readStudy, initial } from '../study.ts';
 import { prepare } from '../cast.ts';
 import { tissueContact, touching } from '../contacts.ts';
@@ -692,14 +692,37 @@ await test('a sliding wrist stays on the displayed abdomen and releases without 
   previous = undefined;
   arm.position[0] += origin.x - partner.position('wrist.R').x;
   const maximum = origin.z + radius;
+  const source = surface(partner.prepared, partner, arm, mask, { ...shape, height: 176 }, false);
+  assert.ok(source.vertices.every(Number.isFinite));
+  const home = partner.position('wrist.R');
+  const lastOffset = new Vector3();
+  let prior: Float32Array | undefined,
+    peak = 0;
   for (let depth = -94; depth <= 20; depth++) {
     arm.position[2] += maximum - depth * 0.001 - partner.position('wrist.R').z;
     partner.apply(arm);
     const contact = surface(prepared, rig, pose, mask, shape, false, undefined, partner);
     assert.ok(contact.settled);
+    const skin = source.vertices.slice();
+    const delta = partner.position('wrist.R').sub(home);
+    for (let i = 0; i < skin.length; i += 3) nearest.fromArray(skin, i).add(delta).toArray(skin, i);
+    const original = skin.slice();
+    yieldArm(partner, skin, rig, shape, contact.vertices, mask);
+    if (depth === -94) assert.deepEqual(skin, original);
+    for (let i = 0; i < skin.length; i++) skin[i] -= original[i];
+    for (let i = 0; i < skin.length; i += 3) {
+      peak = Math.max(peak, nearest.fromArray(skin, i).length());
+      if (prior)
+        assert.ok(
+          nearest.fromArray(skin, i).distanceTo(lastOffset.fromArray(prior, i)) < 0.0015,
+          'forearm pop at ' + depth,
+        );
+    }
+    prior = skin;
     sub.update(contact.vertices, contact.settings);
     checkStep();
   }
+  assert.ok(peak > 0.001 && peak < 0.025);
   arm.position[2] += 1;
   partner.apply(arm);
   assert.deepEqual(
