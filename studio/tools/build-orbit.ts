@@ -302,6 +302,7 @@ function retarget(
 const group = process.argv[2];
 const review = process.argv.includes('--review');
 const checkJump = process.argv.includes('--check-jump');
+const sampleBuild = process.argv.find((arg) => arg.startsWith('--sample-motion='))?.split('=')[1];
 const labels: string[] = [];
 let crossings = 0;
 let html = fs.readFileSync('studio/tools/orbit.html', 'utf8');
@@ -343,7 +344,10 @@ if (group) {
   });
   html = html.replace(/(<select id="build"[^>]*>)[^]*?(?=<\/select)/, '$1' + options.join(''));
 }
+if (sampleBuild !== undefined && (!review || checkJump || !labels.includes(sampleBuild)))
+  throw Error('Use --review and select one character in this group for --sample-motion');
 builds.forEach((params, idx) => {
+  if (sampleBuild && sampleBuild !== labels[idx]) return;
   const shape: Record<string, number> = group
     ? params
     : {
@@ -369,7 +373,7 @@ builds.forEach((params, idx) => {
     if (checkJump && name !== 'jump') return;
     const id = name + idx;
     const { poses, base, offset } = retarget(rig, shape, name, n, start, end, turn);
-    if (checkJump) {
+    if (checkJump || sampleBuild) {
       // Advance the same 120 Hz clock through the lead-in. The measured
       // window includes the entire hand pass and both knees closing.
       let peak = 0,
@@ -381,7 +385,10 @@ builds.forEach((params, idx) => {
         stepsMm: number[] = [];
       let first = '';
       let last: Float32Array | undefined;
-      for (let i = 0; i <= offset + 124; i++) {
+      const startTick = checkJump ? 90 : 0;
+      const endTick = checkJump ? 125 : poses.length - offset;
+      const stride = checkJump ? 1 : 12;
+      for (let i = 0; i < offset + endTick; i++) {
         const pose = poses[i];
         const tick = inertia(rig, { shape, pose, seated: false }, false, i === 0, (i * 1000) / 120);
         const delta = new Float32Array(asset.chart.length);
@@ -398,7 +405,7 @@ builds.forEach((params, idx) => {
             if (stage === 'skin') delta.set(v);
           },
         );
-        if (i < offset + 90) continue;
+        if (i < offset + startTick) continue;
         const { edges } = prepared;
         for (let j = 0; j < edges.length; j += 3) {
           const a = edges[j],
@@ -419,17 +426,21 @@ builds.forEach((params, idx) => {
             strain.lengthMm = length * 1000;
           }
         }
-        sub.update(unloaded, settings);
-        const baseline = enclosed(sub.positions, sub.triangles);
-        sub.update(vertices, settings);
-        displayDriftMl.push(enclosed(sub.positions, sub.triangles) - baseline);
-        try {
-          assertClear('Body');
-        } catch (error) {
-          if (!(error instanceof Error) || !error.message.startsWith('Body crossing at '))
-            throw error;
-          if (!first) first = error.message;
-          failures.push(i - offset);
+        // Sample only the costly display audit. History, strain and step
+        // measurements always advance at the source rate.
+        if ((i - offset - startTick) % stride === 0) {
+          sub.update(unloaded, settings);
+          const baseline = enclosed(sub.positions, sub.triangles);
+          sub.update(vertices, settings);
+          displayDriftMl.push(enclosed(sub.positions, sub.triangles) - baseline);
+          try {
+            assertClear('Body');
+          } catch (error) {
+            if (!(error instanceof Error) || !error.message.startsWith('Body crossing at '))
+              throw error;
+            if (!first) first = error.message;
+            failures.push(i - offset);
+          }
         }
         for (let j = 0; j < delta.length; j++) delta[j] = vertices[j] - delta[j];
         if (last) {
@@ -455,7 +466,10 @@ builds.forEach((params, idx) => {
       console.log(
         JSON.stringify({
           build: labels[idx] ?? id,
-          frames: 35,
+          name,
+          frames: endTick - startTick,
+          startTick,
+          stride,
           failures,
           displayDriftMl,
           stepsMm,
@@ -504,7 +518,7 @@ builds.forEach((params, idx) => {
     };
   });
 });
-if (checkJump) process.exit(crossings ? 1 : 0);
+if (checkJump || sampleBuild) process.exit(crossings ? 1 : 0);
 const { script, licenses } = await bundle('orbit');
 const data = JSON.stringify(tracks, (_, v: unknown) => (typeof v === 'number' ? +v.toFixed(7) : v));
 const credits =

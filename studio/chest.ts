@@ -285,7 +285,7 @@ export function suspendChest(
   thorax: Quaternion,
   shape: Shape,
 ) {
-  // Use depth and height so the underside can double back after skin relaxation.
+  // Use depth and height so the underside can double back over the ribs.
   const factor = shape.height / 170;
   const strength =
     supportStrength(shape) *
