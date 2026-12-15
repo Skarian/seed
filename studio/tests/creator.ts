@@ -171,8 +171,10 @@ await test('Bust controls place the apex and fold independently and fill the low
 });
 
 await test('Outer fullness changes frontal and oblique support without shifting the apex', () => {
-  const sample = (arc: number, guide = 0) => {
+  const sample = (arc: number, guide = 0, mass = 0) => {
     const x = dials.map(() => 0);
+    x[0] = mass;
+    x[12] = mass ? 0.8 : 0;
     x[3] = 0.35;
     x[29] = arc;
     x[30] = guide;
@@ -191,6 +193,24 @@ await test('Outer fullness changes frontal and oblique support without shifting 
     outward = sample(0, -1);
   assert.ok(Math.max(...outward.diagonal) - Math.max(...inward.diagonal) > 5);
   assert.ok(Math.abs(inward.peak - outward.peak) <= 2);
+
+  // On fuller builds the outer dial should mainly widen the attachment.
+  // Check intermediate values too, since a strong shear can reverse the
+  // oblique silhouette even when the endpoints are in the right order.
+  for (const mass of [0.55, 0.85, 1]) {
+    const start = sample(0, 0, mass);
+    let prior = start;
+    for (let step = 1; step <= 10; step++) {
+      const next = sample(step / 10, 0, mass);
+      assert.ok(Math.max(...next.front) > Math.max(...prior.front));
+      assert.ok(Math.max(...next.diagonal) >= Math.max(...prior.diagonal));
+      assert.ok(Math.abs(next.peak - start.peak) <= 1);
+      prior = next;
+    }
+    const width = Math.max(...prior.front) - Math.max(...start.front);
+    const reach = Math.max(...prior.diagonal) - Math.max(...start.diagonal);
+    assert.ok(width > 3 * reach);
+  }
 });
 
 await test('Inward support keeps the upper attachment and lower fold stable across body masses', () => {

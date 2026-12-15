@@ -388,6 +388,14 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
   }
 
   roundChest(asset, v, work, weight);
+  // Let outer fullness widen the base without pushing the entire free
+  // surface outwards. The largest shapes already overhang the rib cage.
+  const sweep =
+    strength *
+    ease((size - 0.32) / 0.26) *
+    ease((1.23 - size) / 0.31) *
+    Math.max(0, s.bustArc) *
+    ease((s.adipose - 0.35) / 0.55);
   for (const side of [-1, 1]) {
     const tip = new Vector3();
     let mass = 0;
@@ -444,6 +452,22 @@ function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array)
       v[i] += side * (0.011 * tail - 0.006 * returnArc);
       v[i + 1] -= dz * delta + 0.003 * tail;
       v[i + 2] += dy * delta + 0.003 * returnArc;
+
+      // Measure from the fitted tip after the inward shear. Gradually
+      // reverse the lateral displacement as the surface turns forward.
+      const rise = (v[i + 2] - tip.z) / radius;
+      const forward = (-v[i + 1] - tip.y + depth) / depth;
+      const across = (side * v[i] - center) / radius;
+      const reach = sweep * ease(weight[i] * 2);
+      const pad = reach * Math.exp(-(((rise + 0.01) / 1.08) ** 2)) * ease((across + 0.05) / 1.15);
+      const turn = ease((forward + 0.34) / 1.58);
+      const bottom =
+        reach *
+        ease((side * chart[i]) / 0.046) *
+        ease((forward + 0.1) / 0.8) *
+        Math.exp(-(((rise + 0.52) / 0.38) ** 2));
+      v[i] += side * 0.018 * pad * (1 - 2 * turn);
+      v[i + 1] += 0.024 * pad * turn * (1.25 - turn) - 0.008 * bottom;
     }
   }
   // Separate the width of the attachment from projection of the outer
