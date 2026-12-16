@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict';
+import { Vector3, Triangle } from 'three';
+import { asset, sub, navelDepth, assertClear } from './model.ts';
+import { prepare } from '../cast.ts';
+import { defaults } from '../panel.ts';
+import { applyBuild } from '../study.ts';
+import { compose } from '../poses.ts';
+import { library } from '../library.ts';
+import { surface } from '../surface.ts';
+import { evaluatePose, presetPose } from '../character/posing.ts';
+import type { Entry } from '../types.ts';
+
+import { trial } from '../correctives.ts';
+trial.joints = process.argv.includes('--joints');
+trial.contact = process.argv.includes('--contact');
+const validation = process.argv.includes('--validation');
+const split = validation ? 1 : 0;
+const ids = [
+  [1, 16, 15, 13, 17, 21],
+  [12, 18, 22],
+  [3, 19, 23],
+][split];
+const {
+  chart,
+  arrays: { triangles: t },
+} = asset;
+const regions: number[][] = [[], []];
+let target = 0,
+  best = Infinity;
+for (let i = 0; i < chart.length; i += 3) {
+  const dist = (chart[i] - 0.068) ** 2 + (chart[i + 1] - 0.14) ** 2 + (chart[i + 2] - 0.14) ** 2;
+  if (dist < best) {
+    best = dist;
+    target = i;
+  }
+}
+for (let j = 0; j < t.length; j += 3) {
+  const i = t[j] * 3,
+    x = Math.abs(chart[i]),
+    y = chart[i + 1];
+  if (x > 0.11 && x < 0.235 && y > 0.34 && y < 0.51) regions[0].push(j);
+  if (x < 0.19 && y > -0.16 && y < 0.04) regions[1].push(j);
+}
+const a = new Vector3(),
+  b = new Vector3(),
+  c = new Vector3();
+function area(v: Float32Array, j: number) {
+  a.fromArray(v, t[j] * 3);
+  b.fromArray(v, t[j + 1] * 3);
+  c.fromArray(v, t[j + 2] * 3);
+  return b.sub(a).cross(c.sub(a)).length();
+}
+const warning = (value: number, limit: number) => Number(value > limit) + Number(value > 2 * limit);
+const seatScore = (gap: number) => warning(gap, 5) + warning(-gap, 3);
+const landmark = (depth: number) => Number(depth < 0.5 || depth > 16);
+function score(rest: Float32Array, v: Float32Array) {
+  return regions.map((list) => {
+    let count = 0;
+    for (const j of list) if (area(v, j) < 0.25 * area(rest, j)) count++;
+    return warning(count / list.length, 0.02);
+  });
+}
+assert.deepEqual(
+  score(
+    chart,
+    chart.map((x) => x * 0.3),
+  ),
+  [2, 2],
+);
+assert.deepEqual(score(chart, chart), [0, 0]);
+assert.deepEqual(
+  [seatScore(-8), seatScore(7), landmark(-1), landmark(6), warning(7, 3)],
+  [2, 1, 1, 0, 2],
+);
+function conditions(delta: number) {
+  const neutral: Entry = { name: 'Neutral', group: 'Standing', joints: {} };
+  const squat: Entry = { ...neutral, name: 'Squat', joints: { spine03: [21] } };
+  for (const side of ['L', 'R']) {
+    const sign = side === 'L' ? 1 : -1;
+    squat.joints['upperleg01.' + side] = [-90 + delta, 0, 15 * sign];
+    squat.joints['lowerleg01.' + side] = [118 - delta];
+    squat.joints['foot.' + side] = [-28];
+    squat.joints['upperarm01.' + side] = [-62, 0, 10 * sign];
+  }
+  return [
+    neutral,
+    library[2],
+    { ...neutral, name: 'Bend', joints: { spine05: [24], spine03: [26], spine02: [12] } },
+    squat,
+    library[11],
+    library[10],
+    library[3],
+    library[9],
+    library[12],
+    library[8],
+  ].map((entry, i) =>
+    i ? { ...entry, joints: { ...entry.joints, spine04: [delta, delta / 2] } } : entry,
+  );
+}
+// Supplemental test includes edge vertices and face interiors after shading relief.
+sub.update(chart);
+const skin: number[] = [];
+for (let j = 0; j < sub.triangles.length; j += 3) {
+  const i = 3 * sub.triangles[j];
+  if (
+    sub.positions[i + 1] > -0.06 &&
+    sub.positions[i + 1] < 0.32 &&
+    Math.abs(sub.positions[i]) < 0.21 &&
+    sub.positions[i + 2] > 0.025
+  )
+    skin.push(j);
+}
+function clearance(wrist: Vector3, scale: number) {
+  const tri = new Triangle(),
+    nearest = new Vector3();
+  let d = Infinity;
+  for (const j of skin) {
+    tri.a.fromArray(sub.positions, sub.triangles[j] * 3);
+    tri.b.fromArray(sub.positions, sub.triangles[j + 1] * 3);
+    tri.c.fromArray(sub.positions, sub.triangles[j + 2] * 3);
+    d = Math.min(d, tri.closestPointToPoint(wrist, nearest).distanceTo(wrist));
+  }
+  return d * 1000 - 22 * scale;
+}
+const summary: Record<string, number[]> = {};
+function contactMetrics(
+  mask: Float32Array,
+  root: Vector3,
+  wrist: Vector3,
+  scale: number,
+  seat: number | null,
+) {
+  let minimum = Infinity,
+    distance = Infinity;
+  for (let i = 0; i < chart.length; i += 3) {
+    a.fromArray(sub.positions, i);
+    if (mask[(i / 3) * 4] > 0.16) distance = Math.min(distance, a.distanceTo(wrist));
+    if (
+      /^(pelvis|root|upperleg)/.test(asset.dominant[i / 3]) &&
+      Math.abs(a.z - root.z) < 0.211 * scale
+    )
+      minimum = Math.min(minimum, a.y);
+  }
+  const gap = seat === null ? 0 : (minimum - seat) * 1000;
+
+  return { distance, gap };
+}
+function evaluate(k: number, id: number) {
+  let seed = 0x43d24 + split * 701 + k * 191;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const shape = applyBuild({ ...defaults, gender: Number(k !== 1 || split !== 0) }, id);
+  shape.height = [163, 187, 171, 171, 176, 165][k] + Math.round(6 * rand() - 3);
+  shape.maturity = k === 3 ? 0.91 : 0.12 + 0.37 * rand();
+  shape.bellySoft = 0.38 + 0.59 * rand();
+  shape.gluteSoft = 0.35 + 0.61 * rand();
+  shape.bustSoft = 0.32 + 0.65 * rand();
+  shape.firmness = 0.12 + 0.78 * rand();
+  const scale = shape.height / 170;
+  const { prepared, mask, rig } = prepare(asset, { shape });
+  const rest = evaluatePose(prepared, presetPose()).vertices;
+  const other = prepare(asset, { shape }).rig;
+  const delta = (rand() - 0.5) * 5 + split * 4;
+  const azimuth = 25 + rand() * 15 + split * 16;
+  const load = 13 + rand() * 6 + split * 2;
+  for (const [index, entry] of conditions(delta).entries()) {
+    const { contact, joints } = trial;
+    trial.contact = trial.joints = false;
+    const pose = compose(prepared, entry, shape, mask);
+    const partner = index === 9;
+    const base = surface(prepared, rig, pose, mask, shape, entry.seat);
+    Object.assign(trial, { contact, joints });
+    if (entry.seat) testSupport({ prepared, rig, mask }, pose, shape, k, index);
+    const anchor = new Vector3().fromArray(base.vertices, target);
+    const arm = structuredClone(pose);
+    let held: Float32Array | undefined;
+    for (const pressure of partner ? [-500, load / 2, load, load, -500] : [0]) {
+      if (partner) {
+        other.apply(arm);
+        arm.position = anchor
+          .clone()
+          .add(new Vector3(0, 0, ((22 - pressure) * scale) / 1000))
+          .sub(other.position('wrist.R'))
+          .add(new Vector3(...arm.position))
+          .toArray();
+        other.apply(arm);
+      }
+      const stages: Record<string, number[]> = {};
+      const result = surface(
+        prepared,
+        rig,
+        pose,
+        mask,
+        shape,
+        entry.seat,
+        undefined,
+        partner ? other : undefined,
+        (step, v) => {
+          stages[step] = score(rest, v);
+        },
+      );
+      if (!result.settled) console.log('CAP', k, index, pressure);
+      const v = result.vertices;
+      assert.ok(v.every(Number.isFinite));
+      sub.update(v, shape, result.seat, rig.position('root'));
+      const wrist = partner ? other.position('wrist.R') : rig.position('wrist.L');
+      const { distance, gap } = contactMetrics(
+        mask,
+        rig.position('root'),
+        wrist,
+        scale,
+        result.seat,
+      );
+      const depth = (navelDepth() * 1000) / scale;
+      const overlap = index >= 8 ? Math.max(0, 22 * scale - distance * 1000) : 0;
+      const clearanceMm = clearance(wrist, scale);
+      checkCrossing(k, index);
+      const final = [...score(rest, v), seatScore(gap), warning(overlap, 3), landmark(depth)];
+      if (partner && pressure === load) {
+        if (held) {
+          assert.ok(held.every((x, i) => Math.abs(x - v[i]) < 1e-6));
+          continue;
+        }
+        held = v.slice();
+      }
+      if (partner && pressure !== load) {
+        if (pressure < 0) assert.deepEqual(v, base.vertices);
+        continue;
+      }
+      stages.final = final;
+      for (const [step, values] of Object.entries(stages)) {
+        const sum = (summary[step] ??= values.map(() => 0));
+        values.forEach((n, i) => (sum[i] += n));
+      }
+      console.log(
+        'CASE',
+        JSON.stringify({
+          k,
+          id,
+          index,
+          azimuth,
+          delta,
+          pressure,
+          gap,
+          overlap,
+          requested: result.supportPlane,
+          actual: result.seat,
+          clearanceMm,
+          depth,
+          stages,
+        }),
+      );
+    }
+  }
+}
+for (const [k, id] of ids.entries()) evaluate(k, id);
+console.log('PILOT', JSON.stringify(summary));
+function checkCrossing(k: number, index: number) {
+  if (process.argv.includes('--crossings')) {
+    try {
+      assertClear('Body');
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      console.log('CROSS', k, index, error.message);
+    }
+  }
+}
+
+function testSupport(
+  { prepared, rig, mask }: ReturnType<typeof prepare>,
+  pose: ReturnType<typeof compose>,
+  shape: typeof defaults,
+  k: number,
+  index: number,
+) {
+  const scale = shape.height / 170;
+  for (const offset of [-0.007, 0.007].map((x) => x * scale * (1 + split * 0.25))) {
+    const supported = surface(
+      prepared,
+      rig,
+      pose,
+      mask,
+      shape,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      offset,
+    );
+    assert.ok(supported.supportPlane !== null);
+    sub.update(supported.vertices, shape, supported.seat, rig.position('root'));
+    const { gap } = contactMetrics(
+      mask,
+      rig.position('root'),
+      rig.position('wrist.L'),
+      scale,
+      supported.supportPlane,
+    );
+    console.log('SEAT', k, index, offset, gap);
+  }
+}

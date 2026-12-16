@@ -1,0 +1,183 @@
+<!doctype html><meta charset="utf-8" /><meta
+  name="viewport"
+  content="width=device-width,initial-scale=1"
+/><title>Forma · Motion studies</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: #101720;
+    color: #dce6ef;
+    font: 14px system-ui;
+  }
+  header,
+  footer,
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 12px;
+  }
+  strong {
+    letter-spacing: 3px;
+    color: #83e7cb;
+    margin-right: 16px;
+  }
+  button,
+  select,
+  label {
+    font: inherit;
+    background: #202e3b;
+    border: 1px solid #374552;
+    border-radius: 8px;
+    color: inherit;
+    padding: 9px 12px;
+    cursor: pointer;
+  }
+  button:hover,
+  select:hover {
+    background: #324452;
+  }
+  input {
+    accent-color: #83e7cb;
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  #play {
+    background: #83e7cb;
+    color: #12232a;
+    width: 76px;
+    font-weight: 700;
+  }
+  #view {
+    flex: 1;
+    position: relative;
+    min-height: 0;
+    background: radial-gradient(#344657, #182431 78%);
+    overflow: hidden;
+  }
+  canvas {
+    position: absolute;
+    touch-action: none;
+    cursor: grab;
+  }
+  #seek {
+    flex: 1;
+    min-width: 100px;
+  }
+  nav {
+    padding-bottom: 0;
+  }
+  small {
+    color: #a6bccb;
+  }
+  #count {
+    font-variant-numeric: tabular-nums;
+  }
+  #loading {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    text-align: center;
+  }
+  footer,
+  nav {
+    width: min(100%, 1000px);
+    margin: auto;
+  }
+  @media (max-width: 750px) {
+    header,
+    nav,
+    footer {
+      gap: 5px;
+      padding: 6px;
+    }
+    button,
+    label,
+    select {
+      font-size: 13px;
+      padding: 8px 6px;
+    }
+    strong,
+    small {
+      display: none;
+    }
+    #zoom {
+      width: 75px;
+    }
+    #count {
+      font-size: 11px;
+    }
+    #seek {
+      order: -1;
+      flex-basis: 100%;
+    }
+  }
+  #support,
+  #lighting {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    z-index: 2;
+    font-size: 12px;
+    min-height: 36px;
+    background: #12202cdb;
+    color: #ecf6fa;
+    border: 1px solid #ffffff40;
+    border-radius: 9px;
+    padding: 6px 10px;
+  }
+  #support {
+    left: 8px;
+    right: auto;
+  }
+</style>
+<header>
+  <strong>FORMA</strong
+  ><select id="build" aria-label="Build">
+    <option value="0">01 · Compact</option>
+    <option value="1">02 · Athletic</option>
+    <option value="2" selected>03 · Curvy</option>
+    <option value="3">04 · Broad</option>
+    <option value="4">05 · Enhanced</option></select
+  ><select id="action" aria-label="Movement">
+    <option value="jump">Vertical jump</option>
+    <option value="squat">Deep squat</option>
+    <option value="fall">Backward fall</option>
+    <option value="run">Run</option>
+    <option value="leap">Forward leap</option></select
+  ><small>Drag to orbit · Pinch or scroll to zoom</small>
+</header>
+<div id="view">
+  <button id="support" hidden title="Cycle support"></button>
+  <button id="lighting" aria-pressed="true" title="Toggle soft and hard lighting">
+    Soft light
+  </button>
+  <div id="loading">Preparing motion studies…</div>
+</div>
+<nav>
+  <button data-angle="0">Front</button><button data-angle="-35">¾</button
+  ><button data-angle="-90">Side</button><button data-angle="180">Back</button
+  ><button id="fit">Reset</button
+  ><input type="range" id="zoom" aria-label="Zoom" min=".6" max="4" step=".01" value="1" />
+</nav>
+<footer>
+  <button id="prev" aria-label="Previous frame">−1</button><button id="play">Pause</button
+  ><button id="next" aria-label="Next frame">+1</button
+  ><input id="seek" type="range" aria-label="Time" min="0" value="0" /><span id="count"></span
+  ><select id="speed" aria-label="Speed">
+    <option value=".125">⅛×</option>
+    <option selected value=".25">¼×</option>
+    <option value=".5">½×</option>
+    <option value="1">1×</option>
+  </select>
+</footer>
+
+<!-- player -->

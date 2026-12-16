@@ -25,6 +25,12 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - run: npm ci
+      - name: Check standalone posing studio
+        run: |
+          npm ci --prefix studio
+          npm run typecheck --prefix studio
+          npm test --prefix studio
+          npm run build --prefix studio
       - name: Build
         run: npm run build
       - name: Format

@@ -1,0 +1,1862 @@
+{
+  "version": 4,
+  "sourceCommit": "8f35dc2df1c4062fd2fae86734f9705de50c0c2b",
+  "defaults": {
+    "gender": 1,
+    "height": 170,
+    "muscle": 0.45,
+    "weight": 0.45,
+    "cupsize": 0.5,
+    "chest": 0,
+    "waist": 0,
+    "hips": 0,
+    "glutes": 0,
+    "arms": 0,
+    "thighs": 0,
+    "calves": 0,
+    "shoulders": 0,
+    "abdomen": 0,
+    "torsoLength": 0,
+    "legLength": 0,
+    "armLength": 0,
+    "torsoDepth": 0,
+    "hipDepth": 0,
+    "belly": 0,
+    "bustPosition": 0,
+    "bustSeparation": 0,
+    "shin": 0,
+    "forearm": 0,
+    "neckLength": 0,
+    "neck": 0,
+    "headWidth": 0,
+    "headDepth": 0,
+    "hands": 0,
+    "fingers": 0,
+    "feet": 0,
+    "shoulderMuscle": 0,
+    "armMuscle": 0,
+    "forearmMuscle": 0,
+    "thighMuscle": 0,
+    "calfMuscle": 0,
+    "back": 0,
+    "vShape": 0,
+    "hipsTone": 0,
+    "armFat": 0,
+    "legFat": 0,
+    "bustContour": 0,
+    "projection": 0,
+    "upperPole": 0,
+    "bustWidth": 0,
+    "bustLift": 0,
+    "bustGuide": 0,
+    "bustRound": 0,
+    "bustSupport": 0,
+    "bustArc": 0,
+    "bustGap": 0,
+    "bustWall": 0,
+    "bustRoot": 0,
+    "lowerPole": 0,
+    "bustFold": 0,
+    "roundBelly": 0,
+    "lowerFold": 0,
+    "flank": 0,
+    "cinch": 0,
+    "seatDepth": 0,
+    "highHip": 0,
+    "outerHip": 0,
+    "seatLift": 0,
+    "seatFullness": 0,
+    "foldHeight": 0,
+    "deltMass": 0,
+    "armMass": 0,
+    "foreMass": 0,
+    "quadMass": 0,
+    "calfMass": 0,
+    "latMass": 0,
+    "pecMass": 0,
+    "armBias": 0,
+    "legBias": 0,
+    "bustBias": 0,
+    "seatBias": 0,
+    "adipose": 0,
+    "verticalVolume": 0,
+    "firmness": 0.55,
+    "relief": 0.23,
+    "wristWidth": 0,
+    "kneeWidth": 0,
+    "ankleWidth": 0,
+    "ribcage": 0,
+    "jawWidth": 0,
+    "chinWidth": 0,
+    "chinHeight": 0,
+    "chinDepth": 0,
+    "cheekbones": 0,
+    "cheekVolume": 0,
+    "eyeSize": 0,
+    "noseWidth": 0,
+    "noseDepth": 0,
+    "mouthWidth": 0,
+    "lipVolume": 0,
+    "earSize": 0,
+    "faceAge": 0,
+    "maturity": 0
+  },
+  "regions": [
+    {
+      "key": "chest",
+      "label": "Chest fullness",
+      "targets": ["torso-muscle-pectoral-incr"],
+      "min": -0.3,
+      "max": 0.8,
+      "group": "Torso"
+    },
+    {
+      "key": "waist",
+      "label": "Waist",
+      "targets": ["measure-waist-circ-incr"],
+      "min": -0.25,
+      "max": 0.8,
+      "group": "Midsection"
+    },
+    {
+      "key": "hips",
+      "label": "Hip width",
+      "targets": ["hip-scale-horiz-incr"],
+      "min": -0.25,
+      "max": 0.65,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "glutes",
+      "label": "Glute volume",
+      "targets": ["buttocks-volume-incr"],
+      "min": -0.3,
+      "max": 0.85,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "arms",
+      "label": "Upper arms",
+      "targets": ["measure-upperarm-circ-incr"],
+      "min": -0.3,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "thighs",
+      "label": "Thighs",
+      "targets": ["measure-thigh-circ-incr"],
+      "min": -0.25,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "calves",
+      "label": "Calves",
+      "targets": ["measure-calf-circ-incr"],
+      "min": -0.3,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "shoulders",
+      "label": "Shoulder breadth",
+      "targets": ["measure-shoulder-dist-incr"],
+      "min": -0.25,
+      "max": 0.6,
+      "group": "Torso"
+    },
+    {
+      "key": "abdomen",
+      "label": "Abdominal tone",
+      "targets": ["stomach-tone-incr"],
+      "min": -0.3,
+      "max": 0.7,
+      "group": "Midsection"
+    },
+    {
+      "key": "torsoLength",
+      "label": "Torso length",
+      "targets": ["torso-scale-vert-incr"],
+      "min": -0.5,
+      "max": 0.65,
+      "group": "Proportions"
+    },
+    {
+      "key": "legLength",
+      "label": "Thigh length",
+      "targets": ["upperlegs-height-incr"],
+      "min": -0.6,
+      "max": 0.8,
+      "group": "Proportions"
+    },
+    {
+      "key": "armLength",
+      "label": "Upper arm length",
+      "targets": ["measure-upperarm-length-incr"],
+      "min": -0.5,
+      "max": 0.65,
+      "group": "Proportions"
+    },
+    {
+      "key": "torsoDepth",
+      "label": "Ribcage depth",
+      "targets": ["torso-scale-depth-incr"],
+      "min": -0.35,
+      "max": 0.8,
+      "group": "Torso"
+    },
+    {
+      "key": "hipDepth",
+      "label": "Pelvis depth",
+      "targets": ["hip-scale-depth-incr"],
+      "min": -0.35,
+      "max": 0.8,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "belly",
+      "label": "Abdomen projection",
+      "targets": ["stomach-pregnant-incr"],
+      "min": 0,
+      "max": 0.85,
+      "group": "Midsection"
+    },
+    {
+      "key": "bustPosition",
+      "label": "Bust position",
+      "targets": ["breast-trans-up"],
+      "min": -0.5,
+      "max": 0.5,
+      "group": "Bust"
+    },
+    {
+      "key": "bustSeparation",
+      "label": "Bust spacing",
+      "targets": ["breast-dist-incr"],
+      "min": -0.75,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "shin",
+      "label": "Shin length",
+      "targets": ["lowerlegs-height-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Proportions"
+    },
+    {
+      "key": "forearm",
+      "label": "Forearm length",
+      "targets": ["measure-lowerarm-length-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Proportions"
+    },
+    {
+      "key": "neckLength",
+      "label": "Neck length",
+      "targets": ["measure-neck-height-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Proportions"
+    },
+    {
+      "key": "neck",
+      "label": "Neck width",
+      "targets": ["measure-neck-circ-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Proportions"
+    },
+    {
+      "key": "headWidth",
+      "label": "Head width",
+      "targets": ["head-scale-horiz-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Proportions"
+    },
+    {
+      "key": "headDepth",
+      "label": "Head depth",
+      "targets": ["head-scale-depth-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Proportions"
+    },
+    {
+      "key": "hands",
+      "label": "Hand size",
+      "targets": ["l-hand-scale-incr", "r-hand-scale-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "fingers",
+      "label": "Finger length",
+      "targets": ["l-hand-fingers-length-incr", "r-hand-fingers-length-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "feet",
+      "label": "Foot size",
+      "targets": ["l-foot-scale-incr", "r-foot-scale-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "shoulderMuscle",
+      "label": "Deltoids",
+      "targets": ["l-upperarm-shoulder-muscle-incr", "r-upperarm-shoulder-muscle-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Definition"
+    },
+    {
+      "key": "armMuscle",
+      "label": "Upper arms",
+      "targets": ["l-upperarm-muscle-incr", "r-upperarm-muscle-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Definition"
+    },
+    {
+      "key": "forearmMuscle",
+      "label": "Forearms",
+      "targets": ["l-lowerarm-muscle-incr", "r-lowerarm-muscle-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Definition"
+    },
+    {
+      "key": "thighMuscle",
+      "label": "Thighs",
+      "targets": ["l-upperleg-muscle-incr", "r-upperleg-muscle-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Definition"
+    },
+    {
+      "key": "calfMuscle",
+      "label": "Calves",
+      "targets": ["l-lowerleg-muscle-incr", "r-lowerleg-muscle-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Definition"
+    },
+    {
+      "key": "back",
+      "label": "Upper back",
+      "targets": ["torso-muscle-dorsi-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Definition"
+    },
+    {
+      "key": "vShape",
+      "label": "Torso taper",
+      "targets": ["torso-vshape-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Torso"
+    },
+    {
+      "key": "hipsTone",
+      "label": "Pelvic definition",
+      "targets": ["pelvis-tone-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "armFat",
+      "label": "Arm fullness",
+      "targets": ["l-upperarm-fat-incr", "r-upperarm-fat-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "legFat",
+      "label": "Thigh fullness",
+      "targets": ["l-upperleg-fat-incr", "r-upperleg-fat-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Limbs"
+    },
+    {
+      "key": "bustContour",
+      "label": "Contour",
+      "targets": ["breast-point-incr"],
+      "min": -0.45,
+      "max": 0.7,
+      "group": "Bust"
+    },
+    {
+      "key": "projection",
+      "label": "Projection",
+      "targets": [],
+      "min": 0,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "upperPole",
+      "label": "Upper fullness",
+      "targets": [],
+      "min": -0.5,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustWidth",
+      "label": "Base width",
+      "targets": [],
+      "min": -0.6,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustSupport",
+      "label": "Support",
+      "targets": [],
+      "min": 0,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustRound",
+      "label": "Vertical fullness",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustGuide",
+      "label": "Inward support",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustArc",
+      "label": "Outer fullness",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustGap",
+      "label": "Inner spacing",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustWall",
+      "label": "Chest wall",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustRoot",
+      "label": "Root height",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "lowerPole",
+      "label": "Lower pole",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    {
+      "key": "bustFold",
+      "label": "Underbust height",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Bust"
+    },
+    { "key": "bustLift", "label": "Lift", "targets": [], "min": -1, "max": 1, "group": "Bust" },
+    {
+      "key": "roundBelly",
+      "label": "Round volume",
+      "targets": [],
+      "min": 0,
+      "max": 1,
+      "group": "Midsection"
+    },
+    {
+      "key": "lowerFold",
+      "label": "Lower fullness",
+      "targets": [],
+      "min": 0,
+      "max": 1,
+      "group": "Midsection"
+    },
+    {
+      "key": "flank",
+      "label": "Flanks",
+      "targets": [],
+      "min": -0.65,
+      "max": 1,
+      "group": "Midsection"
+    },
+    {
+      "key": "cinch",
+      "label": "Waist taper",
+      "targets": [],
+      "min": 0,
+      "max": 1,
+      "group": "Midsection"
+    },
+    {
+      "key": "seatDepth",
+      "label": "Rear projection",
+      "targets": [],
+      "min": -0.35,
+      "max": 1,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "highHip",
+      "label": "High hip fullness",
+      "targets": [],
+      "min": -0.6,
+      "max": 1,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "outerHip",
+      "label": "Outer hip fullness",
+      "targets": [],
+      "min": -0.6,
+      "max": 1,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "seatLift",
+      "label": "Glute lift",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "seatFullness",
+      "label": "Lower fullness",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "foldHeight",
+      "label": "Fold height",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Hips & glutes"
+    },
+    {
+      "key": "deltMass",
+      "label": "Shoulder caps",
+      "targets": [],
+      "min": -0.4,
+      "max": 1,
+      "group": "Muscle volume"
+    },
+    {
+      "key": "armMass",
+      "label": "Biceps & triceps",
+      "targets": [],
+      "min": -0.5,
+      "max": 1,
+      "group": "Muscle volume"
+    },
+    {
+      "key": "foreMass",
+      "label": "Forearms",
+      "targets": [],
+      "min": -0.5,
+      "max": 1,
+      "group": "Muscle volume"
+    },
+    {
+      "key": "quadMass",
+      "label": "Quadriceps",
+      "targets": [],
+      "min": -0.45,
+      "max": 1,
+      "group": "Muscle volume"
+    },
+    {
+      "key": "calfMass",
+      "label": "Calves",
+      "targets": [],
+      "min": -0.45,
+      "max": 1,
+      "group": "Muscle volume"
+    },
+    {
+      "key": "latMass",
+      "label": "Lats",
+      "targets": [],
+      "min": -0.5,
+      "max": 1,
+      "group": "Muscle volume"
+    },
+    {
+      "key": "pecMass",
+      "label": "Pectorals",
+      "targets": [],
+      "min": -0.5,
+      "max": 1,
+      "group": "Muscle volume"
+    },
+    {
+      "key": "armBias",
+      "label": "Arm volume",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Asymmetry"
+    },
+    {
+      "key": "legBias",
+      "label": "Leg volume",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Asymmetry"
+    },
+    {
+      "key": "bustBias",
+      "label": "Bust volume",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Asymmetry"
+    },
+    {
+      "key": "seatBias",
+      "label": "Glute volume",
+      "targets": [],
+      "min": -1,
+      "max": 1,
+      "group": "Asymmetry"
+    },
+    {
+      "key": "adipose",
+      "label": "Overall fullness",
+      "group": "Midsection",
+      "targets": [],
+      "min": 0,
+      "max": 1
+    },
+    {
+      "key": "verticalVolume",
+      "label": "Volume balance",
+      "group": "Bust",
+      "targets": ["breast-volume-vert-up"],
+      "min": -0.55,
+      "max": 0.55
+    },
+    { "key": "firmness", "label": "Firmness", "group": "Bust", "targets": [], "min": 0, "max": 1 },
+    {
+      "key": "relief",
+      "label": "Muscle relief",
+      "group": "Definition",
+      "min": 0,
+      "max": 1,
+      "targets": []
+    },
+    {
+      "key": "wristWidth",
+      "label": "Wrist circumference",
+      "targets": ["measure-wrist-circ-incr"],
+      "min": -0.45,
+      "max": 0.65,
+      "group": "Proportions"
+    },
+    {
+      "key": "kneeWidth",
+      "label": "Knee circumference",
+      "targets": ["measure-knee-circ-incr"],
+      "min": -0.35,
+      "max": 0.55,
+      "group": "Proportions"
+    },
+    {
+      "key": "ankleWidth",
+      "label": "Ankle circumference",
+      "targets": ["measure-ankle-circ-incr"],
+      "min": -0.4,
+      "max": 0.58,
+      "group": "Proportions"
+    },
+    {
+      "key": "ribcage",
+      "label": "Rib cage circumference",
+      "targets": ["measure-underbust-circ-incr"],
+      "min": -0.45,
+      "max": 0.52,
+      "group": "Proportions"
+    },
+    {
+      "key": "jawWidth",
+      "label": "Jaw breadth",
+      "targets": ["chin-bones-incr"],
+      "min": -0.6,
+      "max": 0.68,
+      "group": "Face"
+    },
+    {
+      "key": "chinWidth",
+      "label": "Chin width",
+      "targets": ["chin-width-incr"],
+      "min": -0.58,
+      "max": 0.65,
+      "group": "Face"
+    },
+    {
+      "key": "chinHeight",
+      "label": "Chin length",
+      "targets": ["chin-height-incr"],
+      "min": -0.48,
+      "max": 0.52,
+      "group": "Face"
+    },
+    {
+      "key": "chinDepth",
+      "label": "Chin projection",
+      "targets": ["chin-prominent-incr"],
+      "min": -0.47,
+      "max": 0.55,
+      "group": "Face"
+    },
+    {
+      "key": "cheekbones",
+      "label": "Cheekbones",
+      "targets": ["l-cheek-bones-incr", "r-cheek-bones-incr"],
+      "min": -0.5,
+      "max": 0.62,
+      "group": "Face"
+    },
+    {
+      "key": "cheekVolume",
+      "label": "Cheek fullness",
+      "targets": ["l-cheek-volume-incr", "r-cheek-volume-incr"],
+      "min": -0.62,
+      "max": 0.7,
+      "group": "Face"
+    },
+    {
+      "key": "eyeSize",
+      "label": "Eye size",
+      "targets": ["l-eye-scale-incr", "r-eye-scale-incr"],
+      "min": -0.25,
+      "max": 0.44,
+      "group": "Face"
+    },
+    {
+      "key": "noseWidth",
+      "label": "Nose width",
+      "targets": ["nose-scale-horiz-incr"],
+      "min": -0.42,
+      "max": 0.56,
+      "group": "Face"
+    },
+    {
+      "key": "noseDepth",
+      "label": "Nose projection",
+      "targets": ["nose-scale-depth-incr"],
+      "min": -0.46,
+      "max": 0.56,
+      "group": "Face"
+    },
+    {
+      "key": "mouthWidth",
+      "label": "Mouth width",
+      "targets": ["mouth-scale-horiz-incr"],
+      "min": -0.45,
+      "max": 0.54,
+      "group": "Face"
+    },
+    {
+      "key": "lipVolume",
+      "label": "Lip fullness",
+      "targets": ["mouth-upperlip-volume-incr", "mouth-lowerlip-volume-incr"],
+      "min": -0.4,
+      "max": 0.54,
+      "group": "Face"
+    },
+    {
+      "key": "earSize",
+      "label": "Ear size",
+      "targets": ["l-ear-scale-incr", "r-ear-scale-incr"],
+      "min": -0.42,
+      "max": 0.58,
+      "group": "Face"
+    },
+    {
+      "key": "faceAge",
+      "label": "Facial maturity",
+      "targets": ["head-age-incr"],
+      "min": 0,
+      "max": 0.9,
+      "group": "Face"
+    },
+    {
+      "key": "maturity",
+      "label": "Adult aging",
+      "targets": [],
+      "min": 0,
+      "max": 1,
+      "group": "Proportions"
+    }
+  ],
+  "poses": {
+    "standing": {
+      "label": "Standing",
+      "rotations": {
+        "upperarm01.L": [0, 30, 0],
+        "upperarm01.R": [0, -30, 0],
+        "lowerarm01.L": [-6, 0, 0],
+        "lowerarm01.R": [-6, 0, 0]
+      }
+    },
+    "seated": {
+      "label": "Seated",
+      "rotations": {
+        "upperleg01.L": [-85, 0, 0],
+        "upperleg01.R": [-85, 0, 0],
+        "lowerleg01.L": [88, 0, 0],
+        "lowerleg01.R": [88, 0, 0],
+        "upperarm01.L": [4.372996, 30.366505, 3.435109],
+        "upperarm01.R": [4.372996, -30.366505, -3.435109],
+        "lowerarm01.L": [-23.121497, 6.074465, -30.200642],
+        "lowerarm01.R": [-23.121497, -6.074465, 30.200642]
+      }
+    }
+  },
+  "fixedPhenotypes": { "height": 0.5, "proportions": 0.5 },
+  "heightRange": [95, 265],
+  "builds": [
+    { "label": "Balanced", "values": { "muscle": 0.45, "weight": 0.45 } },
+    { "label": "Lean", "values": { "muscle": 0.25, "weight": 0.05 } },
+    {
+      "label": "Muscular",
+      "values": {
+        "muscle": 1,
+        "weight": 0.22,
+        "chest": 0.6,
+        "shoulders": 0.5,
+        "arms": 0.5,
+        "thighs": 0.35,
+        "relief": 0.67
+      }
+    },
+    {
+      "label": "Heavier",
+      "values": {
+        "muscle": 0.3,
+        "weight": 1,
+        "waist": 0.6,
+        "belly": 0.5,
+        "hips": 0.4,
+        "thighs": 0.4,
+        "arms": 0.25,
+        "adipose": 0.5
+      }
+    },
+    {
+      "label": "Long limbs",
+      "values": {
+        "muscle": 0.4,
+        "weight": 0.25,
+        "legLength": 0.65,
+        "armLength": 0.4,
+        "torsoLength": -0.3,
+        "forearm": 0.4,
+        "shin": 0.65
+      }
+    },
+    {
+      "label": "Compact",
+      "values": {
+        "muscle": 0.4,
+        "weight": 0.5,
+        "legLength": -0.45,
+        "armLength": -0.3,
+        "torsoLength": 0.35,
+        "forearm": -0.3,
+        "shin": -0.45
+      }
+    },
+    {
+      "label": "Power",
+      "values": {
+        "weight": 0.75,
+        "muscle": 0.92,
+        "shoulders": 0.48,
+        "back": 0.4,
+        "waist": 0.25,
+        "thighs": 0.38,
+        "arms": 0.42,
+        "armFat": 0.18,
+        "relief": 0.49
+      }
+    },
+    {
+      "label": "Pear",
+      "values": {
+        "weight": 0.61,
+        "muscle": 0.32,
+        "shoulders": -0.23,
+        "hips": 0.45,
+        "glutes": 0.45,
+        "thighs": 0.28,
+        "legFat": 0.28
+      }
+    },
+    {
+      "label": "Stylized - Hero",
+      "values": {
+        "headSize": 0.87,
+        "shoulders": 0.6,
+        "waist": -0.25,
+        "legLength": 0.59,
+        "vShape": 0.5,
+        "hands": 0.45,
+        "feet": 0.28,
+        "weight": 0.3,
+        "muscle": 0.86,
+        "relief": 0.85
+      }
+    },
+    {
+      "label": "Stylized - Toon",
+      "values": {
+        "headSize": 1.48,
+        "legLength": -0.48,
+        "armLength": -0.22,
+        "hands": 0.53,
+        "feet": 0.42,
+        "shoulders": -0.25,
+        "neckLength": 0.18,
+        "weight": 0.42,
+        "muscle": 0.3
+      }
+    },
+    {
+      "label": "Distance runner",
+      "values": {
+        "weight": 0.1,
+        "muscle": 0.64,
+        "torsoDepth": -0.14,
+        "legLength": 0.38,
+        "calfMuscle": 0.48,
+        "thighMuscle": 0.41,
+        "arms": -0.17,
+        "shoulderMuscle": 0.18,
+        "relief": 0.48
+      }
+    },
+    {
+      "label": "Swimmer",
+      "values": {
+        "muscle": 0.85,
+        "weight": 0.24,
+        "shoulders": 0.55,
+        "latMass": 0.58,
+        "armLength": 0.41,
+        "torsoLength": 0.36,
+        "waist": -0.16,
+        "deltMass": 0.37,
+        "relief": 0.59
+      }
+    },
+    {
+      "label": "Heavyweight",
+      "values": {
+        "weight": 1,
+        "muscle": 0.84,
+        "waist": 0.76,
+        "thighs": 0.62,
+        "flank": 0.75,
+        "lowerFold": 0.53,
+        "armMass": 0.5,
+        "quadMass": 0.47,
+        "belly": 0.6,
+        "neck": 0.58,
+        "adipose": 0.6,
+        "relief": 0.42
+      }
+    },
+    {
+      "label": "Soft curves",
+      "values": {
+        "weight": 0.85,
+        "muscle": 0.23,
+        "flank": 0.38,
+        "outerHip": 0.48,
+        "seatDepth": 0.44,
+        "lowerFold": 0.32,
+        "legFat": 0.49,
+        "armFat": 0.45,
+        "bustLift": -0.46,
+        "adipose": 0.38
+      }
+    },
+    {
+      "label": "Rounded abdomen",
+      "values": {
+        "weight": 0.58,
+        "muscle": 0.3,
+        "roundBelly": 0.88,
+        "belly": 0.32,
+        "hips": 0.38,
+        "glutes": 0.32,
+        "flank": 0.31
+      }
+    },
+    {
+      "label": "Full midsection",
+      "values": {
+        "weight": 1,
+        "muscle": 0.26,
+        "lowerFold": 0.63,
+        "roundBelly": 0.26,
+        "flank": 0.48,
+        "waist": 0.26,
+        "thighs": 0.5,
+        "legFat": 0.56,
+        "armFat": 0.6,
+        "hips": 0.54,
+        "adipose": 1
+      }
+    },
+    {
+      "label": "Bodybuilder",
+      "values": {
+        "weight": 0.23,
+        "muscle": 1,
+        "deltMass": 0.81,
+        "armMass": 0.85,
+        "foreMass": 0.57,
+        "pecMass": 0.87,
+        "latMass": 0.72,
+        "quadMass": 0.68,
+        "calfMass": 0.56,
+        "neck": 0.47,
+        "shoulders": 0.5,
+        "abdomen": 0.7,
+        "armMuscle": 0.56,
+        "thighMuscle": 0.56,
+        "relief": 1
+      }
+    },
+    {
+      "label": "Enhanced - Contour",
+      "values": {
+        "weight": 0.39,
+        "muscle": 0.46,
+        "cinch": 0.6,
+        "projection": 0.74,
+        "upperPole": 0.56,
+        "bustWidth": 0.42,
+        "bustLift": 0.26,
+        "outerHip": 0.7,
+        "seatDepth": 0.74,
+        "seatLift": 0.37,
+        "highHip": 0.31,
+        "firmness": 0.85
+      }
+    },
+    {
+      "label": "Enhanced - Lower body",
+      "values": {
+        "muscle": 0.69,
+        "weight": 0.52,
+        "quadMass": 0.46,
+        "calfMass": 0.38,
+        "glutes": 0.55,
+        "seatDepth": 0.88,
+        "outerHip": 0.81,
+        "highHip": 0.4,
+        "cinch": 0.34,
+        "seatLift": 0.6
+      }
+    },
+    {
+      "label": "Stylized - Titan",
+      "values": {
+        "muscle": 1,
+        "weight": 0.52,
+        "headSize": 0.8,
+        "shoulders": 0.6,
+        "deltMass": 1,
+        "armMass": 1,
+        "foreMass": 1,
+        "pecMass": 0.94,
+        "latMass": 1,
+        "back": 0.61,
+        "hands": 0.67,
+        "neck": 0.65,
+        "quadMass": 0.57,
+        "calfMass": 0.35,
+        "relief": 0.91
+      }
+    },
+    {
+      "label": "Stylized - Fashion",
+      "values": {
+        "weight": 0.18,
+        "muscle": 0.25,
+        "legLength": 0.78,
+        "shin": 0.62,
+        "neckLength": 0.55,
+        "headSize": 0.86,
+        "cinch": 0.48,
+        "outerHip": 0.28,
+        "shoulders": -0.18,
+        "armLength": 0.36
+      }
+    },
+    {
+      "label": "Anime - Tall",
+      "values": {
+        "headSize": 0.96,
+        "headWidth": 0.14,
+        "legLength": 0.8,
+        "shin": 0.55,
+        "torsoLength": -0.32,
+        "armLength": 0.39,
+        "neckLength": 0.23,
+        "neck": -0.26,
+        "shoulders": -0.23,
+        "cinch": 0.56,
+        "outerHip": 0.25,
+        "thighs": 0.14,
+        "hands": -0.12,
+        "weight": 0.2,
+        "muscle": 0.24
+      }
+    },
+    {
+      "label": "Anime - Athletic",
+      "values": {
+        "headSize": 1.06,
+        "legLength": 0.38,
+        "torsoLength": -0.22,
+        "armLength": 0.32,
+        "shoulders": 0.6,
+        "vShape": 0.48,
+        "cinch": 0.37,
+        "deltMass": 0.37,
+        "armMass": 0.26,
+        "hands": 0.3,
+        "feet": 0.22,
+        "weight": 0.23,
+        "muscle": 0.82,
+        "relief": 0.61
+      }
+    },
+    {
+      "label": "Anime - Compact",
+      "values": {
+        "headSize": 1.32,
+        "headWidth": 0.27,
+        "legLength": 0.18,
+        "torsoLength": -0.5,
+        "armLength": -0.14,
+        "shoulders": -0.25,
+        "neckLength": 0.17,
+        "neck": -0.15,
+        "cinch": 0.34,
+        "hips": 0.29,
+        "outerHip": 0.17,
+        "hands": -0.13,
+        "feet": 0.08,
+        "weight": 0.31,
+        "muscle": 0.28
+      }
+    },
+    {
+      "label": "Designed - Sculpted V",
+      "values": {
+        "shoulders": 0.56,
+        "waist": -0.2,
+        "vShape": 0.58,
+        "cinch": 0.47,
+        "latMass": 0.42,
+        "armMass": 0.48,
+        "deltMass": 0.55,
+        "pecMass": 0.53,
+        "weight": 0.28,
+        "muscle": 0.95,
+        "relief": 0.82,
+        "foreMass": 0.39,
+        "quadMass": 0.38,
+        "calfMass": 0.31,
+        "wristWidth": 0.23
+      }
+    },
+    {
+      "label": "Designed - Hourglass",
+      "values": {
+        "outerHip": 0.62,
+        "hips": 0.42,
+        "cinch": 0.65,
+        "seatDepth": 0.64,
+        "seatLift": 0.32,
+        "thighs": 0.3,
+        "legFat": 0.26,
+        "projection": 0.61,
+        "bustWidth": 0.27,
+        "upperPole": 0.41,
+        "bustLift": 0.25,
+        "firmness": 0.86,
+        "bustSoft": 0.27,
+        "weight": 0.41,
+        "muscle": 0.36
+      }
+    },
+    {
+      "label": "Designed - Power legs",
+      "values": {
+        "quadMass": 0.83,
+        "calfMass": 0.8,
+        "legLength": 0.33,
+        "kneeWidth": 0.38,
+        "ankleWidth": 0.28,
+        "seatDepth": 0.71,
+        "outerHip": 0.43,
+        "hips": 0.27,
+        "weight": 0.35,
+        "muscle": 0.83,
+        "relief": 0.89,
+        "armMass": 0.2
+      }
+    },
+    {
+      "label": "Designed - Elongated",
+      "values": {
+        "legLength": 0.8,
+        "shin": 0.7,
+        "armLength": 0.57,
+        "forearm": 0.49,
+        "neckLength": 0.48,
+        "headSize": 0.81,
+        "cinch": 0.54,
+        "shoulders": 0.05,
+        "hips": 0.18,
+        "weight": 0.26,
+        "muscle": 0.31
+      }
+    }
+  ],
+  "profiles": [
+    { "group": "Bust", "label": "Subtle", "values": { "cupsize": 0.39, "firmness": 0.63 } },
+    {
+      "group": "Bust",
+      "label": "Natural slope",
+      "values": { "cupsize": 0.78, "firmness": 0.64, "bustSoft": 0.49, "upperPole": 0.09 }
+    },
+    {
+      "group": "Bust",
+      "label": "Full lower curve",
+      "values": {
+        "cupsize": 0.9,
+        "firmness": 0.44,
+        "bustSoft": 0.7,
+        "bustWidth": 0.23,
+        "projection": 0.12
+      }
+    },
+    {
+      "group": "Bust",
+      "label": "Close set",
+      "values": {
+        "cupsize": 0.86,
+        "firmness": 0.76,
+        "bustSeparation": -0.32,
+        "bustWidth": 0.23,
+        "upperPole": 0.27,
+        "projection": 0.22
+      }
+    },
+    {
+      "group": "Bust",
+      "label": "Broad base",
+      "values": {
+        "cupsize": 0.84,
+        "firmness": 0.66,
+        "bustWidth": 0.68,
+        "bustSeparation": 0.24,
+        "projection": 0.19
+      }
+    },
+    {
+      "group": "Bust",
+      "label": "Lifted",
+      "values": {
+        "cupsize": 0.87,
+        "firmness": 0.86,
+        "bustSoft": 0.23,
+        "bustLift": 0.34,
+        "upperPole": 0.49,
+        "projection": 0.29
+      }
+    },
+    {
+      "group": "Bust",
+      "label": "Enhanced round",
+      "values": {
+        "cupsize": 0.96,
+        "projection": 0.77,
+        "upperPole": 0.54,
+        "firmness": 0.87,
+        "bustSoft": 0.22,
+        "bustWidth": 0.23,
+        "bustLift": 0.31,
+        "bustSeparation": -0.11
+      }
+    },
+    { "group": "Midsection", "label": "Flat", "values": { "abdomen": 0.39, "waist": -0.12 } },
+    {
+      "group": "Midsection",
+      "label": "Soft waist",
+      "values": { "flank": 0.45, "lowerFold": 0.24, "waist": 0.17, "bellySoft": 0.62 }
+    },
+    {
+      "group": "Midsection",
+      "label": "Round",
+      "values": { "roundBelly": 0.87, "belly": 0.29, "flank": 0.2, "bellySoft": 0.23 }
+    },
+    {
+      "group": "Midsection",
+      "label": "Low fold",
+      "values": {
+        "lowerFold": 0.66,
+        "adipose": 0.43,
+        "flank": 0.34,
+        "bellySoft": 0.79,
+        "belly": 0.28
+      }
+    },
+    {
+      "group": "Hips & glutes",
+      "label": "Straight",
+      "values": { "hips": -0.14, "glutes": -0.12, "hipDepth": -0.11 }
+    },
+    {
+      "group": "Hips & glutes",
+      "label": "Athletic",
+      "values": {
+        "hipsTone": 0.53,
+        "glutes": 0.49,
+        "seatLift": 0.36,
+        "seatDepth": 0.24,
+        "gluteSoft": 0.32
+      }
+    },
+    {
+      "group": "Hips & glutes",
+      "label": "Full hips",
+      "values": {
+        "highHip": 0.4,
+        "outerHip": 0.53,
+        "glutes": 0.38,
+        "seatDepth": 0.29,
+        "hips": 0.26
+      }
+    },
+    {
+      "group": "Hips & glutes",
+      "label": "Enhanced curve",
+      "values": {
+        "seatDepth": 0.84,
+        "outerHip": 0.62,
+        "highHip": 0.36,
+        "seatLift": 0.4,
+        "glutes": 0.49,
+        "gluteSoft": 0.45
+      }
+    },
+    {
+      "group": "Muscle volume",
+      "label": "Defined",
+      "values": {
+        "armMass": 0.29,
+        "foreMass": 0.21,
+        "deltMass": 0.27,
+        "quadMass": 0.23,
+        "calfMass": 0.22,
+        "pecMass": 0.29,
+        "latMass": 0.22
+      }
+    },
+    {
+      "group": "Muscle volume",
+      "label": "Upper body",
+      "values": {
+        "armMass": 0.74,
+        "foreMass": 0.49,
+        "deltMass": 0.67,
+        "pecMass": 0.79,
+        "latMass": 0.72
+      }
+    },
+    {
+      "group": "Muscle volume",
+      "label": "Lower body",
+      "values": { "quadMass": 0.71, "calfMass": 0.58 }
+    },
+    {
+      "group": "Muscle volume",
+      "label": "Heroic",
+      "values": {
+        "armMass": 0.86,
+        "foreMass": 0.72,
+        "deltMass": 0.92,
+        "pecMass": 0.83,
+        "latMass": 0.8,
+        "quadMass": 0.63,
+        "calfMass": 0.57
+      }
+    },
+    { "group": "Bust", "label": "Reset region", "values": {} },
+    { "group": "Midsection", "label": "Reset region", "values": {} },
+    { "group": "Hips & glutes", "label": "Reset region", "values": {} },
+    { "group": "Muscle volume", "label": "Reset region", "values": {} },
+    {
+      "group": "Face",
+      "label": "Angular",
+      "values": {
+        "jawWidth": 0.44,
+        "chinWidth": 0.32,
+        "cheekbones": 0.54,
+        "cheekVolume": -0.38,
+        "noseDepth": 0.26,
+        "mouthWidth": 0.19
+      }
+    },
+    {
+      "group": "Face",
+      "label": "Rounded",
+      "values": {
+        "chinHeight": -0.21,
+        "chinWidth": 0.29,
+        "cheekVolume": 0.55,
+        "cheekbones": -0.12,
+        "noseWidth": 0.19,
+        "lipVolume": 0.26
+      }
+    },
+    {
+      "group": "Face",
+      "label": "Mature",
+      "values": {
+        "faceAge": 0.8,
+        "cheekVolume": -0.28,
+        "cheekbones": 0.26,
+        "earSize": 0.19,
+        "noseDepth": 0.2,
+        "chinDepth": 0.17
+      }
+    },
+    {
+      "group": "Face",
+      "label": "Stylized",
+      "values": {
+        "eyeSize": 0.41,
+        "noseDepth": -0.37,
+        "noseWidth": -0.22,
+        "mouthWidth": -0.31,
+        "chinWidth": -0.49,
+        "chinHeight": -0.19,
+        "jawWidth": -0.34,
+        "cheekVolume": 0.14
+      }
+    },
+    { "group": "Face", "label": "Reset region", "values": {} }
+  ],
+  "adultAges": [0.6666666666666666, 1.0],
+  "survey": [
+    {
+      "label": "Male - Lean",
+      "values": {
+        "gender": 0,
+        "height": 178,
+        "maturity": 0.04,
+        "muscle": 0.51,
+        "weight": 0.31,
+        "relief": 0.21,
+        "hips": -0.25,
+        "hipDepth": -0.07,
+        "outerHip": -0.07,
+        "arms": 0.063,
+        "armFat": 0.029,
+        "armMass": 0.022,
+        "lowerFold": 0.027,
+        "roundBelly": 0.024
+      },
+      "target": [76, 91.2, 28.8]
+    },
+    {
+      "label": "Male - Middle",
+      "values": {
+        "gender": 0,
+        "height": 174.7,
+        "maturity": 0.31,
+        "muscle": 0.51,
+        "weight": 0.719,
+        "relief": 0.21,
+        "waist": 0.291,
+        "hips": -0.084,
+        "hipDepth": -0.006,
+        "outerHip": -0.091,
+        "arms": 0.214,
+        "armFat": 0.108,
+        "armMass": 0.075,
+        "flank": 0.154,
+        "lowerFold": 0.105,
+        "roundBelly": 0.286,
+        "adipose": 0.167
+      },
+      "target": [101.5, 103.3, 34.3]
+    },
+    {
+      "label": "Male - Full",
+      "values": {
+        "gender": 0,
+        "height": 173.9,
+        "maturity": 0.36,
+        "muscle": 0.51,
+        "weight": 0.888,
+        "relief": 0.21,
+        "waist": 0.518,
+        "hips": -0.104,
+        "hipDepth": -0.004,
+        "outerHip": -0.145,
+        "arms": 0.257,
+        "armFat": 0.132,
+        "armMass": 0.092,
+        "flank": 0.252,
+        "lowerFold": 0.125,
+        "roundBelly": 0.455,
+        "adipose": 0.288
+      },
+      "target": [115.2, 110.5, 36.9]
+    },
+    {
+      "label": "Male - Very full",
+      "values": {
+        "gender": 0,
+        "height": 174,
+        "maturity": 0.32,
+        "muscle": 0.51,
+        "weight": 1,
+        "relief": 0.21,
+        "waist": 0.694,
+        "hips": 0.21,
+        "hipDepth": 0.096,
+        "outerHip": -0.104,
+        "arms": 0.178,
+        "armFat": 0.061,
+        "armMass": 0.065,
+        "flank": 0.358,
+        "lowerFold": 0.149,
+        "roundBelly": 0.611,
+        "adipose": 0.919
+      },
+      "target": [142.4, 136.3, 43]
+    },
+    {
+      "label": "Male - Hip dominant",
+      "values": {
+        "gender": 0,
+        "height": 177.6,
+        "maturity": 0.01,
+        "muscle": 0.66,
+        "weight": 0.463,
+        "relief": 0.21,
+        "waist": 0.004,
+        "hips": -0.042,
+        "hipDepth": -0.012,
+        "outerHip": -0.013,
+        "arms": 0.112,
+        "armFat": 0.056,
+        "armMass": 0.039,
+        "roundBelly": 0.005
+      },
+      "target": [79.7, 96.6, 31]
+    },
+    {
+      "label": "Male - Waist dominant",
+      "values": {
+        "gender": 0,
+        "height": 174.8,
+        "maturity": 0.44,
+        "muscle": 0.51,
+        "weight": 0.86,
+        "relief": 0.21,
+        "waist": 0.754,
+        "hips": -0.181,
+        "hipDepth": -0.031,
+        "outerHip": -0.228,
+        "arms": 0.367,
+        "armFat": 0.189,
+        "armMass": 0.13,
+        "flank": 0.364,
+        "lowerFold": 0.102,
+        "roundBelly": 0.627,
+        "adipose": 0.242
+      },
+      "target": [122.8, 110.9, 37.4]
+    },
+    {
+      "label": "Male - Short",
+      "values": {
+        "gender": 0,
+        "height": 158.5,
+        "maturity": 0.34,
+        "muscle": 0.51,
+        "weight": 0.689,
+        "relief": 0.21,
+        "waist": 0.299,
+        "hips": -0.055,
+        "outerHip": -0.084,
+        "arms": 0.196,
+        "armFat": 0.096,
+        "armMass": 0.068,
+        "flank": 0.161,
+        "lowerFold": 0.108,
+        "roundBelly": 0.289,
+        "adipose": 0.247
+      },
+      "target": [94.2, 96.3, 31.5]
+    },
+    {
+      "label": "Male - Tall",
+      "values": {
+        "gender": 0,
+        "height": 190.5,
+        "maturity": 0.21,
+        "muscle": 0.51,
+        "weight": 0.66,
+        "relief": 0.21,
+        "waist": 0.187,
+        "hips": -0.055,
+        "outerHip": -0.056,
+        "arms": 0.148,
+        "armFat": 0.075,
+        "armMass": 0.053,
+        "flank": 0.112,
+        "lowerFold": 0.092,
+        "roundBelly": 0.199,
+        "adipose": 0.153
+      },
+      "target": [104.5, 110.4, 36.3]
+    },
+    {
+      "label": "Female - Lean",
+      "values": {
+        "gender": 1,
+        "height": 165.8,
+        "maturity": 0.11,
+        "muscle": 0.38,
+        "weight": 0.342,
+        "relief": 0.21,
+        "waist": -0.15,
+        "hips": -0.027,
+        "hipDepth": -0.016,
+        "outerHip": 0.043,
+        "arms": 0.117,
+        "armFat": 0.062,
+        "armMass": 0.043,
+        "flank": -0.099,
+        "adipose": 0.021
+      },
+      "target": [71.5, 91.7, 25.4]
+    },
+    {
+      "label": "Female - Middle",
+      "values": {
+        "gender": 1,
+        "height": 160.6,
+        "maturity": 0.34,
+        "muscle": 0.38,
+        "weight": 0.72,
+        "relief": 0.21,
+        "waist": 0.136,
+        "hips": 0.008,
+        "hipDepth": 0.009,
+        "outerHip": -0.04,
+        "arms": 0.23,
+        "armFat": 0.114,
+        "armMass": 0.081,
+        "flank": 0.077,
+        "lowerFold": 0.061,
+        "roundBelly": 0.161,
+        "adipose": 0.33
+      },
+      "target": [95.8, 106.3, 32.2]
+    },
+    {
+      "label": "Female - Full",
+      "values": {
+        "gender": 1,
+        "height": 160.3,
+        "maturity": 0.38,
+        "muscle": 0.38,
+        "weight": 0.902,
+        "relief": 0.21,
+        "waist": 0.257,
+        "hips": 0.08,
+        "hipDepth": 0.04,
+        "outerHip": -0.047,
+        "arms": 0.271,
+        "armFat": 0.142,
+        "armMass": 0.097,
+        "flank": 0.146,
+        "lowerFold": 0.086,
+        "roundBelly": 0.269,
+        "adipose": 0.641
+      },
+      "target": [113.1, 121.1, 37.2]
+    },
+    {
+      "label": "Female - Very full",
+      "values": {
+        "gender": 1,
+        "height": 159.9,
+        "maturity": 0.26,
+        "muscle": 0.38,
+        "weight": 1,
+        "relief": 0.21,
+        "waist": 0.31,
+        "hips": 0.442,
+        "hipDepth": 0.212,
+        "outerHip": 0.064,
+        "arms": 0.428,
+        "armFat": 0.24,
+        "armMass": 0.16,
+        "flank": 0.278,
+        "lowerFold": 0.242,
+        "roundBelly": 0.443,
+        "adipose": 1
+      },
+      "target": [136.6, 143.8, 44]
+    },
+    {
+      "label": "Female - Hip dominant",
+      "values": {
+        "gender": 1,
+        "height": 164.3,
+        "maturity": 0.11,
+        "muscle": 0.53,
+        "weight": 0.471,
+        "relief": 0.21,
+        "waist": -0.25,
+        "hips": 0.097,
+        "hipDepth": 0.029,
+        "outerHip": 0.137,
+        "arms": 0.092,
+        "armFat": 0.049,
+        "armMass": 0.033,
+        "flank": -0.167,
+        "adipose": 0.354
+      },
+      "target": [78.7, 104.7, 29.5]
+    },
+    {
+      "label": "Female - Waist dominant",
+      "values": {
+        "gender": 1,
+        "height": 160.5,
+        "maturity": 0.37,
+        "muscle": 0.38,
+        "weight": 0.878,
+        "relief": 0.21,
+        "waist": 0.577,
+        "hips": -0.092,
+        "hipDepth": -0.029,
+        "outerHip": -0.195,
+        "arms": 0.452,
+        "armFat": 0.244,
+        "armMass": 0.162,
+        "flank": 0.244,
+        "lowerFold": 0.094,
+        "roundBelly": 0.516,
+        "adipose": 0.225
+      },
+      "target": [113.5, 110.4, 35]
+    },
+    {
+      "label": "Female - Short",
+      "values": {
+        "gender": 1,
+        "height": 147,
+        "maturity": 0.39,
+        "muscle": 0.38,
+        "weight": 0.71,
+        "relief": 0.21,
+        "waist": 0.222,
+        "hips": 0.062,
+        "hipDepth": 0.03,
+        "outerHip": -0.047,
+        "arms": 0.266,
+        "armFat": 0.139,
+        "armMass": 0.093,
+        "flank": 0.128,
+        "lowerFold": 0.087,
+        "roundBelly": 0.236,
+        "adipose": 0.535
+      },
+      "target": [96.2, 104.5, 31.9]
+    },
+    {
+      "label": "Female - Tall",
+      "values": {
+        "gender": 1,
+        "height": 175.5,
+        "maturity": 0.18,
+        "muscle": 0.38,
+        "weight": 0.655,
+        "relief": 0.21,
+        "waist": 0.063,
+        "hips": 0.022,
+        "hipDepth": 0.012,
+        "outerHip": -0.013,
+        "arms": 0.139,
+        "armFat": 0.074,
+        "armMass": 0.05,
+        "flank": 0.043,
+        "lowerFold": 0.032,
+        "roundBelly": 0.077,
+        "adipose": 0.26
+      },
+      "target": [96.7, 112, 32.7]
+    }
+  ]
+}

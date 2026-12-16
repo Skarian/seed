@@ -1,0 +1,445 @@
+import { roundChest } from './strain.ts';
+
+import { MathUtils, Vector3 } from 'three';
+import type { Asset, Shape } from './types.ts';
+
+// Follow material points on the same neutral mesh under every proportion
+// change. Using the deformed height here would slide the masks across skin.
+export function tissueChart(
+  meta: typeof import('./character/anny.json'),
+  arrays: Record<string, Float32Array | Uint32Array>,
+) {
+  const id = meta.knots.findIndex(
+    ([g, m, w, c, age]) =>
+      g === 1 && m === 0.5 && w === 0.5 && c === 0.5 && age === meta.knots[0][4],
+  );
+  if (id < 0) throw Error('Missing neutral anatomical reference.');
+  const chart = new Float32Array(meta.vertexCount * 3);
+  const start = id * meta.vertexCount * 3,
+    root = id * meta.boneCount * 3;
+  for (let i = 0; i < chart.length; i += 3) {
+    chart[i] = arrays.vertices[start + i] - arrays.heads[root];
+    chart[i + 1] = arrays.vertices[start + i + 2] - arrays.heads[root + 2];
+    chart[i + 2] = arrays.heads[root + 1] - arrays.vertices[start + i + 1];
+  }
+  return chart;
+}
+const ease = (n: number) => MathUtils.smoothstep(n, 0, 1);
+const falloff = (t: number) => ease(1 - Math.abs(t));
+export function tissueMasks(out: Float32Array, i: number, chart: Float32Array, core: number) {
+  const x = Math.abs(chart[i * 3]),
+    y = chart[i * 3 + 1],
+    z = chart[i * 3 + 2];
+  out[4 * i] = core * falloff((y - 0.098) / 0.202) * ease((z + 0.015) / 0.105);
+  out[4 * i + 1] = core * falloff((y + 0.059) / 0.209) * ease((0.011 - z) / 0.104);
+  out[4 * i + 2] =
+    core *
+    ease((y - 0.23) / 0.093) *
+    ease((0.5 - y) / 0.119) *
+    ease((z - 0.005) / 0.093) *
+    ease((0.207 - x) / 0.079) *
+    ease(x / 0.052);
+}
+
+// Blend authored chest offsets in material space, independently of limb shape.
+function chest(asset: Asset, v: Float64Array, s: Shape) {
+  const { chestIndices: indices, chestOffsets: offsets } = asset.arrays;
+  const bracket = (a: number, b: number) => Math.max(0, 1 - 2 * Math.abs(a - b));
+  const drive = s.projection;
+  const cup = Math.min(1, s.cupsize + 0.46 * drive + 0.12 * s.adipose * s.gender * s.cupsize);
+  const tone = Math.max(0, Math.min(1, s.firmness + 0.12 * s.upperPole + 0.24 * s.bustLift));
+  // Use the flat sample as a per-vertex chest wall. Tangential expansion
+  // therefore follows the authored axillary fold, including on broad torsos.
+  const flat = new Float64Array(v.length);
+  const tissue = new Float64Array(v.length);
+  asset.meta.chest.forEach(([muscle, weight, size, firm], k) => {
+    const w = bracket(muscle, s.muscle) * bracket(weight, s.weight) * bracket(firm, tone);
+    if (!w) return;
+    const blend = bracket(size, cup);
+    for (let i = 0; i < indices.length; i++) {
+      const a = indices[i],
+        delta = w * offsets[indices.length * k + i];
+      tissue[a] += delta * blend;
+      if (size === 0) flat[a] += delta;
+    }
+  });
+  const density = s.gender + (1 - s.gender) * ease((cup - 0.5) * 2);
+  for (let i = 0; i < v.length; i += 3) {
+    const x = Math.abs(asset.chart[i]),
+      y = asset.chart[i + 1],
+      z = asset.chart[i + 2];
+    if (z < -0.01 || y > 0.59 || y < 0.125 || x > 0.26) continue;
+    const side = Math.sign(asset.chart[i]),
+      bias = side * s.bustBias;
+    const pad = ease((z - 0.004) / 0.09) * ease((0.215 - x) / 0.082) * ease(x / 0.038);
+    const base = pad * falloff((y - 0.352) / 0.154);
+    const projection = Math.max(0, flat[i + 1] - tissue[i + 1]);
+    const mobile = ease(projection / 0.052);
+    const envelope = pad * ease((y - 0.257) / 0.078) * ease((0.481 - y) / 0.101);
+    const wall = falloff((y - 0.245) / 0.156) * ease((0.183 - x) / 0.117) * ease(z / 0.09);
+    v[i + 1] -= 0.028 * s.bustWall * wall;
+    const swell = 0.044 * drive + 0.019 * bias;
+    const width = 0.32 * s.bustWidth + 0.26 * drive + 0.08 * bias;
+    const upper = falloff((y - 0.387) / 0.093) * pad;
+    const grow = drive * 0.34;
+    const arc = 0.74 * mobile + 0.26 * envelope;
+    v[i] += density * tissue[i] + side * (width * (x - 0.084) * envelope + 0.009 * drive * arc);
+    v[i + 1] +=
+      density * tissue[i + 1] -
+      swell * (0.34 * mobile + 0.66 * envelope) -
+      0.018 * s.upperPole * upper -
+      0.012 * density * ease((cup - 0.25) / 0.48) * upper;
+    v[i + 2] +=
+      density * tissue[i + 2] +
+      0.029 * s.bustLift * base +
+      grow * (y - 0.349) * envelope +
+      0.009 * drive * mobile;
+  }
+}
+
+// Match curvature on the mobile side of the fold, preserving the medial
+// attachment and axilla. Fit each side to its own sculpted apex, never
+// to a world-space mirror of the other side.
+function refineProfile(asset: Asset, v: Float64Array, s: Shape, side: number) {
+  const { chart } = asset;
+  const drive = Math.max(0, s.projection + 0.24 * s.bustBias * side);
+  const size = Math.max(0, 2 * s.cupsize - 1);
+  const strength = ease(
+    1.08 * size + 1.57 * drive + 0.29 * s.upperPole + 0.19 * s.gender * ease(2 * s.cupsize),
+  );
+  if (!strength) return;
+  // A soft maximum follows the apex continuously across a slider sweep.
+  const apex = new Vector3();
+  let total = 0;
+  for (let i = 0; i < v.length; i += 3) {
+    const x = side * chart[i],
+      y = chart[i + 1];
+    if (x < 0.038 || x > 0.152 || y < 0.304 || y > 0.389 || chart[i + 2] < 0.09) continue;
+    const weight = Math.exp(-v[i + 1] / 0.003);
+    apex.x += weight * v[i];
+    apex.y -= weight * v[i + 1];
+    apex.z += weight * v[i + 2];
+    total += weight;
+  }
+  if (!total) return;
+  apex.divideScalar(total);
+  const width = 0.066 + 0.021 * drive + 0.012 * size + 0.014 * s.bustWidth;
+  const depth = 0.058 + 0.015 * drive + 0.008 * size;
+  const height = 0.066 + 0.025 * drive + 0.014 * size + 0.009 * Math.max(0, s.bustLift);
+  const centerX = Math.max(width + 0.003, side * apex.x - 0.009);
+  const centerZ = apex.y + 0.0005 - depth - 0.018 * drive;
+  const compliance = 0.76 - 0.59 * s.firmness;
+  const centerY = apex.z + 0.007 - 0.011 * compliance;
+  for (let i = 0; i < v.length; i += 3) {
+    const x = side * chart[i],
+      y = chart[i + 1];
+    if (x <= 0 || x > 0.229 || y < 0.189 || y > 0.546 || chart[i + 2] < 0.006) continue;
+    const dx = side * v[i] - centerX,
+      dy = v[i + 2] - centerY,
+      dz = -v[i + 1] - centerZ;
+    const top = ease((dy / height + 0.12) / 1.02);
+    // A broader lower pole feeds into a sloping chest wall. Preserve
+    // the rib attachment as tissue moves down and slightly outward.
+    const lower = ease((0.3 - dy / height) / 0.86);
+    const span = width * (1 + 0.23 * compliance * lower - (0.12 - 0.1 * s.upperPole) * top);
+    const ratio = Math.hypot(
+      (dx - 0.009 * compliance * lower) / span,
+      dy / (height * (1 + 0.14 * top)),
+      dz / (depth * (1 + 0.14 * compliance * lower)),
+    );
+    const transition = ease((dz / depth + 0.66) / 0.7) * ease((1.62 - ratio) / 0.53);
+    const border =
+      ease(x / 0.049) * ease((0.206 - x) / 0.069) * ease((chart[i + 2] - 0.006) / 0.069);
+    const w = strength * transition * border * (0.95 - (0.81 - 0.16 * s.upperPole) * top);
+    const correction = w * (1 / Math.max(0.52, ratio) - 1);
+    v[i] += side * dx * correction;
+    // Spread high fullness over the ascending slope, away from the apex.
+    const rise = falloff((dy / height - 0.83) / 1.14) * falloff(dx / (1.4 * span));
+    const amount = 0.037 * ease(s.upperPole) + 0.034 * drive;
+    const fill = amount * strength * border * rise * ease(dz / depth + 0.86);
+    // Shape the underside relative to this side's apex. The footprint
+    // follows material coordinates so a change of lift cannot detach it.
+    const root =
+      border * ease((0.19 - x) / 0.07) * ease((y - 0.195) / 0.09) * ease((0.51 - y) / 0.115);
+    const pole = root * falloff(dx / (1.32 * span)) * ease(dz / depth + 0.7);
+    const round = pole * falloff((dy / height + 0.54) / 0.8);
+    const fold = root * falloff((y - 0.296) / 0.082);
+    v[i + 1] -= dz * correction + fill + 0.024 * s.lowerPole * round;
+    v[i + 2] +=
+      dy * correction +
+      0.028 * s.bustRoot * root +
+      0.021 * s.bustFold * fold -
+      0.008 * s.lowerPole * round;
+    // Use one continuous cap across the apex and both poles.
+    const vertical = (v[i + 2] - centerY - 0.028 * s.bustRoot * root - 0.016) / height;
+    const lateral = (side * v[i] - centerX) / span;
+    const forward = -v[i + 1] - centerZ;
+    const radial = Math.hypot(lateral, vertical / (1 + (0.14 + 0.2 * s.upperPole) * top));
+    const cap =
+      strength * border * ease((forward / depth + 0.04) / 0.56) * ease((1.06 - radial) / 0.42);
+    const target = depth * (1 - 0.68 * radial ** 2) + 0.01 + 0.01 * s.lowerPole * lower;
+    v[i + 1] -= 0.74 * cap * (target - forward);
+  }
+}
+
+// Bring the inner contour toward the sternum without translating the
+// ribcage. The bounded map keeps both sides ordered even at minimum spacing.
+function spacing(asset: Asset, v: Float64Array, s: Shape) {
+  const { chart } = asset;
+  const fullness = ease((s.cupsize - 0.46) * 1.91 + 0.8 * s.projection + 0.21 * s.gender);
+  const distance =
+    (0.023 + 0.014 * s.weight + 0.007 * s.adipose) * fullness -
+    0.035 * s.bustSeparation -
+    0.017 * s.bustGap;
+  for (let i = 0; i < v.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < 0.21 || y > 0.54 || z < 0.02 || x > 0.227) continue;
+    const w =
+      ease((y - 0.231) / 0.076) *
+      ease((0.468 - y) / 0.117) *
+      ease((z - 0.023) / 0.076) *
+      ease((0.224 - x) / 0.115);
+    const medial = Math.tanh(v[i] / (Math.abs(distance) + 0.006));
+    v[i] -= distance * medial * w * (0.72 + 0.28 * ease((z - 0.096) / 0.032));
+    v[i + 1] -= 0.19 * Math.max(0, distance) * w * ease((0.099 - x) / 0.064) * ease(x / 0.042);
+  }
+}
+function abdomen(
+  v: Float64Array,
+  i: number,
+  s: Shape,
+  x: number,
+  y: number,
+  z: number,
+  side: number,
+) {
+  const radial = ease((z + 0.048) / 0.158);
+  const vertical = (y - 0.104) / 0.205;
+  const low = (y - 0.056) / 0.17;
+  const w = falloff(x / 0.307);
+  const round = s.roundBelly,
+    lower = s.lowerFold;
+  const radius = Math.hypot(x / 0.196, vertical);
+  const angle = Math.min(radius, 1) * Math.PI * 0.5;
+  const globe = Math.cos(angle) * ease((1.19 - radius) / 0.38);
+  const arc = Math.sin(angle) / Math.max(radius, 0.00001);
+  const hem = falloff(low) * w;
+  const spread = round * ease((1.37 - radius) / 0.62);
+  v[i] += side * (spread * x * (0.22 + 0.38 * (arc - 1)) + 0.026 * hem * lower * ease(x / 0.155));
+  v[i + 1] -= radial * (0.152 * round * globe + 0.087 * lower * hem);
+  v[i + 2] += radial * (spread * vertical * (arc - 1) * 0.129 - 0.047 * lower * hem);
+}
+function seat(v: Float64Array, i: number, s: Shape, x: number, y: number, z: number, side: number) {
+  // Carry the proximal quadriceps through the front of a full thigh.
+  const quad = falloff((x - 0.108) / 0.072) * falloff((y + 0.116) / 0.127) * ease(z / 0.068);
+  v[i + 1] -= 0.022 * quad * s.gender * ease((s.thighs - 0.25) / 0.5) * ease((0.17 - x) / 0.06);
+  const u = (x - 0.088) / 0.123,
+    h = (y + 0.047) / 0.17;
+  const r = Math.hypot(u, h);
+  if (r >= 1.38) return;
+  const w = ease((1.38 - r) / 0.62) * ease((0.008 - z) / 0.091);
+  const angle = Math.min(1, r) * Math.PI * 0.5;
+  const roll = Math.sin(angle) / Math.max(0.0001, r) - 1;
+  const bias = s.seatBias * side * ease(x / 0.064);
+  const volume = s.seatDepth + 0.32 * bias;
+  const dome = Math.hypot(u, (y + 0.041 - 0.031 * s.seatLift) / 0.155);
+  const rear = 0.071 * volume * falloff(dome / 1.22) * (0.51 + 0.49 * ease(x / 0.067));
+  v[i] += side * w * ease(x / 0.07) * (0.019 * volume + 0.047 * volume * roll * u);
+  // A broad upper attachment continues onto the lateral hip. Carry a
+  // smaller share of the added depth down through the proximal hamstring.
+  const iliac = falloff((x - 0.12) / 0.105) * falloff((y - 0.014) / 0.126);
+  const thigh = falloff((x - 0.123) / 0.096) * falloff((y + 0.154) / 0.115);
+  v[i + 1] += w * (rear + volume * (0.017 * iliac + 0.05 * thigh));
+  // Move the fold along the posterior thigh, fading out before the cleft
+  // and the lateral seam. Follow the slope so the apex stays in place.
+  const pad = ease((x - 0.022) / 0.055) * ease((0.202 - x) / 0.065) * ease(-z / 0.046);
+  const travel = s.foldHeight * (s.foldHeight > 0 ? 0.52 : 1);
+  const fold = pad * travel * ease((-y - 0.018) / 0.093) * ease((y + 0.28) / 0.133);
+  const fullness = pad * s.seatFullness * falloff((y + 0.097) / 0.085);
+  v[i + 1] += 0.04 * fold + 0.026 * fullness;
+  v[i + 2] += 0.071 * fold + w * (0.051 * volume * roll * h + 0.032 * s.seatLift);
+}
+export function fitTissue(asset: Asset, v: Float64Array, s: Shape) {
+  const { chart } = asset;
+  chest(asset, v, s);
+  for (let i = 0; i < chart.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      side = Math.sign(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (x > 0.305 || y < -0.31 || y > 0.59) continue;
+
+    if (y < 0.36) abdomen(v, i, s, x, y, z, side);
+    if (y < 0.21) seat(v, i, s, x, y, z, side);
+  }
+
+  // Alternating diffusion and a smaller reverse pass fair the transition
+  // between regions without flattening the ribcage or erasing landmarks.
+  const { folds } = asset;
+  const work = v.slice();
+  const tension = Math.max(
+    s.adipose,
+    s.roundBelly,
+    s.lowerFold,
+    s.projection,
+    s.seatDepth,
+    s.pecMass,
+    s.deltMass,
+    2 * s.cupsize - 1,
+    Math.abs(s.upperPole),
+  );
+  const steps = 2 + 6 * tension;
+  for (let pass = 0; pass < steps; pass++) {
+    for (const step of [0.65, -0.32]) {
+      const rate = step * Math.min(1, steps - pass);
+      for (let j = 0; j < folds.length;) {
+        const a = folds[j++],
+          n = folds[j++];
+        let dx = 0,
+          dy = 0,
+          dz = 0;
+        for (let k = 0; k < n; k++) {
+          const b = folds[j++];
+          dx += v[b];
+          dy += v[b + 1];
+          dz += v[b + 2];
+        }
+        work[a] = v[a] + rate * (dx / n - v[a]);
+        work[a + 1] = v[a + 1] + rate * (dy / n - v[a + 1]);
+        work[a + 2] = v[a + 2] + rate * (dz / n - v[a + 2]);
+      }
+      v.set(work);
+    }
+  }
+  refineProfile(asset, v, s, 1);
+  refineProfile(asset, v, s, -1);
+  spacing(asset, v, s);
+  shapeChest(asset, v, s, work);
+}
+function shapeChest(asset: Asset, v: Float64Array, s: Shape, work: Float64Array) {
+  const { chart } = asset;
+  const size = s.cupsize + 0.48 * s.projection;
+  const strength = s.gender * ease((size - 0.18) / 0.48);
+  if (!strength) return;
+  const weight = new Float64Array(v.length);
+  for (let i = 0; i < v.length; i += 3) {
+    const x = Math.abs(chart[i]),
+      y = chart[i + 1],
+      z = chart[i + 2];
+    if (y < 0.21 || y > 0.497 || z < 0.019 || x > 0.204) continue;
+    const band = strength * ease((y - 0.21) / 0.08) * ease((0.497 - y) / 0.09);
+    const patch = band * ease((z - 0.019) / 0.06) * ease((0.204 - x) / 0.054);
+    weight[i] = patch * (0.28 + 0.72 * ease(x / 0.048));
+    const outer = patch * ease((x - 0.041) / 0.069) * falloff((y - 0.356) / 0.142);
+    v[i] += Math.sign(chart[i]) * outer * (0.004 + 0.008 * s.adipose + 0.017 * s.bustArc);
+  }
+
+  roundChest(asset, v, work, weight);
+  for (const side of [-1, 1]) {
+    const tip = new Vector3();
+    let mass = 0;
+    for (let i = 0; i < v.length; i += 3) {
+      if (!weight[i] || side * chart[i] < 0.04 || chart[i + 1] < 0.314 || chart[i + 1] > 0.385)
+        continue;
+      const q = Math.exp(-v[i + 1] / 0.005) * weight[i];
+      mass += q;
+      tip.set(0, tip.y - q * v[i + 1], tip.z + q * v[i + 2]);
+    }
+    if (!mass) continue;
+    tip.divideScalar(mass);
+    // Fit the two sides independently. Preserve the sternum and fade the
+    // lower radius change out above the apex.
+    const radius = 0.067 + 0.016 * s.adipose + 0.015 * s.projection + 0.007 * s.bustWidth;
+    const compact = 1 - ease((size - 0.68) / 0.24);
+    const depth = radius * 0.91;
+    // As the compact correction fades, shape the vertical radius in the rest mesh.
+    const height = 1 + 0.15 * (s.bustRound ?? 0) * MathUtils.smoothstep(size, 0.66, 0.775);
+    const center = 0.076 + 0.01 * s.adipose + 0.006 * s.bustGap;
+    for (let i = 0; i < v.length; i += 3) {
+      if (!weight[i] || side * chart[i] <= 0) continue;
+      const dx = side * v[i] - center,
+        dy = v[i + 2] - tip.z - 0.015;
+      const dz = -v[i + 1] - tip.y + depth + 0.012;
+      const above = ease(dy / radius);
+      const r = Math.hypot(
+        dx / (radius + 0.003 + 0.016 * s.bustArc),
+        dy / (radius * height * (1.0 - 0.19 * s.bustFold * ease(-dy / radius) + 0.13 * above)),
+        dz / depth,
+      );
+      const w =
+        ease(weight[i] * 2) *
+        ease((dz / depth + 1.0) / 0.79) *
+        ease((2.08 - r) / 0.74) *
+        (1 - 0.2 * above) *
+        ease((side * v[i]) / 0.032);
+      const delta = w * (1 / Math.max(0.58, r) - 1);
+
+      // A depth-dependent shear draws the free surface inward. The lateral
+      // root stays fixed and the midline remains ordered at full support.
+      const guide = s.bustGuide * weight[i] * ease(((dz * (1 + delta)) / depth + 0.24) / 0.85);
+      const offset = guide * (guide > 0 ? 0.041 : 0.017);
+      v[i] += side * dx * delta;
+      // Ease inward support off the lower medial arc before it squares off.
+      const lower = compact * ease(-dy / radius) * ease(-dx / radius);
+      v[i] -= offset * Math.tanh(v[i] / 0.055) * (1 - lower);
+
+      // Carry the lateral attachment up toward the anterior axillary fold.
+      // The hanging pole turns inward below it rather than flaring into the arm.
+      const lateral = weight[i] * ease(dx / (radius * 0.94));
+      const tail = lateral * falloff((dy / radius - 0.64) / 1.2);
+      const returnArc = lateral * ease((0.15 - dy / radius) / 0.92);
+      v[i] += side * (0.011 * tail - 0.006 * returnArc);
+      v[i + 1] -= dz * delta + 0.003 * tail;
+      v[i + 2] += dy * delta + 0.003 * returnArc;
+    }
+  }
+}
+
+// The authored finger influences switch very sharply at the knuckles.
+// Use continuous sections along the digit, preserving the original
+// transition from palm to proximal phalanx and the total skin weight.
+export function fingerWeights(asset: Asset, v: Float64Array, heads: Float64Array) {
+  const { meta, arrays } = asset;
+  const weights = arrays.weights.slice(),
+    boneIndices = arrays.boneIndices.slice();
+  const chains = meta.boneLabels.map((name, first) => {
+    if (!/^finger.-1/.test(name)) return undefined;
+    const middle = meta.boneLabels.indexOf(name.replace('-1', '-2'));
+    const last = meta.boneLabels.indexOf(name.replace('-1', '-3'));
+    const joint = (index: number) => new Vector3().fromArray(heads, index * 3);
+    const base = joint(first),
+      hinge = joint(middle),
+      end = joint(last);
+    const axis = end.clone().sub(base).normalize();
+    const length = end.distanceTo(hinge);
+    return { first, middle, last, hinge, end, axis, length };
+  });
+  const point = new Vector3();
+  for (const [i, label] of asset.dominant.entries()) {
+    if (!label.startsWith('finger')) continue;
+    const chain = chains[meta.boneLabels.indexOf(label.replace(/-./, '-1'))];
+    if (!chain) continue;
+    const { first, middle, last, hinge, end, axis, length } = chain;
+    const u = point.fromArray(v, 3 * i).dot(axis);
+    const proximal = ease(0.5 + (u - hinge.dot(axis)) / (1.6 * length));
+    const distal = Math.min(proximal, ease(0.5 + (u - end.dot(axis)) / (1.36 * length)));
+    const start = i * meta.influences;
+    let total = 0,
+      next = start;
+    for (let j = start; j < start + meta.influences; j++) {
+      const bone = boneIndices[j];
+      if (bone === first || bone === middle || bone === last) total += weights[j];
+      else if (weights[j] > 0) {
+        boneIndices[next] = bone;
+        weights[next++] = weights[j];
+      }
+    }
+    if (next + 3 > start + meta.influences) throw Error('Finger influence budget exceeded');
+    weights.fill(0, next, start + meta.influences);
+    boneIndices.set([first, middle, last], next);
+    weights.set([total * (1 - proximal), total * (proximal - distal), total * distal], next);
+  }
+  return { boneIndices, weights };
+}
