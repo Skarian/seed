@@ -39,7 +39,7 @@ jobs:
       - name: Build role candidate
         env:
           ROLE: ${{ matrix.role }}
-        run: docker build --platform linux/amd64 --target "$ROLE" --build-arg "SOURCE_REVISION=$GITHUB_SHA" --tag "ghcr.io/skarian/seed-worker-$ROLE:pool-$GITHUB_SHA" --file worker/Dockerfile worker
+        run: docker --config "$(mktemp -d)" build --platform linux/amd64 --target "$ROLE" --build-arg "SOURCE_REVISION=$GITHUB_SHA" --tag "ghcr.io/skarian/seed-worker-$ROLE:pool-$GITHUB_SHA" --file worker/Dockerfile worker
       - name: Verify CPU identity and pinned assets
         env:
           ROLE: ${{ matrix.role }}
