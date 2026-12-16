@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+  workflowGuide,
   chatPromptSnapshot,
   initializeChatPrompts,
   CHAT_PROMPT_VERSION,
@@ -101,4 +102,18 @@ it('loads the shared base guide before the mode guide', () => {
   expect(mode).toBeGreaterThan(base);
   expect(system.indexOf('Current application rules')).toBeGreaterThan(mode);
   expect(system).toContain('Feedback is direction, not prompt text.');
+});
+
+it('checks the optional MiniMax guide only when loading an edit', () => {
+  const paths = fixture(),
+    directory = initializeChatPrompts(paths);
+  const edit = chatPromptSnapshot(paths, 'sfw', 'image-to-image');
+  expect(edit.system).toContain('expanded_caption');
+  expect(edit.system).toContain('[[input_handle]]');
+  writeFileSync(path.join(directory, 'minimax-h3-image-edit.txt'), 'wrong revision');
+  expect(() => workflowGuide(paths, 'image-to-image')).toThrow('pinned MiniMax guide');
+  expect(() => chatPromptSnapshot(paths, 'sfw', 'image-to-image')).toThrow('pinned MiniMax guide');
+  expect(chatPromptSnapshot(paths, 'sfw', 'text-to-image').system).not.toContain(
+    'expanded_caption',
+  );
 });

@@ -33,6 +33,12 @@ address. Remote access requires an authenticated reverse proxy; see below.
 To start Seed at boot without signing in, see the
 [Windows service guide](windows-service.md).
 
+## MiniMax H3 Image edit guide
+
+The [MiniMax community license](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/8ced60068623def5b74b4d10558117cb61d6482d/LICENSE) excludes the United States, European Union, United Kingdom and South Korea. Check your authorization before using the model or guide.
+
+For an authorized installation, save the [official English edit guide](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image-PE/resolve/35603d4b63949afa12cb098227fffefedf081afa/prompt/edit/task_prompt.txt) unchanged as `prompting/minimax-h3-image-edit.txt` under the profile's config directory. Seed checks its SHA-256 after normalizing line endings. The guide adds about 7,500 Gemma tokens only when Chat loads an image edit. Seed appends its editable `image-to-image.md` instructions for request tools, labels and LoRAs. Without the local file, only the Seed instructions apply.
+
 ## Remote access
 
 In **Admin → Access**, save a **Remote URL**, for example
