@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  workflowGuide,
   chatPromptSnapshot,
   initializeChatPrompts,
   CHAT_PROMPT_VERSION,
@@ -104,15 +103,16 @@ it('loads the shared base guide before the mode guide', () => {
   expect(system).toContain('Feedback is direction, not prompt text.');
 });
 
-it('checks the optional MiniMax guide only when loading an edit', () => {
-  const paths = fixture(),
-    directory = initializeChatPrompts(paths);
+it('keeps the pinned MiniMax guide intact and scoped to edits', () => {
+  const paths = fixture();
+  initializeChatPrompts(paths);
+  const guide = readFileSync('prompting/image-to-image.md', 'utf8');
+  expect(hash(guide.split('\n# Seed application rules')[0] ?? '')).toBe(
+    'c5695dbfc07a9e65555cef67d92467c613371cc2039b96f057022246a30a57b2',
+  );
   const edit = chatPromptSnapshot(paths, 'sfw', 'image-to-image');
-  expect(edit.system).toContain('expanded_caption');
+  expect(edit.system).toContain('Put only the finished description');
   expect(edit.system).toContain('[[input_handle]]');
-  writeFileSync(path.join(directory, 'minimax-h3-image-edit.txt'), 'wrong revision');
-  expect(() => workflowGuide(paths, 'image-to-image')).toThrow('pinned MiniMax guide');
-  expect(() => chatPromptSnapshot(paths, 'sfw', 'image-to-image')).toThrow('pinned MiniMax guide');
   expect(chatPromptSnapshot(paths, 'sfw', 'text-to-image').system).not.toContain(
     'expanded_caption',
   );

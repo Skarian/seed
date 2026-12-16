@@ -119,18 +119,7 @@ export const chatTitlePrompt = (paths: StudioPaths) => readPrompt(paths, 'chat/t
 
 /** An editable prompt file, refused when it is empty, binary or too long. */
 function promptFile(paths: StudioPaths, name: string) {
-  let content = readPrompt(paths, name);
-  if (name === chatWorkflows['image-to-image']) {
-    const file = path.join(paths.config, 'prompting', 'minimax-h3-image-edit.txt');
-    if (existsSync(file)) {
-      const guide = readFileSync(file, 'utf8');
-      if (digest(guide) !== 'c5695dbfc07a9e65555cef67d92467c613371cc2039b96f057022246a30a57b2')
-        throw Error(
-          'Check minimax-h3-image-edit.txt against the pinned MiniMax guide or remove it.',
-        );
-      content = guide + '\n\n' + content;
-    }
-  }
+  const content = readPrompt(paths, name);
   if (!content.trim() || content.includes('\0') || content.length > 64000)
     throw Error(`Repair prompting/${name} before sending another message.`);
   return { name, content };
