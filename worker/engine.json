@@ -1,5 +1,5 @@
 {
-  "revision": "seed-engine-v2",
+  "revision": "seed-engine-v3",
   "python": "3.12.14",
   "uv": {
     "version": "0.13.5",
@@ -8,14 +8,14 @@
   },
   "torch_index": "https://download.pytorch.org/whl/cu130",
   "comfyui": {
-    "version": "v0.43.2",
-    "revision": "423cbd20511becb1f16122ab518e92e58bfa03d9",
-    "sha256": "1a2283aaa51fb40f8bd5a492611f57eee3c631bae0788dfcbf9fdba07270380b"
+    "version": "v0.45.6",
+    "revision": "45eb6e6f954a532760b2226873a8c1a131043abd",
+    "sha256": "b1948bf7a3d8b234562d3f7aa95fff869e43e983ca42db6d569644f46bbe52ff"
   },
   "packages": {
     "torch": "2.14.1+cu130",
     "torchvision": "0.29.1+cu130",
-    "comfy-kitchen": "0.2.40",
+    "comfy-kitchen": "0.2.41",
     "comfy-aimdo": "0.6.0"
   },
   "flags": ["--disable-comfy-compiler"]
