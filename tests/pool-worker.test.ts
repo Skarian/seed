@@ -15,7 +15,7 @@ import { rentalRecord, tempStudio } from './fake-pool.js';
 const worker = rentalRecord({ id: 'worker', worker_class: 'video', session_id: 'session' });
 const ready: WorkerStatus = {
   protocol_version: 2,
-  runtime_revision: 'seed-pool-v1',
+  runtime_revision: 'seed-pool-v2',
   worker_class: 'video',
   state: 'ready',
   workspace_id: 'workspace',

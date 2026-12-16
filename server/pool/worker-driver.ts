@@ -44,7 +44,7 @@ const sameWorker = (a: Partial<Identity> | null | undefined, b: Identity) =>
   a?.workspace_id === b.workspace_id && a?.worker_instance_id === b.worker_instance_id;
 /** The worker runs the pool runtime in this rental's role. */
 const runtimeMatches = (status: WorkerStatus, w: RentalRecord) =>
-  status.runtime_revision === 'seed-pool-v1' && status.worker_class === w.worker_class;
+  status.runtime_revision === 'seed-pool-v2' && status.worker_class === w.worker_class;
 /** A tunnel target that cannot be read as an ssh option: root on a plain host and port. */
 const Ssh = Type.Object({
   host: Type.String({ pattern: '^[.a-zA-Z0-9:][-.a-zA-Z0-9:]*$' }),

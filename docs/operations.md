@@ -68,8 +68,8 @@ launching. The app provisions each rental, connects through a private SSH
 tunnel, prepares its models and adapters, and dispatches compatible queued jobs.
 No chat agent or external provisioning script is involved.
 
-- **Image:** Krea 2 Turbo for text to image, plus Qwen Image 2.1 for image editing.
-  Generate and Chat accept one source and up to nine reference images, Quantity
+- **Image:** Krea 2 Turbo for text to image, plus MiniMax H3 Image for editing on an RTX 5090 or RTX PRO 6000.
+  Generate and Chat accept one source and up to fifteen reference images, Quantity
   and Seed. One ComfyUI engine manages both image workflows.
 - **Video:** MiniMax H3 for text and reference generation, including optional
   generated audio. Both FL and Ref tasks share one logical Video worker.

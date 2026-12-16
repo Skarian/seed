@@ -1,4 +1,5 @@
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
+import { compilePrompt } from '../../shared/reference-labels.js';
 import { MAX_EDIT_IMAGES } from '../../shared/workflows.js';
 import { isRecord } from '../core/storage.js';
 import {
@@ -62,7 +63,7 @@ export function editRequest(value: Record<string, unknown>): GenerationRequest {
   return checked({
     workflow: 'image-to-image',
     mode: value.mode,
-    prompt,
+    prompt: compilePrompt(prompt),
     references: [...role('source'), ...role('reference')],
     output: { aspect: 'source', size },
     seed,

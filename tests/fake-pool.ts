@@ -117,7 +117,11 @@ export async function poolFixture(run: (f: ReturnType<typeof fakePool>) => Promi
     rmSync(root, { recursive: true, force: true });
   }
 }
-export function fakePool(db: Database.Database, paths: StudioPaths) {
+export function fakePool(
+  db: Database.Database,
+  paths: StudioPaths,
+  imageGpu = 'Fixture image GPU',
+) {
   let clock = Date.now();
   const resources = new Map<string, RentalResource>(),
     receipts = new Map<string, WorkerReceipt>();
@@ -150,7 +154,7 @@ export function fakePool(db: Database.Database, paths: StudioPaths) {
               id: `${name}-${role}`,
               provider: name,
               worker_class: role,
-              gpu: role === 'image' ? 'Fixture image GPU' : 'NVIDIA RTX PRO 6000 Blackwell',
+              gpu: role === 'image' ? imageGpu : 'NVIDIA RTX PRO 6000 Blackwell',
               hourly: name === 'vast' ? 1 : 2,
               compute_hourly: name === 'vast' ? 1 : 2,
               disk_gb: requirements.disk_gb,

@@ -10,10 +10,9 @@ from aiohttp import web
 
 from server import PromptServer
 
-from .image import NODE_CLASS_MAPPINGS as IMAGE_NODES
 from .jobs import install
 from .stop import install as install_stop
-from .video import NODE_CLASS_MAPPINGS
+from .video import NODE_CLASS_MAPPINGS as NODE_CLASS_MAPPINGS
 
 ENGINE_SESSION_ID = str(uuid.uuid4())
 WORKSPACE_ID = json.loads(
@@ -125,7 +124,6 @@ async def studio_session(request):
     )
 
 
-NODE_CLASS_MAPPINGS.update(IMAGE_NODES)
 NODE_DISPLAY_NAME_MAPPINGS = {}
 
 install(

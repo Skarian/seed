@@ -12,7 +12,7 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import hardware from '../../worker/hardware.json' with { type: 'json' };
 import imageModels from '../../worker/models-image.json' with { type: 'json' };
-import qwen from '../../worker/qwen-model.json' with { type: 'json' };
+import editModels from '../../worker/models-edit.json' with { type: 'json' };
 
 /** The setup process the server runs: the script beside this build, `.ts` in source, `.js` in dist. */
 export const setupScript = path.join(
@@ -62,10 +62,8 @@ function profileModels(name: string) {
 export function modelFiles(gpu?: string) {
   const profile =
     gpu === undefined ? hardware[0] : hardware.find((item) => new RegExp(item.gpu, 'i').test(gpu));
-  const video = profile ? profileModels(profile.manifest) : [];
-  const base = `https://huggingface.co/${qwen.repository}/resolve/${qwen.revision}/`;
-  const edit = qwen.files.map((file) => ({ ...file, url: base + file.path }));
-  const files = [...imageModels, ...video, ...edit];
+  if (!profile) return [...imageModels];
+  const files = [...imageModels, ...editModels, ...profileModels(profile.manifest)];
   return [...new Map(files.map((file) => [file.path, file])).values()];
 }
 

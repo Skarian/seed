@@ -1,3 +1,6 @@
+import type { PreparedReference } from '../server/library/prepare.js';
+import { graphFor } from '../server/jobs/graphs.js';
+import { hardwareProfile } from '../shared/hardware.js';
 import { Mode } from '../shared/contracts/common.js';
 import { it, expect } from 'vitest';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -18,7 +21,7 @@ const request = {
   mode: 'sfw',
   prompt: 'Make the sky pink, preserving the person.',
   references: [{ id: 'source', asset_id: 'photo', kind: 'image', role: 'source' }],
-  output: { aspect: 'source', size: 'image-768' },
+  output: { aspect: 'source', size: 'edit-4mp' },
   seed: '42',
   count: 1,
 };
@@ -40,7 +43,7 @@ it('requires exactly one image source and rejects unsupported controls', () => {
     expect(() => imageRequest({ ...request, ...change })).toThrow(message);
 });
 it('bounds image size without cropping and rejects extreme inputs', () => {
-  expect(editDimensions(4000, 2000)).toEqual({ width: 1440, height: 736 });
+  expect(editDimensions(4000, 2000)).toEqual({ width: 4000, height: 1984 });
   expect(editDimensions(512, 512)).toEqual({ width: 512, height: 512 });
   for (const [w, h] of [
     [10, 10],
@@ -64,8 +67,8 @@ it('Chat uses image handles, preserves the source during reordering and rejects 
       ],
     },
   );
-  expect(previous.prompt).toBe('Change <image1> using <image2>.');
-  expect(previous.output).toEqual({ aspect: 'source', size: 'image-768' });
+  expect(previous.prompt).toBe('Change <Picture 1> using <Picture 2>.');
+  expect(previous.output).toEqual({ aspect: 'source', size: 'edit-4mp' });
   const changed = prepareToolRequest(
     { workflow: 'image-to-image', mode: 'sfw', assets, previous, referenceMode: 'stable' },
     { request_id: 'card', inputs: [{ id: 'input2' }, { id: 'input1' }] },
@@ -93,17 +96,17 @@ it('remaps source/reference mentions by identity when a new source is chosen', (
   ];
   expect(
     remapReferences(
-      'Edit <image1> using <image2>.',
+      'Edit <Picture 1> using <Picture 2>.',
       inputLabels(refs),
       inputLabels(refs.map((r) => ({ ...r, role: r.id === 'b' ? 'source' : 'reference' }))),
     ),
-  ).toBe('Edit <image2> using <image1>.');
+  ).toBe('Edit <Picture 2> using <Picture 1>.');
 });
 
 async function setup() {
-  const { root, paths } = tempStudio('qwen-');
+  const { root, paths } = tempStudio('h3-');
   const db = openDatabase(paths.data),
-    fake = fakePool(db, paths),
+    fake = fakePool(db, paths, 'RTX 5090'),
     jobs = new Jobs(db, paths, fake.pool);
   const file = path.join(paths.data, 'media/originals/photo');
   mkdirSync(path.dirname(file), { recursive: true });
@@ -161,7 +164,7 @@ async function fixture(run: (f: Fixture) => Promise<void>) {
 it('waits for an editing-capable worker, preserves alpha and saves results with lineage', () =>
   fixture(async (f) => {
     await f.ready();
-    const job = await f.one(request, 'qwen-idempotent-test');
+    const job = await f.one(request, 'h3-idempotent-test');
     await f.settle();
     expect(f.read(job.id).state).toBe('queued');
     expect(f.worker.submit).not.toHaveBeenCalled();
@@ -180,20 +183,16 @@ it('waits for an editing-capable worker, preserves alpha and saves results with 
     expect(input.hasAlpha).toBe(true);
     expect(f.jobs.media.get(complete.outputs[0] ?? '')?.metadata).toMatchObject({
       source_asset_id: 'photo',
-      runtime_profile: 'qwen-edit-int8-v1',
+      runtime_profile: 'h3-image-edit-int8-v1',
       resolved_width: 256,
       resolved_height: 128,
     });
-    expect((await f.one(request, 'qwen-idempotent-test')).id).toBe(job.id);
+    expect((await f.one(request, 'h3-idempotent-test')).id).toBe(job.id);
     expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    expect(complete.worker?.graph).toMatchObject({
-      '4': { inputs: { 'images.image_1': ['100', 0] } },
-      '7': { inputs: { latent_image: ['4', 2] } },
-    });
   }));
 it('cancels queued edits without acquiring compute', () =>
   fixture(async (f) => {
-    const job = await f.one(request, 'qwen-cancellation-test');
+    const job = await f.one(request, 'h3-cancellation-test');
     f.jobs.cancel(job.id);
     await f.settle();
     expect(f.read(job.id).state).toBe('cancelled');
@@ -204,7 +203,7 @@ it('rejects unavailable and hidden source assets before accepting a job', () =>
     await expect(
       f.jobs.submit(
         { ...request, references: [{ ...request.references[0], asset_id: 'gone' }] },
-        'qwen-missing-input-test',
+        'h3-missing-input-test',
       ),
     ).rejects.toThrow('This input is unavailable.');
     for (const mode of Mode.enum.filter((value) => value !== 'sfw'))
@@ -214,7 +213,7 @@ it('rejects unavailable and hidden source assets before accepting a job', () =>
     f.db
       .prepare('UPDATE assets SET metadata_json=? WHERE id=?')
       .run(JSON.stringify({ state: 'ready', mode: 'nsfw' }), 'photo');
-    await expect(f.jobs.submit(request, 'qwen-hidden-input-test')).rejects.toThrow('unavailable');
+    await expect(f.jobs.submit(request, 'h3-hidden-input-test')).rejects.toThrow('unavailable');
     expect(f.jobs.all()).toHaveLength(0);
   }));
 
@@ -242,7 +241,7 @@ it('routes Krea, quantity-four edits, and Krea again without leaking graph or se
     };
     await f.jobs.submit(krea, 'krea-before-edit-test');
     await f.settle();
-    const batch = await f.jobs.submit({ ...request, count: 4 }, 'four-qwen-edits-test');
+    const batch = await f.jobs.submit({ ...request, count: 4 }, 'four-h3-edits-test');
     await f.settle();
     await f.jobs.submit(krea, 'krea-after-edit-test');
     await f.settle();
@@ -291,7 +290,7 @@ it('reconciles an accepted edit receipt after server restart without resubmissio
     f.worker.receipt.mockImplementation(() =>
       Promise.resolve({ submission: { graph_digest: 'fixture' } }),
     );
-    const accepted = await f.one(request, 'restart-qwen-edit');
+    const accepted = await f.one(request, 'restart-h3-edit-test');
     await f.settle();
     expect(f.read(accepted.id).state).toBe('running');
     await f.jobs.close();
@@ -321,7 +320,7 @@ it('prepares EXIF-rotated inputs with a separate image editing cache recipe', ()
       .prepare('UPDATE assets SET relative_path=? WHERE id=?')
       .run('media/originals/photo.jpg', 'photo');
     await editingWorker(f);
-    const accepted = await f.one(request, 'rotate-qwen-edit');
+    const accepted = await f.one(request, 'rotate-h3-edit-test');
     await f.settle();
     const job = f.read(accepted.id);
     expect(job.state).toBe('completed');
@@ -330,3 +329,58 @@ it('prepares EXIF-rotated inputs with a separate image editing cache recipe', ()
       height: 256,
     });
   }));
+
+it.each([1, 2, 10, 16])('wires %i ordered pictures into the H3 edit template', (count) => {
+  const refs = Array.from({ length: count }, (_, i): PreparedReference => ({
+    id: String(i),
+    kind: 'image',
+    asset_id: 'asset',
+    role: i ? 'reference' : 'source',
+    filename: i + '.png',
+    file: 'fixture',
+    sha256: 'fixture',
+    width: 2048,
+    height: 2048,
+  }));
+  const graph = graphFor(imageRequest(request), 'job', '42', [], refs, hardwareProfile('RTX 5090'));
+  expect(graph).toMatchObject({
+    '1': {
+      class_type: 'UNETLoader',
+      inputs: {
+        unet_name: 'minimax_h3_image_pruned_int8_convrot.safetensors',
+        weight_dtype: 'default',
+      },
+    },
+    '2': { class_type: 'CLIPLoader', inputs: { type: 'minimax' } },
+    '3': { inputs: { vae_name: 'minimax_h3_image_vae_fp16.safetensors' } },
+    '4': {
+      class_type: 'MiniMaxH3ImageConditioning',
+      inputs: { width: 2048, height: 2048, clip: ['2', 0], vae: ['3', 0], prompt: request.prompt },
+    },
+    '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
+    '7': {
+      class_type: 'KSampler',
+      inputs: {
+        model: ['1', 0],
+        positive: ['4', 0],
+        negative: ['5', 0],
+        latent_image: ['4', 1],
+        steps: 6,
+        sampler_name: 'euler',
+        scheduler: 'simple',
+        cfg: 1,
+        denoise: 1,
+      },
+    },
+    '8': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+    '9': { class_type: 'SaveImage', inputs: { images: ['8', 0] } },
+  });
+  refs.forEach(({ filename }, i) => {
+    const key = String(i + 100);
+    expect(graph['4']?.inputs['images.image_' + (i + 1)]).toEqual([key, 0]);
+    expect(graph[key]).toEqual({
+      class_type: 'LoadImage',
+      inputs: { image: 'seed/job/' + filename },
+    });
+  });
+});

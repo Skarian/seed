@@ -51,8 +51,6 @@ def launch_config(config):
         "seed": {"base_path": str(config["models"]), **folders, "loras": "loras"},
         "seed_adapters": {"base_path": str(workspace / "ComfyUI/models"), "loras": "loras"},
     }
-    if config.get("qwen_models"):
-        paths["qwen"] = {"base_path": config["qwen_models"], **folders}
     file = runtime / "extra-model-paths.yaml"
     atomic(file, paths)
     return [
@@ -106,7 +104,6 @@ def cloud_config(env):
         "port": 8080,
         "prepare_models": True,
         "administration": True,
-        "qwen_models": "/opt/models/qwen-image-2.1" if worker_class() == "image" else None,
     }
 
 

@@ -7,7 +7,7 @@ import { Type, type Static } from 'typebox';
 import { optional } from '../../shared/contracts/common.js';
 import { InputReference, type ResolutionSize } from '../../shared/contracts/generation.js';
 import {
-  editAuxiliarySize,
+  defaultPreferences,
   editDimensions,
   isResolutionSize,
   resolveDimensions,
@@ -52,10 +52,10 @@ export async function prepareReference(
   ref: InputReference,
   aspect: string,
   seconds: number | undefined,
-  size: ResolutionSize = aspect === 'source' ? editAuxiliarySize : '768p',
+  size: ResolutionSize = aspect === 'source' ? defaultPreferences.edit : defaultPreferences.video,
 ): Promise<PreparedReference> {
   const qualify = process.env.SEED_QUALIFY_RESOLUTIONS === '1';
-  if (!isResolutionSize(aspect === 'source' ? 'image' : 'video', size, qualify))
+  if (!isResolutionSize(aspect === 'source' ? 'edit' : 'video', size, qualify))
     throw Error('Choose a supported resolution.');
   const item = await media.describe(ref.asset_id);
   if (!item || (item.metadata.state ?? 'ready') !== 'ready' || item.kind !== ref.kind)
@@ -68,7 +68,7 @@ export async function prepareReference(
   return prepareVideoInput(ref, source, folder, { aspect, seconds, size });
 }
 
-/** A Qwen edit input: the source at the chosen size, references at the auxiliary size. */
+/** Only the source follows the output target. References keep up to 2048 pixels on their short edge. */
 async function prepareEditImage(
   ref: InputReference,
   source: Source,
@@ -78,9 +78,9 @@ async function prepareEditImage(
   if (ref.kind !== 'image') throw Error('Image editing accepts images only.');
   const { width, height } = editDimensions(
     ...(await orientedSize(source.file)),
-    ref.role === 'source' ? size : editAuxiliarySize,
+    ref.role === 'source' ? size : undefined,
   );
-  const filename = key({ source: source.sha256, width, height, recipe: 'qwen-edit-1' }) + '.png',
+  const filename = key({ source: source.sha256, width, height, recipe: 'h3-edit-1' }) + '.png',
     file = path.join(folder, filename);
   await produce(
     file,

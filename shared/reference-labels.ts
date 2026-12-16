@@ -22,18 +22,12 @@ export function parseInputLabel(
 export function displayPrompt(prompt: string) {
   return prompt.replace(/<(?:image|Picture )([1-9][0-9]*)>/g, '<Image $1>');
 }
-export function compilePrompt(prompt: string, editing: boolean) {
-  return displayPrompt(prompt).replace(
-    /<Image ([1-9][0-9]*)>/g,
-    editing ? '<image$1>' : '<Picture $1>',
-  );
+export function compilePrompt(prompt: string) {
+  return displayPrompt(prompt).replace(/<Image ([1-9][0-9]*)>/g, '<Picture $1>');
 }
 /** Compile the same per-instance names for model prompts and stored requests. */
 export function inputLabels(refs: LabelInput[]) {
-  const editing = refs.some((ref) => ref.role === 'source');
-  return new Map(
-    [...displayLabels(refs)].map(([id, token]) => [id, compilePrompt(token, editing)]),
-  );
+  return new Map([...displayLabels(refs)].map(([id, token]) => [id, compilePrompt(token)]));
 }
 /** Key slots by input instance, so two clips of one source can have distinct names. */
 export function displayLabels(refs: LabelInput[]) {

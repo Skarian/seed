@@ -10,7 +10,7 @@ import {
   promptReferencePattern,
   type LabelInput,
 } from '../../shared/reference-labels.js';
-import { defaultPreferences } from '../../shared/resolution.js';
+import { defaultPreferences, resolutionFamily } from '../../shared/resolution.js';
 import { DEFAULT_VIDEO_DETAIL, DEFAULT_VIDEO_STEPS } from '../../shared/video-settings.js';
 import { errorMessage } from '../core/http.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
@@ -94,7 +94,7 @@ function newRequest({ workflow, mode }: RequestToolContext) {
   const video = isVideoWorkflow(workflow);
   const output = {
     aspect: workflow === 'image-to-image' ? 'source' : '16:9',
-    size: video ? defaultPreferences.video : defaultPreferences.image,
+    size: defaultPreferences[resolutionFamily(workflow)],
     ...(video ? { duration_seconds: 5, format: 'video' } : {}),
   };
   const settings = { mode, count: video ? 3 : 5, seed: 'random', output };

@@ -17,7 +17,7 @@ import {
 const orientations = ['16:9', '9:16'] as const;
 const images = [
   ...orientations.map((aspect) => resolveDimensions('text-to-image', '2mp', aspect)),
-  resolveDimensions('image-to-image', '2mp', 'source', { width: 320, height: 1280 }),
+  resolveDimensions('image-to-image', 'edit-4mp', 'source', { width: 320, height: 1280 }),
 ];
 const videos = orientations.map((aspect) => resolveDimensions('text-to-video', '480p', aspect));
 const shapes = [...images, ...videos];
@@ -208,7 +208,7 @@ for (const [width, height] of [
           count: 1,
           output: {
             aspect,
-            size: video ? '480p' : '2mp',
+            size: video ? '480p' : edit ? 'edit-4mp' : '2mp',
             ...(video ? { duration_seconds: 5 } : {}),
           },
           ...(video ? { steps: 20, detail: 'standard', audio: { output: 'silent' } } : {}),

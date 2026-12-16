@@ -21,7 +21,7 @@ export type GenerationDrafts = Record<WorkflowId, GenerationDraft>;
 export function emptyDraft(workflow: WorkflowId): GenerationDraft {
   const base = { mode: 'sfw' as const, prompt: '', seed: 'random', count: 1 };
   if (workflow === 'image-to-image') {
-    const output = { aspect: 'source' as const, size: defaultPreferences.image };
+    const output = { aspect: 'source' as const, size: defaultPreferences.edit };
     return { request: { ...base, workflow, references: [], output } };
   }
   const video = isVideoWorkflow(workflow);

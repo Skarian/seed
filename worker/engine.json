@@ -1,5 +1,5 @@
 {
-  "revision": "seed-engine-v3",
+  "revision": "seed-engine-v4",
   "python": "3.12.14",
   "uv": {
     "version": "0.13.5",

@@ -27,8 +27,8 @@ stopping the local server does not terminate a provider rental.
 
 ## Worker roles
 
-- **Image** runs text-to-image with Krea 2 Turbo and image-to-image with Qwen
-  Image 2.1.
+- **Image** runs text-to-image with Krea 2 Turbo and image-to-image with MiniMax H3 Image
+  on an RTX 5090 or RTX PRO 6000.
 - **Video** runs text-to-video and reference-to-video with MiniMax H3.
 
 A rented worker has one role. A local worker runs one engine process that serves

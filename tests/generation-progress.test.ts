@@ -92,7 +92,7 @@ for (const [workflow, role] of [
   it(`reports progress for ${workflow} on a cloud worker`, async () => {
     const { root, paths } = tempStudio('progress-');
     const db = openDatabase(paths.data),
-      f = fakePool(db, paths),
+      f = fakePool(db, paths, 'RTX 5090'),
       jobs = new Jobs(db, paths, f.pool);
     try {
       // Synthetic request; the engine holds it running so its phase can be observed.
@@ -150,7 +150,7 @@ for (const [workflow, role] of [
                 mode: 'sfw',
                 prompt: 'Make it blue.',
                 references: [{ id: 'source', asset_id: 'photo', kind: 'image', role: 'source' }],
-                output: { aspect: 'source', size: 'image-768' },
+                output: { aspect: 'source', size: 'edit-4mp' },
                 seed: '1',
                 count: 1,
               }

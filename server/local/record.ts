@@ -63,8 +63,7 @@ export const attention = (record: LocalWorkerRecord, code: string, message: stri
 
 const workflowsFor = (gpu: string) => [
   'text-to-image',
-  'image-to-image',
-  ...(hardwareProfile(gpu) ? ['text-to-video', 'reference-to-video'] : []),
+  ...(hardwareProfile(gpu) ? ['image-to-image', 'text-to-video', 'reference-to-video'] : []),
 ];
 /** A newly enabled device: asleep, image-only until its capabilities are known. */
 export const create = (installed: LocalInstallation, now: number): LocalWorkerRecord => ({

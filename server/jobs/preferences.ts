@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  isEditSize,
   isImageSize,
   isVideoSize,
   type GeneratePreferences,
@@ -28,12 +29,16 @@ function readPreferences(file: string, candidates: boolean): Result {
   if (!isRecord(value))
     return unreadable('Repair the saved preferences before remembering another resolution.');
   // A retired or unknown size falls back to the default for that family.
-  const { image, video } = value;
+  const { image, edit, video } = value;
   return {
     image:
       isImageSize(image) && isResolutionSize('image', image, candidates)
         ? image
         : defaultPreferences.image,
+    edit:
+      isEditSize(edit) && isResolutionSize('edit', edit, candidates)
+        ? edit
+        : defaultPreferences.edit,
     video:
       isVideoSize(video) && isResolutionSize('video', video, candidates)
         ? video
@@ -42,19 +47,21 @@ function readPreferences(file: string, candidates: boolean): Result {
 }
 
 function savePreferences(file: string, change: unknown, candidates: boolean): Result {
-  if (!isRecord(change)) return invalid('Supply only the image or video selection that changed.');
-  const { image, video } = change,
+  if (!isRecord(change)) return invalid('Supply only the resolution selection that changed.');
+  const { image, edit, video } = change,
     next =
       Object.keys(change).length !== 1
         ? undefined
         : isImageSize(image) && isResolutionSize('image', image, candidates)
           ? { image }
-          : isVideoSize(video) && isResolutionSize('video', video, candidates)
-            ? { video }
-            : undefined;
-  if (!next) return invalid('Supply one supported image or video selection.');
+          : isEditSize(edit) && isResolutionSize('edit', edit, candidates)
+            ? { edit }
+            : isVideoSize(video) && isResolutionSize('video', video, candidates)
+              ? { video }
+              : undefined;
+  if (!next) return invalid('Supply one supported resolution selection.');
   // Synchronous read/merge/rename cannot interleave in the installation's single
-  // server coordinator. Each commit reads the latest pair, including other-family writes.
+  // server coordinator. Each commit reads the latest settings, including other-family writes.
   const current = readPreferences(file, candidates);
   if (Array.isArray(current)) return current;
   const preferences = { ...current, ...next };

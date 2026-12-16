@@ -211,9 +211,9 @@ describe('remembered resolution', () => {
     });
     const source = [{ role: 'source', width: 1600, height: 1200 }];
     expect(resolutionField(editing, source)).toEqual({
-      disabled: false,
-      selected: '1184 × 864',
-      options: ['736 × 544', '1184 × 864', '1600 × 1216'],
+      disabled: true,
+      selected: '1600 × 1184',
+      options: ['1600 × 1184'],
     });
   });
 

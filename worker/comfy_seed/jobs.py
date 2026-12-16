@@ -13,6 +13,7 @@ import folder_paths
 from aiohttp import web
 
 from worker.profile import (
+    RUNTIME_REVISION,
     hardware_capabilities,
     hardware_profile,
     identity,
@@ -119,32 +120,30 @@ def install(server, workspace, workspace_id, engine_id, observe_progress):
         )
         role = worker_class()
         hardware = hardware_capabilities(role)
-        video = video_capabilities(
-            hardware_profile(hardware["devices"][0]["name"]) if hardware["devices"] else None
-        )
+        profile = hardware_profile(hardware["devices"][0]["name"]) if hardware["devices"] else None
+        video = video_capabilities(profile)
         images, videos = role in ("image", "all"), role in ("video", "all")
         video_ready = video["ready"] and video["quality"]["high"]
         model_ready = image_ready if images else video_ready if videos else False
         import nodes
 
-        qwen_ready = (
+        workflows = ["text-to-image"] if images else []
+        if (
             images
-            and all(
-                name in folder_paths.get_filename_list(category)
-                for category, name in {
-                    "diffusion_models": "qwen_image_2.1_int8_convrot.safetensors",
-                    "text_encoders": "qwen3vl_8b_int8_convrot.safetensors",
-                    "vae": "qwen_image_2.1_vae_bf16.safetensors",
-                }.items()
-            )
-            and all(
-                n in nodes.NODE_CLASS_MAPPINGS
-                for n in ("TextEncodeQwenImage21", "QwenImage21Cache", "SeedLoadEditImage")
-            )
-        )
-        workflows = (
-            (["text-to-image"] + (["image-to-image"] if qwen_ready else [])) if images else []
-        )
+            and hardware["ready"]
+            and profile
+            and "MiniMaxH3ImageConditioning" in nodes.NODE_CLASS_MAPPINGS
+        ):
+            models = profile["models"]
+            if all(
+                models[key] in folder_paths.get_filename_list(category)
+                for category, key in (
+                    ("diffusion_models", "image_edit"),
+                    ("text_encoders", "text_encoder"),
+                    ("vae", "image_vae"),
+                )
+            ):
+                workflows.append("image-to-image")
         if role == "video" or role == "all" and video_ready:
             workflows += ["text-to-video", "reference-to-video"]
         return web.json_response(
@@ -163,7 +162,7 @@ def install(server, workspace, workspace_id, engine_id, observe_progress):
                     "native_export": True,
                     "profile_revision": "h3-quality-v1",
                 },
-                "revision": "seed-pool-v1",
+                "revision": RUNTIME_REVISION,
             }
         )
 
