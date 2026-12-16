@@ -111,6 +111,7 @@ export async function fakeGpu(
           worker_class: role,
           gpu,
           vram_gb,
+          ram_gb: 128,
           region: name === 'vast' ? 'US · Illinois' : 'US · Virginia',
           hourly,
           compute_hourly: hourly - 0.02,
