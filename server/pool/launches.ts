@@ -65,7 +65,10 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
 }
 
 function offerModels(release: Release, offer: WorkerOffer): Release['manifest'] {
-  return offer.worker_class === 'image' && hardwareProfile(offer.gpu)
+  const profile = hardwareProfile(offer.gpu);
+  return offer.worker_class === 'image' &&
+    profile &&
+    (offer.ram_gb ?? offer.min_ram_gb ?? 0) >= profile.ram_gb
     ? [...release.manifest, ...editModels]
     : release.manifest;
 }
