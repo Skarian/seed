@@ -322,7 +322,7 @@ export class Jobs {
     if (loras)
       return 'Waiting for a ready worker with the selected LoRAs. Start a new worker to include recently added adapters.';
     return workflow === 'image-to-image'
-      ? 'Waiting for an Image worker with H3 editing support on an RTX 5090 or RTX PRO 6000.'
+      ? 'Waiting for an Image worker that can edit. Editing needs an RTX 5090 or RTX PRO 6000.'
       : `Waiting for a ready ${workerClassFor(workflow)} worker.`;
   }
 }

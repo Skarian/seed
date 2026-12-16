@@ -5,7 +5,7 @@
   },
   "server": {
     "files": 80,
-    "lines": 16118
+    "lines": 16120
   },
   "shared": {
     "files": 26,
@@ -17,7 +17,7 @@
   },
   "tests": {
     "files": 85,
-    "lines": 21254
+    "lines": 21259
   },
   "scripts": {
     "files": 9,

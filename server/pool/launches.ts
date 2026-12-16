@@ -64,10 +64,13 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
   };
 }
 
+function canEdit({ worker_class, gpu, ram_gb, min_ram_gb }: WorkerOffer) {
+  const required = hardwareProfile(gpu)?.ram_gb ?? Infinity;
+  return worker_class === 'image' && (ram_gb ?? min_ram_gb ?? 0) >= required;
+}
+
 function offerModels(release: Release, offer: WorkerOffer): Release['manifest'] {
-  return offer.worker_class === 'image' && hardwareProfile(offer.gpu)
-    ? [...release.manifest, ...editModels]
-    : release.manifest;
+  return canEdit(offer) ? [...release.manifest, ...editModels] : release.manifest;
 }
 
 const providerName = { vast: 'Vast', runpod: 'RunPod' } as const;
@@ -199,7 +202,7 @@ export class Launches {
       await this.dependencies.worker.preflight(offer.worker_class);
       const sources = this.loras
         .manifestSources(offer.worker_class)
-        .filter((s) => s.route !== 'edit' || hardwareProfile(offer.gpu));
+        .filter((s) => s.route !== 'edit' || canEdit(offer));
       records.push(...rentalRecords(quoted, selection.quantity, release, sources, launch));
     }
     if (total > input.max_hourly + 0.000001)

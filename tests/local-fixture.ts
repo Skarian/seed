@@ -45,7 +45,7 @@ export function catalog(paths: StudioPaths, letters: string[]) {
 export const workerStatus = (fields: Partial<WorkerStatus> = {}): WorkerStatus => ({
   terminal_error: null,
   worker_class: 'all',
-  runtime_revision: 'seed-engine-v4',
+  runtime_revision: 'seed-engine-v3',
   installed_loras: [],
   protocol_version: 2,
   worker_instance_id: 'local',
@@ -66,7 +66,7 @@ export function deferred<T>() {
   return { promise, resolve, reject };
 }
 export const installation: LocalInstallation = {
-  revision: 'seed-engine-v4',
+  revision: 'seed-engine-v3',
   source: 'fixture',
   python: 'python',
   base_python: 'python',

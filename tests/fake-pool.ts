@@ -154,6 +154,7 @@ export function fakePool(
               id: `${name}-${role}`,
               provider: name,
               worker_class: role,
+              ram_gb: name === 'vast' ? 64 : 48,
               gpu: role === 'image' ? imageGpu : 'NVIDIA RTX PRO 6000 Blackwell',
               hourly: name === 'vast' ? 1 : 2,
               compute_hourly: name === 'vast' ? 1 : 2,

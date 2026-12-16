@@ -121,7 +121,7 @@ test('startup logs record setup progress', async ({ page, seed }) => {
   const log = dialog.getByRole('region', { name: 'Worker setup' }).last();
   await expect(log).toContainText('Worker requested. Waiting for the provider.');
   await expect(log).not.toContainText(/\d{4}-\d\d-\d\dT/);
-  await expect(log).toContainText('Preparing model files. 6.4 GB of 14.9 GB.');
+  await expect(log).toContainText('Preparing model files. 21.6 GB of 50.1 GB.');
 });
 
 test('a worker fetches failed base models through this PC, and a failed quit says so', async ({

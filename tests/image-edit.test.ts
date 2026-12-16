@@ -165,6 +165,9 @@ async function fixture(run: (f: Fixture) => Promise<void>) {
 }
 it('waits for an editing-capable worker, preserves alpha and saves results with lineage', () =>
   fixture(async (f) => {
+    const { items } = await f.pool.offers('image');
+    expect(items.find((o) => o.ram_gb === 48)?.model_download_bytes).toBe(0);
+    expect(items.find((o) => o.ram_gb === 64)?.model_download_bytes).toBeGreaterThan(0);
     await f.ready();
     const job = await f.one(request, 'h3-idempotent-test');
     await f.settle();
