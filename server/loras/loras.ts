@@ -11,7 +11,7 @@ import { Type } from 'typebox';
 import { existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import type { LoraSourceManifest } from '../../shared/loras.js';
+import { loraWorker, routeFamily, type LoraSourceManifest } from '../../shared/loras.js';
 import { readList, writeJson, type StudioPaths } from '../core/storage.js';
 
 /** A saved catalog entry; entries written before compatibility tracking count as untested. */
@@ -56,7 +56,7 @@ export function loraGroupId(
   entry: Pick<Lora, 'id' | 'route' | 'source_url' | 'availability' | 'group_id'>,
 ) {
   if (entry.group_id || !entry.source_url) return entry.group_id || entry.id;
-  const family = entry.route === 'image' ? 'krea2' : 'h3';
+  const family = routeFamily[entry.route];
   const key = `${entry.source_url}|${family}|${entry.availability ?? 'all'}`;
   return 'lora-' + createHash('sha256').update(key).digest('hex').slice(0, 24);
 }
@@ -125,7 +125,7 @@ export class Loras {
         name: first.name,
         version: first.version,
         description: first.description ?? '',
-        family: first.route === 'image' ? 'krea2' : 'h3',
+        family: routeFamily[first.route],
         availability: first.availability ?? 'all',
         enabled: entries.some((e) => e.enabled !== false),
         default_scale: first.default_scale ?? 1,
@@ -143,10 +143,7 @@ export class Loras {
   }
   manifestSources(role: 'image' | 'video'): LoraSourceManifest[] {
     return this.all()
-      .filter(
-        (entry) =>
-          active(entry) && (role === 'image' ? entry.route === 'image' : entry.route !== 'image'),
-      )
+      .filter((entry) => active(entry) && loraWorker(entry.route) === role)
       .flatMap((entry) => {
         const source = entry.source;
         if (!sourceReady(source)) return [];

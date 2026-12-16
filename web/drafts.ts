@@ -19,7 +19,7 @@ export type GenerationDraft = { request: GenerationRequest; sourceJob?: string }
 export type GenerationDrafts = Record<WorkflowId, GenerationDraft>;
 
 export function emptyDraft(workflow: WorkflowId): GenerationDraft {
-  const base = { mode: 'sfw' as const, prompt: '', seed: 'random', count: 1 };
+  const base = { mode: 'sfw' as const, prompt: '', seed: 'random', count: 1, loras: [] };
   if (workflow === 'image-to-image') {
     const output = { aspect: 'source' as const, size: defaultPreferences.edit };
     return { request: { ...base, workflow, references: [], output } };
@@ -28,7 +28,6 @@ export function emptyDraft(workflow: WorkflowId): GenerationDraft {
   const request: GenerationRequest = {
     ...base,
     workflow,
-    loras: [],
     output: { aspect: '16:9', size: video ? defaultPreferences.video : defaultPreferences.image },
   };
   if (video) {
@@ -64,6 +63,7 @@ function restoreDraft(workflow: WorkflowId, saved: unknown): GenerationDraft {
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const seeds = list(old.resolved_seeds).filter((seed) => typeof seed === 'string');
   const patch: Partial<GenerationRequest> = {
+    loras: list(old.loras).filter(isLora),
     prompt: text(old.prompt, ''),
     note: text(old.note, ''),
     target: old.target === 'local' || old.target === 'cloud' ? old.target : 'auto',
@@ -75,7 +75,7 @@ function restoreDraft(workflow: WorkflowId, saved: unknown): GenerationDraft {
       aspect: output.aspect === '9:16' ? '9:16' : '16:9',
     },
   };
-  if (fresh.loras) patch.loras = list(old.loras).filter(isLora);
+
   if (isVideoWorkflow(workflow)) {
     if (patch.output) patch.output.duration_seconds = between(duration, 5, 15) ? duration : 5;
     patch.steps = isVideoSteps(old.steps) ? old.steps : DEFAULT_VIDEO_STEPS;

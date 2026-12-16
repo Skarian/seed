@@ -305,7 +305,7 @@ def install(server, workspace, workspace_id, engine_id, observe_progress):
                 return web.json_response({"prompt_id": job_id, "already_recorded": True})
             try:
                 route = body.get("route", "fl" if "14" in graph else "image")
-                if (route in ("image", "image-edit")) != ("14" not in graph):
+                if (route in ("image", "edit")) != ("14" not in graph):
                     raise ValueError("Workflow route does not match output graph")
                 if "preset" in body:
                     raise ValueError("Legacy presets are not supported")

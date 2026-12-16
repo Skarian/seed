@@ -30,13 +30,7 @@ export function hasCapacity(pool: PoolSnapshot | undefined, request: GenerationR
   const { workflow, target = 'auto' } = request;
   const loras = request.loras ?? [];
   const local = pool?.local;
-  if (
-    target !== 'cloud' &&
-    local?.enabled &&
-    !local.paused &&
-    (!loras.length || workflow !== 'image-to-image') &&
-    local.workflows.includes(workflow)
-  )
+  if (target !== 'cloud' && local?.enabled && !local.paused && local.workflows.includes(workflow))
     return true;
   const role = isVideoWorkflow(workflow) ? 'video' : 'image';
   const starting = ['starting', 'preparing'];

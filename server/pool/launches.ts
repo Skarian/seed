@@ -197,7 +197,9 @@ export class Launches {
       if (release.image !== offer.image || release.disk_gb > offer.disk_gb)
         throw Error('Worker release or adapter storage changed. Refresh available GPUs.');
       await this.dependencies.worker.preflight(offer.worker_class);
-      const sources = this.loras.manifestSources(offer.worker_class);
+      const sources = this.loras
+        .manifestSources(offer.worker_class)
+        .filter((s) => s.route !== 'edit' || hardwareProfile(offer.gpu));
       records.push(...rentalRecords(quoted, selection.quantity, release, sources, launch));
     }
     if (total > input.max_hourly + 0.000001)

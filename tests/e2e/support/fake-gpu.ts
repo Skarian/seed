@@ -77,7 +77,7 @@ export async function fakeGpu(
   const submit = (body: unknown) => {
     if (!matches(Submission, body)) throw Error('The fake worker expected a submission.');
     const { prompt_id: id, route = 'image' } = body;
-    const kind = ['image', 'image-edit'].includes(route) ? 'image' : 'video';
+    const kind = ['image', 'edit'].includes(route) ? 'image' : 'video';
     if (!jobs.has(id)) jobs.set(id, { kind, state: 'running' });
     return id;
   };

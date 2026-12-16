@@ -1,3 +1,4 @@
+import type { LoraRoute } from './contracts/loras.js';
 import { videoProfile, type VideoDetail } from './video-settings.js';
 import { workflowIds } from './studio.js';
 import { workerClassFor } from './pool.js';
@@ -40,17 +41,11 @@ export function supportsWorkflow(
     (worker.workflows ? worker.workflows.includes(workflow) : workflow !== 'image-to-image')
   );
 }
-export function executionRoute(request: {
-  workflow: string;
-  references?: Array<{ role: string }>;
-}) {
-  return request.workflow === 'image-to-image' ? 'image-edit' : loraRoute(request);
-}
 export function loraRoute(request: {
   workflow: string;
   references?: Array<{ role: string }>;
-}): 'image' | 'fl' | 'ref' {
-  if (request.workflow === 'image-to-image') throw Error('Image editing does not support LoRAs.');
+}): LoraRoute {
+  if (request.workflow === 'image-to-image') return 'edit';
   return request.workflow === 'text-to-image'
     ? 'image'
     : (request.workflow === 'reference-to-video' && !request.references?.length) ||

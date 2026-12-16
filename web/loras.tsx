@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest, LoraSelection } from '../shared/contracts/generation.js';
 import type { LoraEntry as Lora, LoraRoute } from '../shared/contracts/loras.js';
+import { loraWorker } from '../shared/loras.js';
 import { keys, read, usePool } from './api.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
@@ -88,7 +89,7 @@ function LoraOption(props: {
           <button
             type="button"
             className={link}
-            onClick={() => openWorkers(lora.route === 'image' ? 'image' : 'video')}
+            onClick={() => openWorkers(loraWorker(lora.route))}
           >
             Open workers ↗
           </button>

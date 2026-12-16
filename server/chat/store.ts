@@ -299,8 +299,7 @@ export class ChatStore {
   checkRequest(chat: StoredChat, request: GenerationRequest, unattached: string) {
     if (request.mode !== chat.mode) throw Error('This request is not available here.');
     validateChatReferences(request);
-    if (request.workflow !== 'image-to-image')
-      this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
+    this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
     for (const ref of request.references ?? [])
       if (!chat.assets.includes(ref.asset_id)) throw Error(unattached);
     this.assertAssets(chat, assetIds(request));
@@ -328,11 +327,9 @@ export class ChatStore {
       .filter(
         (l) =>
           l.source_status === 'ready' &&
-          (workflow === 'text-to-image'
-            ? l.route === 'image'
-            : workflow === 'text-to-video'
-              ? l.route === 'fl'
-              : workflow === 'reference-to-video' && l.route !== 'image'),
+          workflow &&
+          (l.route === loraRoute({ workflow }) ||
+            (workflow === 'reference-to-video' && l.route === 'fl')),
       );
   }
   /** A request edited in the review card. The route schema requires an object. */

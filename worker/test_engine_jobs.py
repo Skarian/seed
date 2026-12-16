@@ -602,7 +602,7 @@ def high_graph(job_id, adapters):
     return graph
 
 
-def install_adapters(tmp_path, count=1):
+def install_adapters(tmp_path, count=1, routes=None):
     from worker.model_files import activate
     from worker.test_worker_roles import adapter_bytes
 
@@ -614,7 +614,7 @@ def install_adapters(tmp_path, count=1):
             "path": f"loras/seed-{digest}.safetensors",
             "sha256": digest,
             "size": len(payload),
-            "routes": ["fl", "ref"],
+            "routes": routes or ["fl", "ref"],
         }
         file = tmp_path / "volume/ComfyUI/models" / entry["path"]
         file.parent.mkdir(parents=True, exist_ok=True)

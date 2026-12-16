@@ -52,7 +52,7 @@ def manifest(workspace, entries):
                 not isinstance(routes, list)
                 or not routes
                 or len(routes) != len(set(routes))
-                or any(route not in ("image", "fl", "ref") for route in routes)
+                or any(route not in ("image", "edit", "fl", "ref") for route in routes)
             ):
                 raise ValueError("Invalid adapter mappings")
             if (

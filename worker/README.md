@@ -62,7 +62,7 @@ in memory, and are never journaled. The app resolves them from Admin.
 Each base entry is exactly a role manifest record. Each optional adapter entry
 is `{path, url, sha256, size, routes}`, with path
 `loras/seed-<sha256>.safetensors`, a pinned Civitai version/file URL, and routes
-from `image`, `fl`, `ref`. Merge identical files' routes before submission.
+from `image`, `edit`, `fl`, `ref`. Merge identical files' routes before submission.
 
 The first manifest is immutable. Failed adapters can be omitted only before
 readiness with POST `/worker/v1/preparation/omit` `{paths, revision}`. The worker

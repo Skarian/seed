@@ -326,8 +326,8 @@ function VersionForm(props: { preview: LoraPreview; mode: Mode; onDone: () => vo
         </fieldset>
       ) : (
         <Notice tone="danger">
-          {version?.base_model ?? 'This model'} is not supported. Choose a Krea 2 or MiniMax H3
-          LoRA.
+          {version?.base_model ?? 'This model'} is not supported. Choose a Krea 2, MiniMax H3 Image
+          or MiniMax H3 LoRA.
         </Notice>
       )}
     </form>
