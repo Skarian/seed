@@ -56,9 +56,7 @@ describe('request and graph resolution contracts', () => {
         const editing = workflow === 'image-to-image',
           video = workflow.includes('video');
         const sizes = editing
-          ? flag === '1'
-            ? ['edit-4mp', 'edit-9mp', 'edit-16mp']
-            : ['edit-4mp']
+          ? ['edit-4mp', 'edit-9mp', 'edit-16mp']
           : video
             ? videoSizes.map((p) => p[0])
             : imageSizes.map((p) => p[0]);
@@ -198,7 +196,6 @@ async function photo(media: Media, db: Db, width: number, height: number, orient
 
 it('prepares only the H3 source at its selected target, preserving alpha and independent auxiliary caching', () =>
   fixture(async ({ media, db }) => {
-    vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     await photo(media, db, 4000, 3072);
     const expected: Array<[EditSize, number, number]> = [
       ['edit-4mp', 2336, 1792],
@@ -223,12 +220,11 @@ it('prepares only the H3 source at its selected target, preserving alpha and ind
     expect(new Set(sources.map((r) => r.filename)).size).toBe(expected.length);
     expect(new Set(auxiliaries.map((r) => r.filename)).size).toBe(1);
     expect((await prepareReference(media, source, 'source', 5)).filename).toBe(
-      sources[0]!.filename,
+      sources[1]!.filename,
     );
   }));
 
 it('reuses equivalent small-source preparations and follows EXIF orientation and never upscales', async () => {
-  vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
   expect(editDimensions(48, 80, 'edit-4mp')).toEqual({ width: 32, height: 64 });
   await fixture(async ({ media, db }) => {
     await photo(media, db, 512, 512);
@@ -329,7 +325,6 @@ it('separates video preparation sizes while preserving reference timing, soundtr
 
 it('persists selected sizes and resolved dimensions in submitted job snapshots without compute', () =>
   fixture(async ({ paths, db, media }) => {
-    vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     await photo(media, db, 4000, 3072);
     const fake = fakePool(db, paths),
       jobs = new Jobs(db, paths, fake.pool);

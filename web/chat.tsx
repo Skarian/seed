@@ -34,6 +34,7 @@ import { Button, IconButton, Notice, Spinner, icons, toast } from './ui.js';
 // they are approved. The view is keyed by chat, so switching chats starts clean.
 
 let unsaved = '';
+let focusedDraft: string | undefined;
 
 export function Chat({ chatId }: { chatId?: string }) {
   const mode = useMode();
@@ -217,28 +218,37 @@ function ComposerBar(props: BarProps) {
     () => editing?.text ?? (chatId ? (chat ? remembered.get(draftKey) : '') : unsaved),
   );
   const [local, setLocal] = useState({ reasoning: false });
+  const latest = useRef(raw);
   const text = displayMentions(raw);
   const { body, requests } = requestAttachments(chat, text);
+  const [initialLength] = useState(body.length);
   useLayoutEffect(() => {
-    if (editing)
-      composer.current?.focus(
-        requestAttachments(undefined, displayMentions(editing.text)).body.length,
-      );
-  }, [editing, composer]);
+    if (editing || (chatId && focusedDraft === chatId)) {
+      focusedDraft = undefined;
+      composer.current?.focus(initialLength);
+    }
+  }, [editing, composer, chatId, initialLength]);
   const prefix = requests.map((item) => item.token + ' ').join('');
   const mentions = useMentions(chat, inputs, text, props.onOpen, requests, draft.branch);
   const reasoning = chat?.reasoning ?? local.reasoning;
   const send = useSend(
     chat,
     inputs,
-    (id) => {
+    (id, failed) => {
       if (editing) return props.onCancel();
-      write('');
-      inputs.reset();
-      props.onSent();
+      if (failed) write([raw, latest.current].filter(Boolean).join('\n\n'));
+      else {
+        inputs.reset();
+        props.onSent();
+      }
+      if (!id) return;
+      if (!chatId) {
+        if (document.activeElement?.id === 'chat-message') focusedDraft = id;
+        remembered.set(`draft.${id}`, latest.current);
+        unsaved = '';
+      }
       if (id !== chatId || draft.pending)
         navigate(`/chat?chat=${encodeURIComponent(id)}`, { replace: true });
-      else composer.current?.focus();
     },
     connection.reconnect,
     prefix + body,
@@ -255,20 +265,22 @@ function ComposerBar(props: BarProps) {
     actions.settings(chat.id, change).catch((error: unknown) => toast.error(errorText(error)));
   };
   function write(next: string) {
+    latest.current = next;
     setText(next);
     if (editing) return;
     if (chatId) remembered.set(draftKey, next);
     else unsaved = next;
   }
-  const held =
-    send.busy ||
-    send.stopping ||
-    inputs.busy ||
-    (draft.pending && !draft.branch) ||
-    connection.state !== 'online';
-  const ready = !held && configured && send.hasContent && !mentions.missing;
+  const busy = send.busy || send.stopping || inputs.busy || (draft.pending && !draft.branch);
+  const ready =
+    !busy && connection.state === 'online' && configured && send.hasContent && !mentions.missing;
   function submit() {
-    if (ready) void send.submit(reasoning, draft.branch, mentions.binding);
+    if (!ready) return;
+    if (!editing) {
+      write('');
+      composer.current?.focus(0);
+    }
+    void send.submit(reasoning, draft.branch, mentions.binding);
   }
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;
   return (

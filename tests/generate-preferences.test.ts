@@ -35,7 +35,7 @@ vi.mock('node:fs', async (original) => {
 const roots: string[] = [],
   apps: FastifyInstance[] = [];
 const endpoint = '/api/v1/generate-preferences';
-const defaults = { image: 'image-768', edit: 'edit-4mp', video: '768p' };
+const defaults = { image: 'image-768', edit: 'edit-9mp', video: '768p' };
 const Body = Type.Object({ preferences: GeneratePreferences, candidates: Type.Boolean() });
 const Failure = Type.Object({ error: Type.Object({ code: Type.String() }) });
 const current = async (app: FastifyInstance) => checked(Body, (await app.inject(endpoint)).json());
@@ -105,7 +105,6 @@ describe('installation Generate preferences', () => {
     for (const payload of [
       {},
       [],
-      { edit: 'edit-9mp' },
       { edit: 'image-768' },
       { image: 'unknown' },
       { image: '768p' },
@@ -134,35 +133,35 @@ describe('installation Generate preferences', () => {
     );
     expect(results.map((r) => r.statusCode)).toEqual([200, 200, 200]);
     expect(results.map((r) => r.json<unknown>())).toEqual([
-      { preferences: { image: 'image-480', edit: 'edit-4mp', video: '768p' }, candidates: true },
-      { preferences: { image: 'image-480', edit: 'edit-4mp', video: '480p' }, candidates: true },
-      { preferences: { image: '2mp', edit: 'edit-4mp', video: '480p' }, candidates: true },
+      { preferences: { image: 'image-480', edit: 'edit-9mp', video: '768p' }, candidates: true },
+      { preferences: { image: 'image-480', edit: 'edit-9mp', video: '480p' }, candidates: true },
+      { preferences: { image: '2mp', edit: 'edit-9mp', video: '480p' }, candidates: true },
     ]);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
       image: '2mp',
-      edit: 'edit-4mp',
+      edit: 'edit-9mp',
       video: '480p',
     });
     await app.close();
     const restarted = start();
     expect((await restarted.inject(endpoint)).json()).toEqual({
-      preferences: { image: '2mp', edit: 'edit-4mp', video: '480p' },
+      preferences: { image: '2mp', edit: 'edit-9mp', video: '480p' },
       candidates: true,
     });
     expect((await update(restarted, { video: '768p' })).preferences).toEqual({
       image: '2mp',
-      edit: 'edit-4mp',
+      edit: 'edit-9mp',
       video: '768p',
     });
     expect((await update(restarted, { image: 'image-768' })).preferences).toEqual(defaults);
-    expect((await update(restarted, { edit: 'edit-9mp' })).preferences).toEqual({
+    expect((await update(restarted, { edit: 'edit-16mp' })).preferences).toEqual({
       ...defaults,
-      edit: 'edit-9mp',
+      edit: 'edit-16mp',
     });
     await restarted.close();
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '');
     expect((await start().inject(endpoint)).json()).toEqual({
-      preferences: defaults,
+      preferences: { ...defaults, edit: 'edit-16mp' },
       candidates: false,
     });
   });
@@ -231,7 +230,7 @@ describe('installation Generate preferences', () => {
       ).toBe(200);
       expect((await update(restarted, { image: '2mp' })).preferences).toEqual({
         image: '2mp',
-        edit: 'edit-4mp',
+        edit: 'edit-9mp',
         video: '480p',
       });
     },

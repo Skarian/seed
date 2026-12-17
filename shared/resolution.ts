@@ -25,7 +25,7 @@ const presets: Record<ResolutionFamily, ResolutionPreset[]> = {
 };
 export const defaultPreferences: GeneratePreferences = {
   image: 'image-768',
-  edit: 'edit-4mp',
+  edit: 'edit-9mp',
   video: '768p',
 };
 

@@ -72,7 +72,7 @@ function locate(root: HTMLElement, position: number): [Node, number] {
   for (const [index, child] of Array.from(root.childNodes).entries()) {
     const size = serialize(child).length;
     if (child.nodeType === Node.TEXT_NODE && left <= size) return [child, left];
-    if (tokenOf(child) !== undefined && left < size) return [root, index + (left ? 1 : 0)];
+    if (left < size) return [root, index + (left ? 1 : 0)];
     left -= size;
   }
   return [root, root.childNodes.length];

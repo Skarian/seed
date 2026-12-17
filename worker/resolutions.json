@@ -20,7 +20,7 @@
   ],
   "edit": [
     { "id": "edit-4mp", "width": 2048, "height": 2048, "area": 4194304, "released": true },
-    { "id": "edit-9mp", "width": 3072, "height": 3072, "area": 9437184, "released": false },
-    { "id": "edit-16mp", "width": 4096, "height": 4096, "area": 16777216, "released": false }
+    { "id": "edit-9mp", "width": 3072, "height": 3072, "area": 9437184, "released": true },
+    { "id": "edit-16mp", "width": 4096, "height": 4096, "area": 16777216, "released": true }
   ]
 }
