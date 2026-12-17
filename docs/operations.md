@@ -33,6 +33,10 @@ address. Remote access requires an authenticated reverse proxy; see below.
 To start Seed at boot without signing in, see the
 [Windows service guide](windows-service.md).
 
+## MiniMax H3 Image edit guide
+
+Seed bundles the [official English edit guide](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image-PE/resolve/35603d4b63949afa12cb098227fffefedf081afa/prompt/edit/task_prompt.txt) with four Seed instructions appended in `prompting/image-to-image.md`. Chat loads it only for edits. See the [MiniMax community license](../prompting/minimax-h3-image/LICENSE) and [notice](../prompting/minimax-h3-image/NOTICE).
+
 ## Remote access
 
 In **Admin → Access**, save a **Remote URL**, for example
