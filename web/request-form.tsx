@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  isVideoSize,
+  isEditSize,
   type GeneratePreferences,
   type GenerationRequest,
   type ResolutionSize,
@@ -82,7 +82,7 @@ export function outputPatch(
   change: OutputChange,
 ): Partial<GenerationRequest> {
   if (request.workflow !== 'image-to-image') return { output: { ...request.output, ...change } };
-  const size = change.size && !isVideoSize(change.size) ? change.size : request.output.size;
+  const size = isEditSize(change.size) ? change.size : request.output.size;
   return { output: { ...request.output, size } };
 }
 

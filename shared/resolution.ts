@@ -1,5 +1,6 @@
 import catalog from '../worker/resolutions.json' with { type: 'json' };
 import {
+  EditSize,
   ImageSize,
   LegacyImageSize,
   VideoSize,
@@ -7,21 +8,30 @@ import {
   type ResolutionSize,
 } from './contracts/generation.js';
 
-/** Target size for Qwen edit reference inputs. Never offered as a choice. */
-export const editAuxiliarySize = '1mp';
-export type ResolutionFamily = 'image' | 'video';
+export type ResolutionFamily = 'image' | 'edit' | 'video';
 export type Dimensions = { width: number; height: number };
 type ResolutionPreset = Dimensions & { id: ResolutionSize; released: boolean; legacy?: boolean };
-const sizes: readonly string[] = [...ImageSize.enum, ...LegacyImageSize.enum, ...VideoSize.enum];
+const sizes: readonly string[] = [
+  ...EditSize.enum,
+  ...ImageSize.enum,
+  ...LegacyImageSize.enum,
+  ...VideoSize.enum,
+];
 const isSize = (id: string): id is ResolutionSize => sizes.includes(id);
 const presets: Record<ResolutionFamily, ResolutionPreset[]> = {
   image: catalog.image.flatMap((p) => (isSize(p.id) ? [{ ...p, id: p.id }] : [])),
+  edit: catalog.edit.flatMap((p) => (isSize(p.id) ? [{ ...p, id: p.id }] : [])),
   video: catalog.video.flatMap((p) => (isSize(p.id) ? [{ ...p, id: p.id }] : [])),
 };
-export const defaultPreferences: GeneratePreferences = { image: 'image-768', video: '768p' };
+export const defaultPreferences: GeneratePreferences = {
+  image: 'image-768',
+  edit: 'edit-9mp',
+  video: '768p',
+};
 
 /** Accepts a workflow id or a family name; callers preparing inputs pass the family. */
 export function resolutionFamily(workflow: string): ResolutionFamily {
+  if (workflow === 'edit' || workflow === 'image-to-image') return 'edit';
   return workflow === 'text-to-video' || workflow === 'reference-to-video' || workflow === 'video'
     ? 'video'
     : 'image';
@@ -42,11 +52,7 @@ export function isResolutionSize(
     (p) => p.id === value && (includeCandidates || p.released),
   );
 }
-export function editDimensions(
-  width: number,
-  height: number,
-  size: ResolutionSize | typeof editAuxiliarySize = editAuxiliarySize,
-): Dimensions {
+export function editDimensions(width: number, height: number, size?: ResolutionSize): Dimensions {
   if (
     !Number.isFinite(width) ||
     !Number.isFinite(height) ||
@@ -59,12 +65,15 @@ export function editDimensions(
     throw Error(
       'Choose an image at least 32 pixels on each side, up to 100 megapixels, with an aspect ratio between 1:4 and 4:1.',
     );
-  const preset = catalog.image.find((p) => p.id === size);
-  if (!preset) throw Error('Unsupported image resolution.');
-  const scale = Math.min(1, Math.sqrt(preset.area / (width * height)));
+  const preset = catalog.edit.find((p) => p.id === size);
+  if (size && !preset) throw Error('Unsupported image resolution.');
+  const scale = Math.min(
+    1,
+    preset ? Math.sqrt(preset.area / (width * height)) : 2048 / Math.min(width, height),
+  );
   return {
-    width: Math.max(32, Math.round((width * scale) / 32) * 32),
-    height: Math.max(32, Math.round((height * scale) / 32) * 32),
+    width: Math.min(Math.floor(width / 32), Math.round((width * scale) / 32)) * 32,
+    height: Math.min(Math.floor(height / 32), Math.round((height * scale) / 32)) * 32,
   };
 }
 export function resolveDimensions(

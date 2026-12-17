@@ -6,6 +6,10 @@ export const ImageSize = Type.Enum(['image-480', 'image-768', '2mp', 'image-1440
 export type ImageSize = Static<typeof ImageSize>;
 export const isImageSize = (value: unknown): value is ImageSize =>
   ImageSize.enum.some((size) => size === value);
+export const EditSize = Type.Enum(['edit-4mp', 'edit-9mp', 'edit-16mp']);
+export type EditSize = Static<typeof EditSize>;
+export const isEditSize = (value: unknown): value is EditSize =>
+  EditSize.enum.some((size) => size === value);
 export const VideoSize = Type.Enum(['480p', '768p']);
 export type VideoSize = Static<typeof VideoSize>;
 export const isVideoSize = (value: unknown): value is VideoSize =>
@@ -13,13 +17,17 @@ export const isVideoSize = (value: unknown): value is VideoSize =>
 /** Sizes earlier releases offered. Saved requests keep them; menus show one only while selected. */
 export const LegacyImageSize = Type.Enum(['0.5mp', '1mp']);
 const RequestImageSize = Type.Union([ImageSize, LegacyImageSize]);
-export const ResolutionSize = Type.Union([RequestImageSize, VideoSize]);
+export const ResolutionSize = Type.Union([RequestImageSize, EditSize, VideoSize]);
 export type ResolutionSize = Static<typeof ResolutionSize>;
-export const GeneratePreferences = Type.Object({ image: ImageSize, video: VideoSize });
+export const GeneratePreferences = Type.Object({
+  image: ImageSize,
+  edit: EditSize,
+  video: VideoSize,
+});
 export type GeneratePreferences = Static<typeof GeneratePreferences>;
 /** GET and PATCH `/generate-preferences`. The PATCH body is one changed family. */
 export type PreferencesResponse = { preferences: GeneratePreferences; candidates: boolean };
-export type PreferencesChange = { image: ImageSize } | { video: VideoSize };
+export type PreferencesChange = { image: ImageSize } | { edit: EditSize } | { video: VideoSize };
 
 export const ExecutionTarget = Type.Enum(['auto', 'local', 'cloud']);
 export type ExecutionTarget = Static<typeof ExecutionTarget>;
@@ -66,7 +74,7 @@ export const GenerationRequest = Type.Union([
   Type.Object({
     ...fields,
     workflow: Type.Literal('image-to-image'),
-    output: Type.Object({ aspect: Type.Literal('source'), size: RequestImageSize, ...output }),
+    output: Type.Object({ aspect: Type.Literal('source'), size: EditSize, ...output }),
   }),
   Type.Object({
     ...fields,

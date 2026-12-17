@@ -193,6 +193,23 @@ async def test_capabilities_cannot_be_ready_with_models_but_wrong_hardware(tmp_p
         assert response.status == 200 and value["ready"] is False
         assert value["hardware"]["ready"] is False and "32 GB" in value["hardware"]["error"]
         assert value["hardware"]["devices"][0]["vram_bytes"] == 24 * 1024**3
+        cuda.get_device_properties = lambda index: types.SimpleNamespace(
+            name="RTX 5090", total_memory=32 * 1024**3
+        )
+
+        async def workflows():
+            return (await (await client.get("/studio/capabilities")).json())["workflows"]
+
+        from worker.profile import read_json
+
+        for entry in read_json("models-edit.json"):
+            category, name = entry["path"].split("/")
+            names[category].append(name)
+        assert await workflows() == ["text-to-image"]
+        sys.modules["nodes"].NODE_CLASS_MAPPINGS["MiniMaxH3ImageConditioning"] = object()
+        assert await workflows() == ["text-to-image", "image-to-image"]
+        names["vae"].pop()
+        assert await workflows() == ["text-to-image"]
     finally:
         await client.close()
 

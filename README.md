@@ -4,7 +4,7 @@
 
 > I built Seed for the GPU-poor who want to create images and videos while keeping costs as low as possible. Rent a cloud GPU for images and another for videos for around $2–3 an hour, then add more as needed. When you're done, release them from Seed's UI and you're back to **$0/hour**.
 
-Rent GPUs on RunPod or Vast from Seed's UI. Seed handles setup, downloads the models (Krea 2 Turbo and Qwen Image 2.1 for images; MiniMax H3 for video) and your enabled LoRAs, and connects the workers automatically. Your images and videos stay on your computer, ready for next time.
+Rent GPUs on RunPod or Vast from Seed's UI. Seed handles setup, downloads the models (Krea 2 Turbo and MiniMax H3 Image for images; MiniMax H3 for video) and your enabled LoRAs, and connects the workers automatically. Your images and videos stay on your computer, ready for next time.
 
 - Open **Chat** and connect to OpenRouter for an agent that writes prompts and prepares generation requests.
 - Open **Generate** for a simple form where you choose the prompt, inputs, and settings yourself.
@@ -20,7 +20,7 @@ Describe what you want to make. **Gemma 4 31B**, through OpenRouter, turns your 
 
 Choose a workflow, enter your prompt, and add any references. Set the orientation, quantity, and seed; for video, choose the duration and audio. Pick LoRAs yourself when the workflow supports them. Everything you create goes to the same Library.
 
-Resolution shows the requested dimensions and flips with orientation. Images offer 864 × 480, 1344 × 768, 1920 × 1080, and 2560 × 1440; video offers 864 × 480 and 1344 × 768. New selections default to 1344 × 768. Generate remembers separate image and video selections; manual resolution changes in Chat apply only to that request. Image editing follows the source's shape and shows its actual dimensions. Saved older requests keep their original sizes. Outputs are not cropped or resized to another preset after generation.
+Resolution shows the requested dimensions and flips with orientation. Images offer 864 × 480, 1344 × 768, 1920 × 1080, and 2560 × 1440; video offers 864 × 480 and 1344 × 768. Text-to-image and video default to 1344 × 768. Generate remembers separate generation, editing and video selections; manual resolution changes in Chat apply only to that request. Image editing follows the source's shape and shows its actual dimensions. Editing requires an RTX 5090 or RTX PRO 6000. Outputs are not cropped or resized to another preset after generation.
 
 ![The actual Generate form, filled with the prompt used for the teapot example below.](docs/assets/readme/generate.webp)
 
@@ -32,13 +32,9 @@ Start with a description. Choose a composition and make a single image or a batc
 
 ![The actual teapot prompt beside its generated image.](docs/assets/readme/text-to-image.webp)
 
-### Image to image · Qwen Image 2.1 (INT8 ConvRot)
+### Image to image · MiniMax H3 Image (INT8 ConvRot)
 
-Start with an image and describe the change. Adjust the camera angle, replace a color, or add reference images to guide the edit.
-
-**Request:** “Can you change the angle so it's from a birds eye view”
-
-![Original mountain goat image beside the completed bird's-eye-view edit.](docs/assets/readme/image-to-image.webp)
+Start with an image and describe the change. Adjust the camera angle, replace a color, or add reference images to guide the edit. Choose 4, 9, or 16 MP per request. The default is 9 MP, and Seed never enlarges a smaller source.
 
 ### Text to video · MiniMax H3 (pruned INT8 ConvRot)
 
@@ -66,7 +62,7 @@ Add a specific subject or style with a compatible **Krea 2** or **MiniMax H3** L
 
 ![The real Add from Civitai interface in Seed.](docs/assets/readme/civitai-import.webp)
 
-Choose imported LoRAs in Generate or let the Chat agent select them. New workers download your enabled LoRAs when they start, so launch a new worker after adding one. Qwen image editing uses reference images and does not support LoRAs.
+Choose imported LoRAs in Generate or let the Chat agent select them. New workers download your enabled LoRAs when they start, so launch a new worker after adding one. H3 image editing uses reference images and does not support LoRAs.
 
 ## Use this PC
 
@@ -90,10 +86,10 @@ Add more compatible workers to get through larger batches. Seed spreads the outp
 
 Seed uses two prebuilt containers, published on GitHub Container Registry:
 
-| Container                                                                                                                           | What it runs                                                     |
-| :---------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- |
-| [Image worker](https://github.com/users/Skarian/packages/container/package/seed-worker-image) · `ghcr.io/skarian/seed-worker-image` | Krea 2 Turbo for image generation and Qwen Image 2.1 for editing |
-| [Video worker](https://github.com/users/Skarian/packages/container/package/seed-worker-video) · `ghcr.io/skarian/seed-worker-video` | MiniMax H3 for video, references, and generated audio            |
+| Container                                                                                                                           | What it runs                                                       |
+| :---------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------- |
+| [Image worker](https://github.com/users/Skarian/packages/container/package/seed-worker-image) · `ghcr.io/skarian/seed-worker-image` | Krea 2 Turbo for image generation and MiniMax H3 Image for editing |
+| [Video worker](https://github.com/users/Skarian/packages/container/package/seed-worker-video) · `ghcr.io/skarian/seed-worker-video` | MiniMax H3 for video, references, and generated audio              |
 
 The app uses the exact image versions pinned in [worker/releases.json](worker/releases.json). See the [worker guide](worker/README.md) for container builds and connection details.
 
@@ -101,7 +97,7 @@ The app uses the exact image versions pinned in [worker/releases.json](worker/re
 
 **1. Choose your GPU.** Add an Image or Video worker from Seed's web UI. Seed rents the GPU on RunPod or Vast, starts the prebuilt container, and connects to it over a private SSH tunnel.
 
-**2. Let the worker get ready.** The Image worker uses Krea 2 Turbo for text to image and Qwen Image 2.1 for editing. The Video worker uses MiniMax H3. Each worker downloads the models and enabled LoRAs it needs, reusing any model weights already included in its container. Once preparation is complete, Seed marks it ready to accept jobs.
+**2. Let the worker get ready.** The Image worker uses Krea 2 Turbo for text to image and MiniMax H3 Image for editing. The Video worker uses MiniMax H3. Each worker downloads the models and enabled LoRAs it needs, reusing any model weights already included in its container. Once preparation is complete, Seed marks it ready to accept jobs.
 
 <p align="center"><img src="docs/assets/readme/worker-ready.webp" alt="An actual Image worker marked Ready in Seed, with its GPU, rate, and prepared LoRA count." width="740"></p>
 

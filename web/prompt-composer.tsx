@@ -60,7 +60,7 @@ export function PromptComposer(props: {
           ref={props.ref}
           label="Prompt"
           value={displayPrompt(props.value)}
-          onChange={(text) => props.onChange(compilePrompt(text, inputs.editing))}
+          onChange={(text) => props.onChange(compilePrompt(text))}
           tokens={tokens}
           chip={chip}
           mentions={mentions}

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 PROTOCOL_VERSION = 2
-RUNTIME_REVISION = "seed-pool-v1"
+RUNTIME_REVISION = "seed-pool-v2"
 
 
 def read_json(name):
@@ -83,7 +83,8 @@ def hardware_capabilities(role=None, cuda=None):
 
 def role_manifests(role):
     if role == "image":
-        return [read_json("models-image.json")]
+        image = read_json("models-image.json")
+        return [image, image + read_json("models-edit.json")]
     if role != "video":
         raise ValueError("A worker class is required")
     names = dict.fromkeys(item["manifest"] for item in read_json("hardware.json"))

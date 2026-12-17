@@ -81,7 +81,7 @@ async function setup() {
         res.end(
           JSON.stringify({
             protocol_version: 2,
-            runtime_revision: 'seed-pool-v1',
+            runtime_revision: 'seed-pool-v2',
             worker_class: 'image',
             worker_instance_id: 'instance-fixture',
             workspace_id: 'workspace-fixture',

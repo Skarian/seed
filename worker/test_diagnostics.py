@@ -60,7 +60,7 @@ def test_cloud_and_local_share_one_launch_with_one_flag_list(tmp_path, monkeypat
             "SEED_PAIRING_SECRET": "x" * 32,
         }
     )
-    assert cloud["prepare_models"] and cloud["qwen_models"] and cloud["port"] == 8080
+    assert cloud["prepare_models"] and cloud["port"] == 8080
     command = run.launch_config(cloud)
     assert (
         command[-1] == "--disable-comfy-compiler" and command.count("--disable-comfy-compiler") == 1
@@ -75,7 +75,6 @@ def test_cloud_and_local_share_one_launch_with_one_flag_list(tmp_path, monkeypat
     assert (
         paths["seed"]["base_path"] == str(tmp_path / "models")
         and paths["seed_adapters"]["loras"] == "loras"
-        and "qwen" not in paths
     )
 
 

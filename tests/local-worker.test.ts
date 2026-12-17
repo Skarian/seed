@@ -162,7 +162,7 @@ it('runs video LoRAs for their own route and never for image editing', () =>
       local.supports({
         ...request,
         workflow: 'image-to-image',
-        output: { size: 'image-768', aspect: 'source' },
+        output: { size: 'edit-4mp', aspect: 'source' },
         loras: select(fl),
       }),
     ).toBe(false);

@@ -17,10 +17,14 @@ it('offers the approved catalog and keeps legacy sizes valid only for saved requ
     'image-1440',
   ]);
   expect(sizeChoices('text-to-video').map((p) => p.id)).toEqual(['480p', '768p']);
-  expect(isResolutionSize('image-to-image', '2mp')).toBe(true);
+  expect(isResolutionSize('image-to-image', '2mp')).toBe(false);
   expect(isResolutionSize('text-to-image', '1mp')).toBe(true);
   expect(isResolutionSize('text-to-video', '0.5mp', true)).toBe(false);
-  expect(isResolutionSize('image-to-image', '2mp', true)).toBe(true);
+  expect(sizeChoices('image-to-image').map((p) => p.id)).toEqual([
+    'edit-4mp',
+    'edit-9mp',
+    'edit-16mp',
+  ]);
   expect(isResolutionSize('image-to-image', '480p', true)).toBe(false);
   expect(isResolutionSize('text-to-video', null, true)).toBe(false);
 });
@@ -38,26 +42,23 @@ it.each([
 });
 
 it('preserves source rounding, area targets and small-image behavior', () => {
-  expect(editDimensions(4000, 2000)).toEqual({ width: 1440, height: 736 });
-  expect(editDimensions(4000, 2000, '2mp')).toEqual({ width: 2048, height: 1024 });
-  expect(editDimensions(50, 50)).toEqual({ width: 64, height: 64 });
-  expect(editDimensions(48, 80)).toEqual({ width: 64, height: 96 });
+  expect(editDimensions(4000, 2000)).toEqual({ width: 4000, height: 1984 });
+  expect(editDimensions(4000, 2000, 'edit-4mp')).toEqual({ width: 2912, height: 1440 });
+  expect(editDimensions(50, 50)).toEqual({ width: 32, height: 32 });
+  expect(editDimensions(48, 80)).toEqual({ width: 32, height: 64 });
   expect(() => editDimensions(31, 80)).toThrow('Choose an image at least 32 pixels');
-  expect(() => resolveDimensions('image-to-image', 'image-768', 'source')).toThrow(
+  expect(() => resolveDimensions('image-to-image', 'edit-4mp', 'source')).toThrow(
     'Choose a source',
   );
 });
 
 it('removes duplicate dimension rows without rewriting the active preset', () => {
   expect(
-    resolutionOptions('image-to-image', 'source', '2mp', { width: 512, height: 512 }, true),
-  ).toEqual([{ label: '512 × 512', size: '2mp' }]);
+    resolutionOptions('image-to-image', 'source', 'edit-9mp', { width: 512, height: 512 }, true),
+  ).toEqual([{ label: '512 × 512', size: 'edit-9mp' }]);
   expect(
-    resolutionOptions('image-to-image', 'source', '2mp', { width: 1024, height: 1024 }, true),
-  ).toEqual([
-    { label: '640 × 640', size: 'image-480' },
-    { label: '1024 × 1024', size: '2mp' },
-  ]);
+    resolutionOptions('image-to-image', 'source', 'edit-9mp', { width: 1024, height: 1024 }, true),
+  ).toEqual([{ label: '1024 × 1024', size: 'edit-9mp' }]);
 });
 
 it('lists only user sizes', () => {
@@ -77,7 +78,11 @@ it('starts all fresh workflows with the common baseline, leaving saved selection
     'reference-to-video',
   ] as const)
     expect(emptyDraft(workflow).request.output.size).toBe(
-      workflow.includes('video') ? '768p' : 'image-768',
+      workflow.includes('video')
+        ? '768p'
+        : workflow === 'image-to-image'
+          ? 'edit-9mp'
+          : 'image-768',
     );
   expect(
     restoreDrafts({
@@ -88,17 +93,17 @@ it('starts all fresh workflows with the common baseline, leaving saved selection
 
 it('keeps image-edit size through ordinary patches and draft restoration', () => {
   const request = patchGeneration(emptyDraft('image-to-image').request, {
-    output: { aspect: 'source', size: '2mp' },
+    output: { aspect: 'source', size: 'edit-16mp' },
   });
   expect(patchGeneration(request, { prompt: 'edit' }).output).toEqual({
     aspect: 'source',
-    size: '2mp',
+    size: 'edit-16mp',
   });
   expect(
     restoreDrafts({ 'image-to-image': { request, sourceJob: 'original' } })['image-to-image'],
   ).toMatchObject({
     sourceJob: 'original',
-    request: { output: { aspect: 'source', size: '2mp' } },
+    request: { output: { aspect: 'source', size: 'edit-16mp' } },
   });
   expect(
     restoreDrafts({

@@ -1,62 +1,32 @@
 import { videoProfile, type VideoDetail } from './video-settings.js';
 import { workflowIds } from './studio.js';
-const workflows = {
-  'text-to-image': {
-    label: 'Text to image',
-    worker: 'image',
-    output: 'image',
-    inputs: false,
-    adapters: true,
-  },
-  'image-to-image': {
-    label: 'Image to image',
-    worker: 'image',
-    output: 'image',
-    inputs: true,
-    adapters: false,
-  },
-  'text-to-video': {
-    label: 'Text to video',
-    worker: 'video',
-    output: 'video',
-    inputs: false,
-    adapters: true,
-  },
-  'reference-to-video': {
-    label: 'Reference to video',
-    worker: 'video',
-    output: 'video',
-    inputs: true,
-    adapters: true,
-  },
-} as const;
+import { workerClassFor } from './pool.js';
 export const isVideoWorkflow = (workflow: string) =>
   workflow === 'text-to-video' || workflow === 'reference-to-video';
 export const usesInputs = (workflow: string) =>
   workflow === 'image-to-image' || workflow === 'reference-to-video';
-export const QWEN_PROFILE = 'qwen-edit-int8-v1';
-export const QWEN_SETTINGS = {
-  model: 'Qwen-Image-2.1',
+export const H3_EDIT_PROFILE = 'h3-image-edit-int8-v1';
+export const H3_EDIT_SETTINGS = {
+  model: 'MiniMax-H3-Image',
   dit_precision: 'INT8 ConvRot',
-  encoder_precision: 'INT8 ConvRot',
-  vae_precision: 'BF16',
+  encoder_precision: 'NVFP4 AWQ',
+  vae_precision: 'FP16',
   sampler: 'euler',
   scheduler: 'simple',
-  steps: 25,
+  steps: 6,
   cfg: 1,
   denoise: 1,
-  cache: { node: 'QwenImage21Cache', device: 'auto', dtype: 'default' },
-  model_revision: '9a44dbdb47cefd046be9c0a13476192f34c8db8e',
-  comfy_revision: 'b5cc8830279eae909a59de030af1e50761c36751',
+  model_revision: 'bacff39403ac8e4a4cb6e34d5a130455b3da3bf2',
+  comfy_revision: '45eb6e6f954a532760b2226873a8c1a131043abd',
 } as const;
-export const MAX_EDIT_IMAGES = 10;
+export const MAX_EDIT_IMAGES = 16;
 export const executionProfile = (request: {
   workflow: string;
   steps?: number;
   detail?: VideoDetail;
 }) =>
   request.workflow === 'image-to-image'
-    ? QWEN_PROFILE
+    ? H3_EDIT_PROFILE
     : isVideoWorkflow(request.workflow)
       ? videoProfile(request)
       : 'krea-turbo-int8-v1';
@@ -64,11 +34,9 @@ export function supportsWorkflow(
   worker: { worker_class: string; workflows?: string[] },
   workflow: string,
 ) {
-  const id = workflowIds.find((item) => item === workflow);
-  const definition = id && workflows[id];
   return (
-    !!definition &&
-    worker.worker_class === definition.worker &&
+    workflowIds.some((item) => item === workflow) &&
+    worker.worker_class === workerClassFor(workflow) &&
     (worker.workflows ? worker.workflows.includes(workflow) : workflow !== 'image-to-image')
   );
 }

@@ -1,3 +1,5 @@
+import editModels from '../../worker/models-edit.json' with { type: 'json' };
+import { hardwareProfile } from '../../shared/hardware.js';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -60,6 +62,15 @@ function workerRelease(role: WorkerClass, loras: Loras): Release {
     disk_gb: entry.disk_gb + Math.ceil((extraBytes * 1.2) / 1e9),
     manifest: parseJson(models, Manifest, 'The worker model manifest is invalid.'),
   };
+}
+
+function offerModels(release: Release, offer: WorkerOffer): Release['manifest'] {
+  const profile = hardwareProfile(offer.gpu);
+  return offer.worker_class === 'image' &&
+    profile &&
+    (offer.ram_gb ?? offer.min_ram_gb ?? 0) >= profile.ram_gb
+    ? [...release.manifest, ...editModels]
+    : release.manifest;
 }
 
 const providerName = { vast: 'Vast', runpod: 'RunPod' } as const;
@@ -126,14 +137,15 @@ export class Launches {
       (['vast', 'runpod'] as const).map((provider) => this.search(provider, role, release)),
     );
     const items: OffersResponse['items'] = [],
-      issues: OffersResponse['issues'] = [],
-      // Base files only: adapters, container layers and retries are additional.
-      modelBytes = release.manifest.reduce((sum, file) => sum + file.size, 0);
+      issues: OffersResponse['issues'] = [];
     for (const reply of replies) {
       if (reply.status === 'rejected') issues.push(poolIssue(reply.reason));
       else
         for (const result of reply.value) {
-          result.offer.model_download_bytes = modelBytes;
+          result.offer.model_download_bytes = offerModels(release, result.offer).reduce(
+            (sum, file) => sum + file.size,
+            0,
+          );
           this.db
             .prepare('INSERT OR REPLACE INTO pool_offers VALUES (?,?)')
             .run(result.offer.id, JSON.stringify(result));
@@ -216,7 +228,7 @@ function rentalRecords(
   sources: LoraSourceManifest[],
   launch: { id: string; key: string; at: string },
 ): RentalRecord[] {
-  const manifest = structuredClone(release.manifest);
+  const manifest = structuredClone(offerModels(release, offer));
   for (const s of sources) {
     const existing = manifest.find((m) => m.path === s.path);
     if (existing) existing.routes = [...new Set([...(existing.routes ?? []), s.route])];

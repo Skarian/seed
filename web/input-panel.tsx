@@ -1,3 +1,4 @@
+import { MAX_EDIT_IMAGES } from '../shared/workflows.js';
 import { useState } from 'react';
 import { useInputDialogs } from './input-dialogs.js';
 import { plural } from './format.js';
@@ -18,11 +19,11 @@ function Limits({ count, editing }: { count: number; editing: boolean }) {
   return (
     <Popover label="Asset limits" align="end" trigger={trigger}>
       <p className="font-medium">
-        {plural(count, 'file')} selected · max: {editing ? 10 : 12}
+        {plural(count, 'file')} selected · max: {editing ? MAX_EDIT_IMAGES : 12}
       </p>
       <p className="mt-1 text-muted">
         {editing
-          ? 'Choose the image to edit first, then up to 9 optional references.'
+          ? `Choose the image to edit first, then up to ${MAX_EDIT_IMAGES - 1} optional references.`
           : 'Up to 9 images, 3 videos and 3 audio clips; 12 files combined, including video soundtracks. Use references or first/last frame guides.'}
       </p>
     </Popover>

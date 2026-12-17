@@ -26,10 +26,10 @@ test('Generate, sidebar, Library and the shot editor', async ({ page, seed }) =>
   await expect(page).toHaveScreenshot('library.png');
 
   const text =
-    'Open on <image1>, holding the horizon level as the train clears the platform. ' +
+    'Open on <Picture 1>, holding the horizon level as the train clears the platform. ' +
     shot +
-    '\n\nMatch the low winter light of <image2>. A porter crosses the foreground, briefly obscuring the station clock.' +
-    '\n\nCut to <image3> as the signal changes. Hold on the empty tracks until the steam clears.';
+    '\n\nMatch the low winter light of <Picture 2>. A porter crosses the foreground, briefly obscuring the station clock.' +
+    '\n\nCut to <Picture 3> as the signal changes. Hold on the empty tracks until the steam clears.';
   await page.evaluate(
     (value) =>
       localStorage.setItem(

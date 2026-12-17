@@ -215,7 +215,11 @@ describe('Chat resolution ownership', () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     for (const workflow of workflows)
       expect(prepareToolRequest({ ...context, workflow }, creation(workflow)).output.size).toBe(
-        workflow.endsWith('video') ? '768p' : 'image-768',
+        workflow.endsWith('video')
+          ? '768p'
+          : workflow === 'image-to-image'
+            ? 'edit-9mp'
+            : 'image-768',
       );
   });
   it('preserves manual overrides through prompt, settings, and source edits without mutating the original', () => {
@@ -225,7 +229,14 @@ describe('Chat resolution ownership', () => {
         created = prepareToolRequest(c, creation(workflow));
       const original = imageRequest({
           ...created,
-          output: { ...created.output, size: workflow.endsWith('video') ? '480p' : '2mp' },
+          output: {
+            ...created.output,
+            size: workflow.endsWith('video')
+              ? '480p'
+              : workflow === 'image-to-image'
+                ? 'edit-16mp'
+                : '2mp',
+          },
         }),
         copy = structuredClone(original);
       const edits: Record<string, unknown>[] = [
@@ -352,7 +363,7 @@ it('accepts video lengths of 5 to 15 whole seconds and tells Chat how to fix any
     next_action: 'Correct these fields and retry create_request. No request was created.',
   });
 });
-it('checks the image editing gallery again on the server: up to 10 images, no videos', () => {
+it('checks the image editing gallery again on the server: up to 16 images, no videos', () => {
   const image = (id: string, role = 'reference', kind = 'image') => ({
     id,
     asset_id: id,
@@ -365,12 +376,12 @@ it('checks the image editing gallery again on the server: up to 10 images, no vi
       mode: 'sfw',
       prompt: 'Synthetic edit.',
       references,
-      output: { aspect: 'source', size: 'image-768' },
+      output: { aspect: 'source', size: 'edit-4mp' },
     });
-  const references = Array.from({ length: 9 }, (_, index) => image(`ref${index}`));
-  expect(edit(image('source', 'source'), ...references).references).toHaveLength(10);
+  const references = Array.from({ length: 15 }, (_, index) => image(`ref${index}`));
+  expect(edit(image('source', 'source'), ...references).references).toHaveLength(16);
   expect(() => edit(image('source', 'source'), ...references, image('extra'))).toThrow(
-    'Choose a source image and up to 9 reference images.',
+    'Choose a source image and up to 15 reference images.',
   );
   expect(() => edit(image('source', 'source'), image('clip', 'reference', 'video'))).toThrow(
     'Choose a valid, distinct image input.',

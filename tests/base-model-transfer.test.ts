@@ -209,7 +209,7 @@ it.each([true, false])(
             workspace_id: 'workspace',
             state: 'preparing',
             worker_class: 'image',
-            runtime_revision: 'seed-pool-v1',
+            runtime_revision: 'seed-pool-v2',
             preparation: { phase: 'preparing' },
           }),
         );
@@ -290,7 +290,7 @@ it('cancels a real tus upload without deleting its remote partial bytes', async 
           workspace_id: 'workspace',
           state: 'preparing',
           worker_class: 'image',
-          runtime_revision: 'seed-pool-v1',
+          runtime_revision: 'seed-pool-v2',
           preparation: { phase: 'preparing' },
         }),
       );

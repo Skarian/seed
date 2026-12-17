@@ -43,7 +43,7 @@ def adapter(data=b"adapter", routes=None):
     }
 
 
-def test_roles_have_disjoint_pinned_base_assets(monkeypatch, tmp_path):
+def test_roles_share_only_the_pinned_h3_encoder(monkeypatch, tmp_path):
     image, video = role_models("image"), role_models("video")
     assert not set(x["path"] for x in image) & set(x["path"] for x in video)
     assert len(image) == 3 and len(video) == 5
@@ -51,6 +51,12 @@ def test_roles_have_disjoint_pinned_base_assets(monkeypatch, tmp_path):
     monkeypatch.setenv("SEED_WORKER_CLASS", "image")
     assert identity()["worker_class"] == "image" and identity()["protocol_version"] == 2
     manifest(tmp_path, image + [adapter()])
+    edit = json.loads(Path(__file__).with_name("models-edit.json").read_text())
+    assert len(edit) == 3 and [x for x in edit if x in video] == [
+        x for x in video if x["path"].startswith("text_encoders/")
+    ]
+    manifest(tmp_path, image + edit)
+
     for bad in (video, image[:-1], image + [adapter(routes=["ref"])]):
         with pytest.raises(ValueError):
             manifest(tmp_path, bad)
@@ -201,20 +207,6 @@ def test_download_rejects_non_adapter_even_with_matching_hash(tmp_path):
     assert result["ready"] is False and result["error_type"] == "AdapterValidationError"
     assert "LoRA/LoKR" in result["error"]
     assert not locations(tmp_path, item)[0].exists()
-
-
-def test_qwen_lock_has_real_complete_weights_and_no_floating_revision():
-    value = json.loads(Path(__file__).with_name("qwen-model.json").read_text())
-    assert len(value["revision"]) == 40
-    assert value["total_bytes"] == sum(item["size"] for item in value["files"])
-    assert 17_000_000_000 < value["total_bytes"] < 18_000_000_000
-    for component in ("diffusion_models", "text_encoders", "vae"):
-        assert any(
-            item["path"].startswith(component + "/")
-            and item["path"].endswith(".safetensors")
-            and item["size"] > 1_000_000
-            for item in value["files"]
-        )
 
 
 @pytest.mark.parametrize(

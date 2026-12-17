@@ -172,6 +172,39 @@ test('removing an edit in another tab leaves the edited text as a draft', async 
   await expect(queued).toHaveCount(0);
 });
 
+test('typing during Send survives chat creation and a failed send restores the draft', async ({
+  page,
+  seed,
+}) => {
+  seed.chat.say({ text: 'Received' });
+  await page.goto('/chat');
+  const first = gate(),
+    editor = composer(page);
+  await page.route(
+    '**/chats/*/messages*',
+    async (route) => {
+      await first.wait;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await send(page, 'First message');
+    await expect(editor).toHaveText('');
+    await expect(editor).toBeFocused();
+    await page.keyboard.type('Next draft');
+  } finally {
+    first.release();
+  }
+  await expect(page.getByText('Received', { exact: true })).toBeVisible();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveText('Next draft');
+  await page.route('**/chats/*/messages*', (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await send(page);
+  await expect(page.getByText(/Couldn.t send/)).toBeVisible();
+  await expect(editor).toHaveText('Next draft');
+});
+
 test('send a two-line chat message', async ({ page, seed, hasTouch }) => {
   seed.chat.say({ text: 'Received both lines.' });
   await page.goto('/chat');

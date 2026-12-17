@@ -104,7 +104,7 @@ function fixture() {
           kind: r.kind,
           role: r.role,
         })),
-        output: { aspect: 'source', size: 'image-768' },
+        output: { aspect: 'source', size: 'edit-4mp' },
       },
       prepared,
       outputs: [],
@@ -175,7 +175,7 @@ it('deletes ordinary Library originals, both thumbnail sizes and their prepared 
   }
 });
 
-it('retains a shared Qwen copy until its last live source is deleted', async () => {
+it('retains a shared H3 copy until its last live source is deleted', async () => {
   const f = fixture();
   try {
     await f.image('one');
@@ -296,7 +296,7 @@ it.each(['queued', 'running', 'blocked', 'needs_attention', 'cancel_requested'] 
 
 it('protects a cancelled job until its real upload task unwinds', async () => {
   const f = fixture(),
-    fake = fakePool(f.db, f.paths),
+    fake = fakePool(f.db, f.paths, 'RTX 5090'),
     jobs = new Jobs(f.db, f.paths, fake.pool),
     held = gate(),
     entered = gate();
@@ -316,7 +316,7 @@ it('protects a cancelled job until its real upload task unwinds', async () => {
         seed: '42',
         count: 1,
         references: [f.ref('photo')],
-        output: { aspect: 'source', size: 'image-768' },
+        output: { aspect: 'source', size: 'edit-4mp' },
       },
       'cache-inflight-fixture',
     );

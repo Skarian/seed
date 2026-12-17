@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Mode } from '../shared/contracts/common.js';
 import type { InputReference } from '../shared/contracts/generation.js';
+import { MAX_EDIT_IMAGES } from '../shared/workflows.js';
 import { displayLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
 import { api } from './api.js';
 import type { AssetNote } from '../shared/contracts/library.js';
@@ -42,8 +43,8 @@ export type InputItem = {
 export type InputSource = File | { id: string; name: string };
 
 function limitReason(list: InputItem[], item: InputItem, editing: boolean) {
-  if (editing && (item.kind !== 'image' || list.length >= 10))
-    return 'Choose a source image and up to 9 reference images.';
+  if (editing && (item.kind !== 'image' || list.length >= MAX_EDIT_IMAGES))
+    return `Choose a source image and up to ${MAX_EDIT_IMAGES - 1} reference images.`;
   if (
     !editing &&
     (list.length >= 12 ||

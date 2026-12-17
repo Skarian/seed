@@ -8,8 +8,8 @@ import {
   executionRoute,
   isVideoWorkflow,
   loraRoute,
-  QWEN_PROFILE,
-  QWEN_SETTINGS,
+  H3_EDIT_PROFILE,
+  H3_EDIT_SETTINGS,
 } from '../../shared/workflows.js';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest as digest } from '../core/runtime.js';
@@ -335,8 +335,8 @@ function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof Work
   const edit =
     job.request.workflow === 'image-to-image'
       ? {
-          runtime_profile: QWEN_PROFILE,
-          runtime_settings: QWEN_SETTINGS,
+          runtime_profile: H3_EDIT_PROFILE,
+          runtime_settings: H3_EDIT_SETTINGS,
           source_asset_id: job.request.references?.find((r) => r.role === 'source')?.asset_id,
           input_asset_ids: job.request.references?.map((r) => r.asset_id),
           resolved_width: job.prepared?.[0]?.width,

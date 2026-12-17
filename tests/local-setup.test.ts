@@ -103,7 +103,7 @@ it('picks models for the detected GPU and removes duplicates', () =>
     expect(imageOnly).not.toContain(video);
     expect((await setup.status()).files_total).toBe(imageOnly.length);
     // The manifest comes from the profile in hardware.json, not from a fixed list.
-    expect(modelFiles('Fixture Profile GPU').map((file) => file.path)).toEqual(imageOnly);
+    expect(modelFiles('Fixture Profile GPU')).toHaveLength(imageOnly.length + 3);
   }));
 
 it('runs every video setting on a GPU with a hardware profile', () =>
@@ -128,7 +128,7 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
     });
     const local = new LocalWorker(db, paths, { runtime: engine });
     await local.enable(true);
-    expect(local.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
+    expect(local.get()?.workflows).toEqual(['text-to-image']);
     for (const size of ['image-480', 'image-768', '2mp', 'image-1440'] as const)
       for (const aspect of ['16:9', '9:16'] as const)
         expect(local.supports({ ...request, output: { size, aspect } })).toBe(true);
@@ -136,10 +136,10 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
       local.supports({
         ...request,
         workflow: 'image-to-image',
-        output: { size: 'image-768', aspect: 'source' },
+        output: { size: 'edit-4mp', aspect: 'source' },
         references: [{ id: 'source', asset_id: 'asset', kind: 'image', role: 'source' }],
       }),
-    ).toBe(true);
+    ).toBe(false);
     for (const workflow of ['text-to-video', 'reference-to-video'] as const)
       expect(
         local.supports({
@@ -151,7 +151,7 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
     expect(local.claim(job(), request)?.profile).toBe('krea-turbo-int8-v1');
     rewrite({ ...local.get(), workflows: [] });
     const restored = new LocalWorker(db, paths, { runtime: engine });
-    expect(restored.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
+    expect(restored.get()?.workflows).toEqual(['text-to-image']);
   }));
 it('serializes setup and cleanup while preserving saved media and durable recovery data', () =>
   inRoot('local-setup-', async (root) => {

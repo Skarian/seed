@@ -11,7 +11,10 @@ import { Button, Empty, Field, Loading, Notice, Select, TextInput, cx, useNow } 
 type Filters = { region: string; ceiling: string; sort: OfferSort; gpuTypes: string[] };
 const defaults: Filters = { region: 'all', ceiling: '', sort: 'price', gpuTypes: [] };
 const roles = {
-  image: { label: 'Image worker', hint: 'Krea generation · Qwen editing' },
+  image: {
+    label: 'Image worker',
+    hint: 'Krea generation · H3 editing on RTX 5090 or RTX PRO 6000',
+  },
   video: { label: 'Video worker', hint: 'H3 videos · references and native audio' },
 };
 

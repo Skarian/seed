@@ -80,7 +80,7 @@ it('skips active inputs and unfinished outputs, and updates completed owners', a
         count: 1,
         seed: '42',
         references: [{ id: 'input', asset_id: 'input', kind: 'image', role: 'source' }],
-        output: { aspect: 'source', size: 'image-768' },
+        output: { aspect: 'source', size: 'edit-4mp' },
       },
       outputs: state === 'completed' ? ['first', 'second'] : ['saving'],
       created_at: time,
