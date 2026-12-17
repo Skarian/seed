@@ -191,11 +191,13 @@ test('typing during Send survives chat creation and a failed send restores the d
   try {
     await send(page, 'First message');
     await expect(editor).toHaveText('');
-    await editor.pressSequentially('Next draft');
+    await expect(editor).toBeFocused();
+    await page.keyboard.type('Next draft');
   } finally {
     first.release();
   }
   await expect(page.getByText('Received', { exact: true })).toBeVisible();
+  await expect(editor).toBeFocused();
   await expect(editor).toHaveText('Next draft');
   await page.route('**/chats/*/messages*', (route) => route.fulfill({ status: 503 }), { times: 1 });
   await send(page);

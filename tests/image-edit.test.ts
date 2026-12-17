@@ -68,7 +68,7 @@ it('Chat uses image handles, preserves the source during reordering and rejects 
     },
   );
   expect(previous.prompt).toBe('Change <Picture 1> using <Picture 2>.');
-  expect(previous.output).toEqual({ aspect: 'source', size: 'edit-4mp' });
+  expect(previous.output).toEqual({ aspect: 'source', size: 'edit-9mp' });
   const changed = prepareToolRequest(
     { workflow: 'image-to-image', mode: 'sfw', assets, previous, referenceMode: 'stable' },
     { request_id: 'card', inputs: [{ id: 'input2' }, { id: 'input1' }] },

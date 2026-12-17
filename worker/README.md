@@ -24,7 +24,7 @@ and its VRAM and RAM needs. `5090` covers local and rented RTX 5090s;
 they can diverge by editing that file. Only these two GPUs are offered for video.
 
 Image workers download Krea 2 Turbo (19 GB). On an RTX 5090 or RTX PRO 6000
-they also download MiniMax H3 Image and its encoder (38 GB). Local setup
+with the RAM required by its hardware profile, they also download MiniMax H3 Image and its encoder (38 GB). Local setup
 shares the encoder with video. Editing follows the [ComfyUI template](https://github.com/Comfy-Org/workflow_templates/blob/1e877c8e3544b1e499fcaeb6c03bcc7778ee4d4a/templates/image_minimax_h3_image_edit.json)
 with the shared NVFP4 encoder and no prompt expander.
 

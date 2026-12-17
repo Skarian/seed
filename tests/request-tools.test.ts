@@ -218,7 +218,7 @@ describe('Chat resolution ownership', () => {
         workflow.endsWith('video')
           ? '768p'
           : workflow === 'image-to-image'
-            ? 'edit-4mp'
+            ? 'edit-9mp'
             : 'image-768',
       );
   });
@@ -234,7 +234,7 @@ describe('Chat resolution ownership', () => {
             size: workflow.endsWith('video')
               ? '480p'
               : workflow === 'image-to-image'
-                ? 'edit-9mp'
+                ? 'edit-16mp'
                 : '2mp',
           },
         }),

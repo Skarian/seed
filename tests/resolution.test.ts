@@ -20,7 +20,11 @@ it('offers the approved catalog and keeps legacy sizes valid only for saved requ
   expect(isResolutionSize('image-to-image', '2mp')).toBe(false);
   expect(isResolutionSize('text-to-image', '1mp')).toBe(true);
   expect(isResolutionSize('text-to-video', '0.5mp', true)).toBe(false);
-  expect(isResolutionSize('image-to-image', 'edit-9mp', true)).toBe(true);
+  expect(sizeChoices('image-to-image').map((p) => p.id)).toEqual([
+    'edit-4mp',
+    'edit-9mp',
+    'edit-16mp',
+  ]);
   expect(isResolutionSize('image-to-image', '480p', true)).toBe(false);
   expect(isResolutionSize('text-to-video', null, true)).toBe(false);
 });
@@ -77,7 +81,7 @@ it('starts all fresh workflows with the common baseline, leaving saved selection
       workflow.includes('video')
         ? '768p'
         : workflow === 'image-to-image'
-          ? 'edit-4mp'
+          ? 'edit-9mp'
           : 'image-768',
     );
   expect(
@@ -89,17 +93,17 @@ it('starts all fresh workflows with the common baseline, leaving saved selection
 
 it('keeps image-edit size through ordinary patches and draft restoration', () => {
   const request = patchGeneration(emptyDraft('image-to-image').request, {
-    output: { aspect: 'source', size: 'edit-9mp' },
+    output: { aspect: 'source', size: 'edit-16mp' },
   });
   expect(patchGeneration(request, { prompt: 'edit' }).output).toEqual({
     aspect: 'source',
-    size: 'edit-9mp',
+    size: 'edit-16mp',
   });
   expect(
     restoreDrafts({ 'image-to-image': { request, sourceJob: 'original' } })['image-to-image'],
   ).toMatchObject({
     sourceJob: 'original',
-    request: { output: { aspect: 'source', size: 'edit-9mp' } },
+    request: { output: { aspect: 'source', size: 'edit-16mp' } },
   });
   expect(
     restoreDrafts({

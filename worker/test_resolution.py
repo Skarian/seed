@@ -34,7 +34,7 @@ def test_approved_and_legacy_sizes_work_without_qualification(monkeypatch, flag)
         "1mp",
     ]
     assert [entry["id"] for entry in size_choices("video")] == ["480p", "768p"]
-    assert len(size_choices("edit")) == (3 if flag == "1" else 1)
+    assert [entry["id"] for entry in size_choices("edit")] == ["edit-4mp", "edit-9mp", "edit-16mp"]
 
 
 @pytest.mark.parametrize(
@@ -83,11 +83,11 @@ def test_edit_inputs(tmp_path, monkeypatch, count):
 def test_edit_canvas(monkeypatch):
     monkeypatch.setenv("SEED_QUALIFY_RESOLUTIONS", "0")
     validate_canvas("edit", 2912, 1440)
-    for dims in [(3072, 3072), (512, 513), (32, 512), (0, 0)]:
+    validate_canvas("edit", 3072, 3072)
+    validate_canvas("edit", 4096, 4096)
+    for dims in [(4160, 4160), (512, 513), (32, 512), (0, 0)]:
         with pytest.raises(ValueError):
             validate_canvas("edit", *dims)
-    monkeypatch.setenv("SEED_QUALIFY_RESOLUTIONS", "1")
-    validate_canvas("edit", 4096, 4096)
 
 
 @pytest.mark.asyncio
