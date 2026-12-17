@@ -34,6 +34,7 @@ import { Button, IconButton, Notice, Spinner, icons, toast } from './ui.js';
 // they are approved. The view is keyed by chat, so switching chats starts clean.
 
 let unsaved = '';
+let focusedDraft: string | undefined;
 
 export function Chat({ chatId }: { chatId?: string }) {
   const mode = useMode();
@@ -220,12 +221,13 @@ function ComposerBar(props: BarProps) {
   const latest = useRef(raw);
   const text = displayMentions(raw);
   const { body, requests } = requestAttachments(chat, text);
+  const [initialLength] = useState(body.length);
   useLayoutEffect(() => {
-    if (editing)
-      composer.current?.focus(
-        requestAttachments(undefined, displayMentions(editing.text)).body.length,
-      );
-  }, [editing, composer]);
+    if (editing || (chatId && focusedDraft === chatId)) {
+      focusedDraft = undefined;
+      composer.current?.focus(initialLength);
+    }
+  }, [editing, composer, chatId, initialLength]);
   const prefix = requests.map((item) => item.token + ' ').join('');
   const mentions = useMentions(chat, inputs, text, props.onOpen, requests, draft.branch);
   const reasoning = chat?.reasoning ?? local.reasoning;
@@ -241,6 +243,7 @@ function ComposerBar(props: BarProps) {
       }
       if (!id) return;
       if (!chatId) {
+        if (document.activeElement?.id === 'chat-message') focusedDraft = id;
         remembered.set(`draft.${id}`, latest.current);
         unsaved = '';
       }
@@ -268,16 +271,15 @@ function ComposerBar(props: BarProps) {
     if (chatId) remembered.set(draftKey, next);
     else unsaved = next;
   }
-  const held =
-    send.busy ||
-    send.stopping ||
-    inputs.busy ||
-    (draft.pending && !draft.branch) ||
-    connection.state !== 'online';
-  const ready = !held && configured && send.hasContent && !mentions.missing;
+  const busy = send.busy || send.stopping || inputs.busy || (draft.pending && !draft.branch);
+  const ready =
+    !busy && connection.state === 'online' && configured && send.hasContent && !mentions.missing;
   function submit() {
     if (!ready) return;
-    if (!editing) write('');
+    if (!editing) {
+      write('');
+      composer.current?.focus(0);
+    }
     void send.submit(reasoning, draft.branch, mentions.binding);
   }
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;

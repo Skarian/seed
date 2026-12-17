@@ -34,7 +34,7 @@ Start with a description. Choose a composition and make a single image or a batc
 
 ### Image to image · MiniMax H3 Image (INT8 ConvRot)
 
-Start with an image and describe the change. Adjust the camera angle, replace a color, or add reference images to guide the edit.
+Start with an image and describe the change. Adjust the camera angle, replace a color, or add reference images to guide the edit. Choose 4, 9, or 16 MP per request. The default is 9 MP, and Seed never enlarges a smaller source.
 
 ### Text to video · MiniMax H3 (pruned INT8 ConvRot)
 
