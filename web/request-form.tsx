@@ -286,7 +286,7 @@ export function RequestForm(props: FormProps) {
   const { request, onChange, inputs } = props;
   const editing = request.workflow === 'image-to-image';
   const references = inputs?.map(({ role }) => ({ role }));
-  const route = !editing && loraRoute({ workflow: request.workflow, references });
+  const route = loraRoute({ workflow: request.workflow, references });
   return (
     <div className="grid grid-cols-2 items-start gap-x-3 gap-y-4">
       {!editing && (
@@ -314,14 +314,12 @@ export function RequestForm(props: FormProps) {
       />
       {isVideoWorkflow(request.workflow) && <VideoFields request={request} onChange={onChange} />}
       <Seed request={request} onChange={(seed) => onChange({ seed })} />
-      {route && (
-        <LoraPicker
-          mode={request.mode}
-          route={route}
-          value={request.loras ?? []}
-          onChange={(loras) => onChange({ loras })}
-        />
-      )}
+      <LoraPicker
+        mode={request.mode}
+        route={route}
+        value={request.loras ?? []}
+        onChange={(loras) => onChange({ loras })}
+      />
     </div>
   );
 }

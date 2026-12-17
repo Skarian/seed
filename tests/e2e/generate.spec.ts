@@ -130,28 +130,41 @@ test('create a video with sound, then pick a frame from it', async ({ page, seed
   ).toBeVisible();
 });
 
-test('use an imported LoRA at a chosen strength', async ({ page, seed }) => {
-  await seed.importLora();
-  await seed.rent('image');
-  await expectWorkerStatus(page, '1 ready');
-  await page.reload();
-  const loras = page.getByRole('group', { name: /LoRAs/ });
-  await loras.getByRole('checkbox', { name: /Watercolor study/ }).check();
-  await expect(loras.getByRole('spinbutton')).toHaveValue('0.8');
-  await loras.getByRole('spinbutton').fill('1.2');
-  await prompt(page).fill('A watercolor harbour');
+for (const route of ['image', 'edit'] as const)
+  test(`use an imported ${route} LoRA at a chosen strength`, async ({ page, seed }) => {
+    await seed.importLora(route);
+    await seed.rent('image');
+    await expectWorkerStatus(page, '1 ready');
+    await page.reload();
+    if (route === 'edit') await clickInSidebar(page, 'Image to image');
+    const loras = page.getByRole('group', { name: /LoRAs/ });
+    await loras.getByRole('checkbox', { name: /Watercolor study/ }).check();
+    await expect(loras.getByRole('spinbutton')).toHaveValue('0.8');
+    await loras.getByRole('spinbutton').fill('1.2');
+    await prompt(page).fill('A watercolor harbour');
 
-  // The chosen strength is part of the draft, so a reload keeps it.
-  await page.reload();
-  await expect(loras.getByRole('checkbox', { name: /Watercolor study/ })).toBeChecked();
-  await expect(loras.getByRole('spinbutton')).toHaveValue('1.2');
-  const sent = page.waitForRequest(
-    (request) => request.method() === 'POST' && request.url().endsWith('/api/v1/jobs'),
-  );
-  await page.getByRole('button', { name: 'Create image ↗' }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ loras: [{ scale: 1.2 }] });
-  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
-});
+    // The chosen strength is part of the draft, so a reload keeps it.
+    await page.reload();
+    if (route === 'edit') {
+      await clickInSidebar(page, 'Image to image');
+      await seed.saveImages(1);
+      await page.getByRole('button', { name: 'Gallery' }).click();
+      await page.getByRole('button', { name: 'Select Saved 1' }).click();
+      await page.getByRole('button', { name: 'Select (1)' }).click();
+      await page
+        .getByRole('dialog', { name: 'Describe assets' })
+        .getByRole('button', { name: 'Save', exact: true })
+        .click();
+    }
+    await expect(loras.getByRole('checkbox', { name: /Watercolor study/ })).toBeChecked();
+    await expect(loras.getByRole('spinbutton')).toHaveValue('1.2');
+    const sent = page.waitForRequest(
+      (request) => request.method() === 'POST' && request.url().endsWith('/api/v1/jobs'),
+    );
+    await page.getByRole('button', { name: 'Create image ↗' }).click();
+    expect((await sent).postDataJSON()).toMatchObject({ loras: [{ scale: 1.2 }] });
+    await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+  });
 
 test('a lost reply is checked as the same submission, so it makes one job', async ({
   page,

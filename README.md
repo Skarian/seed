@@ -58,11 +58,11 @@ Use **Pick Frame** in any video preview to save a still to Library and use it in
 
 ## Import LoRAs from Civitai
 
-Add a specific subject or style with a compatible **Krea 2** or **MiniMax H3** LoRA. In **Admin → LoRAs**, paste a Civitai link, choose a version, and select the workflows it should support. Give it a useful description, trigger words, and a default strength so Chat knows when and how to use it.
+Add a specific subject or style with a compatible **Krea 2**, **MiniMax H3 Image** or **MiniMax H3** LoRA. In **Admin → LoRAs**, paste a Civitai link, choose a version, and select the workflows it should support. Give it a useful description, trigger words, and a default strength so Chat knows when and how to use it.
 
 ![The real Add from Civitai interface in Seed.](docs/assets/readme/civitai-import.webp)
 
-Choose imported LoRAs in Generate or let the Chat agent select them. New workers download your enabled LoRAs when they start, so launch a new worker after adding one. H3 image editing uses reference images and does not support LoRAs.
+Choose imported LoRAs in Generate or let the Chat agent select them. New workers download your enabled LoRAs when they start, so launch a new worker after adding one. For edits, use LoRAs tagged **MiniMax H3 Image**. The **MiniMax H3** tag is for video.
 
 ## Use this PC
 

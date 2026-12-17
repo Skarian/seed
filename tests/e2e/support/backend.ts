@@ -149,16 +149,16 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
         max_hourly: offer.hourly,
       });
     },
-    /** Imports the fake Civitai Krea 2 LoRA "Watercolor study" and waits until it is usable. */
-    async importLora() {
+    /** Imports the fake Civitai LoRA "Watercolor study" and waits until it is usable. */
+    async importLora(route: 'image' | 'edit' = 'image') {
       await this.api('POST', '/api/v1/admin/loras/import', {
         name: 'Watercolor study',
         description: 'Soft washes and paper texture. Use 0.8 for landscapes.',
         default_scale: 0.8,
         trigger_words: ['watercolor'],
         mode: 'sfw',
-        version_id: 10,
-        files: [{ file_id: 20, route: 'image' }],
+        version_id: route === 'edit' ? 12 : 10,
+        files: [{ file_id: 20, route }],
       });
       for (let tries = 0; tries < 100; tries++) {
         const { items } = await this.api<{ items: Array<{ name: string }> }>(

@@ -70,7 +70,7 @@ export function graphFor(
   hardware?: HardwareProfile,
 ): Graph {
   if (request.workflow === 'image-to-image')
-    return editGraph(request, id, seed, references, hardware);
+    return editGraph(request, id, seed, loras, references, hardware);
   if (request.workflow !== 'text-to-image')
     return videoGraph(request, id, seed, loras, references, hardware);
   const { size, aspect } = request.output;
@@ -95,12 +95,14 @@ function editGraph(
   request: GenerationRequest,
   id: string,
   seed: string,
+  loras: GraphLora[],
   refs: PreparedReference[],
   hardware?: HardwareProfile,
 ): Graph {
   if (!hardware) throw Error('Editing needs a hardware profile.');
   const { models } = hardware;
-  const source = refs[0];
+  const source = refs[0],
+    chain = loraChain(loras, '1');
   if (source?.role !== 'source' || !source.width || !source.height)
     throw Error('A prepared source image is required.');
   // Nodes 100 onward load the source and then each reference image.
@@ -124,7 +126,8 @@ function editGraph(
       ...imageInputs,
     }),
     '5': node('ConditioningZeroOut', { conditioning: ['4', 0] }),
-    ...sampleImage(id, seed, 6, ['1', 0], ['5', 0], ['4', 1]),
+    ...chain.nodes,
+    ...sampleImage(id, seed, 6, chain.model, ['5', 0], ['4', 1]),
     ...images,
   };
 }

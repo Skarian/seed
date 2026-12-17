@@ -75,7 +75,13 @@ const fileHash = (file: CivitaiFile) =>
   isRecord(file.hashes) && typeof file.hashes.SHA256 === 'string' ? file.hashes.SHA256 : '';
 const validId = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
 const familyOf = (base: string): LoraFamily | null =>
-  /krea[ -]?2/i.test(base) ? 'krea2' : /minimax.*h3|\bh3\b/i.test(base) ? 'h3' : null;
+  /h3[ _-]?image/i.test(base)
+    ? 'h3image'
+    : /krea[ -]?2/i.test(base)
+      ? 'krea2'
+      : /minimax.*h3|\bh3\b/i.test(base)
+        ? 'h3'
+        : null;
 export function civitaiLocation(raw: unknown) {
   if (typeof raw !== 'string') throw Error('Paste a Civitai model or model-version URL.');
   let url: URL;
@@ -285,7 +291,9 @@ export class LoraImports {
     if (version.id !== version_id) throw Error('Civitai returned a different model version.');
     const [preview] = this.preview(version.model, version.modelId, [version]).versions;
     if (!preview?.family)
-      throw Error('This model is not supported. Choose a Krea 2 or MiniMax H3 LoRA.');
+      throw Error(
+        'This model is not supported. Choose a Krea 2, MiniMax H3 Image or MiniMax H3 LoRA.',
+      );
     const selected = mappings(check(ImportFiles, body, unmapped).files, preview.family);
     const files = selected.map((mapping) => {
       const file = entries(CivitaiFile, version.files).find(

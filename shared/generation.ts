@@ -12,7 +12,6 @@ export function patchGeneration(
       ...fields,
       workflow: 'image-to-image',
       output: { aspect: 'source', size: isEditSize(size) ? size : request.output.size },
-      loras: undefined,
       audio: undefined,
       steps: undefined,
       detail: undefined,

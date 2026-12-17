@@ -55,7 +55,7 @@ def test_roles_share_only_the_pinned_h3_encoder(monkeypatch, tmp_path):
     assert len(edit) == 3 and [x for x in edit if x in video] == [
         x for x in video if x["path"].startswith("text_encoders/")
     ]
-    manifest(tmp_path, image + edit)
+    manifest(tmp_path, image + edit + [adapter(routes=["edit"])])
 
     for bad in (video, image[:-1], image + [adapter(routes=["ref"])]):
         with pytest.raises(ValueError):

@@ -106,7 +106,7 @@ def validate_role_manifest(entries):
         raise ValueError(
             "Manifest must contain exactly the pinned base assets for this worker class"
         )
-    allowed = {"image"} if role == "image" else {"fl", "ref"}
+    allowed = {"image", "edit"} if role == "image" else {"fl", "ref"}
     if any(not set(item.get("routes", [])).issubset(allowed) for item in entries):
         raise ValueError("Adapter mapping does not match this worker class")
 

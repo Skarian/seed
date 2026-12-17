@@ -1,4 +1,5 @@
 import { Type, type Static } from 'typebox';
+import { LoraRoute } from './loras.js';
 import { Closed, maybe, Nullable, optional } from './common.js';
 
 export const WorkerClass = Type.Enum(['image', 'video']);
@@ -83,7 +84,7 @@ export type LaunchRequest = Static<typeof LaunchRequest>;
 export const InstalledLora = Type.Object({
   id: Type.String(),
   revision: Type.String(),
-  route: Type.Enum(['image', 'fl', 'ref']),
+  route: LoraRoute,
   name: Type.String(),
   filename: Type.String(),
   sha256: Type.String(),

@@ -8,6 +8,7 @@ import { cancelIntent } from '../core/db.js';
 import { LocalRuntime, type StopOutcome } from './runtime.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { Capabilities } from '../worker/contracts.js';
+import { workerClassFor } from '../../shared/pool.js';
 import { executionProfile, loraRoute } from '../../shared/workflows.js';
 import { Loras } from '../loras/loras.js';
 import * as local from './record.js';
@@ -89,13 +90,12 @@ export class LocalWorker {
   private selectedSources(request: GenerationRequest) {
     if (!request.loras?.length) return [];
     const route = loraRoute(request),
-      available = this.loras.manifestSources(route === 'image' ? 'image' : 'video');
+      available = this.loras.manifestSources(workerClassFor(request.workflow));
     return request.loras.map((s) =>
       available.find((a) => a.route === route && a.id === s.id && a.revision === s.revision),
     );
   }
   supports(request: GenerationRequest) {
-    if (request.loras?.length && request.workflow === 'image-to-image') return false;
     if (this.selectedSources(request).some((source) => !source)) return false;
     return Boolean(this.get()?.workflows.includes(request.workflow));
   }
@@ -135,7 +135,7 @@ export class LocalWorker {
       record.adapter_sources = sources.filter((source) => source !== undefined);
       record.adapters_ready = !record.adapter_sources.length;
       delete record.adapter_download;
-      record.worker_class = request.workflow.endsWith('image') ? 'image' : 'video';
+      record.worker_class = workerClassFor(request.workflow);
       record.profile = executionProfile(request);
       record.attempt_id = local.recordAttempt(this.db, job, record, this.now());
       record.current_job_id = job;

@@ -9,10 +9,10 @@ from worker.resolution import validate_canvas
 
 
 def validate_adapters(workspace, graph, selections, route):
-    if route not in ("image", "image-edit", "fl", "ref"):
+    if route not in ("image", "edit", "fl", "ref"):
         raise ValueError("Unknown workflow route")
     role = worker_class()
-    if role in ("image", "video") and (role == "image") != (route in ("image", "image-edit")):
+    if role in ("image", "video") and (role == "image") != (route in ("image", "edit")):
         raise ValueError("Workflow does not belong to this worker class")
     if not isinstance(selections, list) or len(selections) > 3:
         raise ValueError("Select up to three installed adapters")
@@ -21,19 +21,17 @@ def validate_adapters(workspace, graph, selections, route):
         for node in graph.values()
         if node.get("class_type", "").startswith("LoraLoader")
     }
-    if route == "image-edit" and (selections or chain):
-        raise ValueError("Image editing does not support adapters in this release")
-    canvas = graph.get("4" if route == "image-edit" else "6", {})
+    canvas = graph.get("4" if route == "edit" else "6", {})
     kind = {
         "image": "EmptyLatentImage",
-        "image-edit": "MiniMaxH3ImageConditioning",
+        "edit": "MiniMaxH3ImageConditioning",
         "fl": "MiniMaxH3ImageToVideo",
         "ref": "MiniMaxH3ReferenceToVideo",
     }[route]
     if canvas.get("class_type") != kind:
         raise ValueError("Invalid workflow canvas node")
     inputs = canvas.get("inputs", {})
-    if route == "image-edit":
+    if route == "edit":
         images = {k: v for k, v in inputs.items() if k.startswith("images.")}
         if not 1 <= len(images) <= 16 or any(
             images.get(f"images.image_{i + 1}") != [str(i + 100), 0]
@@ -42,7 +40,7 @@ def validate_adapters(workspace, graph, selections, route):
         ):
             raise ValueError("Choose one to sixteen input images")
     validate_canvas(
-        {"image": "image", "image-edit": "edit"}.get(route, "video"),
+        route if route in ("image", "edit") else "video",
         inputs.get("width"),
         inputs.get("height"),
     )

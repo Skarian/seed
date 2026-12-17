@@ -125,10 +125,7 @@ export class Jobs {
       const jobs = () => this.all().filter((j) => j.submission_id === previous.id);
       return { commit: () => ({ submission_id: previous.id, jobs: jobs() }) };
     }
-    const selected =
-      request.workflow === 'image-to-image'
-        ? []
-        : this.loras.resolve(request.loras, loraRoute(request), request.mode);
+    const selected = this.loras.resolve(request.loras, loraRoute(request), request.mode);
     if (selected.some((l) => !sourceReady(l.source)))
       throw Error('Reimport this LoRA in Admin so new workers can download its pinned source.');
     const { prepared, inputs } = await this.prepareInputs(request);

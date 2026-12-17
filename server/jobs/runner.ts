@@ -5,7 +5,6 @@ import sharp from 'sharp';
 import type { Static } from 'typebox';
 import {
   executionProfile,
-  executionRoute,
   isVideoWorkflow,
   loraRoute,
   H3_EDIT_PROFILE,
@@ -118,7 +117,7 @@ export class JobRunner {
     });
     const hardware = hardwareProfile(w.gpu);
     assignment(job).graph = graphFor(job.request, attempt, job.seed, loras, job.prepared, hardware);
-    assignment(job).submission = { route: executionRoute(job.request), loras };
+    assignment(job).submission = { route: loraRoute(job.request), loras };
     job.submission_pending = true;
     if (job.metrics) job.metrics.submitted_at = new Date().toISOString();
     this.store.settle(job, 'submitting');

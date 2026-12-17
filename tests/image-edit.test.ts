@@ -35,7 +35,6 @@ it('requires exactly one image source and rejects unsupported controls', () => {
     [{ references: [{ ...request.references[0], role: 'reference' }] }, oneSource],
     [{ audio: { output: 'silent' } }, 'Unsupported image editing setting.'],
     [{ output: { aspect: '16:9', size: 'image-768' } }, 'editing follows the source shape'],
-    [{ loras: [{ id: 'krea', revision: 'v1', scale: 1 }] }, 'does not support LoRAs'],
     [{ references: [{ ...request.references[0], framing: 'fill' }] }, invalidInput],
     [{ count: 0 }, 'Choose a quantity from 1 to 16.'],
     [{ seed: '9007199254740991', count: 2 }, 'Choose a valid seed or Random.'],
@@ -76,7 +75,10 @@ it('Chat uses image handles, preserves the source during reordering and rejects 
   expect(changed.references?.[0]?.role).toBe('source');
   expect(changed.prompt).toBe(previous.prompt);
   const schema = requestToolSchemas('image-to-image', 'sfw', true);
-  expect(schema.create.properties).not.toHaveProperty('loras');
+  expect(schema.create.properties).toHaveProperty('loras');
+  expect(requestToolSchemas('image-to-image', 'sfw', false).create.properties).not.toHaveProperty(
+    'loras',
+  );
   expect(schema.create.properties).not.toHaveProperty('duration_seconds');
   expect(() =>
     prepareToolRequest(
@@ -181,7 +183,7 @@ it('waits for an editing-capable worker, preserves alpha and saves results with 
     await f.settle();
     const complete = f.read(job.id);
     expect(complete.state).toBe('completed');
-    expect(f.worker.submit.mock.calls[0]?.[1].route).toBe('image-edit');
+    expect(f.worker.submit.mock.calls[0]?.[1].route).toBe('edit');
     const input = await sharp(f.preparedFile(job.id)).metadata();
     expect(input.hasAlpha).toBe(true);
     expect(f.jobs.media.get(complete.outputs[0] ?? '')?.metadata).toMatchObject({
@@ -252,10 +254,10 @@ it('routes Krea, quantity-four edits, and Krea again without leaking graph or se
     expect(batch.jobs.map((j) => j.seed)).toEqual(['42', '43', '44', '45']);
     expect(f.worker.submit.mock.calls.map((c) => c[1].route)).toEqual([
       'image',
-      'image-edit',
-      'image-edit',
-      'image-edit',
-      'image-edit',
+      'edit',
+      'edit',
+      'edit',
+      'edit',
       'image',
     ]);
     expect(f.pool.all()[0]?.state).toBe('ready');
@@ -345,7 +347,18 @@ it.each([1, 2, 10, 16])('wires %i ordered pictures into the H3 edit template', (
     width: 2048,
     height: 2048,
   }));
-  const graph = graphFor(imageRequest(request), 'job', '42', [], refs, hardwareProfile('RTX 5090'));
+  const hardware = hardwareProfile('RTX 5090');
+  const graph = graphFor(imageRequest(request), 'job', '42', [], refs, hardware);
+  const adapters = [0.6, 1.2].map((strength_model, i) => ({
+    filename: i + '.safetensors',
+    strength_model,
+    sha256: String(i),
+  }));
+  expect(graphFor(imageRequest(request), 'job', '42', adapters, refs, hardware)).toMatchObject({
+    '30': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], strength_model: 0.6 } },
+    '31': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['30', 0], strength_model: 1.2 } },
+    '7': { inputs: { model: ['31', 0] } },
+  });
   expect(graph).toMatchObject({
     '1': {
       class_type: 'UNETLoader',

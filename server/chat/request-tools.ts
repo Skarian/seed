@@ -299,7 +299,7 @@ export function requestTools(
         args,
       );
       const prior = operation === 'create' && allCards(current).at(-1);
-      if (prior && !Object.hasOwn(args, 'loras') && workflow !== 'image-to-image') {
+      if (prior && !Object.hasOwn(args, 'loras')) {
         const route = loraRoute(request),
           catalog = store.eligibleLoras(request.mode, workflow);
         request.loras = latest(prior).request.loras?.filter(({ id, revision }) =>

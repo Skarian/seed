@@ -74,10 +74,21 @@ def test_edit_inputs(tmp_path, monkeypatch, count):
         graph[str(100 + i)] = {"class_type": "LoadImage"}
         inputs[f"images.image_{i + 1}"] = [str(100 + i), 0]
     if 1 <= count <= 16:
-        adapters.validate_adapters(tmp_path, graph, [], "image-edit")
+        from worker.test_engine_jobs import install_adapters
+
+        root = tmp_path / "volume"
+        selections = install_adapters(tmp_path, routes=["edit"])
+        graph["30"] = {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {"lora_name": selections[0]["filename"], "strength_model": 0},
+        }
+        adapters.validate_adapters(root, graph, selections, "edit")
+        with pytest.raises(ValueError, match="chain"):
+            adapters.validate_adapters(root, graph, [], "edit")
+        del graph["30"]
         inputs["images.image_1"] = ["999", 0]
     with pytest.raises(ValueError):
-        adapters.validate_adapters(tmp_path, graph, [], "image-edit")
+        adapters.validate_adapters(tmp_path, graph, [], "edit")
 
 
 def test_edit_canvas(monkeypatch):
