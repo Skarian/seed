@@ -1,12 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { isOpen, type ChatDetails, type QueueEdit } from '../shared/contracts/chat.js';
 import { ApiError, errorText } from './api.js';
-import { remembered, useChatActions } from './chat-api.js';
+import { useChatActions } from './chat-api.js';
 import { requestToken } from './chat-cards.js';
 import type { Branch } from './chat-request.js';
 import { mentionPattern, workflowIn } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
-import { navigate } from './router.js';
 import { useMode } from './store.js';
 import { toast } from './ui.js';
 
@@ -76,7 +75,7 @@ export function useFollow(content: RefObject<HTMLElement | null>, signature: str
 export function useSend(
   chat: ChatDetails | undefined,
   inputs: Inputs,
-  done: (id: string) => void,
+  done: (id: string | undefined, failed?: boolean) => void,
   lost: () => void,
   text: string,
   editing?: QueueEdit,
@@ -137,10 +136,8 @@ export function useSend(
     } catch (error) {
       setSend({ state: 'failed', error: errorText(error) });
       if (error instanceof ApiError && error.status === 0) lost();
-      if (!created) return;
-      remembered.set(`draft.${created.id}`, text);
-      toast.error(errorText(error));
-      navigate(`/chat?chat=${encodeURIComponent(created.id)}`, { replace: true });
+      if (created) toast.error(errorText(error));
+      if (!editing && !resume) done(created?.id, true);
     }
   }
   async function stop() {
