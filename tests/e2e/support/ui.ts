@@ -155,7 +155,6 @@ export function gate() {
   return { wait, release };
 }
 
-/** Sends a chat message. The assistant picks the workflow unless a slash command names one. */
 export async function send(page: Page, text = '', workflow?: string) {
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   await composer.click();
@@ -166,6 +165,7 @@ export async function send(page: Page, text = '', workflow?: string) {
   }
   if (text) await composer.pressSequentially(text);
   await page.getByRole('button', { name: /^(Send|Steer)$/ }).click();
+  await expect(composer).toHaveText('');
 }
 
 // The strip may scroll internally. Its selected slot and the viewer chrome must fit on screen.
