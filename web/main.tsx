@@ -48,9 +48,7 @@ class Recovery extends Component<{ children: ReactNode }, { failed: boolean }> {
         <section role="alert" className="max-w-sm">
           <p className="text-sm font-semibold tracking-[-0.01em] text-accent-ink">Seed</p>
           <h1 className="mt-2 text-xl font-semibold">This screen couldn’t load</h1>
-          <p className="mt-2 text-muted">
-            Reload to try again. Your saved work is safe, and jobs continue in the background.
-          </p>
+          <p className="mt-2 text-muted">Jobs continue in the background.</p>
           <div className="mt-6 flex items-center gap-4">
             <button
               type="button"

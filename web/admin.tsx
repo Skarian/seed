@@ -140,10 +140,7 @@ function Credentials() {
   const data = settings.data;
   return (
     <>
-      <SectionHeading
-        title="Credentials"
-        description="Connect the services Seed uses. Keys are stored locally on this PC."
-      />
+      <SectionHeading title="Credentials" description="Keys are stored on this PC." />
       {settings.error && <Notice tone="danger">{settings.error.message}</Notice>}
       {data ? (
         <div className={cx(card, 'divide-y divide-line')}>
@@ -199,12 +196,7 @@ function Access() {
     },
   });
   const data = settings.data;
-  const heading = (
-    <SectionHeading
-      title="Access"
-      description="Open Seed on your network or through your own secure tunnel."
-    />
-  );
+  const heading = <SectionHeading title="Access" />;
   if (!data)
     return (
       <>
@@ -261,9 +253,7 @@ function Access() {
                 {dirty ? 'Unsaved changes' : saved ? 'Address saved' : 'Not set'}
               </Badge>
             </div>
-            <p className="mt-1 text-sm text-muted">
-              The HTTPS address for your tunnel. Your local address keeps working.
-            </p>
+            <p className="mt-1 text-sm text-muted">The HTTPS address for your tunnel.</p>
           </div>
           <div className="grid content-start gap-2">
             <TextInput
@@ -307,11 +297,7 @@ function Access() {
             </div>
             {save.error && <Result ok={false}>{save.error.message}</Result>}
             {save.isSuccess && (
-              <Result ok>
-                {save.variables === null
-                  ? 'Address removed. Your local address still works.'
-                  : 'Address saved. No restart needed.'}
-              </Result>
+              <Result ok>{save.variables === null ? 'Address removed.' : 'Address saved.'}</Result>
             )}
           </div>
         </form>

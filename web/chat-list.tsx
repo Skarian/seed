@@ -61,7 +61,7 @@ export function ChatDialogs() {
   return (
     <Confirm
       title="Delete chat?"
-      description="Generations already running or queued will finish, and everything they make stays in Library."
+      description="Running and queued generations still finish and save to Library."
       action="Delete chat"
       onClose={close}
       onConfirm={async () => {
@@ -102,9 +102,6 @@ export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: (
         </IconButton>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto">
-        {!items.length && (
-          <li className="px-2.5 py-1.5 text-sm text-subtle">Your chats will appear here.</li>
-        )}
         {items.map((item) => {
           const working = item.activity !== 'idle';
           const news = !working && unread(item);

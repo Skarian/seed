@@ -254,7 +254,7 @@ export function Stage({ media, error, asset, noun = 'file', ...props }: StagePro
       (asset?.error
         ? gone
           ? `This ${noun} is no longer available.`
-          : `Could not load this ${noun}. Please try again.`
+          : `Could not load this ${noun}.`
         : undefined);
     return (
       <div className="grid justify-items-center gap-3 text-white/70">

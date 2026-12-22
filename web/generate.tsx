@@ -94,10 +94,9 @@ function useEditImage(inputs: Inputs, start: (asset: Asset) => Promise<void>, op
 }
 
 function ResolutionNote({ resolution }: { resolution: ReturnType<typeof useResolution> }) {
-  const { status, family } = resolution;
+  const { status } = resolution;
   return (
     <>
-      Remembered for all {family} workflows.
       {status === 'saving' && ' Saving…'}
       {status === 'saved' && ' Saved.'}
       {status === 'error' && ' Selection not remembered. '}
@@ -304,7 +303,9 @@ export function Generate({
             reading={reading}
             resolution={{
               ready: resolution.ready,
-              note: <ResolutionNote resolution={resolution} />,
+              note: (resolution.status || resolution.failed) && (
+                <ResolutionNote resolution={resolution} />
+              ),
               choose: (size) => {
                 resolution.choose(size);
                 edit(outputPatch(request, { size }));
@@ -314,7 +315,6 @@ export function Generate({
           <Field label="Note">
             <TextInput
               maxLength={4000}
-              placeholder="Optional note for the generated assets"
               value={request.note ?? ''}
               onChange={(event) => edit({ note: event.target.value })}
             />

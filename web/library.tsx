@@ -128,11 +128,7 @@ function LibraryView({
           >
             {collection
               ? 'Select items in All media and choose Add to collection.'
-              : filter.favorites
-                ? 'Star items to see them here.'
-                : filter.kind === 'audio'
-                  ? 'Audio files you add appear here.'
-                  : 'Images and videos you create appear here.'}
+              : filter.favorites && 'Star items to see them here.'}
           </Empty>
         ) : (
           <div className="sm:px-6">

@@ -286,7 +286,7 @@ export function ThisPc() {
       {cleanup && (
         <Confirm
           title="Remove local GPU files?"
-          description={`This turns off This PC and removes ${cleanupText[cleanup]}. Setup will be required before using it again. Library outputs and recovery receipts are kept.`}
+          description={`This turns off This PC and removes ${cleanupText[cleanup]}. Setup will be required before using it again. Library files are kept.`}
           action="Remove files"
           onClose={() => setCleanup(null)}
           onConfirm={async () => {

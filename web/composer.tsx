@@ -147,11 +147,7 @@ function Picker(props: {
           role={unmatched ? 'alert' : undefined}
           className={cx('px-2.5 py-1.5 text-sm', unmatched ? 'text-danger' : 'text-muted')}
         >
-          {label !== 'Commands'
-            ? 'No matching inputs'
-            : unmatched
-              ? 'No matching command. Edit the command or press Escape to dismiss it.'
-              : 'No matching command'}
+          {label === 'Commands' ? 'No matching command' : 'No matching inputs'}
         </li>
       )}
     </ul>

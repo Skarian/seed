@@ -168,13 +168,11 @@ export function WorkersDialog() {
         summary?.active ? (
           <>
             {plural(summary.active, 'worker')} · {money(summary.hourly)}/hr ·{' '}
-            <span title="Estimated spend includes preparation and idle time. Provider charges may vary.">
+            <span title="Estimated spend includes preparation and idle time.">
               {spend(summary.estimated_spend)} spent
             </span>
           </>
-        ) : (
-          'Dedicated workers for your images and videos.'
-        )
+        ) : undefined
       }
       size="lg"
       onClose={() => setWorkers({ open: false })}
@@ -273,9 +271,7 @@ function WorkersTab() {
               Find workers
             </Button>
           }
-        >
-          Approved requests wait for a compatible worker.
-        </Empty>
+        />
       )}
       {active.map((worker) => (
         <WorkerCard

@@ -20,7 +20,7 @@ test('a screen that crashes offers Reload and Generate, and reports the failure'
   const reported = page.waitForRequest('**/api/v1/diagnostics/client-failure');
   await page.reload();
   const recovery = page.getByRole('alert').filter({ hasText: 'This screen couldn’t load' });
-  await expect(recovery).toContainText('Your saved work is safe');
+  await expect(recovery).toContainText('Jobs continue in the background.');
   expect((await reported).postDataJSON()).toMatchObject({ kind: 'render' });
   if (test.info().project.name === 'phone') await expectPhoneLayout(page, 'recovery screen');
 

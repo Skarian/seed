@@ -220,7 +220,7 @@ function MachineDetails({ offer }: { offer: WorkerOffer }) {
       <p className="mt-2 text-sm text-muted">
         {offer.provider === 'vast'
           ? `${offer.model_download_bytes === undefined ? '' : `${(offer.model_download_bytes / 1e9).toFixed(1)} GB of base models. `}Download estimate excludes LoRAs, container layers and retries. Advertised speed is not a startup guarantee.`
-          : 'RunPod chooses the location at launch. Stock is not a reservation; RAM is a placement requirement.'}
+          : "RunPod picks the region at launch. Stock isn't reserved."}
       </p>
       {!!offer.locations?.length && (
         <ul aria-label="Regional availability" className="mt-2 grid gap-0.5 text-sm">

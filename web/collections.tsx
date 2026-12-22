@@ -132,7 +132,7 @@ export function AssetCollections({ id, onClose }: { id: string; onClose: () => v
           ))}
         </fieldset>
       ) : (
-        <p className="text-muted">No collections yet. Create one below.</p>
+        <p className="text-muted">No collections yet.</p>
       )}
       <NewCollection
         placeholder="New collection"
@@ -211,7 +211,7 @@ export function DeleteAsset({
   return (
     <Confirm
       title={`Delete this ${asset.kind}?`}
-      description="This permanently removes the saved file from your PC. This cannot be undone."
+      description="This can't be undone."
       action="Delete"
       onConfirm={() => remove.mutateAsync(asset.id).then(() => onDeleted?.())}
       onClose={onClose}
@@ -248,7 +248,7 @@ export function SelectionDialogs({ state }: SelectionProps) {
       {dialog === 'delete' && (
         <Confirm
           title={`Delete ${plural(count, 'item')}?`}
-          description="They'll be removed from this PC and from every collection. This can't be undone."
+          description="Files are deleted from this PC and all collections. This can't be undone."
           action={`Delete ${plural(count, 'item')}`}
           onClose={() => setDialog('')}
           disabled={!preview || preview.count !== count}
