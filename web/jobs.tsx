@@ -180,7 +180,7 @@ export function OutputTile(props: {
         'relative grid shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
         rowHeight
           ? 'min-w-0 rounded-lg wrap-anywhere [container-type:size]'
-          : (props.className ?? 'size-20'),
+          : (props.className ?? 'size-20 grid-rows-1'),
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >

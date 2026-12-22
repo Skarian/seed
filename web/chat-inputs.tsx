@@ -179,9 +179,11 @@ export function Attachments(props: {
                   props.onRemove(item.asset_id ?? item.id);
                   inputs.remove(item.id);
                 }}
-                className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-fg text-xs text-canvas"
+                className="absolute -right-1.5 -top-1.5 grid place-items-center rounded-full pointer-coarse:-m-3"
               >
-                ×
+                <span className="grid size-5 place-items-center rounded-full bg-fg text-xs text-canvas">
+                  ×
+                </span>
               </button>
             </li>
           ))}

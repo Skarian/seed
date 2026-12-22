@@ -203,7 +203,7 @@ function GenerationRow(props: {
           <div className="absolute bottom-1 right-2 flex items-center gap-2">
             {preview && (
               <OutputTile
-                className="size-9"
+                className="size-9 grid-rows-1"
                 job={preview}
                 onSelect={() => setViewing(preview.outputs[0])}
               />

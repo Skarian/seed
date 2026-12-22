@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { test, expect } from './support/seed.js';
 import { fixtureMedia } from './support/fixture-media.js';
 import { clickInSidebar, expectWorkerStatus, openPreview, prompt, send } from './support/ui.js';
@@ -120,6 +121,12 @@ test('guide a video with an uploaded reference image', async ({ page, seed }) =>
 
 test('ask Chat to edit an image from the Library', async ({ page, seed }) => {
   await seed.create();
+  const portrait = await sharp((await fixtureMedia()).image)
+    .resize(216, 384)
+    .toBuffer();
+  await page.route('**/assets/*/preview*', (route) =>
+    route.fulfill({ contentType: 'image/png', body: portrait }),
+  );
   await page.goto('/chat');
   const composer = page.getByRole('combobox', { name: 'Chat message' });
   await composer.click();
@@ -136,6 +143,11 @@ test('ask Chat to edit an image from the Library', async ({ page, seed }) => {
     .getByRole('button', { name: 'Save' })
     .click();
 
+  const files = page.getByRole('list', { name: 'Attachments' });
+  expect(await files.getByText('×').boundingBox()).toMatchObject({ width: 20, height: 20 });
+  const image = files.locator('img');
+  await expect(image).toHaveJSProperty('naturalHeight', 384);
+  expect(await image.boundingBox()).toMatchObject({ width: 56, height: 56 });
   await send(page, 'Make the sky pink');
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
