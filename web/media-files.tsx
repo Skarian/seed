@@ -23,7 +23,7 @@ export const inputThumbnail = (item: Pick<InputItem, 'url' | 'asset_id'>) =>
 /** The inside of a square tile: an image, a video's first frame when `video` is its address
  *  (otherwise the play mark), or the audio mark. */
 export function MediaThumb(props: { kind: string; image: string; video?: string }) {
-  const cover = 'size-full object-cover';
+  const cover = 'size-full min-h-0 object-cover';
   if (props.kind === 'image')
     return <img src={props.image} alt="" loading="lazy" decoding="async" className={cover} />;
   if (props.kind !== 'video') return icons.audio;
