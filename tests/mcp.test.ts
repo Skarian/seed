@@ -155,6 +155,7 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
     expect(seed.gpu.localAttempts).toHaveLength(1);
     expect(await call('generate_image', args)).toEqual(first);
     expect(readFileSync(file, 'utf8')).toBe('existing');
+    expect(readFileSync(copy)).toEqual(readFileSync((await fixtureMedia()).image));
     expect(await call('status')).toMatchObject({
       jobs: [{ id, state: 'done', seed: '7', outputs: [copy] }],
     });

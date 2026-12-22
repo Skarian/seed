@@ -130,12 +130,13 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       route: string,
       body?: unknown,
+      key: string = randomUUID(),
     ) {
       const response = await realFetch(url + route, {
         method,
         headers: {
           origin: url,
-          'idempotency-key': randomUUID(),
+          'idempotency-key': key,
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),

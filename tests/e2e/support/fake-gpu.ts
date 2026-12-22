@@ -6,7 +6,7 @@ import { copyFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixtureMedia } from './fixture-media.js';
 import { vi } from 'vitest';
-import { capabilities, fakeRuntime, installation } from '../../local-fixture.js';
+import { capabilities, fakeRuntime, installation, workerStatus } from '../../local-fixture.js';
 import { Type } from 'typebox';
 import { matches, type StudioPaths } from '../../../server/core/storage.js';
 import type {
@@ -32,6 +32,7 @@ type Scenario = {
   launch: 'ok' | 'vast_capacity';
   preparation: 'ready' | 'downloading' | 'lora_failure' | 'base_failure';
   generation: 'ok' | 'hold' | 'failure';
+  finishOnCancel?: boolean;
   phase?: WorkerHealth['phase'];
   /** `lost`: a submission never reaches the worker, and Seed cannot tell. */
   submission: 'ok' | 'lost';
@@ -45,7 +46,12 @@ type Scenario = {
   start: 'ok' | 'fail_once' | 'hold';
 };
 
-const Submission = Type.Object({ prompt_id: Type.String(), route: Type.Optional(Type.String()) });
+const Submission = Type.Object({
+  prompt_id: Type.String(),
+  route: Type.Optional(Type.String()),
+  loras: Type.Array(Type.Unknown()),
+});
+const Cancel = Type.Object({ job_id: Type.String() });
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 /** `configured` says whether a provider has a key, as the server's own check would. */
@@ -73,13 +79,22 @@ export async function fakeGpu(
   };
   const calls: string[] = [];
   const rentals = new Map<string, RentalRecord>();
-  const jobs = new Map<string, { kind: 'image' | 'video'; state: 'running' | 'cancelled' }>();
+  type Run = { kind: 'image' | 'video'; state: 'running' | 'cancelled' | 'completed' };
+  const jobs = new Map<string, Run>();
+  const submissions: { loras: unknown[] }[] = [];
   const submit = (body: unknown) => {
     if (!matches(Submission, body)) throw Error('The fake worker expected a submission.');
     const { prompt_id: id, route = 'image' } = body;
+    submissions.push({ loras: body.loras });
     const kind = ['image', 'edit'].includes(route) ? 'image' : 'video';
     if (!jobs.has(id)) jobs.set(id, { kind, state: 'running' });
     return id;
+  };
+  const cancel = (id: string) => {
+    const job = jobs.get(id);
+    if (job?.state !== 'running') return;
+    calls.push('cancel');
+    job.state = scenario.finishOnCancel ? 'completed' : 'cancelled';
   };
   const omitted = new Set<string>();
   let offset = 0;
@@ -241,7 +256,7 @@ export async function fakeGpu(
     const digest = 'f'.repeat(64);
     if (job.state === 'cancelled')
       return { manifest: { state: 'cancelled', outputs: [] }, manifest_digest: digest };
-    if (scenario.generation === 'hold')
+    if (scenario.generation === 'hold' && job.state === 'running')
       return {
         submission: {
           graph_digest: digest,
@@ -278,15 +293,25 @@ export async function fakeGpu(
   // Both engines produce the same fixture media. This PC goes through the real
   // LocalTransport, including its submission gate, receipt and output checks.
   const localAttempts: string[] = [];
-  const { runtime, json, crash } = fakeRuntime(paths);
+  const { runtime, json, crash, status } = fakeRuntime(paths);
+  status.mockImplementation(async () =>
+    workerStatus({ active_prompt_id: localAttempts.at(-1), execution_activity: scenario.phase }),
+  );
   runtime.installation.mockImplementation(async () => (setup.installed ? installation : null));
   const connection = runtime.connection();
+  vi.spyOn(connection, 'upload').mockImplementation(async (_id, file) => {
+    await readFile(file);
+  });
   vi.spyOn(connection, 'identity', 'get').mockReturnValue({
     workspace_id: capabilities.workspace_id,
     worker_instance_id: 'local',
   });
   json.mockImplementation(async (route, options) => {
     if (route === '/comfy/capabilities') return capabilities;
+    if (route === '/comfy/cancel' && matches(Cancel, options?.body)) {
+      cancel(options.body.job_id);
+      return {};
+    }
     if (route === '/comfy/prompt') {
       options?.beforePost?.();
       options?.onPostInvoked?.();
@@ -339,10 +364,7 @@ export async function fakeGpu(
       submit(body);
     },
     receipt: async (_value, id) => receipt(id),
-    cancel: async (_value, id) => {
-      const job = jobs.get(id);
-      if (job) job.state = 'cancelled';
-    },
+    cancel: async (_value, id) => cancel(id),
     download: async (_value, _id, output, target) => {
       if (scenario.save === 'failure') throw Error('Cannot save output. Check local storage.');
       await copyFile(
@@ -384,6 +406,10 @@ export async function fakeGpu(
     dependencies,
     runtime,
     localAttempts,
+    submissions,
+    finishRunning() {
+      for (const job of jobs.values()) if (job.state === 'running') job.state = 'completed';
+    },
     crash,
     scenario,
     calls,
