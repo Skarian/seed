@@ -125,7 +125,9 @@ export class RentalSupervisor {
       );
       if (
         w.quit_mode === 'now' ||
-        (w.quit_mode === 'finish' && this.gate.down(w.id) && w.state !== 'saving')
+        (w.quit_mode === 'finish' &&
+          (this.gate.down(w.id) || this.gate.expired(w.id)) &&
+          w.state !== 'saving')
       ) {
         this.releaseNow(w.id);
         continue;
@@ -220,15 +222,29 @@ export class RentalSupervisor {
       const driver = this.dependencies.worker;
       const current = this.store.require(id);
       if (current.current_job_id && this.gate.status(id)?.since != null) return undefined;
-      await this.gate.discard(current, driver).catch((error: unknown) => {
-        this.gate.defer(id, true);
-        throw error;
-      });
-      if ((this.gate.status(id)?.due ?? 0) > this.now()) return undefined;
-      return driver.prepare(current).catch((error: unknown) => {
+      try {
+        const row = this.store.db
+          .prepare<[string], { id: string }>(
+            'SELECT id FROM job_attempts WHERE worker_id=? AND cleanup=1 LIMIT 1',
+          )
+          .get(id);
+        if (row) {
+          let receipt = await driver.receipt(current, row.id);
+          if (receipt && !receipt.manifest_digest) {
+            const result = await driver.cancel(current, row.id);
+            if (result === 'cancelling') return undefined;
+            if (result === 'cancelled' || result === 'already_finished')
+              receipt = await driver.receipt(current, row.id);
+          }
+          if (receipt?.manifest_digest)
+            void driver.acknowledge(current, row.id, receipt.manifest_digest).catch(() => {});
+          this.store.db.prepare('UPDATE job_attempts SET cleanup=0 WHERE id=?').run(row.id);
+        }
+        return await driver.prepare(current);
+      } catch (error) {
         if (!(error instanceof WorkerStarting) && current.ready_at) this.gate.defer(id, true);
         throw error;
-      });
+      }
     });
     if (!health) return;
     if (!this.store.require(id).current_job_id) {

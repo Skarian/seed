@@ -16,7 +16,7 @@ import { fileDigest } from '../core/runtime.js';
 import { probe as probeMedia, type Media } from '../library/media.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import { OutputManifest } from '../worker/contracts.js';
-import { TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
+import { TransferIntegrityError } from '../worker/transfer.js';
 import { matches } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { WorkerPool } from '../pool/pool.js';
@@ -39,7 +39,12 @@ export class JobRunner {
   private startup: Set<string>;
   constructor(store: JobStore, media: Media, loras: Loras) {
     this.store = store;
-    this.startup = new Set(store.openAttempts().map((a) => a.id));
+    this.startup = new Set(
+      store
+        .openAttempts()
+        .filter((a) => a.worker_id.startsWith('local-'))
+        .map((a) => a.id),
+    );
     this.pool = store.pool;
     this.media = media;
     this.loras = loras;
@@ -100,7 +105,7 @@ export class JobRunner {
         const record = await this.pool
           .executionDriver(w)
           .receipt(a.id)
-          .catch(() => undefined);
+          .catch(() => (outcome === 'bug' ? null : undefined));
         if (record === undefined) return gate.defer(w.id, true);
         if (record) return this.finish(job, a, w, record);
       }
@@ -115,7 +120,7 @@ export class JobRunner {
       );
     }
 
-    gate.defer(w.id, outcome === 'worker_unreachable');
+    gate.defer(w.id, outcome === 'worker_unreachable' || this.cancelled(job, a));
     if (localExecutor(w) && outcome === 'worker_unreachable') await this.pool.local?.stopEngine();
   }
   private async crash(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
@@ -152,13 +157,25 @@ export class JobRunner {
     }
     if (this.store.stopped) return;
     if (this.cancelled(job, a)) return this.store.change(job, a, 'cancelled');
-    const loras = assignment(job).loras.map((l) => {
+    const loras = [];
+    for (const l of assignment(job).loras) {
       const installed = w.installed_loras.find(
         (i) => i.id === l.id && i.revision === l.revision && i.route === loraRoute(job.request),
       );
-      if (!installed) throw new WorkerHttpError(422, 'adapters_unavailable');
-      return { filename: installed.filename, sha256: installed.sha256, strength_model: l.scale };
-    });
+      if (!installed)
+        return this.store.change(
+          job,
+          a,
+          'failed',
+          'rejected',
+          'The requested adapters are unavailable.',
+        );
+      loras.push({
+        filename: installed.filename,
+        sha256: installed.sha256,
+        strength_model: l.scale,
+      });
+    }
     const hardware = hardwareProfile(w.gpu);
     assignment(job).graph = graphFor(job.request, attempt, job.seed, loras, job.prepared, hardware);
     assignment(job).submission = { route: loraRoute(job.request), loras };
@@ -183,7 +200,7 @@ export class JobRunner {
     this.store.change(job, a, 'running');
     const record = await driver.receipt(a.id);
     if (record?.manifest) return this.finish(job, a, w, record);
-    if (this.cancelled(job, a)) return this.cancelEngine(job, a, w, driver);
+    if (this.cancelled(job, a)) return this.cancelEngine(job, a, driver);
   }
   private async advance(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
     const driver = this.pool.executionDriver(w);
@@ -198,17 +215,10 @@ export class JobRunner {
         this.cancelled(job, a) ? 'cancelled' : 'lost',
         this.startup.has(a.id) ? 'seed_restart' : 'engine_crashed',
       );
-    if (this.cancelled(job, a)) return this.cancelEngine(job, a, w, driver);
     await this.observeSession(job, a, w, driver, record, gate);
   }
-  private async cancelEngine(job: Job, a: Attempt, w: ExecutionWorker, driver: Driver) {
-    const gate = localExecutor(w) ? this.pool.local?.gate : this.pool.gate;
-
-    const result = await driver.cancel(a.id);
-    if (result === 'cancelling') {
-      gate?.defer(w.id, false);
-      return;
-    }
+  private async cancelEngine(job: Job, a: Attempt, driver: Driver) {
+    if ((await driver.cancel(a.id)) === 'cancelling') return;
     this.store.change(job, a, 'cancelled');
     const late = await driver.receipt(a.id).catch(() => null);
     if (late?.manifest_digest) this.ack(driver, a.id, late.manifest_digest);
@@ -235,6 +245,7 @@ export class JobRunner {
     this.store.db
       .prepare('UPDATE job_attempts SET null_since=NULL WHERE id=? AND null_since IS NOT NULL')
       .run(a.id);
+    if (this.cancelled(job, a)) return this.cancelEngine(job, a, driver);
     if ((record || a.state === 'running') && accepted && probe.session_id !== accepted) {
       const late = await driver.receipt(a.id);
       if (late?.manifest) return this.finish(job, a, w, late);

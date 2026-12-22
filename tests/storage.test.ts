@@ -1,5 +1,6 @@
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { openDatabase } from '../server/core/db.js';
@@ -218,4 +219,28 @@ describe('records saved by older versions', () => {
     ]);
     expect(new LoraImports(paths, loras).list('sfw').map((job) => job.id)).toEqual(['i1']);
   });
+});
+it('creates the current schema for a new database and refuses older or newer schemas', () => {
+  const fresh = fixture().data;
+  const db = openDatabase(fresh);
+  try {
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 12 });
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='sequences'").get()).toBe(
+      undefined,
+    );
+  } finally {
+    db.close();
+  }
+  expect(existsSync(path.join(fresh, 'studio-before-v11.sqlite'))).toBe(false);
+  expect(existsSync(path.join(fresh, 'studio-before-v12.sqlite'))).toBe(false);
+  for (const version of [9, 13]) {
+    const data = fixture().data;
+    const old = new Database(path.join(data, 'studio.sqlite'));
+    old.exec(
+      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)',
+    );
+    old.prepare('INSERT INTO schema_migrations VALUES (?,?)').run(version, 't');
+    old.close();
+    expect(() => openDatabase(data)).toThrow('another Seed schema');
+  }
 });

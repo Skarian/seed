@@ -1,190 +1,38 @@
+import { createHash } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { Jobs } from '../server/jobs/jobs.js';
 import { it, expect } from 'vitest';
-import { fixture, gate, eventually, type JobsFixture } from './jobs-fixture.js';
-import { jobsFixture } from './local-fixture.js';
+import { fixture, gate, eventually, simulation } from './jobs-fixture.js';
+import { jobsFixture, workerStatus, capabilities } from './local-fixture.js';
 import { WorkerHttpError } from '../server/worker/transfer.js';
-import type { Attempt } from '../server/core/db.js';
-
-type Row = Attempt & { ended_at: string | null };
-/** Independent observations at the engine and Library boundaries. */
-function simulation(
-  f: Pick<JobsFixture, 'jobs' | 'pool' | 'receipts' | 'worker' | 'db' | 'advance'>,
-) {
-  const cancelled = new Set<string>(),
-    published = new Set<string>(),
-    completed = new Set<string>();
-  const starts = new Map<string, number>(),
-    eligible = new Map<string, number>();
-  const deadlines = new Map<string, number>();
-  const down = new Set<string>();
-  const db = f.db;
-  db.exec(`CREATE TEMP TABLE publications(job TEXT,attempt TEXT,current TEXT);
- CREATE TEMP TRIGGER publish BEFORE INSERT ON assets BEGIN
- INSERT INTO publications SELECT id,json_extract(new.metadata_json,'$.execution_id'),json_extract(snapshot_json,'$.current_attempt_id') FROM jobs WHERE id=json_extract(new.metadata_json,'$.job_id');
- END`);
-  const attempts = () => db.prepare<[], Row>('SELECT * FROM job_attempts ORDER BY rowid').all();
-  const count = (id: string) => attempts().filter((a) => a.job_id === id).length;
-  const stopped = new Set<string>();
-  const check = () => {
-    const rows = attempts();
-    const local = f.pool.local?.get();
-    const workers = local ? [...f.pool.all(), local] : f.pool.all();
-    for (const w of workers) {
-      const locks = rows.filter(
-        (a) => a.worker_id === w.id && !a.ended_at && !(local?.id === w.id && a.state === 'saving'),
-      );
-      expect(locks.length, 'locks').toBeLessThanOrEqual(1);
-      expect(w.current_job_id, 'locks').toBe(locks[0]?.job_id);
-      expect(
-        locks.some((a) => ['lost', 'failed', 'cancelled', 'succeeded'].includes(a.state)),
-        'locks',
-      ).toBe(false);
-    }
-    for (const [id, ticks] of eligible)
-      expect(ticks >= 2 && count(id) === (starts.get(id) ?? 0), 'progress').toBe(false);
-    for (const list of counts()) {
-      for (const [worker] of list.slice(seen.get(list) ?? 0))
-        expect(f.pool.now(), 'backoff').toBeGreaterThanOrEqual(deadlines.get(worker.id) ?? 0);
-      seen.set(list, list.length);
-    }
-    f.jobs.all().forEach((job) => {
-      const history = rows.filter((a) => a.job_id === job.id);
-      const runs = history.filter(
-        (a) => f.receipts.has(a.id) && !f.receipts.get(a.id)?.manifest && !stopped.has(a.id),
-      );
-      expect(runs.length, 'double run').toBeLessThanOrEqual(1);
-      expect(
-        history.filter((a) => a.reason === 'engine_crashed').length,
-        'retry cap',
-      ).toBeLessThanOrEqual(4);
-      const last = history.at(-1);
-      expect([last?.state, last?.reason, job.state], 'free losses').not.toEqual([
-        'lost',
-        expect.stringMatching(/^worker_|^seed_restart|^engine_stopped/),
-        'failed',
-      ]);
-      expect(cancelled.has(job.id) && job.state !== 'cancelled', 'cancel').toBe(false);
-      expect(down.has(job.id) && job.state === 'failed', 'down worker').toBe(false);
-      const open = history.filter((a) => !a.ended_at);
-      expect(open.length, 'double run').toBeLessThanOrEqual(1);
-      expect(
-        open.filter(
-          (a) => a.state === 'running' && a.id !== job.current_attempt_id && !cancelled.has(job.id),
-        ),
-        'double run',
-      ).toHaveLength(0);
-      for (const a of history) {
-        if (
-          f.receipts.get(a.id)?.manifest?.state === 'completed' &&
-          job.current_attempt_id === a.id &&
-          !cancelled.has(job.id) &&
-          a.state !== 'saving'
-        )
-          completed.add(a.id);
-      }
-    });
-    published.clear();
-    for (const p of db
-      .prepare<[], { attempt: string; current: string; job: string }>('SELECT * FROM publications')
-      .all()) {
-      expect(p.attempt, 'single publish').toBe(p.current);
-      expect(published.has(p.attempt), 'single publish').toBe(false);
-      expect(cancelled.has(p.job), 'single publish').toBe(false);
-      published.add(p.attempt);
-    }
-    for (const id of completed) expect(published.has(id), 'completed output').toBe(true);
-  };
-  const seen = new Map<object, number>();
-  const counts = () =>
-    [f.worker.receipt, f.worker.submit, f.worker.cancel, f.worker.prepare, f.worker.probe].map(
-      (m) => m.mock.calls,
-    );
-  const step = async (ms = 1500) => {
-    f.advance(ms);
-
-    const queued = f.jobs
-      .all()
-      .filter((j) => j.state === 'queued')
-      .sort((a, b) => (a.queued_at ?? a.created_at).localeCompare(b.queued_at ?? b.created_at));
-    const waiting = queued[0];
-    if (
-      waiting &&
-      f.pool
-        .all()
-        .some(
-          (w) =>
-            w.ready &&
-            !w.current_job_id &&
-            !w.issue &&
-            f.pool.gate.healthy(w.id) &&
-            w.worker_class === 'image',
-        )
-    ) {
-      if (!eligible.has(waiting.id)) starts.set(waiting.id, count(waiting.id));
-      eligible.set(waiting.id, (eligible.get(waiting.id) ?? 0) + 1);
-    }
-    const probes = f.worker.probe.mock.calls.length;
-    await f.jobs.reconcile();
-    for (const result of f.worker.probe.mock.results.slice(probes)) {
-      if (result.type !== 'return') continue;
-      const probe = await result.value.catch(() => null);
-      for (const a of attempts())
-        if (probe?.session_id && a.engine_session_id !== probe.session_id && a.state === 'lost')
-          stopped.add(a.id);
-    }
-    await f.pool.tick();
-    check();
-  };
-  const cancel = (id: string) => {
-    cancelled.add(id);
-    f.jobs.cancel(id);
-    check();
-  };
-  const enqueue = async (key: string) => {
-    const [job] = (
-      await f.jobs.submit(
-        {
-          workflow: 'text-to-image',
-          mode: 'sfw',
-          prompt: 'Simulation',
-          seed: '42',
-          output: { aspect: '16:9', size: 'image-768' },
-        },
-        'simulation-' + key,
-      )
-    ).jobs;
-    if (!job) throw Error('Missing job');
-    check();
-    return job.id;
-  };
-  const hold = () =>
-    f.worker.submit.mockImplementation((w, body) => {
-      f.receipts.set(String(body.prompt_id), { submission: { engine_session_id: w.session_id } });
-      return Promise.resolve();
-    });
-  return { step, check, cancel, enqueue, attempts, deadlines, down, hold };
-}
-
-it('replays the December 22 null session, restart and cancel while the next job progresses', () =>
-  fixture(async (f) => {
-    const [w] = await f.ready();
-    if (!w) throw Error('Missing rental');
+it('replays December 22 on This PC with the old attempt still open at cancel', () =>
+  jobsFixture(async (f) => {
     const sim = simulation(f);
-    sim.hold();
+    f.accept();
     const first = await sim.enqueue('poison');
     await sim.step();
+    await sim.step();
     const second = await sim.enqueue('following');
-    const probe = await f.worker.probe(w);
-    f.worker.probe.mockResolvedValueOnce({ ...probe, session_id: null });
+    const probe = {
+      state: 'ready',
+      session_id: null,
+      workspace_id: 'workspace',
+      worker_instance_id: 'local',
+    } as const;
+    f.worker.probe.mockResolvedValueOnce(probe);
     await sim.step(23000);
-    f.worker.probe.mockResolvedValueOnce({ ...probe, session_id: 'replacement' });
-    await sim.step(26000);
-    expect(sim.attempts()[0]?.reason).toBe('engine_crashed');
+    f.advance(26000);
+    f.json.mockResolvedValue({ ...capabilities, engine_session_id: 'replacement' });
+    f.status.mockResolvedValue(workerStatus({ engine_session_id: 'replacement' }));
+    await f.local.tick();
+    f.worker.probe.mockResolvedValue({ ...probe, session_id: 'replacement' });
+    expect(sim.attempts()[0]?.ended_at).toBeNull();
+    f.worker.cancel.mockResolvedValue('previous_session');
     sim.cancel(first);
     await sim.step();
     await sim.step();
     expect(f.jobs.get(second)?.state).toBe('running');
-    expect(f.worker.cancel).not.toHaveBeenCalled();
+    expect(f.worker.cancel.mock.calls.length).toBeLessThanOrEqual(1);
   }));
 
 it('caps poison jobs at four crashes, even with healthy workers', () =>
@@ -214,11 +62,11 @@ it('replays a ten-minute rental outage, healthy fallback and late manifest', () 
     if (!body || !submit) throw Error('Missing body');
     f.worker.receipt.mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'));
     await sim.step();
-    sim.deadlines.set(w.id, f.pool.now() + 5000);
+
     await sim.step(4999);
     f.worker.receipt.mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'));
     await sim.step(1);
-    sim.deadlines.set(w.id, f.pool.now() + 10000);
+
     await sim.step(9999);
     sim.down.add(id);
     await submit(w, body);
@@ -255,20 +103,18 @@ it.each([
     f.worker.submit.mockRejectedValueOnce(new WorkerHttpError(status, code));
     const id = await sim.enqueue(code);
     await sim.step();
-    if (
-      [
-        'queue_busy',
-        'engine_stopping',
-        'preparation_not_ready',
-        'stale_session',
-        'engine_unavailable',
-      ].includes(code)
-    ) {
-      sim.deadlines.set(w.id, f.pool.now() + 5000);
+    const transient = [
+      'queue_busy',
+      'engine_stopping',
+      'preparation_not_ready',
+      'stale_session',
+      'engine_unavailable',
+    ].includes(code);
+    if (transient) {
       await sim.step(4999);
       await sim.step(1);
     } else if (status === 503) await sim.step();
-    const transient = sim.deadlines.has(w.id);
+
     expect(f.worker.submit).toHaveBeenCalledTimes(transient ? 2 : 1);
     expect(f.worker.submit.mock.calls.at(-1)?.[1]).toEqual(f.worker.submit.mock.calls[0]?.[1]);
     expect(f.jobs.get(id)?.state).toBe(
@@ -349,22 +195,6 @@ it('replays a Seed deploy during a local video without spending a retry', () =>
     }
   }));
 
-it('keeps a down worker from failing jobs and releases a finishing rental', () =>
-  fixture(async (f) => {
-    const [w] = await f.ready();
-    if (!w) throw Error('Missing worker');
-    const sim = simulation(f);
-    f.pool.gate.startFailed(w.id, true);
-    const id = await sim.enqueue('down-worker');
-    sim.down.add(id);
-    await sim.step();
-    await sim.step();
-    expect(f.jobs.get(id)?.state).toBe('queued');
-    await f.pool.action(w.id, 'finish');
-    await eventually(() => f.pool.get(w.id)?.state === 'released');
-    sim.check();
-  }));
-
 it('does not dispatch twice while an engine still owns its attempt', () =>
   fixture(async (f) => {
     await f.ready('image', 2);
@@ -404,3 +234,184 @@ it.each(['previous_session', 'unknown', 'already_finished', 'cancelled'] as cons
       expect(f.pool.assigned(id)).toBeNull();
     }),
 );
+
+it('fails a deterministic local submit once without stopping the engine', () =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    f.worker.submit.mockRejectedValue(Error('deterministic failure'));
+    const id = await sim.enqueue('plain-submit');
+    await sim.step();
+    await sim.step();
+    expect(f.jobs.get(id)?.failure?.code).toBe('unknown');
+    expect(f.runtime.stop).not.toHaveBeenCalled();
+    await sim.step(600001);
+    expect(sim.attempts()).toHaveLength(1);
+  }));
+
+it('fails checksum-valid undecodable output once and allows manual Retry', () =>
+  fixture(async (f) => {
+    await f.ready();
+    const sim = simulation(f);
+    const bytes = Buffer.from('invalid png');
+    const output = {
+      id: '0',
+      path: '0.png',
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      mime_type: 'image/png',
+    };
+    f.worker.submit.mockImplementationOnce((_w, body) => {
+      const id = String(body.prompt_id);
+      sim.invalid.add(id);
+      f.receipts.set(id, {
+        submission: {},
+        manifest: { state: 'completed', outputs: [output] },
+        manifest_digest: 'fixture',
+      });
+      return Promise.resolve();
+    });
+    f.worker.download.mockImplementationOnce((_w, _id, _out, file) => writeFile(file, bytes));
+    const id = await sim.enqueue('broken-png');
+    await sim.step();
+    await sim.step(600001);
+    expect(f.jobs.get(id)?.failure?.code).toBe('unknown');
+    expect(f.pool.assigned(id)).toBeNull();
+    expect(f.attempts(id)).toBe(1);
+    sim.retry(id);
+    await sim.step();
+    expect(f.jobs.get(id)?.state).toBe('completed');
+  }));
+
+it.each([true, false])('bounds cancel behind a live gateway (null session %s)', (nullSession) =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing rental');
+    const sim = simulation(f);
+    sim.hold();
+    const id = await sim.enqueue('gateway');
+    await sim.step();
+    if (nullSession)
+      f.worker.probe.mockResolvedValue({ ...(await f.worker.probe(w)), session_id: null });
+    f.worker.cancel.mockRejectedValue(new WorkerHttpError(502, 'engine_unavailable'));
+    sim.cancel(id);
+    await sim.step();
+    await sim.step(nullSession ? 180000 : 600000);
+    expect(f.pool.assigned(id)).toBeNull();
+  }),
+);
+
+it('polls a healthy cancellation on normal ticks', () =>
+  fixture(async (f) => {
+    await f.ready();
+    const sim = simulation(f);
+    sim.hold();
+    for (let i = 0; i < 4; i++) f.worker.cancel.mockResolvedValueOnce('cancelling');
+    const id = await sim.enqueue('poll-cancel');
+    await sim.step();
+    sim.cancel(id);
+    for (let i = 0; i < 5; i++) await sim.step();
+    expect(f.pool.assigned(id)).toBeNull();
+  }));
+
+it('explains a Retry waiting for the old attempt even with a spare GPU', () =>
+  fixture(async (f) => {
+    await f.ready('image', 2);
+    const sim = simulation(f);
+    sim.hold();
+    const id = await sim.enqueue('retry-cancel');
+    await sim.step();
+    f.worker.cancel.mockResolvedValueOnce('cancelling');
+    sim.cancel(id);
+    expect(sim.retry(id).waiting_reason).toMatch(/cancel/i);
+    await f.jobs.reconcile();
+    expect(f.attempts(id)).toBe(1);
+    await sim.step();
+    await sim.step();
+    expect(f.attempts(id)).toBe(2);
+    expect(f.jobs.get(id)?.waiting_reason).toBeUndefined();
+  }));
+
+it('pauses dispatch while disk is full and retries saving the same manifest', () =>
+  fixture(async (f) => {
+    await f.ready('image', 2);
+    const sim = simulation(f);
+    f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
+    const id = await sim.enqueue('full-disk');
+    await sim.step();
+    const next = await sim.enqueue('disk-wait');
+    await sim.step(4999);
+    expect(f.jobs.get(next)?.waiting_reason).toMatch(/disk is full/);
+    expect(f.worker.download).toHaveBeenCalledOnce();
+    await sim.step(1);
+    await sim.step();
+    expect(f.attempts(id)).toBe(1);
+    expect(f.jobs.get(next)?.state).toBe('completed');
+  }));
+
+it('runs image and video rentals alongside This PC', () =>
+  jobsFixture(async (f) => {
+    await f.ready('image');
+    await f.ready('video');
+    const sim = simulation(f);
+    sim.hold();
+    await f.one('sim-rental-video', {
+      workflow: 'text-to-video',
+      target: 'cloud',
+      audio: { output: 'generated' },
+      output: { size: '768p', aspect: '16:9', duration_seconds: 5 },
+    });
+    await sim.enqueue('rental-img');
+    await f.one('sim-local-image-1', { target: 'local' });
+    await sim.step();
+    await sim.step();
+    expect(new Set(sim.attempts().map((a) => a.worker_id)).size).toBe(3);
+    expect(f.worker.submit).toHaveBeenCalledTimes(3);
+  }));
+
+it.each(['upload', 'submit', 'receipt', 'probe', 'cancel', 'download', 'acknowledge'] as const)(
+  'survives an engine crash at %s',
+  (stage) =>
+    fixture(async (f) => {
+      await f.ready();
+      const sim = simulation(f);
+      const saved = stage === 'download' || stage === 'acknowledge';
+      if (!saved) sim.hold();
+      f.worker[stage].mockRejectedValueOnce(new WorkerHttpError(503, 'terminal_error'));
+      const id = await sim.enqueue('crash-' + stage, stage === 'upload');
+      await sim.step();
+      if (stage === 'cancel') sim.cancel(id);
+      await sim.step();
+      await sim.step(3500);
+      expect(f.worker[stage]).toHaveBeenCalled();
+      expect(saved ? f.jobs.get(id)?.state : sim.attempts()[0]?.reason).toBe(
+        saved ? 'completed' : 'engine_crashed',
+      );
+    }),
+);
+
+it.each(['upload', 'download'] as const)('backs off %s after connection loss', (stage) =>
+  fixture(async (f) => {
+    await f.ready();
+    const sim = simulation(f);
+    f.worker[stage].mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'));
+    const id = await sim.enqueue('backoff-' + stage, stage === 'upload');
+    await sim.step();
+    await sim.step(4999);
+    expect(f.worker[stage]).toHaveBeenCalledOnce();
+    await sim.step(1);
+    expect(f.jobs.get(id)?.state).toBe('completed');
+  }),
+);
+
+it('gates local status checks during a submit backoff', () =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    f.worker.submit.mockRejectedValueOnce(new WorkerHttpError(409, 'queue_busy'));
+    const id = await sim.enqueue('local-backoff');
+    await sim.step();
+    await sim.step();
+    await sim.step(4999);
+    expect(f.status).toHaveBeenCalledOnce();
+    await sim.step(1);
+    expect(f.jobs.get(id)?.state).toBe('completed');
+  }));

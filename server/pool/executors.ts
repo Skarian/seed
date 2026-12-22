@@ -1,3 +1,4 @@
+import { PoolError, unreachable } from '../worker/errors.js';
 import type { RentalRecord, WorkerDriver, WorkerProbe } from '../worker/contracts.js';
 import type { LocalWorkerRecord } from '../local/record.js';
 import type { LocalRuntime } from '../local/runtime.js';
@@ -38,7 +39,8 @@ export class LocalTransport extends WorkerTransport<LocalWorkerRecord> {
   async probe(): Promise<WorkerProbe> {
     const connection = await this.connection(),
       status = await connection.status({ fresh: true });
-    if (status?.worker_class !== 'all')
+    if (!status) throw new PoolError(unreachable);
+    if (status.worker_class !== 'all')
       throw Error('The local engine identity could not be verified.');
     return this.probed(status);
   }

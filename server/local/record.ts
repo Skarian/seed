@@ -14,16 +14,14 @@ import type { WorkerStatus } from '../worker/connection.js';
 import type { LocalInstallation } from './installation.js';
 
 type Db = Database.Database;
-/** This PC's durable reservation: the public view plus the job attempt it holds. */
+/** This PC's saved settings and runtime state. The reservation comes from its open attempt. */
 const LocalWorkerRecord = Type.Object({
   ...LocalWorkerView.properties,
-  attempt_id: optional.string,
-
   profile: optional.string,
   adapter_sources: Type.Optional(Type.Array(LoraSourceManifest)),
   adapters_ready: optional.boolean,
 });
-export type LocalWorkerRecord = Static<typeof LocalWorkerRecord>;
+export type LocalWorkerRecord = Static<typeof LocalWorkerRecord> & { attempt_id?: string };
 
 const localStates = LocalWorkerState.anyOf.flatMap((schema) => schema.enum);
 /** Sleeping and ready workers hold no job, so they cannot be saving one. */
@@ -101,14 +99,12 @@ export function restarted(record: LocalWorkerRecord) {
   record.ready = false;
   delete record.session_id;
   if (record.issue?.code !== 'local_adapter_failed') delete record.issue;
-
   move(record, resting(record));
 }
 /** Mirrors an engine `status` onto the reservation, with the phase of its own attempt only. */
 export function mirror(record: LocalWorkerRecord, status: WorkerStatus, now: number) {
   record.session_id = status.engine_session_id ?? undefined;
   record.ready = status.state !== 'preparing';
-
   move(record, record.ready ? 'generating' : 'preparing');
   const phase =
     status.active_prompt_id === record.attempt_id
@@ -123,13 +119,11 @@ export function mirror(record: LocalWorkerRecord, status: WorkerStatus, now: num
 export function release(record: LocalWorkerRecord, alive: boolean, now: number) {
   delete record.current_job_id;
   delete record.attempt_id;
-
   delete record.adapter_sources;
   delete record.adapters_ready;
   delete record.adapter_download;
   delete record.current_activity;
   delete record.current_phase;
-
   record.ready = alive;
   move(record, alive ? 'ready' : resting(record));
   record.idle_deadline = new Date(now + LOCAL_MODEL_IDLE_MINUTES * 60_000).toISOString();
@@ -150,9 +144,7 @@ export function read(db: Db): LocalRow | undefined {
   const record = parseJson(row.snapshot_json);
   if (!Value.Check(LocalWorkerRecord, record)) return { id: row.id, record: null };
   const a = reservation(db, row.id);
-  record.current_job_id = a?.job_id;
-  record.attempt_id = a?.id;
-  return { id: row.id, record };
+  return { id: row.id, record: { ...record, current_job_id: a?.job_id, attempt_id: a?.id } };
 }
 export const save = (db: Db, record: LocalWorkerRecord) =>
   db

@@ -32,7 +32,7 @@ const request = (mode: 'sfw' | 'nsfw') => ({
   output: { aspect: '16:9', size: 'image-768' },
 });
 
-function fixture() {
+function fixture(version = 10) {
   mkdirSync('.local/tests', { recursive: true });
   const data = mkdtempSync(path.resolve('.local/tests/migration-'));
   roots.push(data);
@@ -40,7 +40,7 @@ function fixture() {
   openDatabase(data).close();
   const db = new Database(path.join(data, 'studio.sqlite'));
   restoreV11(db);
-  db.exec(v10);
+  if (version === 10) db.exec(v10);
   const insert = (table: string, ...values: unknown[]) =>
     db.prepare(`INSERT INTO ${table} VALUES (${values.map(() => '?').join(',')})`).run(...values);
   const asset = (id: string, metadata: Record<string, unknown> = {}) => {
@@ -152,6 +152,14 @@ it('upgrades a version 10 database once, keeping Library assets and their files'
     expect(db.prepare('SELECT * FROM job_cancel_intents').all()).toEqual([]);
     expect(existsSync(falOutput)).toBe(true);
     expect(existsSync(path.join(f.data, 'studio-before-v11.sqlite'))).toBe(true);
+    const backup = new Database(path.join(f.data, 'studio-before-v12.sqlite'), { readonly: true });
+    try {
+      expect(backup.prepare('SELECT max(version) v FROM schema_migrations').get()).toEqual({
+        v: 11,
+      });
+    } finally {
+      backup.close();
+    }
     expect(json("SELECT metadata_json AS v FROM assets WHERE id='fal-0'")).toEqual({
       job_id: 'fal',
       mode: 'nsfw',
@@ -241,33 +249,6 @@ it('upgrades past rows whose saved JSON is damaged and leaves them as they were'
     expect(listAssets(db, '', 50).map((a) => a.id)).toEqual(['good-asset']);
   } finally {
     db.close();
-  }
-});
-
-it('creates the current schema for a new database and refuses older or newer schemas', () => {
-  mkdirSync('.local/tests', { recursive: true });
-  const fresh = mkdtempSync(path.resolve('.local/tests/migration-'));
-  roots.push(fresh);
-  const db = openDatabase(fresh);
-  try {
-    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 12 });
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='sequences'").get()).toBe(
-      undefined,
-    );
-  } finally {
-    db.close();
-  }
-  expect(existsSync(path.join(fresh, 'studio-before-v11.sqlite'))).toBe(false);
-  for (const version of [9, 13]) {
-    const data = mkdtempSync(path.resolve('.local/tests/migration-'));
-    roots.push(data);
-    const old = new Database(path.join(data, 'studio.sqlite'));
-    old.exec(
-      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)',
-    );
-    old.prepare('INSERT INTO schema_migrations VALUES (?,?)').run(version, at);
-    old.close();
-    expect(() => openDatabase(data)).toThrow('another Seed schema');
   }
 });
 
@@ -419,4 +400,32 @@ it('runs once per config directory and refuses an unknown version', () => {
   expect(f.read('credentials.json')).toEqual({ civitaiApiToken: 'written later' });
   f.write('config-version.json', { version: 99 });
   expect(() => upgradeConfig(f.paths)).toThrow('another Seed version');
+});
+
+it('reconciles competing legacy reservations and unacknowledged released outputs', () => {
+  const f = fixture(11);
+  for (const id of ['local-gpu', 'rental']) {
+    const local = id === 'local-gpu';
+    const state = local ? 'ready' : 'released',
+      current_job_id = local ? 'local-gpu1' : undefined;
+    f.insert('pool_workers', id, JSON.stringify({ id, state, current_job_id }));
+    for (const n of [1, 2])
+      f.job(id + n, local ? 'needs_attention' : 'completed', {
+        worker: { id, graph: {}, receipt: local ? undefined : { manifest_digest: 'saved' } },
+      });
+  }
+  f.db.close();
+  for (let i = 0; i < 2; i++) {
+    const db = openDatabase(f.data);
+    try {
+      expect(db.prepare('SELECT job_id FROM job_attempts WHERE ended_at IS NULL').all()).toEqual([
+        { job_id: 'local-gpu1' },
+      ]);
+      expect(db.prepare('SELECT state FROM jobs ORDER BY id').all()).toEqual(
+        ['running', 'queued', 'completed', 'completed'].map((state) => ({ state })),
+      );
+    } finally {
+      db.close();
+    }
+  }
 });

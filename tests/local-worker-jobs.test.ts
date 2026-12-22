@@ -130,7 +130,7 @@ it('recovers completed local output after engine death before considering replay
     const submit = f.worker.submit.getMockImplementation();
     f.worker.submit.mockImplementationOnce(async (...args) => {
       await submit?.(...args);
-      throw Error('lost response');
+      throw new DOMException('lost response', 'TimeoutError');
     });
     const job = await f.one('local-completed-recovery', { target: 'local' });
     await f.jobs.reconcile();

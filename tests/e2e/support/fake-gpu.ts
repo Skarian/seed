@@ -360,7 +360,8 @@ export async function fakeGpu(
     },
     submit: async (_value, body) => {
       calls.push('submit');
-      if (scenario.submission === 'lost') throw Error('The connection to the worker was reset.');
+      if (scenario.submission === 'lost')
+        throw Object.assign(Error('Connection reset'), { code: 'ECONNRESET' });
       submit(body);
     },
     receipt: async (_value, id) => receipt(id),

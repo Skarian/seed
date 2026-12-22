@@ -49,7 +49,6 @@ export type RentalResource = Static<typeof RentalResource>;
 /** A rental's saved snapshot: its public view plus what Seed needs to manage it. */
 export const RentalRecord = Type.Object({
   ...Type.Omit(PoolWorker, ['estimated_spend', 'elapsed_seconds', 'actions']).properties,
-  attempt_id: optional.string,
   offer: WorkerOffer,
   provider_data: Type.Record(Type.String(), Type.Unknown()),
   manifest: Type.Array(ModelSource),
@@ -66,7 +65,7 @@ export const RentalRecord = Type.Object({
   last_verified_at: optional.string,
   access_prepared: optional.boolean,
 });
-export type RentalRecord = Static<typeof RentalRecord>;
+export type RentalRecord = Static<typeof RentalRecord> & { attempt_id?: string };
 /** The diagnostic scope of one rental. */
 export const rental = (w: RentalRecord) => ({ worker_id: w.id, provider: w.provider });
 export type OfferResult = { offer: WorkerOffer; data: Record<string, unknown> };

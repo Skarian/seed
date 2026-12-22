@@ -269,7 +269,11 @@ export class JobStore {
     job.queued_at = new Date().toISOString();
     delete job.current_attempt_id;
     delete job.failure;
-    delete job.waiting_reason;
+    if (
+      this.db.prepare('SELECT 1 FROM job_attempts WHERE job_id=? AND ended_at IS NULL').get(job.id)
+    )
+      job.waiting_reason = 'Waiting for the previous attempt to finish cancelling.';
+    else delete job.waiting_reason;
     if (job.metrics) job.metrics = { inputs: job.metrics.inputs };
     job.error = null;
     this.save(job);
@@ -279,15 +283,16 @@ export class JobStore {
     a: Attempt,
     state: Attempt['state'],
     reason: string | null = null,
-    message = 'The engine crashed on this request 4 times; it is probably too heavy for this GPU.',
+    message = 'The worker could not generate this output.',
   ) {
+    const code = reason ?? 'unknown';
     this.db.transaction(() => {
       const end = ['lost', 'failed', 'cancelled', 'succeeded'].includes(state);
       const previous = a.state;
       transition(attempts, a, state);
       const changed = this.db
         .prepare(
-          `UPDATE job_attempts SET state=?,engine_session_id=?,reason=?,ended_at=?,cleanup=? WHERE id=? AND ended_at IS NULL`,
+          `UPDATE job_attempts SET state=?,engine_session_id=?,reason=?,ended_at=?,cleanup=(? AND worker_id NOT LIKE 'local-%') WHERE id=? AND ended_at IS NULL`,
         )
         .run(
           state,
@@ -309,8 +314,11 @@ export class JobStore {
         if (state === 'lost' && (reason !== 'engine_crashed' || this.counts(job).crashes <= 3))
           return this.requeue(job);
         move(job, 'failed');
-        job.error = message;
-        job.failure = { code: reason ?? 'unknown', message: job.error };
+        job.error =
+          state === 'lost'
+            ? 'The engine crashed on this request 4 times; it is probably too heavy for this GPU.'
+            : message;
+        job.failure = { code, message: job.error };
       }
       this.save(job);
     })();

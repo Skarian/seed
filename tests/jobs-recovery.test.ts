@@ -1,6 +1,14 @@
+import { jobsFixture } from './local-fixture.js';
 import { it, expect } from 'vitest';
 import { openDatabase } from '../server/core/db.js';
-import { eventually, restoreV11, fixture, gate, type JobsFixture } from './jobs-fixture.js';
+import {
+  eventually,
+  simulation,
+  restoreV11,
+  fixture,
+  gate,
+  type JobsFixture,
+} from './jobs-fixture.js';
 async function unknownSubmission(f: JobsFixture, request: unknown = f.request) {
   if (!f.pool.all().length) await f.ready();
   f.worker.submit.mockRejectedValueOnce(
@@ -279,19 +287,82 @@ it('never adopts a returning lost attempt and cancels it if still running', () =
     expect(f.jobs.get(job?.id ?? '')?.state).toBe('completed');
     expect(f.worker.download).toHaveBeenCalledOnce();
   }));
-it('stops repeated cancel calls while cancellation is pending', () =>
+it('polls again on the next tick after a healthy cancelling reply', () =>
   fixture(async (f) => {
     const { job } = await unknownSubmission(f);
     f.worker.cancel.mockResolvedValueOnce('cancelling').mockResolvedValueOnce('previous_session');
     f.advance(5000);
     f.jobs.cancel(job.id);
-    await f.settle();
+    await f.jobs.reconcile();
     expect(f.worker.cancel).toHaveBeenCalledOnce();
-    f.advance(9999);
-    await f.settle();
-    expect(f.worker.cancel).toHaveBeenCalledOnce();
-    f.advance(1);
-    await f.settle();
+    f.advance(1500);
+    await f.jobs.reconcile();
     expect(f.worker.cancel).toHaveBeenCalledTimes(2);
     expect(f.pool.assigned(job.id)).toBeNull();
+  }));
+it('charges a changed rental session across Seed restart', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing rental');
+    const sim = simulation(f);
+    sim.hold();
+    await sim.enqueue('rental-restart');
+    await sim.step();
+    f.worker.probe.mockResolvedValue({ ...(await f.worker.probe(w)), session_id: 'changed' });
+    await f.restart(async (jobs) => {
+      await jobs.reconcile();
+      sim.check();
+      expect(sim.attempts()[0]?.reason).toBe('engine_crashed');
+    });
+  }));
+
+it('releases a finishing rental even when pending work remains after ten minutes offline', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing rental');
+    const sim = simulation(f);
+    sim.hold();
+    await sim.enqueue('finish-first');
+    await sim.step();
+    await sim.enqueue('finish-next');
+    await f.pool.action(w.id, 'finish');
+    await f.pool.tick();
+    f.worker.receipt.mockRejectedValue(new DOMException('offline', 'TimeoutError'));
+    await sim.step();
+    expect(f.pool.gate.status(w.id)?.since).toBe(f.pool.now());
+    await sim.step(600000);
+    await eventually(() => f.pool.get(w.id)?.state === 'released');
+    sim.check();
+  }));
+it('recovers an idle live local engine after the gate deadline', () =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    await sim.enqueue('local-ready');
+    await sim.step();
+    await sim.step();
+    const w = f.local.get();
+    if (!w) throw Error('Missing local');
+    expect(f.runtime.alive).toBe(true);
+    f.local.gate.defer(w.id, false);
+    const id = await sim.enqueue('local-recovered');
+    await sim.step(4999);
+    await sim.step(1);
+    await sim.step();
+    expect(f.jobs.get(id)?.state).toBe('completed');
+  }));
+
+it('keeps a down worker from failing jobs and releases a finishing rental', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing worker');
+    const sim = simulation(f);
+    f.pool.gate.startFailed(w.id, true);
+    const id = await sim.enqueue('down-worker');
+    sim.down.add(id);
+    await sim.step();
+    await sim.step();
+    expect(f.jobs.get(id)?.state).toBe('queued');
+    await f.pool.action(w.id, 'finish');
+    await eventually(() => f.pool.get(w.id)?.state === 'released');
+    sim.check();
   }));

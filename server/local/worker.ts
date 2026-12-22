@@ -180,8 +180,7 @@ export class LocalWorker {
     this.runtime.keepAwake(Boolean(record.current_job_id));
     if (record.issue?.code === 'local_stop_pending' && !this.runtime.alive) this.stopped();
     if (this.get()?.issue || !this.gate.available(record.id)) return;
-    if (!record.current_job_id && !this.gate.healthy(record.id) && !this.runtime.alive)
-      this.gate.online(record.id);
+    if (!record.current_job_id && !this.gate.healthy(record.id)) this.gate.online(record.id);
     const sameAssignment = (value: Reservation) =>
       value.current_job_id === record.current_job_id && value.attempt_id === record.attempt_id;
     // Check `closing` before reading: a reply that settles after close must not touch the database.

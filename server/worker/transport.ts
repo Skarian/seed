@@ -13,7 +13,7 @@ import {
   type WorkerProbe,
 } from './contracts.js';
 import { WorkerHttpError, TransferIntegrityError } from './transfer.js';
-import { PoolError } from './errors.js';
+import { PoolError, WorkerStarting } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import { matches, errorCode } from '../core/storage.js';
 
@@ -209,15 +209,25 @@ export function classify(error: unknown) {
     )
       return 'transient';
     if (error.status === 422 || error.code === 'adapters_unavailable') return 'rejected';
-    if (![408, 425, 429, 502, 503, 504].includes(error.status)) return 'bug';
+    return [408, 425, 429, 502, 503, 504].includes(error.status) ? 'worker_unreachable' : 'bug';
   }
   if (
-    error instanceof TransferIntegrityError ||
-    error instanceof SyntaxError ||
-    error instanceof ReferenceError ||
-    error instanceof RangeError ||
-    (error instanceof TypeError && !error.cause && error.message !== 'fetch failed')
+    error instanceof PoolError ||
+    error instanceof WorkerStarting ||
+    (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||
+    (error instanceof TypeError &&
+      (error.message === 'fetch failed' || error.message === 'terminated')) ||
+    [
+      'ECONNRESET',
+      'ECONNREFUSED',
+      'EHOSTUNREACH',
+      'ENETUNREACH',
+      'ETIMEDOUT',
+      'EPIPE',
+      'EAI_AGAIN',
+      'ENOTFOUND',
+    ].includes(errorCode(error) ?? '')
   )
-    return 'bug';
-  return 'worker_unreachable';
+    return 'worker_unreachable';
+  return 'bug';
 }

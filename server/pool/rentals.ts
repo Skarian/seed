@@ -150,7 +150,7 @@ export function readRental(json: string): RentalRecord | null {
 }
 /** Rental snapshots. The local worker shares the table but is not a rental. */
 export class RentalStore {
-  private db: Database.Database;
+  readonly db: Database.Database;
   readonly startupLogs: StartupLogs;
   private diagnostics?: Diagnostics;
   /** Damaged rentals already reported, so each is logged once rather than on every tick. */

@@ -1,4 +1,3 @@
-import type { WorkerDriver } from './contracts.js';
 import type Database from 'better-sqlite3';
 type Health = {
   since: number | null;
@@ -73,31 +72,6 @@ export class WorkerGate {
         'INSERT INTO worker_health(worker_id,restart_session) VALUES(?,?) ON CONFLICT(worker_id) DO UPDATE SET restart_session=excluded.restart_session',
       )
       .run(id, session);
-  }
-  async discard<W extends { id: string }>(
-    worker: W,
-    driver: Pick<WorkerDriver<W>, 'receipt' | 'cancel' | 'acknowledge'>,
-  ) {
-    const id = worker.id;
-    const row = this.db
-      .prepare<[string], { id: string }>(
-        'SELECT id FROM job_attempts WHERE worker_id=? AND cleanup=1 LIMIT 1',
-      )
-      .get(id);
-    if (!row) return;
-    let receipt = await driver.receipt(worker, row.id);
-    if (receipt && !receipt.manifest_digest) {
-      const result = await driver.cancel(worker, row.id);
-      if (result === 'cancelling') {
-        this.defer(id, false);
-        return;
-      }
-      if (result === 'cancelled' || result === 'already_finished')
-        receipt = await driver.receipt(worker, row.id);
-    }
-    if (receipt?.manifest_digest)
-      void driver.acknowledge(worker, row.id, receipt.manifest_digest).catch(() => {});
-    this.db.prepare('UPDATE job_attempts SET cleanup=0 WHERE id=?').run(row.id);
   }
   online(id: string, session?: string) {
     this.db

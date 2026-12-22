@@ -31,7 +31,7 @@ export async function transferFetch(
 ): Promise<Response> {
   const abort = new AbortController();
   const { touch, clear } = idleTimer(
-    () => abort.abort(new Error('Transfer stopped making progress.')),
+    () => abort.abort(new DOMException('Transfer stopped making progress.', 'TimeoutError')),
     idleMs,
   );
   // Request encodes multipart using the native implementation. Observe its body

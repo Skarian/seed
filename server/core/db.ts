@@ -181,7 +181,7 @@ export function openDatabase(dataDirectory: string) {
         record(11);
       } else if (current < 10 || current > 12)
         throw Error('This database belongs to another Seed schema. Use a fresh data directory.');
-      return current || 11;
+      return current;
     })();
     if (version === 10) {
       // The migration deletes retired records, so keep a copy of the database as it was.
@@ -192,11 +192,14 @@ export function openDatabase(dataDirectory: string) {
         return retireLegacyRecords(db, dataDirectory);
       })()();
     }
-    if (version < 12)
+    if (version < 12) {
+      const backup = path.join(dataDirectory, 'studio-before-v12.sqlite');
+      if (version && !existsSync(backup)) db.prepare('VACUUM INTO ?').run(backup);
       db.transaction(() => {
         migrateAttempts(db);
         record(12);
       })();
+    }
     db.exec(
       `CREATE INDEX IF NOT EXISTS assets_library_scope ON assets(COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw'), created_at DESC,id DESC,kind) WHERE COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
     );
@@ -214,6 +217,7 @@ function migrateAttempts(db: Database.Database) {
   db.exec(`
     DROP INDEX one_worker_attempt;
     DROP INDEX one_job_attempt;
+    ALTER TABLE job_attempts DROP COLUMN snapshot_json;
     ALTER TABLE job_attempts ADD COLUMN engine_session_id TEXT;
     ALTER TABLE job_attempts ADD COLUMN reason TEXT;
     ALTER TABLE job_attempts ADD COLUMN ended_at TEXT;
@@ -245,8 +249,22 @@ function migrateAttempts(db: Database.Database) {
     UPDATE job_attempts SET state='lost',reason='worker_gone',ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
       WHERE state='active' AND job_id NOT IN (SELECT job_id FROM migrating);
     DELETE FROM job_attempts WHERE state='active';
-    INSERT OR REPLACE INTO job_attempts(id,job_id,worker_id,state,snapshot_json,engine_session_id)
-      SELECT attempt,job_id,worker_id,phase,'{}',session FROM migrating JOIN pool_workers ON id=worker_id;
+    INSERT OR REPLACE INTO job_attempts(id,job_id,worker_id,state,engine_session_id)
+      SELECT attempt,job_id,worker_id,phase,session FROM migrating JOIN pool_workers ON id=worker_id;
+    -- Legacy snapshots can claim the same GPU. Prefer its recorded owner, then
+    -- unfinished work, then the newest job. A released rental has no spool left.
+    WITH ranked AS (
+      SELECT a.id, j.state job_state, j.updated_at, json_extract(${valid('p.snapshot_json')},'$.state')='released' released,
+        row_number() OVER (PARTITION BY a.worker_id ORDER BY w.job_id IS NOT NULL DESC,
+          j.state NOT IN ('completed','failed','cancelled') DESC, j.updated_at DESC, j.id) position
+      FROM (SELECT * FROM job_attempts WHERE ${holdsGpu}) a JOIN jobs j ON j.id=a.job_id JOIN pool_workers p ON p.id=a.worker_id
+      LEFT JOIN owners w ON w.id=a.worker_id AND w.job_id=j.id
+    )
+    UPDATE job_attempts SET ended_at=r.updated_at,
+      state=CASE r.job_state WHEN 'completed' THEN 'succeeded' WHEN 'failed' THEN 'failed' WHEN 'cancelled' THEN 'cancelled' ELSE 'lost' END,
+      reason=CASE WHEN r.job_state NOT IN ('completed','failed','cancelled') THEN 'worker_gone' END,
+      cleanup=worker_id NOT LIKE 'local-%' AND NOT coalesce(r.released,0)
+      FROM ranked r WHERE r.id=job_attempts.id AND (r.released OR r.position>1);
     INSERT OR IGNORE INTO job_cancel_intents SELECT id FROM jobs WHERE state='cancel_requested';
     UPDATE jobs SET snapshot_json=json_set(snapshot_json,'$.current_attempt_id',json_extract(snapshot_json,'$.worker.execution_id'))
       WHERE json_extract(${valid('snapshot_json')},'$.worker.execution_id') IS NOT NULL AND state IN ('failed','cancelled','completed');
@@ -288,8 +306,10 @@ export function reservation(db: Database.Database, worker: string) {
 }
 export function beginAttempt(db: Database.Database, job: string, worker: string) {
   const id = randomUUID();
-  db.prepare(
-    "INSERT INTO job_attempts(id,job_id,worker_id,state,snapshot_json) VALUES(?,?,?,'starting','{}')",
-  ).run(id, job, worker);
+  db.prepare("INSERT INTO job_attempts(id,job_id,worker_id,state) VALUES(?,?,?,'starting')").run(
+    id,
+    job,
+    worker,
+  );
   return id;
 }
