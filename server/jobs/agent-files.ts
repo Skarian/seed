@@ -3,7 +3,7 @@ import type { Jobs } from './jobs.js';
 import { VideoRequestError } from '../requests/video.js';
 import { randomUUID } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
-import { lstat, realpath, open, link, unlink, copyFile } from 'node:fs/promises';
+import { mkdir, lstat, realpath, open, link, unlink, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type Database from 'better-sqlite3';
@@ -12,7 +12,7 @@ import { fileDigest } from '../core/runtime.js';
 import { verify, type Media } from '../library/media.js';
 
 /** Refuse redirects before following them, including Windows junctions, device paths and streams. */
-async function localPath(paths: StudioPaths, value: string) {
+async function localPath(paths: StudioPaths, value: string, create = false): Promise<string> {
   const windows = process.platform === 'win32';
   if (
     !path.isAbsolute(value) ||
@@ -27,14 +27,25 @@ async function localPath(paths: StudioPaths, value: string) {
   const root = path.parse(normalized).root;
   let current = root;
   for (const part of normalized.slice(root.length).split(path.sep)) {
-    current = path.join(current, part);
-    if ((await lstat(current)).isSymbolicLink()) throw Error('Use a path without links.');
+    const next = path.join(current, part);
+    const entry = await lstat(next).catch((error: unknown) => {
+      if (create && error instanceof Error && 'code' in error && error.code === 'ENOENT')
+        return null;
+      throw error;
+    });
+    if (!entry) break;
+    if (entry.isSymbolicLink()) throw Error('Use a path without links.');
+    current = next;
   }
-  const file = await realpath(normalized);
+  const file = path.resolve(await realpath(current), path.relative(current, normalized));
   for (const dir of [...Object.values(paths), ...Object.values(resolvePaths())]) {
     const relative = path.relative(await realpath(dir).catch(() => dir), file);
     if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))
       throw Error('Choose a location outside Seed storage.');
+  }
+  if (current !== normalized) {
+    await mkdir(file, { recursive: true });
+    return localPath(paths, file);
   }
   return file;
 }
@@ -95,7 +106,7 @@ export async function saveAgentFile(
   directory: string,
   output?: { file: string; id: string },
 ) {
-  const dir = await localPath(paths, directory);
+  const dir = await localPath(paths, directory, true);
   const temp = path.join(dir, '.seed-' + randomUUID());
   if (output) await copyFile(output.file, temp, constants.COPYFILE_EXCL);
   else await (await open(temp, 'wx')).close();

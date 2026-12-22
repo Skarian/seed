@@ -50,7 +50,7 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
     const base = { request_id: 'first', prompt: 'synthetic', save_to: seed.root };
     const image = { ...base, aspect: '16:9' };
     expect(JSON.stringify((await call('generate_image', image)).content)).toContain(
-      'Enable This PC',
+      'Tell the user',
     );
     seed.local.status.installed = true;
     await seed.api('POST', '/api/v1/pool/local/actions', { action: 'enable' });
@@ -62,7 +62,7 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
         { ...image, duration_seconds: 5, inputs: [{ path: 'relative', role: 'reference' }] },
         'input_1',
       ],
-      ['generate_image', { ...image, save_to: seed.paths.config }, 'save_to'],
+      ['generate_image', { ...image, save_to: path.join(seed.paths.config, 'new') }, 'save_to'],
       ...[
         'relative',
         '//server/share/file.png',
@@ -74,9 +74,10 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
       expect(response.isError).toBe(true);
       expect(JSON.stringify(response.content)).toContain(field);
     }
+    expect(existsSync(path.join(seed.paths.config, 'new'))).toBe(false);
     await seed.api('POST', '/api/v1/pool/local/actions', { action: 'pause' });
     expect(JSON.stringify((await call('generate_image', image)).content)).toContain(
-      'Resume This PC',
+      'GPU is paused',
     );
     expect((await call('status')).structuredContent).toEqual({ jobs: [] });
   } finally {
@@ -105,7 +106,7 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
       request_id: 'one',
       prompt: 'fixture',
       aspect: '16:9',
-      save_to: seed.root,
+      save_to: path.join(seed.root, 'new', 'folder'),
       seed: '7',
     };
     seed.gpu.scenario.generation = 'hold';
@@ -113,8 +114,8 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
     if (!matches(result, first) || !first.jobs[0]) throw Error('Missing agent job');
     const { id } = first.jobs[0];
     expect(await call('generate_image', args)).toEqual(first);
-    const file = path.join(seed.root, id + '.png'),
-      copy = path.join(seed.root, id + '-1.png');
+    const file = path.join(args.save_to, id + '.png'),
+      copy = path.join(args.save_to, id + '-1.png');
     writeFileSync(file, 'existing');
     await vi.waitFor(() => expect(seed.gpu.localAttempts).toHaveLength(1), { timeout: 12000 });
     await seed.restart();
@@ -165,6 +166,7 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
       },
     );
     expect(await call('status', { ids: repeated.jobs.map((j) => j.id) })).toEqual({ jobs: [] });
+    seed.gpu.scenario.generation = 'failure';
     const video = await call('generate_video', {
       ...args,
       request_id: 'video',
@@ -183,6 +185,14 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
     expect(video).toMatchObject({
       labels: { input_1: '<Picture 1>', input_2: '<Video 1>', 'input_2:audio': '<Audio 1>' },
     });
+    if (!matches(result, video)) throw Error('Missing video job');
+    await vi.waitFor(
+      async () =>
+        expect(
+          JSON.stringify(await call('status', { ids: video.jobs.map((j) => j.id) })),
+        ).toContain('Do not operate or try to fix Seed'),
+      { timeout: 12000 },
+    );
   } finally {
     await seed.close();
   }

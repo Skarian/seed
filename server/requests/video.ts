@@ -1,5 +1,6 @@
 import { Value } from 'typebox/value';
-import { GenerationRequest } from '../../shared/contracts/generation.js';
+import { inputLabels } from '../../shared/reference-labels.js';
+import { GenerationRequest, InputReference } from '../../shared/contracts/generation.js';
 import { isRecord } from '../core/storage.js';
 import { isResolutionSize } from '../../shared/resolution.js';
 import { isVideoDetail, isVideoSteps } from '../../shared/video-settings.js';
@@ -147,26 +148,23 @@ function checkReferenceSet(add: Add, valid: Fields[], prompt: unknown) {
       'Choose at most 15 seconds of audio including video soundtracks.',
       'Shorten input clips or turn off unneeded video soundtracks.',
     );
-  const general = valid.some((r) => r.role === 'reference');
   const soundtracks = valid.filter((r) => r.kind === 'video' && r.include_audio).length;
   if (valid.length + soundtracks > 12 || kind('audio').length + soundtracks > 3)
     add('references', 'Choose at most 12 files and 3 audio clips, including video soundtracks.');
-  const labels: Fields = {
-    Picture: kind('image').filter((r) => r.role === (general ? 'reference' : 'first_frame')).length,
-    Video: kind('video').length,
-    Audio: sounding.length,
-  };
+  const labels = [...inputLabels(valid.filter((r) => Value.Check(InputReference, r))).values()];
   if (
     typeof prompt === 'string' &&
     (prompt.includes('[removed reference]') ||
       [...prompt.matchAll(/<(Picture|Video|Audio)\s+(\d+)>/g)].some(
-        ([, label = '', number]) => !within(Number(number), 1, Number(labels[label])),
+        ([token]) => !labels.includes(token),
       ))
   )
     add(
       'prompt',
       'A reference mention does not match these inputs.',
-      'Use only labels from the current input mapping.',
+      labels.length
+        ? 'Valid prompt labels are ' + labels.join(', ') + '.'
+        : 'These inputs have no numbered labels.',
     );
 }
 

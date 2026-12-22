@@ -35,7 +35,9 @@ const clip = {
 const base = {
   request_id: text,
   prompt: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
-  save_to: Type.String({ description: 'Existing absolute local output directory.' }),
+  save_to: Type.String({
+    description: 'Absolute local output directory. Seed creates missing folders.',
+  }),
   count: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 })),
   seed: Type.Optional(Type.String({ pattern: '^(random|0|[1-9][0-9]{0,15})$' })),
   loras: Type.Optional(
@@ -46,8 +48,16 @@ const base = {
   ),
 };
 const aspect = Type.Enum(['16:9', '9:16']);
+const recommended = {
+  description: 'The default is recommended. Change it only when the user asks.',
+};
 const sizes = (workflow: string) =>
-  Type.Optional(Type.Enum(sizeChoices(workflow).map((s) => s.id)));
+  Type.Optional(
+    Type.Enum(
+      sizeChoices(workflow).map((s) => s.id),
+      recommended,
+    ),
+  );
 const guide = Closed({ workflow: Type.Enum(workflowIds) });
 const generate_image = Closed({ ...base, aspect, size: sizes('image') });
 const edit_image = Closed({
@@ -62,8 +72,8 @@ const generate_video = Closed({
   aspect,
   size: sizes('video'),
   duration_seconds: Type.Integer(),
-  steps: Type.Optional(Type.Enum(VIDEO_STEPS)),
-  quality: Type.Optional(Type.Enum(['fast', 'full'])),
+  steps: Type.Optional(Type.Enum(VIDEO_STEPS, { ...recommended, default: DEFAULT_VIDEO_STEPS })),
+  quality: Type.Optional(Type.Enum(['fast', 'full'], { ...recommended, default: 'fast' })),
   audio: Type.Optional(Type.Enum(['generated', 'silent'])),
   inputs: Type.Optional(
     Type.Array(Type.Union([Closed({ ...clip, path: text }), Closed({ ...clip, job: text })]), {
@@ -106,12 +116,14 @@ function validate<T extends TSchema>(schema: T, args: unknown): Static<T> {
     })),
   );
 }
+const notifyUser = 'Tell the user about this problem. Do not operate or try to fix Seed.';
 function unavailable(jobs: Jobs, workflow: WorkflowId) {
   const worker = jobs.pool.local?.get();
-  if (!worker?.enabled) return 'Enable This PC in Workers.';
-  if (worker.paused) return 'Resume This PC in Workers.';
-  if (worker.issue || worker.interrupted) return 'This PC needs attention in Workers.';
-  if (!worker.workflows.includes(workflow)) return 'This PC cannot run ' + workflow + '.';
+  if (!worker?.enabled) return 'The local GPU is disabled. ' + notifyUser;
+  if (worker.paused) return 'The local GPU is paused. ' + notifyUser;
+  if (worker.issue || worker.interrupted) return 'The local GPU needs attention. ' + notifyUser;
+  if (!worker.workflows.includes(workflow))
+    return 'This PC cannot run ' + workflow + '. ' + notifyUser;
   return null;
 }
 const catalog = (jobs: Jobs) =>
@@ -254,13 +266,13 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
     const request = imageRequest({ ...raw, loras });
     const error = unavailable(jobs, workflow);
     if (error || !jobs.pool.local?.supports(request))
-      throw Error(error ?? 'This PC cannot run these settings.');
+      throw Error(error ?? 'This PC cannot run these settings. ' + notifyUser);
     const directory = await saveAgentFile(jobs.media.paths, a.save_to).catch(() => {
       throw new VideoRequestError([
         {
           field: 'save_to',
           message: 'Cannot save here.',
-          fix: 'Choose an existing writable local directory outside Seed storage with hard link support.',
+          fix: 'Choose a writable local directory outside Seed storage with hard link support.',
         },
       ]);
     });
@@ -280,24 +292,26 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
 function snapshot(jobs: Jobs, ids?: string[]) {
   return jobs
     .agentJobs(ids)
-    .map(({ id, seed, state, progress, error, agent, recovery_blocked }) => ({
-      id,
-      seed,
-      error,
-      phase: progress?.phase ?? state,
-      percent: progress?.percent ?? null,
-      outputs: agent?.file ? [agent.file] : [],
-      ...(state === 'completed' &&
-        !agent?.file && { error: 'Could not save the output to save_to.' }),
-      state:
-        recovery_blocked || state === 'needs_attention' || state === 'blocked'
+    .map(({ id, seed, state, progress, error, agent, recovery_blocked }) => {
+      const stuck = recovery_blocked || state === 'needs_attention' || state === 'blocked';
+      return {
+        id,
+        seed,
+        error: error || stuck ? notifyUser + ' Seed reported ' + (error ?? state) : null,
+        phase: progress?.phase ?? state,
+        percent: progress?.percent ?? null,
+        outputs: agent?.file ? [agent.file] : [],
+        ...(state === 'completed' &&
+          !agent?.file && { error: 'Could not save the output to save_to.' }),
+        state: stuck
           ? 'stuck'
           : state === 'completed'
             ? 'done'
             : ['queued', 'failed', 'cancelled'].includes(state)
               ? state
               : 'running',
-    }));
+      };
+    });
 }
 async function call(
   db: Database.Database,

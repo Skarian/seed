@@ -147,7 +147,7 @@ it('explains reference labels and ids instead of leaving the model to guess', ()
         },
         previous,
       ),
-    ).toThrow('input mapping');
+    ).toThrow('Valid prompt labels are <Video 1>');
   }));
 
 it('edits prompts with a full replacement while preserving other settings', () =>

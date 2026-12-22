@@ -106,23 +106,23 @@ describe('workflow and reference combinations', () => {
 });
 
 describe('reference labels and modifications', () => {
-  it('labels the opening frame consistently with video validation when a closing frame is also present', () => {
+  it('numbers first and last frames by role even in reverse input order', () => {
     const request = reference(
-      [picture('first', 'first_frame'), picture('last', 'last_frame')],
-      '<Picture 1> walks toward the closing frame',
+      [picture('last', 'last_frame'), picture('first', 'first_frame')],
+      'Move from <Picture 1> to <Picture 2>.',
     );
-    expect([...inputLabels(request.references ?? [])]).toEqual([['first', '<Picture 1>']]);
+    expect([...inputLabels(request.references ?? [])]).toEqual([
+      ['first', '<Picture 1>'],
+      ['last', '<Picture 2>'],
+    ]);
     expect(() => validateChatReferences(imageRequest(request))).not.toThrow();
   });
-  it('does not assign a Picture label to a closing-frame-only guide', () => {
-    const request = reference([picture('last', 'last_frame')]);
-    expect([...inputLabels(request.references ?? [])]).toEqual([]);
+  it('numbers a lone closing frame as the first picture', () => {
+    const request = reference([picture('last', 'last_frame')], 'Finish at <Picture 1>');
+    expect([...inputLabels(request.references ?? [])]).toEqual([['last', '<Picture 1>']]);
     expect(() => validateChatReferences(imageRequest(request))).not.toThrow();
-    expect(() => validateChatReferences({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow(
-      'missing reference',
-    );
-    expect(() => imageRequest({ ...request, prompt: 'Finish at <Picture 1>' })).toThrow(
-      'does not match these inputs',
+    expect(() => imageRequest({ ...request, prompt: 'Finish at <Picture 2>' })).toThrow(
+      'Valid prompt labels are <Picture 1>',
     );
   });
   it('does not number a first-frame guide as a general image when video is present', () => {
