@@ -136,6 +136,8 @@ test('ask Chat to edit an image from the Library', async ({ page, seed }) => {
     .getByRole('button', { name: 'Save' })
     .click();
 
+  const badge = page.getByRole('list', { name: 'Attachments' }).getByText('×');
+  expect(await badge.boundingBox()).toMatchObject({ width: 20, height: 20 });
   await send(page, 'Make the sky pink');
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByRole('img', { name: 'Generated output' })).toBeVisible();
