@@ -64,10 +64,26 @@ const ProbeOutput = Type.Object({
   ),
   format: Type.Object({ duration: optional.string, format_name: optional.string }),
 });
-export async function probe(file: string) {
+export async function probe(file: string, localOnly = false) {
   const { stdout } = await exec(
     ffprobePath,
-    ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file],
+    [
+      '-v',
+      'error',
+      ...(localOnly
+        ? [
+            '-protocol_whitelist',
+            'file',
+            '-format_whitelist',
+            'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,mp3,flac,ogg,aac',
+          ]
+        : []),
+      '-show_streams',
+      '-show_format',
+      '-of',
+      'json',
+      file,
+    ],
     { maxBuffer: 2 * 1024 * 1024, timeout: 60000, windowsHide: true },
   );
   const data = parseJson(stdout, ProbeOutput, 'FFprobe returned an unexpected result.');
@@ -115,7 +131,11 @@ const containerTypes: Record<string, (kind: string) => string> = {
   ogg: () => 'audio/ogg',
 };
 /** Decodes an uploaded file and describes it, or throws when it is not usable media. */
-async function verify(kind: string, file: string): Promise<AssetMetadata> {
+export async function verify(
+  kind: string,
+  file: string,
+  localOnly = false,
+): Promise<AssetMetadata> {
   if (kind === 'image') {
     const info = await sharp(file, { limitInputPixels: false }).metadata();
     const format = info.format === 'heif' ? 'heic' : info.format;
@@ -124,7 +144,7 @@ async function verify(kind: string, file: string): Promise<AssetMetadata> {
     const [width, height] = await orientedSize(file);
     return { width, height, mime_type: 'image/' + format };
   }
-  const probed = await probe(file);
+  const probed = await probe(file, localOnly);
   if (
     !probed.duration ||
     (kind === 'video' && !probed.has_video) ||

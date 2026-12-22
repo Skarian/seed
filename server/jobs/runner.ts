@@ -1,4 +1,5 @@
 // Runs one job on its worker: upload, submit, follow the receipt and save the output.
+import { saveAgentFile } from './agent-files.js';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -284,6 +285,11 @@ export class JobRunner {
     const media = image ? await verifyImage(file) : await verifyVideo(file);
     if (this.store.get(job.id)?.worker?.quit_now || this.finishCancellation(job)) return;
     const relative = path.relative(this.media.paths.data, file).split(path.sep).join('/');
+    if (job.agent && !job.agent.file)
+      job.agent.file = await saveAgentFile(this.media.paths, job.agent.directory, {
+        file,
+        id: job.id,
+      });
     this.publish(job, w, relative, { ...media, ...outputMetadata(job, w, output) });
     try {
       this.loras.markVerified(assignment(job).loras, job.id, 'worker:' + w.worker_class);
@@ -344,6 +350,7 @@ function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof Work
       : {};
   return {
     ...edit,
+    agent: job.agent ? 'output' : undefined,
     prompt: job.request.prompt,
     job_id: job.id,
     mode: job.request.mode,

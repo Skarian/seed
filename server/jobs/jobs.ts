@@ -64,6 +64,7 @@ export class Jobs {
   }
   get = (id: string) => this.store.get(id);
   all = (ids?: string[]) => this.store.all(ids);
+  agentJobs = (ids?: string[]) => this.store.agentJobs(ids);
   open = (id: string) => this.store.open(id);
   page = (limit: number, cursor?: string, mode?: GenerationRequest['mode']) =>
     this.store.page(limit, cursor, mode);
@@ -110,9 +111,9 @@ export class Jobs {
   async submit(raw: unknown, key: string) {
     return this.db.transaction((await this.prepareSubmission(raw, key)).commit)();
   }
-  async prepareSubmission(raw: unknown, key: string, source?: Job['source']) {
+  async prepareSubmission(raw: unknown, key: string, source?: Job['source'], agent?: Job['agent']) {
     const request = imageRequest(raw);
-    if (!/^[\w-]{16,128}$/.test(key)) throw new Error('A submission key is required.');
+    if (!agent && !/^[\w-]{16,128}$/.test(key)) throw new Error('A submission key is required.');
     const body = JSON.stringify(request);
     const previous = this.db
       .prepare<[string], { id: string; body_json: string }>(
@@ -133,6 +134,7 @@ export class Jobs {
       now = new Date().toISOString();
     const jobs = seeds(request).map((seed, index): Job => ({
       source,
+      agent,
       input_snapshot: inputs,
       metrics: { inputs: inputMetrics(prepared) },
       id: randomUUID(),

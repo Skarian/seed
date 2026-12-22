@@ -34,7 +34,7 @@ import {
 } from './tool-inputs.js';
 
 /** The field issues an error carries, or one request-level issue. */
-const issuesOf = (error: unknown): RequestIssue[] =>
+export const issuesOf = (error: unknown): RequestIssue[] =>
   error instanceof VideoRequestError
     ? error.issues
     : [{ field: 'request', message: errorMessage(error) }];

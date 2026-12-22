@@ -1,5 +1,7 @@
 // A real Seed server on a fresh profile with fake GPUs and services. Journey tests
 // start one per test; `npm run demo` starts one to click through by hand.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -103,6 +105,8 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
     return app;
   };
   let app = await start();
+  const client = new Client({ name: 'fixture', version: '1' });
+
   const stop = () => {
     // A journey may end before it releases a fake that an in-flight request is awaiting.
     gpu.scenario.probe = 'ready';
@@ -111,6 +115,10 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
   };
   return {
     url,
+    async mcp() {
+      await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url)));
+      return client;
+    },
     root,
     paths,
     gpu,
@@ -225,6 +233,7 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       app = await start();
     },
     async close() {
+      await client.close();
       await stop();
       scenarios.delete(paths.data);
       // Windows can hold a closed file a moment longer; retrying is what rmSync offers for it.

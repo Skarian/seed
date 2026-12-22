@@ -92,6 +92,7 @@ export function librarySql(
   projection: string,
   mode: Mode | undefined,
   favorites: boolean | undefined,
+  agents = false,
   cursor = '',
 ) {
   return `WITH items AS NOT MATERIALIZED (
@@ -105,7 +106,8 @@ export function librarySql(
       COALESCE(json_extract(${metadataSql('a.metadata_json')}, '$.mode'), 'sfw') AS mode,
       EXISTS(SELECT 1 FROM asset_favorites WHERE asset_id=a.id) AS favorite
     FROM assets a
-    WHERE COALESCE(json_extract(${metadataSql('a.metadata_json')}, '$.state'), 'ready')='ready'
+    WHERE json_extract(${metadataSql('a.metadata_json')}, '$.agent') ${agents ? "= 'output'" : 'IS NULL'}
+    AND COALESCE(json_extract(${metadataSql('a.metadata_json')}, '$.state'), 'ready')='ready'
   ) SELECT ${projection} FROM items WHERE ${mode ? 'mode=@mode' : '@mode IS NULL'} AND (@kind IS NULL OR kind=@kind)
     AND ${favorites ? 'items.id IN (SELECT asset_id FROM asset_favorites) AND @favorites=1' : '@favorites=0'}
     AND (@collection IS NULL OR EXISTS(SELECT 1 FROM collection_assets ca JOIN collections c ON c.id=ca.collection_id WHERE ca.asset_id=items.id AND c.id=@collection AND c.mode=items.mode))
@@ -123,7 +125,7 @@ function selectionScope(q: SelectionRequest, token: string) {
     limit: -1,
     token,
   };
-  const projection = librarySql('id,created_at', q.mode, q.favorites);
+  const projection = librarySql('id,created_at', q.mode, q.favorites, q.agents);
   return { args, projection };
 }
 function editSelection(db: Database.Database, q: SelectionRequest, token: string) {

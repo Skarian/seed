@@ -27,7 +27,7 @@ const names = [
 ];
 const bundled = fileURLToPath(new URL('../../../prompting/', import.meta.url));
 // Source and compiled modules have different depths from the package root.
-const bundleRoot = () =>
+export const bundleRoot = () =>
   existsSync(path.join(bundled, 'chat/standard.md'))
     ? bundled
     : fileURLToPath(new URL('../../prompting/', import.meta.url));

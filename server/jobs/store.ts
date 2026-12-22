@@ -54,6 +54,7 @@ const Assignment = Type.Object({
 });
 const StoredJob = Type.Object({
   ...JobRecord.properties,
+  agent: Type.Optional(Type.Object({ directory: Type.String(), file: optional.string })),
   worker: Type.Optional(Assignment),
   prepared: Type.Optional(Type.Array(PreparedReference)),
 });
@@ -143,6 +144,20 @@ export class JobStore {
     const rows = this.rows(PAGE, mode, cursor, cursor, limit + 1);
     const next = rows.length > limit ? (rows[limit - 1]?.id ?? null) : null;
     return { items: this.readable(rows.slice(0, limit)), next_cursor: next };
+  }
+  agentJobs(ids?: string[]) {
+    const scope =
+      "CASE WHEN json_valid(snapshot_json) THEN json_type(snapshot_json,'$.agent') END='object'";
+    return this.readable(
+      ids
+        ? this.rows(
+            `SELECT jobs.id,snapshot_json FROM json_each(?) ids JOIN jobs ON jobs.id=ids.value WHERE ${scope} ORDER BY ids.key`,
+            JSON.stringify(ids),
+          )
+        : this.rows(
+            `SELECT id,snapshot_json FROM jobs WHERE ${scope} ORDER BY created_at DESC,submission_index LIMIT 20`,
+          ),
+    );
   }
   all(ids?: string[]): Job[] {
     if (ids)

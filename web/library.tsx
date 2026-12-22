@@ -41,11 +41,11 @@ const overlay =
 export function Library({ drawerButton }: { drawerButton: React.ReactNode }) {
   const mode = useMode(),
     view = useStore((s) => s.library);
-  const filter = {
-    kind: view.kind,
-    favorites: !view.collection[mode] && view.favorites,
-    collection: view.collection[mode] ?? '',
-  };
+  const scope = view.collection[mode] ?? '',
+    agents = scope === 'agents',
+    favorites = scope === 'favorites';
+  const collection = agents || favorites ? '' : scope;
+  const filter = { kind: view.kind, agents, favorites, collection };
   return (
     <LibraryView drawerButton={drawerButton} key={JSON.stringify([mode, filter])} filter={filter} />
   );
@@ -112,7 +112,7 @@ function LibraryView({
           <Empty
             icon={icons.library}
             title={
-              collection || filter.favorites
+              collection || filter.favorites || filter.agents
                 ? 'No ' + kind + ' in ' + title
                 : filter.kind === 'all'
                   ? 'No media yet'
@@ -133,6 +133,7 @@ function LibraryView({
         ) : (
           <div className="sm:px-6">
             <LibraryGrid
+              compact={filter.agents}
               items={items}
               {...(selecting && { selection: state, onVisible: setVisible })}
             >
@@ -202,38 +203,39 @@ export function LibraryNav({ close }: { close: () => void }) {
   const collections = useCollections(),
     create = useChangeCollection();
   const all = useLibraryCount(baseFilter),
+    agentCount = useLibraryCount({ ...baseFilter, agents: true }),
     fav = useLibraryCount({ ...baseFilter, favorites: true });
   const [name, setName] = useState<string>();
-  const dest = (collection: string, favorites: boolean) => {
-    set({ collection: { ...view.collection, [mode]: collection }, favorites });
+  const dest = (id: string) => {
+    set({ collection: { ...view.collection, [mode]: id } });
     close();
   };
-  const button = (label: string, id: string, favorites: boolean, count: number | undefined) => (
+  const selected = view.collection[mode] ?? '';
+  const button = (label: string, id: string, count?: number) => (
     <button
       type="button"
       key={label + id}
-      aria-current={
-        (view.collection[mode] ?? '') === id && view.favorites === favorites ? 'page' : undefined
-      }
+      aria-current={selected === id ? 'page' : undefined}
       className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left hover:bg-hover aria-[current=page]:bg-selected"
-      onClick={() => dest(id, favorites)}
+      onClick={() => dest(id)}
     >
-      {id ? icons.folder : favorites ? icons.star : icons.library}
+      {id === 'favorites' ? icons.star : !id || id === 'agents' ? icons.library : icons.folder}
       {label}
       <span className="ml-auto text-subtle">{count}</span>
     </button>
   );
   return (
     <nav aria-label="Library scopes">
-      {button('All media', '', false, all.data)}
-      {button('Favorites', '', true, fav.data)}
+      {button('All media', '', all.data)}
+      {button('Favorites', 'favorites', fav.data)}
+      {button('Agents', 'agents', agentCount.data)}
       <div className="mt-4 flex items-center justify-between px-3 text-sm text-muted">
         Collections
         <Button variant="ghost" aria-label="New collection" onClick={() => setName('')}>
           {icons.plus}
         </Button>
       </div>
-      {collections.data?.map((c) => button(c.name, c.id, false, c.count))}
+      {collections.data?.map((c) => button(c.name, c.id, c.count))}
       {name !== undefined && (
         <Confirm
           title="New collection"
@@ -243,7 +245,7 @@ export function LibraryNav({ close }: { close: () => void }) {
           onClose={() => setName(undefined)}
           onConfirm={async () => {
             const c = await create.mutateAsync({ action: 'create', name });
-            if ('id' in c && typeof c.id === 'string') dest(c.id, false);
+            if ('id' in c && typeof c.id === 'string') dest(c.id);
           }}
         >
           <TextInput

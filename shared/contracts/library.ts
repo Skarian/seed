@@ -23,6 +23,7 @@ export const LibraryQuery = Type.Object({
   kind: Type.Optional(MediaKind),
   mode: Type.Optional(Mode),
   favorites: optional.boolean,
+  agents: optional.boolean,
   collection_id: Type.Optional(Type.String({ minLength: 1 })),
 });
 export type LibraryQuery = Static<typeof LibraryQuery>;
@@ -32,6 +33,7 @@ export const SelectionRequest = Closed({
   mode: Mode,
   kind: Type.Optional(MediaKind),
   favorites: optional.boolean,
+  agents: optional.boolean,
   collection_id: optional.string,
   token: optional.string,
   action: Type.Enum([
@@ -162,7 +164,11 @@ const AssetMetadata = {
   resolved_height: optional.number,
 };
 /** `assets.metadata_json`. Older uploads may lack `mode`; they belong to Standard. */
-export const StoredMetadata = Type.Object({ ...AssetMetadata, mode: Type.Optional(Mode) });
+export const StoredMetadata = Type.Object({
+  ...AssetMetadata,
+  agent: Type.Optional(Type.Enum(['input', 'output'])),
+  mode: Type.Optional(Mode),
+});
 /** GET `/assets/:id`: the file's metadata, name and organization. */
 export const AssetDetails = Type.Object({
   created_at: optional.string,
