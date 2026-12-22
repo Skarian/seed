@@ -29,7 +29,7 @@ test.describe('without keys', () => {
 test('import a Civitai LoRA, edit it and delete it', async ({ page }) => {
   await page.goto('/admin?section=loras');
   await expect(page.getByText('No LoRAs yet')).toBeVisible();
-  await page.getByRole('button', { name: 'Add your first LoRA' }).click();
+  await page.getByRole('button', { name: 'Add LoRA' }).click();
 
   await page.getByLabel('Civitai URL').fill('https://civitai.com/models/7');
   await page.getByRole('button', { name: 'Look up' }).click();
