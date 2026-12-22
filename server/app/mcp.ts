@@ -291,12 +291,10 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
   }
 }
 
-function snapshot(db: Database.Database, jobs: Jobs, ids?: string[]) {
+function snapshot(jobs: Jobs, ids?: string[]) {
   const worker = jobs.pool.local?.get();
-  const failed =
-    "SELECT 1 FROM jobs WHERE id=? AND CASE WHEN json_valid(snapshot_json) THEN json_type(snapshot_json,'$.error')='text' END";
   const blocked =
-    worker?.issue || (worker?.current_job_id && db.prepare(failed).get(worker.current_job_id));
+    worker?.issue || (worker?.current_job_id && jobs.get(worker.current_job_id)?.error);
   return jobs
     .agentJobs(ids)
     .map(({ id, seed, state, progress, error, agent, recovery_blocked }) => {
@@ -335,14 +333,14 @@ async function call(
       return instructions(jobs, validate(guide, args).workflow);
     case 'status': {
       const q = validate(status, args);
-      const before = snapshot(db, jobs, q.ids),
+      const before = snapshot(jobs, q.ids),
         end = Date.now() + 55000;
       let result = before;
       const active = (list: typeof before) =>
         list.some((j) => j.state === 'queued' || j.state === 'running');
       while (q.wait && active(result) && Date.now() < end && !signal.aborted) {
         await delay(500);
-        result = snapshot(db, jobs, q.ids);
+        result = snapshot(jobs, q.ids);
         if (
           result.length !== before.length ||
           result.some((j, i) => j.id !== before[i]?.id || j.state !== before[i]?.state)
@@ -355,7 +353,7 @@ async function call(
       const selected = jobs.agentJobs(validate(cancel, args).ids).map((j) => j.id);
       jobs.stopJobs(selected);
       void jobs.tick();
-      return { jobs: snapshot(db, jobs, selected) };
+      return { jobs: snapshot(jobs, selected) };
     }
     case 'generate_image':
       return jobs.serialize(() => submit(db, jobs, validate(generate_image, args)));
