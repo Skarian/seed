@@ -287,6 +287,8 @@ function snapshot(jobs: Jobs, ids?: string[]) {
       phase: progress?.phase ?? state,
       percent: progress?.percent ?? null,
       outputs: agent?.file ? [agent.file] : [],
+      ...(state === 'completed' &&
+        !agent?.file && { error: 'Could not save the output to save_to.' }),
       state:
         recovery_blocked || state === 'needs_attention' || state === 'blocked'
           ? 'stuck'
@@ -312,7 +314,9 @@ async function call(
       const before = snapshot(jobs, q.ids),
         end = Date.now() + 55000;
       let result = before;
-      while (q.wait && result.length && Date.now() < end && !signal.aborted) {
+      const active = (list: typeof before) =>
+        list.some((j) => j.state === 'queued' || j.state === 'running');
+      while (q.wait && active(result) && Date.now() < end && !signal.aborted) {
         await delay(500);
         result = snapshot(jobs, q.ids);
         if (

@@ -285,10 +285,14 @@ export class JobRunner {
     const media = image ? await verifyImage(file) : await verifyVideo(file);
     if (this.store.get(job.id)?.worker?.quit_now || this.finishCancellation(job)) return;
     const relative = path.relative(this.media.paths.data, file).split(path.sep).join('/');
+    // A missing or unwritable save_to must not lose the result; status reports the failed copy.
     if (job.agent && !job.agent.file)
       job.agent.file = await saveAgentFile(this.media.paths, job.agent.directory, {
         file,
         id: job.id,
+      }).catch((error: unknown) => {
+        this.pool.diagnostics?.error('job.agent_save', error, { job_id: job.id });
+        return undefined;
       });
     this.publish(job, w, relative, { ...media, ...outputMetadata(job, w, output) });
     try {

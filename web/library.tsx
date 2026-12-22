@@ -133,7 +133,6 @@ function LibraryView({
         ) : (
           <div className="sm:px-6">
             <LibraryGrid
-              compact={filter.agents}
               items={items}
               {...(selecting && { selection: state, onVisible: setVisible })}
             >
