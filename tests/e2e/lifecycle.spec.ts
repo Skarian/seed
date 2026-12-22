@@ -1,6 +1,7 @@
-﻿import { randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { vi } from 'vitest';
 import type { JobRecord, JobsPage, Submission } from '../../shared/contracts/jobs.js';
+import type { LibraryPage } from '../../shared/contracts/library.js';
 import type { LoraEntry } from '../../shared/contracts/loras.js';
 import type { LocalPoolStatus } from '../../shared/contracts/pool.js';
 import { workflowIds } from '../../shared/studio.js';
@@ -86,23 +87,67 @@ for (const target of ['local', 'cloud'] as const)
         );
     });
 
-    test('same key replays once and the queue drains in submission order', async ({ seed }) => {
+    test('key replay and batch order in a queue', async ({ seed }) => {
       test.setTimeout(45000);
       seed.gpu.scenario.generation = 'hold';
       const key = randomUUID();
       const first = await submit(seed, image, key);
-      const ids = [first, await submit(seed), await submit(seed)];
+      const { jobs: batch } = await seed.api<Submission>('POST', jobs, { ...image, count: 3 });
+      expect(batch).toMatchObject(
+        ['42', '43', '44'].map((value, submission_index) => ({ seed: value, submission_index })),
+      );
+      const ids = [first, ...batch.map((job) => job.id), await submit(seed)];
       expect(await submit(seed, image, key)).toBe(first);
       for (const [index, id] of ids.entries()) {
         await expect.poll(() => seed.gpu.submissions).toHaveLength(index + 1);
         await jobAt(seed, id).toMatchObject({ state: 'running' });
         seed.gpu.finishRunning();
-        await jobAt(seed, id).toMatchObject({ state: 'completed' });
+        await jobAt(seed, id).toMatchObject({ state: 'completed', outputs: [expect.any(String)] });
       }
       expect(await submit(seed, image, key)).toBe(first);
-      expect(seed.gpu.submissions).toHaveLength(3);
-      expect((await seed.api<JobsPage>('GET', jobs)).items).toHaveLength(3);
+      expect(seed.gpu.submissions).toHaveLength(ids.length);
+      const { items } = await seed.api<JobsPage>('GET', jobs);
+      expect(items).toHaveLength(ids.length);
+      const outputs = items.flatMap((job) => job.outputs);
+      expect(new Set(outputs).size).toBe(ids.length);
+      const library = await seed.api<LibraryPage>('GET', '/api/v1/assets');
+      expect(library.items.map((asset) => asset.id).sort()).toEqual(outputs.sort());
     });
+
+    for (const restart of [true, false])
+      test(
+        restart
+          ? 'restart saves the running output once and drains the queue'
+          : 'engine failure leaves the worker available for the next job',
+        async ({ seed }) => {
+          seed.gpu.scenario.generation = 'hold';
+          const first = await submit(seed);
+          const next = await submit(seed);
+          await expect.poll(() => seed.gpu.submissions).toHaveLength(1);
+          await jobAt(seed, first).toMatchObject({ state: 'running' });
+          await jobAt(seed, next).toMatchObject({ state: 'queued' });
+          if (restart) await seed.restart();
+          seed.gpu.finishRunning(restart ? 'ok' : 'failure');
+          // A pooled HTTP connection can reset on the first read after restart.
+          await expect(async () => {
+            const job = await seed.api<JobRecord>('GET', jobs + '/' + first);
+            expect(job).toMatchObject(
+              restart
+                ? { state: 'completed', outputs: [expect.any(String)] }
+                : { state: 'failed', outputs: [] },
+            );
+            expect(await seed.api('GET', '/api/v1/assets')).toMatchObject({
+              items: job.outputs.map((id) => ({ id })),
+            });
+          }).toPass({ timeout: 10000, intervals: [100, 250] });
+          seed.gpu.scenario.generation = 'ok';
+          await jobAt(seed, next).toMatchObject({
+            state: 'completed',
+            outputs: [expect.any(String)],
+          });
+          expect(seed.gpu.submissions).toHaveLength(2);
+        },
+      );
 
     test('queued and running cancellation free the worker for another job', async ({ seed }) => {
       seed.gpu.scenario.generation = 'hold';

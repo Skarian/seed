@@ -79,7 +79,7 @@ export async function fakeGpu(
   };
   const calls: string[] = [];
   const rentals = new Map<string, RentalRecord>();
-  type Run = { kind: 'image' | 'video'; state: 'running' | 'cancelled' | 'completed' };
+  type Run = { kind: 'image' | 'video'; state: 'running' | 'cancelled' | 'completed' | 'failed' };
   const jobs = new Map<string, Run>();
   const submissions: { loras: unknown[] }[] = [];
   const submit = (body: unknown) => {
@@ -265,7 +265,7 @@ export async function fakeGpu(
             : {}),
         },
       };
-    if (scenario.generation === 'failure')
+    if (job.state === 'failed' || scenario.generation === 'failure')
       return {
         manifest: { state: 'failed', outputs: [], error: 'The worker could not finish this.' },
         manifest_digest: digest,
@@ -407,8 +407,9 @@ export async function fakeGpu(
     runtime,
     localAttempts,
     submissions,
-    finishRunning() {
-      for (const job of jobs.values()) if (job.state === 'running') job.state = 'completed';
+    finishRunning(generation: 'ok' | 'failure' = 'ok') {
+      for (const job of jobs.values())
+        if (job.state === 'running') job.state = generation === 'failure' ? 'failed' : 'completed';
     },
     crash,
     scenario,
