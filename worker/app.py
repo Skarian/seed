@@ -64,7 +64,8 @@ def engine_route(handler):
             return await handler(request)
         except web.HTTPException as exc:
             return error(exc.status, "invalid_request", "This request is not available.")
-        except Exception:
+        except Exception as exc:
+            logging.getLogger("seed.engine").error("Engine request failed: %s", type(exc).__name__)
             return error(500, "worker_error", "Engine operation failed.")
 
     return handle
