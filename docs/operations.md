@@ -225,3 +225,7 @@ smoke checks are documented in `worker/README.md`.
 
 Live GPU inference and provider purchases require a separate test
 run; passing offline tests does not establish generation latency or quality.
+
+## Local MCP clients
+
+Add a Streamable HTTP server with URL `http://127.0.0.1:4310/mcp` (use the configured local port). No headers or token are needed locally. Through the tunnel, Cloudflare Access applies as for the rest of Seed. Enable This PC in Workers before submitting jobs. Seed creates missing folders in the absolute local path you provide for `save_to`.

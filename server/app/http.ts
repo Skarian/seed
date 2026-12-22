@@ -1,3 +1,4 @@
+import { registerMcp } from './mcp.js';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -59,6 +60,13 @@ function untrusted(access: HttpAccess, request: FastifyRequest): [string, string
   const origin = access.originFor(request.headers.host);
   if (!origin)
     return ['untrusted_host', 'Open Seed using its local address or configured remote URL.'];
+  // MCP clients are not browsers: they send no Origin, so browser-only checks do not apply.
+  if (
+    request.routeOptions.url === '/mcp' &&
+    request.headers.origin === undefined &&
+    !request.headers['sec-fetch-site']
+  )
+    return undefined;
   const site = request.headers['sec-fetch-site'];
   const read = ['GET', 'HEAD'].includes(request.method);
   // Identity-provider redirects retain cross-site metadata on the return navigation.
@@ -249,6 +257,7 @@ export async function createApp(options: {
         : fail(reply, 500, 'internal_error', 'seed could not complete this request.');
     });
     registerScope(app, db, jobs);
+    registerMcp(app, db, jobs);
     registerLibrary(app, db, paths, jobs.media, jobs, sweepCaches, (code) =>
       record('media.delete_cleanup', { code }, 'warn'),
     );

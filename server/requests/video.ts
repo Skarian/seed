@@ -1,5 +1,6 @@
 import { Value } from 'typebox/value';
-import { GenerationRequest } from '../../shared/contracts/generation.js';
+import { inputLabels } from '../../shared/reference-labels.js';
+import { GenerationRequest, InputReference } from '../../shared/contracts/generation.js';
 import { isRecord } from '../core/storage.js';
 import { isResolutionSize } from '../../shared/resolution.js';
 import { isVideoDetail, isVideoSteps } from '../../shared/video-settings.js';
@@ -125,6 +126,9 @@ function checkReference(add: Add, ref: unknown, field: string, ids: Set<string>)
     );
 }
 
+export const mixedFrameLabels =
+  'If any input has role "reference", only images with that role get <Picture N> labels, starting at 1. Describe first_frame and last_frame as "the first frame" and "the last frame". For a loop with one midpoint reference, only the midpoint is <Picture 1>.';
+
 /** Limits across all inputs, and prompt mentions that must name one of them. */
 function checkReferenceSet(add: Add, valid: Fields[], prompt: unknown) {
   const kind = (k: string) => valid.filter((r) => r.kind === k),
@@ -147,27 +151,28 @@ function checkReferenceSet(add: Add, valid: Fields[], prompt: unknown) {
       'Choose at most 15 seconds of audio including video soundtracks.',
       'Shorten input clips or turn off unneeded video soundtracks.',
     );
-  const general = valid.some((r) => r.role === 'reference');
   const soundtracks = valid.filter((r) => r.kind === 'video' && r.include_audio).length;
   if (valid.length + soundtracks > 12 || kind('audio').length + soundtracks > 3)
     add('references', 'Choose at most 12 files and 3 audio clips, including video soundtracks.');
-  const labels: Fields = {
-    Picture: kind('image').filter((r) => r.role === (general ? 'reference' : 'first_frame')).length,
-    Video: kind('video').length,
-    Audio: sounding.length,
-  };
+  const labels = [...inputLabels(valid.filter((r) => Value.Check(InputReference, r))).values()];
   if (
     typeof prompt === 'string' &&
     (prompt.includes('[removed reference]') ||
       [...prompt.matchAll(/<(Picture|Video|Audio)\s+(\d+)>/g)].some(
-        ([, label = '', number]) => !within(Number(number), 1, Number(labels[label])),
+        ([token]) => !labels.includes(token),
       ))
-  )
+  ) {
+    const mixed =
+      valid.some((r) => r.role === 'reference') && valid.some((r) => r.role !== 'reference');
+    const fix = labels.length
+      ? 'Valid prompt labels are ' + labels.join(', ') + '.'
+      : 'These inputs have no numbered labels.';
     add(
       'prompt',
       'A reference mention does not match these inputs.',
-      'Use only labels from the current input mapping.',
+      mixed ? fix + ' ' + mixedFrameLabels : fix,
     );
+  }
 }
 
 function checkReferences(add: Add, value: Fields, references: unknown) {

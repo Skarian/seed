@@ -36,7 +36,7 @@ function useVisibleSelection(
   dates: string[],
   setChecked: (ids: string[]) => void,
   setDayStates: (days: SelectionResult['days']) => void,
-  scope: Pick<SelectionRequest, 'mode' | 'kind' | 'favorites' | 'collection_id'>,
+  scope: Pick<SelectionRequest, 'mode' | 'kind' | 'favorites' | 'agents' | 'collection_id'>,
 ) {
   useEffect(() => {
     if (!result) return undefined;
@@ -67,7 +67,8 @@ export function useLibrarySelection(filter: LibraryFilter) {
     collections = useCollections(),
     change = useChangeCollection();
   const collection = collections.data?.find((c) => c.id === filter.collection),
-    title = collection?.name ?? (filter.favorites ? 'Favorites' : 'Library');
+    title =
+      collection?.name ?? (filter.agents ? 'Agents' : filter.favorites ? 'Favorites' : 'Library');
   useEffect(() => {
     if (filter.collection && collections.data && !collection)
       setLibrary({ collection: { ...useStore.getState().library.collection, [mode]: '' } });
@@ -94,9 +95,10 @@ export function useLibrarySelection(filter: LibraryFilter) {
       mode,
       kind: filter.kind === 'all' ? undefined : filter.kind,
       favorites: filter.favorites,
+      agents: filter.agents,
       collection_id: filter.collection || undefined,
     }),
-    [mode, filter.kind, filter.collection, filter.favorites],
+    [mode, filter.kind, filter.collection, filter.favorites, filter.agents],
   );
   const send = useCallback(
     (action: SelectionRequest['action'], extra: Partial<SelectionRequest> = {}) =>

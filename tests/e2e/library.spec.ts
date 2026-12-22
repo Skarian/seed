@@ -387,3 +387,28 @@ test('a checked collection removes the selection and Undo restores it @phone', a
   await expect(page.getByText('2 items', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Saved 2', exact: true })).toBeVisible();
 });
+
+test('agent jobs appear in Activity and their outputs only in Agents', async ({ page, seed }) => {
+  seed.local.status.installed = true;
+  await seed.api('POST', '/api/v1/pool/local/actions', { action: 'enable' });
+  const client = await seed.mcp();
+  const result = await client.callTool({
+    name: 'generate_image',
+    arguments: { request_id: 'one', prompt: 'fixture', aspect: '16:9', save_to: seed.root },
+  });
+  expect(result.isError).toBeFalsy();
+  await clickInSidebar(page, /^Activity/);
+  await expect(
+    page.getByRole('dialog', { name: 'Activity' }).getByRole('button', { name: /^Text to image/ }),
+  ).toBeVisible();
+  await expect
+    .poll(() => seed.api('GET', '/api/v1/assets/count?agents=true'), { timeout: 15000 })
+    .toEqual({ count: 1 });
+  await page.goto('/library');
+  const cards = page.getByRole('button', { name: 'Generated image', exact: true });
+  await expect(cards).toHaveCount(0);
+  await clickInSidebar(page, /^Agents/);
+  await expect(cards).toHaveCount(1);
+  await clickInSidebar(page, /^All media/);
+  await expect(cards).toHaveCount(0);
+});

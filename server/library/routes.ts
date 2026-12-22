@@ -38,11 +38,11 @@ export function listAssets(
   limit = 50,
   mode?: Mode,
   kind?: string,
-  filters: { favorites?: boolean; collection_id?: string } = {},
+  filters: { agents?: boolean; favorites?: boolean; collection_id?: string } = {},
 ): api.LibraryAsset[] {
   const rows = db
     .prepare<[Record<string, unknown>], Omit<api.LibraryAsset, 'favorite'> & { favorite: number }>(
-      librarySql('*', mode, filters.favorites, cursor),
+      librarySql('*', mode, filters.favorites, filters.agents, cursor),
     )
     .all({
       mode: mode ?? null,
@@ -115,7 +115,7 @@ function registerAssetLists(
     '/api/v1/assets/count',
     { schema: { querystring: api.LibraryQuery } },
     ({ query, mode }) =>
-      db.prepare(librarySql('count(*) AS count', mode, query.favorites)).get({
+      db.prepare(librarySql('count(*) AS count', mode, query.favorites, query.agents)).get({
         mode,
         kind: query.kind ?? null,
         favorites: Number(!!query.favorites),

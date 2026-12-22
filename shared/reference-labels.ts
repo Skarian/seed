@@ -46,10 +46,11 @@ export function displayLabels(refs: LabelInput[]) {
   for (const ref of refs)
     if (ref.role === 'reference')
       labels.set(ref.id ?? ref.asset_id, `<${inputNames[ref.kind]} ${++counts[ref.kind]}>`);
-  if (!refs.some((ref) => ref.role === 'reference')) {
-    const first = refs.find((ref) => ref.kind === 'image' && ref.role === 'first_frame');
-    if (first) labels.set(first.id ?? first.asset_id, '<Image 1>');
-  }
+  if (!labels.size)
+    for (const role of ['first_frame', 'last_frame']) {
+      const frame = refs.find((ref) => ref.kind === 'image' && ref.role === role);
+      if (frame) labels.set(frame.id ?? frame.asset_id, `<Image ${labels.size + 1}>`);
+    }
   return labels;
 }
 /** Bind unnumbered frame guides too, so role changes cannot silently retarget them. */

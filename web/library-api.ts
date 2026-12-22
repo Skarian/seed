@@ -33,7 +33,12 @@ const keys = { library: ['library'], collections: ['collections'] } as const;
 // confirmed change is written into each cached list, and pending changes win over reads.
 type Pages = InfiniteData<LibraryPage>;
 export type LibraryKind = 'all' | LibraryAsset['kind'];
-export type LibraryFilter = { kind: LibraryKind; favorites: boolean; collection: string };
+export type LibraryFilter = {
+  kind: LibraryKind;
+  agents?: boolean;
+  favorites: boolean;
+  collection: string;
+};
 const asset = (id: string, rest = '') => `/assets/${encodeURIComponent(id)}${rest}`;
 
 // A layout can reuse completed rows only when the query appended to this exact list.
@@ -66,9 +71,14 @@ function useUniquePages() {
     };
   }, []);
 }
-const pageQuery = (mode: string, { kind, favorites, collection }: LibraryFilter, cursor = '') => {
+const pageQuery = (
+  mode: string,
+  { kind, favorites, collection, agents }: LibraryFilter,
+  cursor = '',
+) => {
   const query = new URLSearchParams({ mode });
   if (kind !== 'all') query.set('kind', kind);
+  if (agents) query.set('agents', 'true');
   if (favorites) query.set('favorites', 'true');
   if (collection) query.set('collection_id', collection);
   if (cursor) query.set('cursor', cursor);
@@ -134,10 +144,10 @@ export async function refreshFirstPage(
 export function useLibrary(filter: LibraryFilter, indexAll = false) {
   const mode = useMode();
   const client = useQueryClient();
-  const { kind, favorites, collection } = filter;
+  const { kind, favorites, collection, agents } = filter;
   const unique = useUniquePages();
   const query = useInfiniteQuery({
-    queryKey: [...keys.library, mode, kind, favorites, collection],
+    queryKey: [...keys.library, mode, kind, favorites, collection, agents],
     queryFn: ({ signal, pageParam }) =>
       readPage(
         pageQuery(mode, filter, pageParam) + (indexAll && pageParam ? '&limit=1000' : ''),
@@ -156,8 +166,8 @@ export function useLibrary(filter: LibraryFilter, indexAll = false) {
     return () => window.clearTimeout(idle);
   }, [indexAll, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
   useEffect(() => {
-    const queryKey = [...keys.library, mode, kind, favorites, collection];
-    const path = pageQuery(mode, { kind, favorites, collection });
+    const queryKey = [...keys.library, mode, kind, favorites, collection, agents];
+    const path = pageQuery(mode, { kind, favorites, collection, agents });
     const controller = new AbortController();
     const poll = () => {
       if (!document.hidden) void refreshFirstPage(client, queryKey, path, controller.signal);
@@ -167,7 +177,7 @@ export function useLibrary(filter: LibraryFilter, indexAll = false) {
       controller.abort();
       clearInterval(timer);
     };
-  }, [client, mode, kind, favorites, collection]);
+  }, [client, mode, kind, favorites, collection, agents]);
   const hiding = useMutationState({
     filters: { mutationKey: ['delete-selection'], status: 'pending' },
     select: (m) => m.state.variables,
@@ -183,7 +193,7 @@ export function useLibrary(filter: LibraryFilter, indexAll = false) {
   return { ...query, data };
 }
 /** Rewrites matching files in every cached list. `keep` says whether the list, by its key
- *  `[library, mode, kind, favorites, collection]`, still includes it. */
+ *  `[library, mode, kind, favorites, collection, agents]`, still includes it. */
 async function editLibrary(
   client: QueryClient,
   target: string | Set<string>,

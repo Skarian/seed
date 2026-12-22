@@ -28,7 +28,7 @@ export class JobRecovery {
   }
   /** The job with its recovery state: why it needs attention and what can be retried. The
    *  worker's graph and receipt stay on the server; they are most of a job's size. */
-  publicJob(job: Job): Job {
+  publicJob({ agent: _agent, ...job }: Job): Job {
     if (!job.worker) return job;
     const { graph: _graph, receipt: _receipt, ...shown } = job.worker;
     const pending = this.store.task(job.id)?.recovery ?? false;

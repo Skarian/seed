@@ -63,7 +63,6 @@ type WorkersDialog = {
 /** Library filters live only for this page session. */
 type LibraryView = {
   kind: LibraryKind;
-  favorites: boolean;
   collection: Partial<Record<Mode, string>>;
 };
 type Asset = { id: string; name: string };
@@ -165,7 +164,7 @@ export const useStore = create<State>()((set, get) => {
     changeDraft: (workflow, patch) =>
       replaceDraft(workflow, changeDraft(get().drafts[workflow], patch)),
     replaceDraft,
-    library: { kind: 'all', favorites: false, collection: {} },
+    library: { kind: 'all', collection: {} },
     setLibrary: (patch) => set((state) => ({ library: { ...state.library, ...patch } })),
     attachment: null,
     editing: null,
