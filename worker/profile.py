@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 RUNTIME_REVISION = "seed-pool-v2"
 
 

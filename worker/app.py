@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from worker.profile import identity, installed_loras
+from worker.profile import PROTOCOL_VERSION, identity, installed_loras
 
 PREPARATION = web.AppKey("preparation", dict)
 HTTP = web.AppKey("http", ClientSession)
@@ -49,11 +49,25 @@ def digest(value):
 def error(status, code, message):
     return web.json_response(
         {
+            "code": code,
             "error": {"code": code, "message": message, "retryable": status >= 500},
             "request_id": str(uuid.uuid4()),
         },
         status=status,
     )
+
+
+def engine_route(handler):
+    # ComfyUI owns the engine app. Limit error handling to Seed routes.
+    async def handle(request):
+        try:
+            return await handler(request)
+        except web.HTTPException as exc:
+            return error(exc.status, "invalid_request", "This request is not available.")
+        except Exception:
+            return error(500, "worker_error", "Engine operation failed.")
+
+    return handle
 
 
 def create_app(
@@ -208,7 +222,6 @@ def create_app(
                 "worker_credential": credential,
                 "worker_instance_id": instance_id,
                 "workspace_id": workspace_id,
-                "protocol_version": 2,
             }
         )
 
@@ -224,7 +237,7 @@ def create_app(
                 if (
                     reply.status != 200
                     or session.get("workspace_id") != workspace_id
-                    or session.get("protocol_version") != 2
+                    or session.get("protocol_version") != PROTOCOL_VERSION
                 ):
                     raise ValueError("Engine identity mismatch")
             async with app[HTTP].get(comfy_url + "/queue", allow_redirects=False) as reply:

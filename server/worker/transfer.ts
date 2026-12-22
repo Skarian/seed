@@ -4,11 +4,11 @@ import { errorCode } from '../core/storage.js';
 /** A bounded attempt, not a retry loop. The preparation/job owner decides retries. */
 export class WorkerHttpError extends Error {
   readonly status: number;
-  readonly detail?: unknown;
-  constructor(status: number, detail?: unknown) {
-    super(`Worker returned HTTP ${status}.`, { cause: detail });
+  readonly code?: string;
+  constructor(status: number, code?: string) {
+    super(`Worker returned HTTP ${status}.`);
     this.status = status;
-    this.detail = detail;
+    this.code = code;
   }
   get permanent() {
     return ![408, 425, 429, 502, 503, 504].includes(this.status);

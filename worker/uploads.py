@@ -212,6 +212,10 @@ class ModelUploads:
                 await response.read()
             if request.method == "PATCH" and status == 204:
                 await self.finish(client, identifier, item)
+            if not 200 <= status < 300:
+                return web.json_response(
+                    {"code": "invalid_request"}, status=status, headers=returned
+                )
             return web.Response(status=status, headers=returned)
 
 

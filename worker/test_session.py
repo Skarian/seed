@@ -49,7 +49,7 @@ async def test_session_hook_changes_on_engine_reload_preserving_workspace(tmp_pa
     assert first.ENGINE_SESSION_ID != second.ENGINE_SESSION_ID
     response = await first.studio_session(None)
     assert json.loads(response.text) == {
-        "protocol_version": 2,
+        "protocol_version": 3,
         "workspace_id": "volume-one",
         "engine_session_id": first.ENGINE_SESSION_ID,
         "sampling_progress": None,

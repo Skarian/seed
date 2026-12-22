@@ -157,6 +157,13 @@ def services(config):
                 identity = json.loads(identity_file.read_text())
                 identity["engine_ever_started"] = True
                 atomic(identity_file, identity)
+            await launch()
+            if config.get("prepare_models"):
+                await launch()
+            else:
+                raise web.GracefulExit()
+
+        async def launch():
             token = config.get("engine_token")
             try:
                 process = await spawn_owned(
@@ -179,9 +186,6 @@ def services(config):
                     phase="engine stopped",
                     error={"message": "Engine startup failed (" + type(exc).__name__ + ")."},
                 )
-            # A local gateway serves one engine; Seed starts a new pair for the next job.
-            if not config.get("prepare_models"):
-                raise web.GracefulExit()
 
         tasks = []
         if config.get("administration"):

@@ -9,6 +9,7 @@ from pathlib import Path
 from aiohttp import web
 
 from server import PromptServer
+from worker.profile import PROTOCOL_VERSION
 
 from .jobs import install
 from .stop import install as install_stop
@@ -113,7 +114,7 @@ def observe_progress(event, data):
 async def studio_session(request):
     return web.json_response(
         {
-            "protocol_version": 2,
+            "protocol_version": PROTOCOL_VERSION,
             "workspace_id": WORKSPACE_ID,
             "engine_session_id": ENGINE_SESSION_ID,
             "sampling_progress": SAMPLING_PROGRESS,

@@ -145,10 +145,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
       const response = await connection.request(`/worker/v1/jobs/${job}/outputs/${output.id}`, {
         range: offset,
       });
-      if (!response.ok || !response.body) {
-        await response.body?.cancel();
-        throw new WorkerHttpError(response.status);
-      }
+      if (!response.body) throw new WorkerHttpError(response.status);
       if (response.status === 200) offset = 0;
       if (
         offset &&

@@ -10,9 +10,9 @@ from worker.spool import atomic, job_directory, read_record
 from worker.test_app import ORIGIN, SECRET, mint
 
 
-async def paired_client(tmp_path):
+async def paired_client(tmp_path, **options):
     volume = tmp_path / "volume"
-    app = create_app(volume, tmp_path / "runtime", SECRET, ORIGIN, development=True)
+    app = create_app(volume, tmp_path / "runtime", SECRET, ORIGIN, development=True, **options)
     client = TestClient(TestServer(app), cookie_jar=CookieJar(unsafe=True))
     await client.start_server()
     # A bearer is required for media; unlock cookies alone must not grant access.
@@ -58,6 +58,8 @@ async def test_spool_auth_range_and_exact_repeatable_receipt(tmp_path):
     client, volume, headers = await paired_client(tmp_path)
     try:
         job_id, directory, target, payload = completed(volume)
+        missing = await client.get("/worker/v1/jobs/" + str(uuid.uuid4()), headers=headers)
+        assert missing.status == 404 and (await missing.json())["code"] == "unknown_attempt"
         base = "/worker/v1/jobs/" + job_id
         for endpoint in ["/worker/v1/jobs", base, base + "/outputs/0"]:
             assert (await client.get(endpoint)).status == 401
@@ -182,3 +184,38 @@ async def test_terminal_failure_receipt_cleans_inputs_and_partial_outputs(tmp_pa
         assert read_record(directory)["manifest"]["state"] == state
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_gateway_preparation_and_engine_errors(tmp_path, monkeypatch):
+    from aiohttp import web
+
+    from worker.preparation import MANAGER
+
+    monkeypatch.setattr("worker.uploads.install", lambda *args: None)
+    body = b'{"code":"queue_busy","accepted":false}'
+
+    async def busy(request):
+        return web.Response(status=409, body=body, content_type="application/problem+json")
+
+    engine = web.Application()
+    engine.router.add_post("/studio/prompt", busy)
+    async with TestServer(engine) as backend:
+        client, _, headers = await paired_client(
+            tmp_path, comfy_url=str(backend.make_url("")).rstrip("/"), managed_preparation=True
+        )
+        async with client:
+            response = await client.post("/comfy/prompt", headers=headers)
+            assert (
+                response.status == 409
+                and (await response.json())["code"] == "preparation_not_ready"
+            )
+            client.app[MANAGER].ready.set()
+            response = await client.post("/comfy/prompt", headers=headers)
+            assert response.status == 409 and response.content_type == "application/problem+json"
+            assert await response.read() == body
+            await backend.close()
+            response = await client.post("/comfy/prompt", headers=headers)
+            assert (
+                response.status == 502 and (await response.json())["code"] == "engine_unavailable"
+            )

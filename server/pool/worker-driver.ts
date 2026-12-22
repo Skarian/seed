@@ -10,6 +10,7 @@ import { Type, type Static } from 'typebox';
 import { matches, parseJson, type StudioPaths } from '../core/storage.js';
 import {
   Capabilities,
+  WorkerProtocol,
   Preparation,
   type RentalRecord,
   type WorkerDriver,
@@ -35,7 +36,7 @@ import {
 
 const exec = promisify(execFile);
 const Identity = Type.Object({
-  protocol_version: Type.Literal(2),
+  protocol_version: WorkerProtocol,
   workspace_id: Type.String({ minLength: 1 }),
   worker_instance_id: Type.String({ minLength: 1 }),
 });
