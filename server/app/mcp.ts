@@ -21,7 +21,7 @@ import { issuesOf } from '../chat/request-tools.js';
 import { agentReference, saveAgentFile } from '../jobs/agent-files.js';
 import type { Jobs } from '../jobs/jobs.js';
 import type { Job } from '../jobs/store.js';
-import { VideoRequestError } from '../requests/video.js';
+import { mixedFrameLabels, VideoRequestError } from '../requests/video.js';
 import { imageRequest } from '../requests/workflows.js';
 
 const text = Type.String({ minLength: 1 });
@@ -89,7 +89,8 @@ const descriptions: Record<string, string> = {
   edit_image: 'Edit a source image with optional references. Source is <Picture 1>.',
   generate_video:
     'Generate video from text or labeled inputs. Supply range for audio and video clips.',
-  status: 'Check agent jobs or recent submissions. Set wait to hold until a state changes.',
+  status:
+    'Check agent jobs or recent submissions. Set wait to hold until a state changes. Report blocked jobs to the user. Never present substitute media as Seed output.',
   cancel: 'Cancel agent jobs by ID.',
 };
 const tools = Object.entries({
@@ -164,6 +165,7 @@ async function instructions(jobs: Jobs, workflow: WorkflowId) {
       : {}),
     ...(workflow === 'reference-to-video'
       ? {
+          frame_labels: mixedFrameLabels,
           limits:
             '12 total including soundtracks, 9 images, one first and one last frame, 3 video and 3 audio clips including soundtracks. Clips 2-15 seconds, total 15 seconds each for video and audio.',
         }
@@ -289,15 +291,23 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
   }
 }
 
-function snapshot(jobs: Jobs, ids?: string[]) {
+function snapshot(db: Database.Database, jobs: Jobs, ids?: string[]) {
+  const worker = jobs.pool.local?.get();
+  const failed =
+    "SELECT 1 FROM jobs WHERE id=? AND CASE WHEN json_valid(snapshot_json) THEN json_type(snapshot_json,'$.error')='text' END";
+  const blocked =
+    worker?.issue || (worker?.current_job_id && db.prepare(failed).get(worker.current_job_id));
   return jobs
     .agentJobs(ids)
     .map(({ id, seed, state, progress, error, agent, recovery_blocked }) => {
-      const stuck = recovery_blocked || state === 'needs_attention' || state === 'blocked';
+      const stuck =
+        recovery_blocked ||
+        ['needs_attention', 'blocked'].includes(state) ||
+        (state === 'queued' && blocked);
       return {
         id,
         seed,
-        error: error || stuck ? notifyUser + ' Seed reported ' + (error ?? state) : null,
+        error: error || stuck ? notifyUser + ' ' + (error ?? 'The local GPU is blocked.') : null,
         phase: progress?.phase ?? state,
         percent: progress?.percent ?? null,
         outputs: agent?.file ? [agent.file] : [],
@@ -325,14 +335,14 @@ async function call(
       return instructions(jobs, validate(guide, args).workflow);
     case 'status': {
       const q = validate(status, args);
-      const before = snapshot(jobs, q.ids),
+      const before = snapshot(db, jobs, q.ids),
         end = Date.now() + 55000;
       let result = before;
       const active = (list: typeof before) =>
         list.some((j) => j.state === 'queued' || j.state === 'running');
       while (q.wait && active(result) && Date.now() < end && !signal.aborted) {
         await delay(500);
-        result = snapshot(jobs, q.ids);
+        result = snapshot(db, jobs, q.ids);
         if (
           result.length !== before.length ||
           result.some((j, i) => j.id !== before[i]?.id || j.state !== before[i]?.state)
@@ -342,10 +352,10 @@ async function call(
       return { jobs: result };
     }
     case 'cancel': {
-      const selected = snapshot(jobs, validate(cancel, args).ids).map((j) => j.id);
+      const selected = jobs.agentJobs(validate(cancel, args).ids).map((j) => j.id);
       jobs.stopJobs(selected);
       void jobs.tick();
-      return { jobs: snapshot(jobs, selected) };
+      return { jobs: snapshot(db, jobs, selected) };
     }
     case 'generate_image':
       return jobs.serialize(() => submit(db, jobs, validate(generate_image, args)));

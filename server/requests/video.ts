@@ -126,6 +126,9 @@ function checkReference(add: Add, ref: unknown, field: string, ids: Set<string>)
     );
 }
 
+export const mixedFrameLabels =
+  'If any input has role "reference", only images with that role get <Picture N> labels, starting at 1. Describe first_frame and last_frame as "the first frame" and "the last frame". For a loop with one midpoint reference, only the midpoint is <Picture 1>.';
+
 /** Limits across all inputs, and prompt mentions that must name one of them. */
 function checkReferenceSet(add: Add, valid: Fields[], prompt: unknown) {
   const kind = (k: string) => valid.filter((r) => r.kind === k),
@@ -158,14 +161,18 @@ function checkReferenceSet(add: Add, valid: Fields[], prompt: unknown) {
       [...prompt.matchAll(/<(Picture|Video|Audio)\s+(\d+)>/g)].some(
         ([token]) => !labels.includes(token),
       ))
-  )
+  ) {
+    const mixed =
+      valid.some((r) => r.role === 'reference') && valid.some((r) => r.role !== 'reference');
+    const fix = labels.length
+      ? 'Valid prompt labels are ' + labels.join(', ') + '.'
+      : 'These inputs have no numbered labels.';
     add(
       'prompt',
       'A reference mention does not match these inputs.',
-      labels.length
-        ? 'Valid prompt labels are ' + labels.join(', ') + '.'
-        : 'These inputs have no numbered labels.',
+      mixed ? fix + ' ' + mixedFrameLabels : fix,
     );
+  }
 }
 
 function checkReferences(add: Add, value: Fields, references: unknown) {

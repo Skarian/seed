@@ -185,19 +185,27 @@ it('routes anchors through FL and mixed conditioning through Ref', () => {
     references: [{ id: 'first', asset_id: 'asset', kind: 'image', role: 'last_frame' }],
   });
   expect(loraRoute(request)).toBe('fl');
-  request.references!.push({ id: 'ref', asset_id: 'second', kind: 'image', role: 'reference' });
-  expect(loraRoute(request)).toBe('ref');
-  expect(() => imageRequest({ ...request, prompt: 'Use <Picture 2>' })).toThrow(
-    'reference mention',
+  request.references?.unshift(
+    { id: 'start', asset_id: 'asset', kind: 'image', role: 'first_frame' },
+    { id: 'ref', asset_id: 'second', kind: 'image', role: 'reference' },
   );
+  expect(loraRoute(request)).toBe('ref');
+  expect(() =>
+    imageRequest({ ...request, prompt: 'From <Picture 1> through <Picture 2> to <Picture 3>' }),
+  ).toThrow('only the midpoint is <Picture 1>');
   expect(() => imageRequest({ ...request, prompt: 'Use [removed reference]' })).toThrow(
     'reference mention',
   );
-  expect(imageRequest({ ...request, prompt: 'Use <Picture 1>' }).references).toHaveLength(2);
   expect(
     imageRequest({
       ...request,
-      references: request.references!.slice(1),
+      prompt: 'From the first frame through <Picture 1> to the last frame',
+    }).references,
+  ).toHaveLength(3);
+  expect(
+    imageRequest({
+      ...request,
+      references: request.references?.slice(1, 2),
       prompt: 'Use <Picture 1>',
     }).prompt,
   ).toBe('Use <Picture 1>');

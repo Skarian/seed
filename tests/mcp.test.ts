@@ -84,6 +84,37 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
     await seed.close();
   }
 }, 20000);
+it('reports a blocked local queue without exposing the job ahead', async () => {
+  const seed = await launch();
+  try {
+    const client = await seed.mcp();
+    seed.local.status.installed = true;
+    await seed.api('POST', '/api/v1/pool/local/actions', { action: 'enable' });
+    seed.gpu.scenario.generation = 'hold';
+    await seed.api('POST', '/api/v1/jobs', {
+      workflow: 'text-to-image',
+      prompt: 'fixture',
+      mode: 'sfw',
+      target: 'local',
+      output: { size: 'image-768', aspect: '16:9' },
+    });
+    await vi.waitFor(() => expect(seed.gpu.localAttempts).toHaveLength(1), { timeout: 12000 });
+    await client.callTool({
+      name: 'generate_image',
+      arguments: { request_id: 'queued', prompt: 'fixture', aspect: '16:9', save_to: seed.root },
+    });
+    const status = async (wait = false) =>
+      (await client.callTool({ name: 'status', arguments: { wait } })).structuredContent;
+    expect(await status()).toMatchObject({ jobs: [{ state: 'queued', error: null }] });
+    vi.spyOn(seed.gpu.runtime.connection(), 'json').mockRejectedValue(Error('unreachable'));
+    const blocked = await status(true);
+    expect(blocked).toMatchObject({ jobs: [{ state: 'stuck', phase: 'queued' }] });
+    expect(JSON.stringify(blocked)).toContain('Tell the user');
+    expect(JSON.stringify(blocked)).not.toContain('Cannot reach This PC');
+  } finally {
+    await seed.close();
+  }
+}, 20000);
 it('isolates, retries and delivers jobs after a restart without polling', async () => {
   const seed = await launch();
   try {
