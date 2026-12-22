@@ -20,7 +20,11 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
     expect((await client.listTools()).tools).toHaveLength(6);
     const remote = 'https://seed.example.test';
     await seed.api('PATCH', '/api/v1/admin/access', { publicOrigin: remote });
-    for (const headers of [{ origin: 'https://evil.test' }, { 'sec-fetch-site': 'cross-site' }]) {
+    const browsers: Record<string, string>[] = [
+      { origin: 'https://evil.test' },
+      { 'sec-fetch-site': 'cross-site' },
+    ];
+    for (const headers of browsers) {
       expect((await fetch(seed.url + '/mcp', { method: 'POST', headers })).status).toBe(403);
     }
     expect((await fetch(seed.url + '/api/v1/jobs', { method: 'POST' })).status).toBe(403);
