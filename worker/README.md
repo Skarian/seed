@@ -47,7 +47,7 @@ point a new role at an old single-worker release as a fallback.
 ## Protocol
 
 Worker URLs retain `/worker/v1` and `/comfy` for transport routing; the payload
-protocol version is 2. Identity includes `worker_class`, `runtime_revision`,
+protocol version is 3. Identity includes `worker_class`, `runtime_revision`,
 `image_revision`, workspace ID, worker-instance ID and engine-session ID.
 Pairing connection-code envelope version 1 is unchanged.
 

@@ -49,7 +49,7 @@ def test_roles_share_only_the_pinned_h3_encoder(monkeypatch, tmp_path):
     assert len(image) == 3 and len(video) == 5
     assert all(not item["path"].startswith("loras/") for item in image + video)
     monkeypatch.setenv("SEED_WORKER_CLASS", "image")
-    assert identity()["worker_class"] == "image" and identity()["protocol_version"] == 2
+    assert identity()["worker_class"] == "image" and identity()["protocol_version"] == 3
     manifest(tmp_path, image + [adapter()])
     edit = json.loads(Path(__file__).with_name("models-edit.json").read_text())
     assert len(edit) == 3 and [x for x in edit if x in video] == [

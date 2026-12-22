@@ -155,6 +155,7 @@ const WorkerOutput = Type.Object({
   mime_type: Type.String(),
 });
 export type WorkerOutput = Static<typeof WorkerOutput>;
+export const WorkerProtocol = Type.Union([Type.Literal(2), Type.Literal(3)]);
 /** The output manifest of a finished job, which its receipt carries as signed bytes. */
 export const OutputManifest = Type.Object({
   job_id: Type.String(),
@@ -162,7 +163,15 @@ export const OutputManifest = Type.Object({
   engine_session_id: optional.string,
   state: Type.Enum(['completed', 'failed', 'cancelled']),
   outputs: Type.Array(WorkerOutput),
-  error: maybe.string,
+  error: maybe.of(
+    Type.Union([
+      Type.String(),
+      Type.Object({
+        code: Type.Enum(['out_of_memory', 'interrupted', 'unknown']),
+        message: Type.String(),
+      }),
+    ]),
+  ),
 });
 /** A job's record on the worker: its submission and, once finished, its manifest. */
 export const JobRecord = Type.Object({

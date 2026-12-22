@@ -146,16 +146,14 @@ async def test_engine_restart_during_probe_never_reports_ready(tmp_path):
     identity.parent.mkdir(parents=True)
     identity.write_text(json.dumps({"workspace_id": workspace_id}))
     sessions = [str(uuid.uuid4()), str(uuid.uuid4())]
-    changing = [False]
-    count = [0]
+    replies = iter([sessions[0], sessions[0], sessions[1], sessions[1], *sessions])
 
     async def session(request):
-        count[0] += 1
         return web.json_response(
             {
                 "workspace_id": workspace_id,
-                "protocol_version": 2,
-                "engine_session_id": sessions[count[0] % 2 if changing[0] else 0],
+                "protocol_version": 3,
+                "engine_session_id": next(replies),
             }
         )
 
@@ -179,11 +177,55 @@ async def test_engine_restart_during_probe_never_reports_ready(tmp_path):
     await client.start_server()
     try:
         await mint(client)
-        assert (await (await client.get("/worker/v1/status")).json())["state"] == "ready"
-        changing[0] = True
+        for expected in sessions:
+            result = await (await client.get("/worker/v1/status")).json()
+            assert result["state"] == "ready" and result["engine_session_id"] == expected
         result = await (await client.get("/worker/v1/status")).json()
         assert result["state"] == "preparing"
         assert result["engine_session_id"] is None
     finally:
         await client.close()
         await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_rental_restarts_engine_only_once(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from worker import run
+
+    (tmp_path / "identity.json").write_text("{}")
+    ready = asyncio.Event()
+    app = {run.MANAGER: SimpleNamespace(ready=ready), run.PREPARATION: {}}
+    stopped = asyncio.Event()
+    launches = []
+
+    async def spawn(*args, **kwargs):
+        launches.append(args)
+
+        async def wait():
+            if len(launches) == 2:
+                stopped.set()
+            return 1
+
+        return SimpleNamespace(wait=wait)
+
+    monkeypatch.setattr(run, "spawn_owned", spawn)
+    monkeypatch.setattr(run, "launch_config", lambda config: ["engine"])
+    monkeypatch.setattr(run, "stop_process", AsyncMock())
+    config = {
+        "runtime": tmp_path,
+        "workspace": tmp_path,
+        "source": tmp_path,
+        "prepare_models": True,
+    }
+    context = run.services(config)(app)
+    await anext(context)
+    try:
+        ready.set()
+        await asyncio.wait_for(stopped.wait(), 2)
+        assert launches == [("engine",), ("engine",)]
+        assert app[run.PREPARATION]["phase"] == "engine stopped"
+    finally:
+        await anext(context, None)

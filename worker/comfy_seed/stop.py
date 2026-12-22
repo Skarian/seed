@@ -7,6 +7,8 @@ import os
 import nodes
 from aiohttp import web
 
+from worker.app import engine_route
+
 from .spool import atomic, job_directory
 
 
@@ -77,6 +79,7 @@ def install(server, workspace, workspace_id, engine_id):
         leave()
 
     @server.routes.post("/studio/stop")
+    @engine_route
     async def stop(request):
         if not token or not hmac.compare_digest(
             request.headers.get("X-Studio-Engine-Token", ""), token
