@@ -211,7 +211,6 @@ function NotesDialog({ inputs }: { inputs: Inputs }) {
   return (
     <Dialog
       title="Describe assets"
-      description="Add an optional note to help Seed understand each file."
       onClose={() => !busy && inputs.dismissNotes()}
       footer={
         <Button variant="primary" disabled={busy || !ready} onClick={() => void submit()}>

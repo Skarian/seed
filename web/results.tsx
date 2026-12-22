@@ -138,13 +138,7 @@ export function Results(props: {
   const { latest, workflow, setDetails } = props;
   const [preview, setPreview] = useState<string>();
   const video = isVideoWorkflow(workflow);
-  if (!latest.length)
-    return (
-      <Empty icon={icons.generate} title="Nothing created yet">
-        Your next {video ? 'videos' : 'images'} appear here as they finish. Every one is also saved
-        to your Library.
-      </Empty>
-    );
+  if (!latest.length) return <Empty icon={icons.generate} title="Nothing created yet" />;
   const active = latest.some(jobActive);
   const issue = jobIssues(latest).first ?? latest.find(jobActive);
   const aspect = latest[0]?.request.output.aspect ?? '16:9';

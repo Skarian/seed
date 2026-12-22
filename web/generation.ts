@@ -245,7 +245,6 @@ export function useResolution(scope: string, draft: GenerationDraft, pending?: G
     if (change) applySize();
   }, [change]);
   return {
-    family,
     wanted,
     status: saver.status[family],
     failed: prefs.isError,

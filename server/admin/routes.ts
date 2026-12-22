@@ -94,15 +94,14 @@ export function registerAdmin(
           signal: AbortSignal.timeout(15000),
         });
       } catch {
-        throw Error('Could not reach the provider. Check your connection and try again.');
+        throw Error('Could not reach the provider. Check your connection.');
       }
       await response.body?.cancel();
       if (response.status === 401 || response.status === 403) {
         recordCredentialCheck(paths, field, key, false);
         throw Error('The provider did not accept this key or its permissions.');
       }
-      if (!response.ok)
-        throw Error('The provider could not validate the key right now. Try again later.');
+      if (!response.ok) throw Error('The provider could not validate the key. Try again later.');
       recordCredentialCheck(paths, field, key, true);
       return { valid: true, credentials: credentialStatus(paths) };
     }),

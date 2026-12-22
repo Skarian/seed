@@ -56,7 +56,7 @@ export class HttpAccess {
     try {
       saveSettings(this.paths, { ...settings(this.paths), publicOrigin: next.publicOrigin });
     } catch {
-      throw Error('Could not save access settings. Try again.');
+      throw Error('Could not save access settings.');
     }
     this.state = next;
     return this.snapshot();

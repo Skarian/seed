@@ -270,7 +270,6 @@ function EditForm(props: {
       <Field label="Note">
         <TextInput
           maxLength={4000}
-          placeholder="Optional note for the generated assets"
           value={request.note ?? ''}
           onChange={(event) => onChange({ note: event.target.value })}
         />
@@ -401,9 +400,7 @@ function ChatFiles({ chat, inputs }: { chat: ChatDetails; inputs: Inputs }) {
             </ul>
           ) : (
             <p className="mt-3 text-sm text-muted">
-              {files.length
-                ? 'No matching files.'
-                : 'No other files in this chat. Attach a file in the composer first.'}
+              {files.length ? 'No matching files.' : 'No other files in this chat.'}
             </p>
           )}
         </Dialog>
