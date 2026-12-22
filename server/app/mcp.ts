@@ -166,6 +166,8 @@ async function instructions(jobs: Jobs, workflow: WorkflowId) {
     ...(workflow === 'reference-to-video'
       ? {
           frame_labels: mixedFrameLabels,
+          frames_only:
+            'If every input is a first_frame or last_frame image, use the I2VA, FL2VA or L2VA format from the text-to-video guide instead.',
           limits:
             '12 total including soundtracks, 9 images, one first and one last frame, 3 video and 3 audio clips including soundtracks. Clips 2-15 seconds, total 15 seconds each for video and audio.',
         }
