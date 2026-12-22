@@ -230,15 +230,7 @@ export function AdminLoras() {
       ) : (
         !importing && (
           <div className={card}>
-            <Empty
-              icon={icons.generate}
-              title="No LoRAs yet"
-              action={
-                <Button variant="primary" onClick={() => setImporting({})}>
-                  Add your first LoRA
-                </Button>
-              }
-            />
+            <Empty icon={icons.generate} title="No LoRAs yet" />
           </div>
         )
       )}
