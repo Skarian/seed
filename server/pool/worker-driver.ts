@@ -1,4 +1,4 @@
-import { WorkerTransport } from '../worker/transport.js';
+import { WorkerTransport, classify } from '../worker/transport.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
@@ -19,7 +19,7 @@ import {
   rental,
 } from '../worker/contracts.js';
 import { WorkerConnection, type WorkerStatus } from '../worker/connection.js';
-import { WorkerHttpError, TransferIntegrityError } from '../worker/transfer.js';
+import { TransferIntegrityError } from '../worker/transfer.js';
 import { credential } from '../core/credential-store.js';
 import { PoolError, poolError, unreachable, WorkerStarting } from '../worker/errors.js';
 import { downloadAndRelayBaseModel } from '../worker/base-model.js';
@@ -168,6 +168,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     const connection = await this.connection(w),
       status = await connection.status();
     if (!status) throw new PoolError(unreachable);
+    if (status.protocol_version !== 3)
+      throw poolError('incompatible_worker', 'Update required, quit and relaunch.', false);
     if (!runtimeMatches(status, w))
       throw poolError(
         'incompatible_worker',
@@ -220,7 +222,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       })
       .catch((error: unknown) => {
         this.diagnostics?.error('worker.preparation_request', error, rental(w));
-        if (error instanceof WorkerHttpError && [400, 409].includes(error.status))
+        if (['bug', 'rejected'].includes(classify(error)))
           throw poolError(
             'preparation_failed',
             'The worker rejected its model preparation request. Check that Seed and the worker image use the same release before retrying.',

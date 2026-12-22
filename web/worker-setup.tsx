@@ -194,7 +194,6 @@ const localLabels: Record<LocalWorkerView['state'], string> = {
   preparing: 'Preparing',
   generating: 'Running',
   saving: 'Saving output',
-  recovering: 'Recovering output',
   ready: 'Ready',
   needs_attention: 'Needs attention',
   releasing: 'Stopping',

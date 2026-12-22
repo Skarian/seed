@@ -1,6 +1,7 @@
+import type { LocalSetupService } from './setup.js';
 import type Database from 'better-sqlite3';
-import { existsSync, readdirSync } from 'node:fs';
-import path from 'node:path';
+import { beginAttempt, reservation } from '../core/db.js';
+import { WorkerGate } from '../worker/gate.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import { errorMessage } from '../core/http.js';
@@ -22,7 +23,7 @@ type Assignment = { held: () => boolean; update: (change: (value: Reservation) =
 const STOP_PENDING =
   'The local engine has not finished stopping. Retry in a moment, or restart Seed if it stays stuck.';
 
-/** One durable GPU reservation, held through output acknowledgement. */
+/** Owns the process and device. Open attempts supply the reservation. */
 export class LocalWorker {
   readonly runtime: Runtime;
   private changing?: Promise<void>;
@@ -30,19 +31,27 @@ export class LocalWorker {
   private closing = false;
   private now: () => number;
   private preparingSince?: number;
-  private unreachableSince?: number;
+  readonly gate: WorkerGate;
   private loras: Loras;
   private db: Db;
   private diagnostics?: Diagnostics;
   private reportedDamage = false;
+  private localSetup?: Pick<LocalSetupService, 'start'>;
   constructor(
     db: Db,
     paths: StudioPaths,
-    options: { runtime?: Runtime; now?: () => number; diagnostics?: Diagnostics } = {},
+    options: {
+      localSetup?: Pick<LocalSetupService, 'start'>;
+      runtime?: Runtime;
+      now?: () => number;
+      diagnostics?: Diagnostics;
+    } = {},
   ) {
     this.db = db;
+    this.localSetup = options.localSetup;
     this.now = options.now ?? Date.now;
     this.diagnostics = options.diagnostics;
+    this.gate = new WorkerGate(db, this.now);
     this.loras = new Loras(paths);
     this.runtime = options.runtime ?? new LocalRuntime(paths);
     // Containment ended any engine from a previous coordinator.
@@ -82,7 +91,7 @@ export class LocalWorker {
     this.update((record) => {
       const code = record.issue?.code ?? '';
       if (['local_stop_pending', 'local_runtime_failed'].includes(code)) delete record.issue;
-      record.interrupted = Boolean(record.current_job_id);
+
       local.rest(record);
     });
   }
@@ -114,6 +123,7 @@ export class LocalWorker {
       if (!installed) throw Error('Finish local worker setup before enabling it.');
       record ??= local.create(installed, this.now());
       local.enable(record, installed, this.runtime.alive);
+      this.gate.online(record.id);
       local.save(this.db, record);
     } else if (record) {
       record.enabled = false;
@@ -127,7 +137,13 @@ export class LocalWorker {
     if (this.closing || this.changing || !this.supports(request)) return null;
     return this.db.transaction(() => {
       const record = this.get();
-      if (!record?.enabled || record.paused || record.current_job_id) return null;
+      if (
+        !record?.enabled ||
+        record.paused ||
+        !this.gate.healthy(record.id) ||
+        record.current_job_id
+      )
+        return null;
       if (!['sleeping', 'ready'].includes(record.state)) return null;
       const sources = this.selectedSources(request);
       if (sources.some((source) => !source))
@@ -137,7 +153,7 @@ export class LocalWorker {
       delete record.adapter_download;
       record.worker_class = workerClassFor(request.workflow);
       record.profile = executionProfile(request);
-      record.attempt_id = local.recordAttempt(this.db, job, record, this.now());
+      record.attempt_id = beginAttempt(this.db, job, record.id);
       record.current_job_id = job;
       if (!this.runtime.alive) delete record.session_id;
       record.ready = this.runtime.alive && !this.runtime.recovering && record.adapters_ready;
@@ -163,7 +179,9 @@ export class LocalWorker {
     if (!record) return;
     this.runtime.keepAwake(Boolean(record.current_job_id));
     if (record.issue?.code === 'local_stop_pending' && !this.runtime.alive) this.stopped();
-    if (this.get()?.issue) return;
+    if (this.get()?.issue || !this.gate.available(record.id)) return;
+    if (!record.current_job_id && !this.gate.healthy(record.id) && !this.runtime.alive)
+      this.gate.online(record.id);
     const sameAssignment = (value: Reservation) =>
       value.current_job_id === record.current_job_id && value.attempt_id === record.attempt_id;
     // Check `closing` before reading: a reply that settles after close must not touch the database.
@@ -178,11 +196,16 @@ export class LocalWorker {
       },
     };
     const job = record.current_job_id;
-    const task = (job ? this.serve(record, job, assignment) : this.idle(record))
+    const task = this.gate
+      .run(record.id, () => (job ? this.serve(record, job, assignment) : this.idle(record)))
       .catch((error: unknown) => {
         assignment.update((value) => {
           const kept = value.issue?.code === 'local_stop_pending' ? value.issue : undefined;
           const message = kept?.message ?? errorMessage(error);
+          if (!kept && job && !record.ready && !this.runtime.alive) {
+            this.gate.startFailed(record.id);
+            if (!this.gate.down(record.id)) return;
+          }
           local.attention(value, kept?.code ?? 'local_runtime_failed', message);
         });
       })
@@ -200,58 +223,80 @@ export class LocalWorker {
   }
   /** Prepares adapters and the engine for the assigned job, then mirrors the engine's status. */
   private async serve(record: Reservation, job: string, assignment: Assignment) {
-    if (!record.adapters_ready && record.adapter_sources?.length) {
-      if (cancelIntent(this.db, job)) return;
-      if (!record.interrupted && !(await this.prepareAdapters(record, job, assignment))) return;
-    }
-    if (!this.runtime.alive || this.runtime.recovering !== Boolean(record.interrupted)) {
-      // The engine served this assignment and then disappeared: its output
-      // can only be recovered, never regenerated without being asked.
-      if (record.session_id && !record.interrupted && !this.runtime.alive)
-        assignment.update((value) => {
-          value.interrupted = true;
-          local.move(value, 'recovering');
-        });
-      await this.runtime.start(Boolean(this.get()?.interrupted));
+    const a = reservation(this.db, record.id);
+    if (!a) return;
+    const recovering = a.state !== 'starting' && (!this.runtime.alive || this.runtime.recovering);
+    if (
+      !recovering &&
+      !record.adapters_ready &&
+      record.adapter_sources?.length &&
+      !(await this.prepareAdapters(record, job, assignment))
+    )
+      return;
+    if (!this.runtime.alive || this.runtime.recovering !== recovering) {
+      const installed = await this.runtime.installation();
+      if (!installed || 'local-' + installed.gpu_uuid !== record.id) {
+        assignment.update((value) => local.attention(value, 'local_gone', 'This PC needs setup.'));
+        return;
+      }
+      await this.runtime.start(recovering);
       if (!assignment.held()) return;
       this.preparingSince = this.now();
     }
-    await this.observe(assignment);
+    if (recovering) return;
+    await this.observe(record, assignment, a.state === 'starting');
   }
-  /** Mirrors the engine's status onto the reservation, failing it when the engine is stuck. */
-  private async observe(assignment: Assignment) {
+  private async observe(record: Reservation, assignment: Assignment, starting: boolean) {
     const status = await this.runtime.connection().status({ fresh: true });
     if (!assignment.held()) return;
     if (!status) {
-      this.unreachableSince ??= this.now();
-      if (this.now() - this.unreachableSince < 30000) return;
-      throw Error(
-        'The local gateway could not be reached for 30 seconds. Its assignment is preserved; retry recovery.',
-      );
+      this.gate.defer(record.id, true);
+      await this.stopEngine();
+      return;
     }
-    this.unreachableSince = undefined;
-    if (status.terminal_error) throw Error(status.terminal_error.message);
-    const loading = status.state === 'preparing',
-      interrupted = this.get()?.interrupted;
-    const since = loading ? (this.preparingSince ?? this.now()) : undefined;
-    this.preparingSince = since;
-    if (since !== undefined && !interrupted && this.now() - since > 180000) {
-      this.requireStopped(await this.runtime.stop());
-      throw Error(
-        'The local engine did not become ready within three minutes. Inspect its engine log, then retry recovery.',
+    if (status.protocol_version !== 3) {
+      await this.stopEngine();
+      await this.localSetup?.start();
+
+      assignment.update((value) =>
+        local.attention(value, 'local_setup_required', 'Update required. Run setup again.'),
       );
+      return;
     }
-    if (!loading && !interrupted) {
+    if (status.terminal_error) return this.stopEngine();
+    const loading = status.state === 'preparing';
+    this.preparingSince = loading ? (this.preparingSince ?? this.now()) : undefined;
+    if (this.preparingSince !== undefined && this.now() - this.preparingSince >= 180000) {
+      await this.stopEngine();
+      if (starting) {
+        this.gate.startFailed(record.id);
+        if (this.gate.down(record.id))
+          assignment.update((value) =>
+            local.attention(
+              value,
+              'local_runtime_failed',
+              'The engine failed to start three times.',
+            ),
+          );
+      }
+      return;
+    }
+    if (!loading) {
       const capability = await this.runtime.connection().read('/comfy/capabilities', Capabilities);
       if (!assignment.held()) return;
-      const { engine_session_id: session, workspace_id: workspace, ready } = capability;
-      if (session !== status.engine_session_id || workspace !== status.workspace_id || !ready)
-        throw Error(
-          capability.hardware?.error ||
-            'Local models or native kernels are not ready. Run setup again.',
-        );
+      if (
+        capability.engine_session_id !== status.engine_session_id ||
+        capability.workspace_id !== status.workspace_id ||
+        !capability.ready
+      )
+        throw Error('Local models or native kernels are not ready. Run setup again.');
+      if (starting) this.gate.online(record.id, status.engine_session_id ?? undefined);
     }
     assignment.update((value) => local.mirror(value, status, this.now()));
+  }
+  async stopEngine() {
+    this.requireStopped(await this.runtime.stop());
+    this.stopped();
   }
   /** Downloads the selected LoRAs; false when the download failed or the assignment ended. */
   private async prepareAdapters(record: Reservation, job: string, assignment: Assignment) {
@@ -290,39 +335,14 @@ export class LocalWorker {
     }
     return !abandoned() && assignment.held();
   }
-  saving(job: string) {
-    this.update((record) => record.current_job_id === job && local.move(record, 'saving'));
-  }
-  replay(job: string, persist: (attempt: string) => void) {
-    const record = this.get();
-    if (
-      !record ||
-      record.current_job_id !== job ||
-      !record.interrupted ||
-      !record.attempt_id ||
-      !this.runtime.recovering
-    )
-      throw Error('The prior local executor has not stopped.');
-    const spool = path.join(this.runtime.workspace, '.seed/spool/outputs/seed', record.attempt_id);
-    const files = existsSync(spool) ? readdirSync(spool) : [];
-    if (files.some((file) => !file.endsWith('.part') && !file.endsWith('.tmp')))
-      throw Error('An output file exists without its terminal receipt. Review it before retrying.');
-    this.db.transaction(() => {
-      const attempt = local.retryAttempt(this.db, job, record, this.now());
-      local.save(this.db, record);
-      persist(attempt);
-    })();
-  }
-  complete(job: string) {
-    const record = this.get();
-    if (record?.current_job_id !== job) return;
-    this.db.transaction(() => {
-      this.db
-        .prepare("UPDATE job_attempts SET state='finished' WHERE job_id=? AND state='active'")
-        .run(job);
-      local.release(record, this.runtime.alive, this.now());
-      local.save(this.db, record);
-    })();
+  idleAfterAttempt(id: string) {
+    this.update((record) => {
+      if (record.id === id && !record.current_job_id) {
+        const issue = record.issue;
+        local.release(record, this.runtime.alive && !this.runtime.recovering, this.now());
+        if (issue) local.attention(record, issue.code, issue.message);
+      }
+    });
   }
   async pause() {
     this.update((record) => {
@@ -336,16 +356,15 @@ export class LocalWorker {
     if (this.changing) throw Error('Wait for the local worker operation to finish.');
     const record = this.get();
     if (!record) return null;
-    if (!record.issue && !record.interrupted)
-      throw Error('This local worker does not need recovery.');
+    if (!record.issue) throw Error('This local worker does not need recovery.');
     // A failed LoRA download only needs preparing again; anything else restarts the engine.
     const adapters = record.issue?.code === 'local_adapter_failed';
     if (!adapters) this.requireStopped(await this.runtime.stop());
     this.update((value) => {
       delete value.issue;
       value.ready = false;
-      if (!adapters) value.interrupted = Boolean(value.current_job_id);
-      local.move(value, adapters ? 'preparing' : local.resting(value));
+      this.gate.online(value.id);
+      local.move(value, adapters && value.current_job_id ? 'preparing' : local.resting(value));
     });
     await this.tick();
     return this.get();
@@ -358,11 +377,12 @@ export class LocalWorker {
       value.quit_mode = 'now';
       local.move(value, 'releasing');
     });
+    cancel(record.id);
     await this.runtime.cancelPreparation();
     this.requireStopped(await this.runtime.stop());
     await this.changing;
     this.requireStopped(await this.runtime.stop());
-    cancel(record.id);
+
     this.update((value) => {
       value.ready = false;
       local.move(value, 'disabled');
@@ -377,8 +397,7 @@ export class LocalWorker {
     return this.get();
   }
   async sleep() {
-    if (this.get()?.current_job_id)
-      throw Error('The GPU is reserved until its output is saved and acknowledged.');
+    if (this.get()?.current_job_id) throw Error('The GPU is reserved while an attempt is running.');
     this.update((record) => {
       record.ready = false;
       local.move(record, 'releasing');

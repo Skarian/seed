@@ -14,7 +14,6 @@ import type { Jobs } from './jobs.js';
 import type { Job } from './store.js';
 import { registerGeneratePreferences } from './preferences.js';
 
-const busy = ['uploading', 'submitting', 'running', 'copying', 'cancel_requested'];
 const config = { resource: 'jobs' } as const;
 const emptyBody = { config, schema: { body: EmptyBody } };
 type Id = { Params: IdParams };
@@ -44,12 +43,14 @@ export function registerJobs(
         pool: pool.snapshot().summary,
         activity: {
           waiting: activityJobs.filter((j) => j.state === 'queued').length,
-          active: activityJobs.filter((j) => busy.includes(j.state) && !j.recovery_blocked).length,
+          active: activityJobs.filter((j) => j.state === 'running').length,
           needs_attention:
             importJobs.filter((j) => j.state === 'failed').length +
             activityJobs.filter((j) => jobNeedsAttention(j)).length,
         },
-        outputs: { pending: all.filter((j) => j.state === 'copying').length },
+        outputs: {
+          pending: all.filter((j) => j.state === 'running' && j.worker?.receipt?.manifest).length,
+        },
       };
     },
   );
@@ -111,13 +112,13 @@ export function registerJobs(
           output_count: job.outputs.length,
           has_error: Boolean(job.error),
           executor: job.worker?.executor ?? null,
-          execution_id: job.worker?.execution_id ?? null,
+          execution_id: job.current_attempt_id ?? null,
           selected_lora_count: job.worker?.loras.length ?? 0,
         } satisfies api.JobStatus;
       }),
   );
-  app.post<Id>('/api/v1/jobs/:id/recover', emptyBody, (request, reply) =>
-    conflict(reply, 'recovery_failed', () => reply.code(202).send(jobs.recover(request.params.id))),
+  app.post<Id>('/api/v1/jobs/:id/retry', emptyBody, (request, reply) =>
+    conflict(reply, 'retry_failed', () => reply.code(202).send(jobs.retry(request.params.id))),
   );
   app.post<Id & { Body: api.RepeatBody }>(
     '/api/v1/jobs/:id/repeat',
@@ -142,17 +143,6 @@ export function registerJobs(
   );
   app.post<Id>('/api/v1/jobs/:id/cancel', { config }, (request, reply) => {
     const id = request.params.id;
-    jobs.stopJobs([id]);
-    return conflict(reply, 'cancel_failed', () => jobs.serialize(() => jobs.cancel(id)));
+    return conflict(reply, 'cancel_failed', () => jobs.publicJob(jobs.cancel(id)));
   });
-  app.post<Id>('/api/v1/jobs/:id/continue', emptyBody, (request, reply) =>
-    conflict(reply, 'recovery_failed', () =>
-      jobs.serialize(() => jobs.continueRequest(request.params.id)),
-    ),
-  );
-  app.post<Id>('/api/v1/jobs/:id/retry-save', emptyBody, (request, reply) =>
-    conflict(reply, 'recovery_failed', () =>
-      jobs.serialize(() => jobs.retrySave(request.params.id)),
-    ),
-  );
 }

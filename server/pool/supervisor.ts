@@ -1,3 +1,4 @@
+import type { WorkerGate } from '../worker/gate.js';
 import { preparationFallback } from '../../shared/pool.js';
 import type { Provider, WorkerState } from '../../shared/contracts/pool.js';
 import type { Diagnostics } from '../core/diagnostics.js';
@@ -46,7 +47,7 @@ function applyHealth(w: RentalRecord, health: WorkerHealth, now: string) {
   }
   const failed = preparationFailed(health.preparation);
   const foreignBusy =
-    Boolean(health.busy) && (!health.active_job_id || health.active_job_id !== w.current_job_id);
+    Boolean(health.busy) && (!health.active_job_id || health.active_job_id !== w.attempt_id);
   w.ready = health.ready && !failed && !foreignBusy;
   if (w.ready && !w.ready_at) w.ready_at = now;
   const assigned: WorkerState = w.state === 'saving' ? 'saving' : 'generating';
@@ -76,6 +77,7 @@ export class RentalSupervisor {
   private accessChecks = new Map<string, number>();
   private store: RentalStore;
   private dependencies: PoolDependencies;
+  private gate: WorkerGate;
   private now: () => number;
   /** Whether a queued job still waits for this rental, which delays Finish. */
   private pending: (w: RentalRecord) => boolean;
@@ -85,12 +87,14 @@ export class RentalSupervisor {
     dependencies: PoolDependencies,
     now: () => number,
     pending: (w: RentalRecord) => boolean,
+    gate: WorkerGate,
     diagnostics?: Diagnostics,
   ) {
     this.store = store;
     this.dependencies = dependencies;
     this.now = now;
     this.pending = pending;
+    this.gate = gate;
     this.diagnostics = diagnostics;
   }
   private date() {
@@ -119,7 +123,10 @@ export class RentalSupervisor {
           data: { message: 'Startup logs are temporarily unavailable.' },
         }),
       );
-      if (w.quit_mode === 'now') {
+      if (
+        w.quit_mode === 'now' ||
+        (w.quit_mode === 'finish' && this.gate.down(w.id) && w.state !== 'saving')
+      ) {
         this.releaseNow(w.id);
         continue;
       }
@@ -141,6 +148,9 @@ export class RentalSupervisor {
       });
       return;
     }
+    if (error instanceof PoolError && error.issue.code === 'incompatible_worker')
+      this.gate.startFailed(w.id, true);
+
     this.diagnostics?.error('worker.advance', error, rental(w));
     this.store.update(w.id, (current) => {
       if (!live(current)) return;
@@ -205,7 +215,27 @@ export class RentalSupervisor {
       return;
     }
     if (!(await this.access(w, provider))) return;
-    const health = await this.dependencies.worker.prepare(this.store.require(id));
+
+    const health = await this.gate.run(id, async () => {
+      const driver = this.dependencies.worker;
+      const current = this.store.require(id);
+      if (current.current_job_id && this.gate.status(id)?.since != null) return undefined;
+      await this.gate.discard(current, driver).catch((error: unknown) => {
+        this.gate.defer(id, true);
+        throw error;
+      });
+      if ((this.gate.status(id)?.due ?? 0) > this.now()) return undefined;
+      return driver.prepare(current).catch((error: unknown) => {
+        if (!(error instanceof WorkerStarting) && current.ready_at) this.gate.defer(id, true);
+        throw error;
+      });
+    });
+    if (!health) return;
+    if (!this.store.require(id).current_job_id) {
+      if (health.ready) this.gate.online(id, health.session_id);
+      else if (health.preparation.error) this.gate.startFailed(id);
+    }
+
     if (live(this.store.require(id)))
       this.store.update(id, (current) => applyHealth(current, health, this.date()));
   }

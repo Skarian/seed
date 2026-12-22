@@ -8,10 +8,10 @@ export const localExecutor = (worker: ExecutionWorker): worker is LocalWorkerRec
   'executor' in worker && worker.executor === 'local';
 type JobMethods = 'probe' | 'upload' | 'submit' | 'receipt' | 'cancel' | 'download' | 'acknowledge';
 export function bindExecutor<W>(driver: Pick<WorkerDriver<W>, JobMethods>, worker: W) {
-  const probe = driver.probe?.bind(driver);
   return {
-    probe: probe ? () => probe(worker) : undefined,
-    upload: (job: string, file: string, name: string) => driver.upload(worker, job, file, name),
+    probe: () => driver.probe(worker),
+    upload: (job: string, file: string, name: string, signal?: AbortSignal) =>
+      driver.upload(worker, job, file, name, signal),
     submit: (body: Record<string, unknown>, options?: { beforePost?: () => void }) =>
       driver.submit(worker, body, options),
     receipt: (job: string) => driver.receipt(worker, job),

@@ -24,38 +24,28 @@ afterEach(() => {
 function fixture() {
   const { root, paths } = tempStudio('activity-');
   roots.push(root);
-  const jobs: Job[] = (
-    [
-      'completed',
-      'failed',
-      'cancelled',
-      'queued',
-      'running',
-      'copying',
-      'cancel_requested',
-      'blocked',
-      'needs_attention',
-    ] as const
-  ).map((state, i) => ({
-    id: 'job-' + i,
-    submission_id: 'submission-' + i,
-    submission_index: 0,
-    state,
-    seed: '1',
-    outputs: state === 'completed' ? ['saved-media'] : [],
-    error: null,
-    created_at: '2026-10-25T00:00:00Z',
-    updated_at: '2026-10-25T00:01:00Z',
-    request: {
-      workflow: 'text-to-image',
-      mode: 'sfw',
-      prompt: 'Keep my request',
-      count: 1,
+  const jobs: Job[] = (['completed', 'failed', 'cancelled', 'queued', 'running'] as const).map(
+    (state, i) => ({
+      id: 'job-' + i,
+      submission_id: 'submission-' + i,
+      submission_index: 0,
+      state,
       seed: '1',
-      output: { aspect: '16:9', size: 'image-768' },
-    },
-  }));
-  jobs.push({ ...jobs[1]!, id: 'save-recovery', recovery_blocked: true });
+      outputs: state === 'completed' ? ['saved-media'] : [],
+      error: null,
+      created_at: '2026-10-25T00:00:00Z',
+      updated_at: '2026-10-25T00:01:00Z',
+      request: {
+        workflow: 'text-to-image',
+        mode: 'sfw',
+        prompt: 'Keep my request',
+        count: 1,
+        seed: '1',
+        output: { aspect: '16:9', size: 'image-768' },
+      },
+    }),
+  );
+  jobs.push({ ...jobs[4]!, id: 'saving' });
   jobs.push({ ...jobs[0]!, id: 'private', request: { ...jobs[0]!.request, mode: 'nsfw' } });
   const imports: LoraImportActivity[] = (['ready', 'failed'] as const).map((state, i) => ({
     id: 'import-' + i,
@@ -95,9 +85,7 @@ it('persists cleared finished entries while preserving active work, recovery, ot
   expect(Object.keys(cleared.workers)).toEqual(['worker-0']);
   expect(JSON.stringify([f.jobs, f.imports, f.workers])).toBe(original);
   expect(new Activity(f.paths).snapshot()).toEqual(cleared);
-  expect(f.jobs.filter((j) => visibleActivityJob(j, cleared)).map((j) => j.id)).toContain(
-    'save-recovery',
-  );
+  expect(f.jobs.filter((j) => visibleActivityJob(j, cleared)).map((j) => j.id)).toContain('saving');
   f.activity.clear('nsfw', ...f.sources);
   expect(new Activity(f.paths).snapshot()).toEqual(cleared);
 });

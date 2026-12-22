@@ -5,6 +5,7 @@ import { open, writeFile } from 'node:fs/promises';
 import type { WorkerConnection, WorkerStatus } from './connection.js';
 import { Type } from 'typebox';
 import {
+  CancelResult,
   JobRecord,
   OutputManifest,
   type WorkerReceipt,
@@ -14,7 +15,7 @@ import {
 import { WorkerHttpError, TransferIntegrityError } from './transfer.js';
 import { PoolError } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { matches } from '../core/storage.js';
+import { matches, errorCode } from '../core/storage.js';
 
 const Cleaned = Type.Object({ cleanup_complete: Type.Literal(true) });
 const plainErrors = ['Error', 'TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'];
@@ -29,14 +30,15 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
   protected probed(status: WorkerStatus): WorkerProbe {
     return {
       state: status.state,
+      ...(status.terminal_error ? { terminal_error: true } : {}),
       session_id: status.engine_session_id ?? null,
       active_job_id: status.active_prompt_id ?? undefined,
       workspace_id: status.workspace_id,
       worker_instance_id: status.worker_instance_id,
     };
   }
-  async upload(w: W, job: string, file: string, name: string) {
-    await (await this.connection(w)).upload(job, file, name);
+  async upload(w: W, job: string, file: string, name: string, signal?: AbortSignal) {
+    await (await this.connection(w)).upload(job, file, name, signal);
   }
   async submit(w: W, body: Record<string, unknown>, options: { beforePost?: () => void } = {}) {
     const started = Date.now();
@@ -132,9 +134,15 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     return { submission, manifest, manifest_digest };
   }
   async cancel(w: W, job: string) {
-    await (
-      await this.connection(w)
-    ).json('/comfy/cancel', { method: 'POST', body: { job_id: job }, session: w.session_id });
+    return (
+      await (
+        await this.connection(w)
+      ).read('/comfy/cancel', CancelResult, {
+        method: 'POST',
+        body: { job_id: job },
+        session: w.session_id,
+      })
+    ).result;
   }
   async download(w: W, job: string, output: WorkerOutput, target: string) {
     const partial = target + '.part';
@@ -182,4 +190,34 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     });
     if (!matches(Cleaned, reply)) throw Error('Worker cleanup is pending.');
   }
+}
+
+export function classify(error: unknown) {
+  if (
+    ['ENOSPC', 'EDQUOT', 'EPERM', 'EACCES', 'EROFS', 'SQLITE_FULL', 'SQLITE_READONLY'].includes(
+      errorCode(error) ?? '',
+    )
+  )
+    return 'storage';
+  if (error instanceof WorkerHttpError) {
+    if (error.code === 'terminal_error') return 'engine_crashed';
+    if (
+      error.code === 'engine_unavailable' ||
+      ['queue_busy', 'engine_stopping', 'preparation_not_ready', 'stale_session'].includes(
+        error.code ?? '',
+      )
+    )
+      return 'transient';
+    if (error.status === 422 || error.code === 'adapters_unavailable') return 'rejected';
+    if (![408, 425, 429, 502, 503, 504].includes(error.status)) return 'bug';
+  }
+  if (
+    error instanceof TransferIntegrityError ||
+    error instanceof SyntaxError ||
+    error instanceof ReferenceError ||
+    error instanceof RangeError ||
+    (error instanceof TypeError && !error.cause && error.message !== 'fetch failed')
+  )
+    return 'bug';
+  return 'worker_unreachable';
 }

@@ -1,3 +1,4 @@
+import { restoreV11 } from './jobs-fixture.js';
 import { it, expect, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-/** Version 10 is the current schema plus frame sequences. */
+/** Version 10 includes frame sequences. */
 const v10 = `
   CREATE TABLE sequences (id TEXT PRIMARY KEY, mode TEXT NOT NULL, created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, pending_json TEXT);
   CREATE TABLE sequence_frames (sequence_id TEXT NOT NULL REFERENCES sequences(id) ON DELETE CASCADE, asset_id TEXT NOT NULL UNIQUE REFERENCES assets(id) ON DELETE CASCADE, frame_index INTEGER NOT NULL, PRIMARY KEY(sequence_id,frame_index));
@@ -38,6 +39,7 @@ function fixture() {
   mkdirSync(path.join(data, 'media/outputs'), { recursive: true });
   openDatabase(data).close();
   const db = new Database(path.join(data, 'studio.sqlite'));
+  restoreV11(db);
   db.exec(v10);
   const insert = (table: string, ...values: unknown[]) =>
     db.prepare(`INSERT INTO ${table} VALUES (${values.map(() => '?').join(',')})`).run(...values);
@@ -139,7 +141,7 @@ it('upgrades a version 10 database once, keeping Library assets and their files'
       return parsed;
     };
     const snapshot = (id: string) => json('SELECT snapshot_json AS v FROM jobs WHERE id=?', id);
-    expect(value('SELECT MAX(version) AS v FROM schema_migrations')).toBe(11);
+    expect(value('SELECT MAX(version) AS v FROM schema_migrations')).toBe(12);
 
     // Retired provider history is gone; dependent rows went first; Library outputs stay.
     expect(db.prepare('SELECT id FROM jobs ORDER BY id').all()).toEqual(
@@ -161,8 +163,8 @@ it('upgrades a version 10 database once, keeping Library assets and their files'
       error: 'This request was saved by an older release and cannot be recovered. Create it again.',
     });
     expect(value("SELECT state AS v FROM jobs WHERE id='pre-envelope'")).toBe('failed');
-    expect(value("SELECT state AS v FROM job_attempts WHERE id='stuck'")).toBe('finished');
-    expect(snapshot('enveloped')).toMatchObject({ state: 'needs_attention' });
+    expect(value("SELECT state AS v FROM job_attempts WHERE id='stuck'")).toBe('failed');
+    expect(snapshot('enveloped')).toMatchObject({ state: 'queued' });
 
     // Chat backfills.
     expect(snapshot('chat-job')).toMatchObject({
@@ -201,7 +203,7 @@ it('upgrades a version 10 database once, keeping Library assets and their files'
   // Reopening applies nothing again.
   const again = openDatabase(f.data);
   try {
-    expect(again.prepare('SELECT version FROM schema_migrations').all()).toHaveLength(5);
+    expect(again.prepare('SELECT version FROM schema_migrations').all()).toHaveLength(6);
     expect(again.prepare('SELECT COUNT(*) AS n FROM assets').get()).toEqual({ n: 5 });
   } finally {
     again.close();
@@ -228,7 +230,7 @@ it('upgrades past rows whose saved JSON is damaged and leaves them as they were'
   const db = openDatabase(f.data);
   try {
     const text = (sql: string) => db.prepare<[], { v: string }>(sql).get()?.v;
-    expect(text('SELECT MAX(version) AS v FROM schema_migrations')).toBe(11);
+    expect(text('SELECT MAX(version) AS v FROM schema_migrations')).toBe(12);
     expect(text("SELECT snapshot_json AS v FROM jobs WHERE id='damaged-job'")).toBe(truncated);
     expect(text("SELECT snapshot_json AS v FROM jobs WHERE id='array-job'")).toBe('[]');
     expect(text("SELECT body_json AS v FROM chats WHERE id='damaged-chat'")).toBe(truncated);
@@ -248,7 +250,7 @@ it('creates the current schema for a new database and refuses older or newer sch
   roots.push(fresh);
   const db = openDatabase(fresh);
   try {
-    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 11 });
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 12 });
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='sequences'").get()).toBe(
       undefined,
     );
@@ -256,7 +258,7 @@ it('creates the current schema for a new database and refuses older or newer sch
     db.close();
   }
   expect(existsSync(path.join(fresh, 'studio-before-v11.sqlite'))).toBe(false);
-  for (const version of [9, 12]) {
+  for (const version of [9, 13]) {
     const data = mkdtempSync(path.resolve('.local/tests/migration-'));
     roots.push(data);
     const old = new Database(path.join(data, 'studio.sqlite'));

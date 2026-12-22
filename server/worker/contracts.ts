@@ -49,6 +49,7 @@ export type RentalResource = Static<typeof RentalResource>;
 /** A rental's saved snapshot: its public view plus what Seed needs to manage it. */
 export const RentalRecord = Type.Object({
   ...Type.Omit(PoolWorker, ['estimated_spend', 'elapsed_seconds', 'actions']).properties,
+  attempt_id: optional.string,
   offer: WorkerOffer,
   provider_data: Type.Record(Type.String(), Type.Unknown()),
   manifest: Type.Array(ModelSource),
@@ -141,6 +142,7 @@ export type WorkerHealth = {
 };
 /** Fresh identity-checked engine observation; probing never prepares or restarts it. */
 export type WorkerProbe = {
+  terminal_error?: boolean;
   state: 'preparing' | 'ready' | 'busy';
   session_id: string | null;
   active_job_id?: string;
@@ -189,20 +191,23 @@ export type WorkerReceipt = {
   manifest?: Pick<Static<typeof OutputManifest>, 'state' | 'outputs' | 'error'>;
   manifest_digest?: string;
 };
+export const CancelResult = Type.Object({
+  result: Type.Enum(['cancelled', 'cancelling', 'already_finished', 'unknown', 'previous_session']),
+});
 export interface WorkerDriver<W = RentalRecord> {
   preflight(role: WorkerClass): Promise<void>;
-  probe?(worker: W): Promise<WorkerProbe>;
+  probe(worker: W): Promise<WorkerProbe>;
   fallbackBaseModels?: (worker: W) => Promise<void>;
   auth(worker: W): Promise<{ public_key: string; pairing_secret: string }>;
   prepare(worker: W, options?: { retry?: boolean; omit?: string[] }): Promise<WorkerHealth>;
-  upload(worker: W, job: string, file: string, name: string): Promise<void>;
+  upload(worker: W, job: string, file: string, name: string, signal?: AbortSignal): Promise<void>;
   submit(
     worker: W,
     body: Record<string, unknown>,
     options?: { beforePost?: () => void },
   ): Promise<void>;
   receipt(worker: W, job: string): Promise<WorkerReceipt | null>;
-  cancel(worker: W, job: string): Promise<void>;
+  cancel(worker: W, job: string): Promise<Static<typeof CancelResult>['result']>;
   download(worker: W, job: string, output: WorkerOutput, target: string): Promise<void>;
   acknowledge(worker: W, job: string, digest: string): Promise<void>;
   reconnect(worker: W): Promise<void>;

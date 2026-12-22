@@ -27,14 +27,14 @@ function check<S extends string>(
 }
 
 describe('state transition tables', () => {
-  it('jobs never leave completed except to report a failed acknowledgement', () => {
+  it('jobs never leave completed', () => {
     check(
       jobTransitions,
-      'queued blocked uploading submitting running copying needs_attention cancel_requested completed failed cancelled',
-      ['queued', 'uploading'],
+      'queued running completed failed cancelled',
+      ['queued', 'running'],
       ['completed', 'running'],
     );
-    expect(jobTransitions.completed).toEqual(['needs_attention']);
+    expect(jobTransitions.completed).toEqual([]);
     expect(() => transition(jobTransitions, { state: 'queued' }, 'completed')).toThrow(
       'cannot become',
     );
@@ -52,14 +52,14 @@ describe('state transition tables', () => {
     );
   });
 
-  it('an idle local worker cannot save or recover a job', () => {
+  it('an idle local worker cannot save a job', () => {
     check(
       localTransitions,
-      'sleeping disabled ready starting preparing generating saving recovering releasing needs_attention',
+      'sleeping disabled ready starting preparing generating saving releasing needs_attention',
       ['sleeping', 'starting'],
       ['sleeping', 'saving'],
     );
-    expect(() => transition(localTransitions, { state: 'ready' }, 'recovering')).toThrow(
+    expect(() => transition(localTransitions, { state: 'ready' }, 'saving')).toThrow(
       'cannot become',
     );
   });

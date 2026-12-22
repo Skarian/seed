@@ -3,15 +3,15 @@ import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
 import { maybe, optional, type Mode } from '../../shared/contracts/common.js';
 import { LoraSelection } from '../../shared/contracts/generation.js';
-import { JobRecord, type JobState } from '../../shared/contracts/jobs.js';
+import { JobRecord } from '../../shared/contracts/jobs.js';
 import { nextProgress } from '../../shared/generation-progress.js';
-import { jobState } from '../../shared/jobs.js';
+import type { Attempt } from '../core/db.js';
 import { transition, type Transitions } from '../core/states.js';
 import { matches } from '../core/storage.js';
 import { PreparedReference } from '../library/prepare.js';
 import { parseSavedRequests } from '../requests/workflows.js';
 import { cancelIntent } from '../core/db.js';
-import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
+import { localExecutor } from '../pool/executors.js';
 import type { WorkerPool } from '../pool/pool.js';
 import { OutputManifest } from '../worker/contracts.js';
 
@@ -26,7 +26,7 @@ const Receipt = Type.Object({
     Type.Object({
       state: OutputManifest.properties.state,
       outputs: Type.Array(Type.Unknown()),
-      error: Type.Optional(Type.Unknown()),
+      error: OutputManifest.properties.error,
     }),
   ),
   manifest_digest: optional.string,
@@ -40,60 +40,53 @@ const GraphLora = Type.Object({
 /** The worker assignment saved with a job: its route, graph, submission and receipt. */
 const Assignment = Type.Object({
   ...JobRecord.properties.worker.properties,
-  execution_id: optional.string,
-  local_retry_count: optional.number,
-  local_preparation_blocked: optional.boolean,
   loras: Type.Array(LoraSelection),
   graph: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   submission: Type.Optional(Type.Object({ route: Type.String(), loras: Type.Array(GraphLora) })),
-  interruption: Type.Optional(Type.Literal('engine_interrupted')),
-  submitted: optional.boolean,
   receipt: Type.Optional(Receipt),
-  acknowledged: optional.boolean,
-  quit_now: optional.boolean,
 });
 const StoredJob = Type.Object({
-  ...JobRecord.properties,
+  ...Type.Omit(JobRecord, ['recovery', 'submission_pending', 'recovery_blocked']).properties,
+  state: Type.Enum(['queued', 'running', 'completed', 'cancelled', 'failed']),
+  current_attempt_id: optional.string,
+  retry_after: optional.number,
+  queued_at: optional.string,
+  failure: Type.Optional(Type.Object({ code: Type.String(), message: Type.String() })),
   agent: Type.Optional(Type.Object({ directory: Type.String(), file: optional.string })),
   worker: Type.Optional(Assignment),
   prepared: Type.Optional(Type.Array(PreparedReference)),
 });
 export type Job = Static<typeof StoredJob>;
 
-/** Every way a job in flight can stop. */
-const ending = ['needs_attention', 'cancel_requested', 'failed', 'cancelled'] as const;
-/**
- * Every job state change the scheduler makes. A finished job with an unacknowledged
- * receipt is still reconciled, so it can return to needs_attention when its worker fails.
- */
+type JobState = Job['state'];
 export const jobTransitions = {
-  queued: ['uploading', 'needs_attention', 'cancelled'],
-  blocked: ['queued', 'needs_attention', 'failed', 'cancelled'],
-  uploading: ['submitting', 'running', 'copying', ...ending],
-  submitting: ['running', 'copying', ...ending],
-  running: ['copying', ...ending],
-  copying: ['completed', ...ending],
-  needs_attention: ['uploading', 'running', 'copying', 'cancel_requested', 'failed', 'cancelled'],
-  cancel_requested: ['uploading', 'needs_attention', 'failed', 'cancelled'],
-  completed: ['needs_attention'],
-  failed: ['needs_attention', 'cancelled'],
-  cancelled: ['needs_attention'],
+  queued: ['running', 'cancelled'],
+  running: ['queued', 'completed', 'failed', 'cancelled'],
+  completed: [],
+  failed: ['queued'],
+  cancelled: ['queued'],
 } as const satisfies Transitions<JobState>;
 export const move = (job: Job, next: JobState) => transition(jobTransitions, job, next);
-export const executionId = (job: Job) => job.worker?.execution_id ?? job.id;
+export const executionId = (job: Job) => {
+  if (!job.current_attempt_id) throw Error('Missing current attempt.');
+  return job.current_attempt_id;
+};
+const endings = ['failed', 'lost', 'cancelled'] as const;
+const attempts = {
+  starting: ['submitted', ...endings],
+  submitted: ['running', 'saving', ...endings],
+  running: ['saving', ...endings],
+  saving: ['succeeded', ...endings],
+  succeeded: [],
+  lost: [],
+  failed: [],
+  cancelled: [],
+} as const satisfies Transitions<Attempt['state']>;
 export const assignment = (job: Job) => {
   if (!job.worker) throw Error('This job has no worker assignment.');
   return job.worker;
 };
 export const terminal = ['completed', 'failed', 'cancelled'];
-export const unavailable = (worker: ExecutionWorker) =>
-  ['released', 'releasing', 'reconnecting', 'starting', 'preparing'].includes(worker.state);
-/** Whether `worker` is available, staying, and still assigned job `id`. */
-export const holds = (worker: ExecutionWorker | null, id: string): worker is ExecutionWorker =>
-  worker != null &&
-  !unavailable(worker) &&
-  worker.quit_mode !== 'now' &&
-  worker.current_job_id === id;
 /** Newest first, after the job with id `cursor` when it is not empty. */
 const PAGE = `WITH scoped AS NOT MATERIALIZED (
   SELECT id,snapshot_json,created_at FROM jobs WHERE CASE WHEN json_valid(snapshot_json)
@@ -109,7 +102,8 @@ export class JobStore {
   readonly db: Database.Database;
   readonly pool: WorkerPool;
   stopped = false;
-  private inFlight = new Map<string, { task: Promise<void>; recovery: boolean }>();
+  private inFlight = new Map<string, Promise<void>>();
+  readonly uploads = new Map<string, AbortController>();
   private damaged = new Set<string>();
   constructor(db: Database.Database, pool: WorkerPool) {
     this.db = db;
@@ -189,14 +183,10 @@ export class JobStore {
   isInFlight(id: string) {
     return this.inFlight.has(id);
   }
-  /** The task running for job `id`, and whether it is a requested recovery. */
-  task(id: string) {
-    return this.inFlight.get(id);
-  }
   tasks() {
-    return Promise.allSettled([...this.inFlight.values()].map((entry) => entry.task));
+    return Promise.allSettled(this.inFlight.values());
   }
-  track(id: string, action: () => Promise<void>, recovery = false) {
+  track(id: string, action: () => Promise<void>) {
     // Reserve before action's first await; an older task cannot delete its successor.
     const task = Promise.resolve()
       .then(action)
@@ -207,22 +197,28 @@ export class JobStore {
         });
       })
       .finally(() => {
-        if (this.inFlight.get(id)?.task === task) this.inFlight.delete(id);
+        if (this.inFlight.get(id) === task) this.inFlight.delete(id);
       });
-    this.inFlight.set(id, { task, recovery });
+    this.inFlight.set(id, task);
     return task;
   }
   save(job: Job) {
     const { job: latest, damaged } = this.lookup(job.id);
     // Only Seed writes jobs, so a damaged record is kept for review, never overwritten.
     if (damaged) throw Error('This saved job is damaged and cannot be changed.');
-    this.applyStop(job, latest);
+    if (
+      job.current_attempt_id &&
+      latest?.current_attempt_id &&
+      latest.current_attempt_id !== job.current_attempt_id
+    )
+      return;
+    if (this.cancelled(job.id) && !terminal.includes(job.state)) move(job, 'cancelled');
     if (job.metrics && terminal.includes(job.state) && !job.metrics.terminal_at) {
       job.metrics.terminal_at = new Date().toISOString();
       job.metrics.elapsed_to_terminal_seconds =
         (Date.parse(job.metrics.terminal_at) - Date.parse(job.created_at)) / 1000;
     }
-    delete job.recovery; // Recovery activity belongs to the current process, never restart intent.
+
     this.updateProgress(job);
     job.updated_at = new Date(
       Math.max(Date.now(), Date.parse(latest?.updated_at ?? '') + 1 || 0),
@@ -240,28 +236,119 @@ export class JobStore {
       .prepare('UPDATE jobs SET state=?, snapshot_json=?, updated_at=? WHERE id=?')
       .run(job.state, JSON.stringify(job), job.updated_at, job.id);
   }
-  /** A quit worker or a recorded cancellation stops the job, whatever its caller intended. */
-  private applyStop(job: Job, latest: Job | null) {
-    if (latest?.worker?.quit_now) {
-      move(job, 'cancelled');
-      if (job.worker) job.worker.quit_now = true;
-    }
-    if (!this.cancelled(job.id)) return;
-    if (['queued', 'blocked'].includes(job.state)) move(job, 'cancelled');
-    else if (['uploading', 'submitting', 'running', 'needs_attention'].includes(job.state))
-      move(job, 'cancel_requested');
+  queued() {
+    return this.readable(
+      this.rows(
+        "SELECT id,snapshot_json FROM jobs WHERE state='queued' ORDER BY coalesce(json_extract(CASE WHEN json_valid(snapshot_json) THEN snapshot_json END,'$.queued_at'),created_at),rowid",
+      ),
+    );
+  }
+  openAttempts() {
+    return this.db.prepare<[], Attempt>('SELECT * FROM job_attempts WHERE ended_at IS NULL').all();
+  }
+  current(job: Job) {
+    return (
+      !!this.db
+        .prepare('SELECT 1 FROM job_attempts WHERE id=? AND ended_at IS NULL')
+        .get(job.current_attempt_id) &&
+      this.get(job.id)?.current_attempt_id === job.current_attempt_id
+    );
+  }
+  counts(job: Job) {
+    const row = this.db
+      .prepare<[number, string], { attempts: number; crashes: number; last: number }>(
+        "SELECT count(*) attempts,count(*) FILTER(WHERE reason='engine_crashed' AND rowid>?) crashes,coalesce(max(rowid),0) last FROM job_attempts WHERE job_id=?",
+      )
+      .get(job.retry_after ?? 0, job.id);
+    if (!row) throw Error('Attempt count unavailable.');
+    return row;
+  }
+  requeue(job: Job) {
+    move(job, 'queued');
+    job.worker = { loras: assignment(job).loras };
+    job.queued_at = new Date().toISOString();
+    delete job.current_attempt_id;
+    delete job.failure;
+    delete job.waiting_reason;
+    if (job.metrics) job.metrics = { inputs: job.metrics.inputs };
+    job.error = null;
+    this.save(job);
+  }
+  change(
+    job: Job,
+    a: Attempt,
+    state: Attempt['state'],
+    reason: string | null = null,
+    message = 'The engine crashed on this request 4 times; it is probably too heavy for this GPU.',
+  ) {
+    this.db.transaction(() => {
+      const end = ['lost', 'failed', 'cancelled', 'succeeded'].includes(state);
+      const previous = a.state;
+      transition(attempts, a, state);
+      const changed = this.db
+        .prepare(
+          `UPDATE job_attempts SET state=?,engine_session_id=?,reason=?,ended_at=?,cleanup=? WHERE id=? AND ended_at IS NULL`,
+        )
+        .run(
+          state,
+          a.engine_session_id,
+          reason,
+          end ? new Date().toISOString() : null,
+          Number(reason === 'worker_unreachable'),
+          a.id,
+        );
+      if (!changed.changes) return;
+      if (previous !== 'saving' && (end || state === 'saving'))
+        this.pool.local?.idleAfterAttempt(a.worker_id);
+      if (this.get(job.id)?.current_attempt_id !== a.id) return;
+      if (terminal.includes(job.state)) return;
+      if (state === 'saving') this.pool.saving(job.id);
+      if (this.cancelled(job.id) || state === 'cancelled') move(job, 'cancelled');
+      else if (state === 'succeeded') move(job, 'completed');
+      else if (state === 'lost' || state === 'failed') {
+        if (state === 'lost' && (reason !== 'engine_crashed' || this.counts(job).crashes <= 3))
+          return this.requeue(job);
+        move(job, 'failed');
+        job.error = message;
+        job.failure = { code: reason ?? 'unknown', message: job.error };
+      }
+      this.save(job);
+    })();
+  }
+  /** Commit the Library entry, current attempt and job together. */
+  publish(job: Job, a: Attempt, id: string, kind: string, relative: string, metadata: object) {
+    this.db.transaction(() => {
+      if (!this.current(job) || this.cancelled(job.id)) return;
+      this.db
+        .prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)')
+        .run(id, kind, 'Generated ' + kind, relative, JSON.stringify(metadata), job.created_at);
+      const { note } = job.request;
+      if (note) this.db.prepare('INSERT OR IGNORE INTO asset_notes VALUES (?,?,0)').run(id, note);
+      job.outputs = [id];
+
+      if (job.metrics) {
+        job.metrics.saved_at = new Date().toISOString();
+        job.metrics.elapsed_to_saved_seconds = (Date.now() - Date.parse(job.created_at)) / 1000;
+      }
+      this.change(job, a, 'succeeded');
+    })();
   }
   refreshProgress(job: Job) {
     const previous = job.progress;
     this.updateProgress(job);
-    if (JSON.stringify(job.progress) !== JSON.stringify(previous)) this.save(job);
+    if (JSON.stringify(job.progress) !== JSON.stringify(previous) && this.current(job))
+      this.save(job);
   }
   private updateProgress(job: Job) {
-    const shown = jobState(job);
+    if (job.state !== 'running') {
+      delete job.progress;
+      return;
+    }
+    const shown = job.worker?.receipt ? 'saving' : job.worker?.submission ? 'running' : 'starting';
     const worker = job.worker?.id && this.pool.executor(job.worker.id);
     const held = worker && worker.current_job_id === job.id ? worker : undefined;
-    if (shown === 'starting' && held && localExecutor(held) && !held.ready) {
-      const loras = held.adapters_ready === false;
+    if (shown === 'starting') {
+      const loras = held && localExecutor(held) && held.adapters_ready === false;
       const previous = Boolean(job.progress?.preparing_loras) === loras ? job.progress : undefined;
       const next = nextProgress(previous, 'starting', undefined, new Date());
       job.progress = loras ? { ...next, preparing_loras: true } : next;
@@ -271,12 +358,5 @@ export class JobStore {
     } else if (shown === 'saving')
       job.progress = nextProgress(job.progress, 'finishing', undefined, new Date());
     else delete job.progress;
-  }
-  /** Moves a job and saves it; `error` replaces its error unless omitted, `release` frees its worker. */
-  settle(job: Job, state: JobState, error?: string | null, release = false) {
-    move(job, state);
-    if (error !== undefined) job.error = error;
-    this.save(job);
-    if (release) this.pool.complete(job.id);
   }
 }

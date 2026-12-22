@@ -235,7 +235,11 @@ export class WorkerConnection {
     // The owner can still cancel while connection verification is awaiting I/O.
     // Recheck at the actual HTTP boundary, with no await between fence and send.
     const posting = route === '/comfy/prompt' && options.method === 'POST';
-    if (posting) options.beforePost?.();
+    if (posting) {
+      if (connection.protocol_version !== 3)
+        throw new TransferIntegrityError('Update required, quit and relaunch.');
+      options.beforePost?.();
+    }
     const pending = send(connection.endpoint + route, init);
     if (posting) options.onPostInvoked?.();
     const response = await pending;
@@ -334,7 +338,7 @@ export class WorkerConnection {
         status.workspace_id !== current.workspace_id
       )
         throw new Error('The SSH tunnel does not lead to the recorded worker.');
-      const saved = { ...current, endpoint };
+      const saved = { ...current, endpoint, protocol_version: status.protocol_version };
       writeJson(this.file, saved);
       this.reset(saved, true);
     } finally {

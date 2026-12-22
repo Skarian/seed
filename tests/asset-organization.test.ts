@@ -69,7 +69,7 @@ it('skips active inputs and unfinished outputs, and updates completed owners', a
     first = asset('first'),
     second = asset('second');
   const time = '2026-09-25T00:00:00Z';
-  for (const state of ['needs_attention', 'completed']) {
+  for (const state of ['running', 'completed']) {
     const job = {
       id: state,
       state,

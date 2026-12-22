@@ -48,7 +48,7 @@ describe('persistent local storage', () => {
         },
       ]);
       expect(reopened.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get()).toEqual({
-        count: 1,
+        count: 2,
       });
       expect(reopened.pragma('synchronous', { simple: true })).toBe(2);
     } finally {
@@ -157,7 +157,7 @@ describe('records saved by older versions', () => {
       db = openDatabase(paths.data),
       jobs = new Jobs(db, paths, fakePool(db, paths).pool);
     // The worker's whole job record, as the transport returned it. Its empty output was
-    // refused at download, so the job kept its receipt and waits for Retry save.
+    // refused at download, so the job kept its receipt.
     const manifest = {
       job_id: 'r',
       workspace_id: 'w',
@@ -178,18 +178,18 @@ describe('records saved by older versions', () => {
     const job = savedJob('r', 'image-768', '1');
     const saved = {
       ...job,
-      state: 'copying',
-      recovery_blocked: true,
+      state: 'running',
+
       worker: { ...job.worker, id: 'w1', submitted: true, acknowledged: false, receipt },
     };
-    db.prepare("INSERT INTO jobs VALUES ('r','text-to-image','copying',?,'c','u','r',0)").run(
+    db.prepare("INSERT INTO jobs VALUES ('r','text-to-image','running',?,'c','u','r',0)").run(
       JSON.stringify(saved),
     );
     expect(jobs.get('r')).toMatchObject({
-      state: 'copying',
+      state: 'running',
       worker: { receipt: { manifest_digest: 'd'.repeat(64) } },
     });
-    expect(jobs.retrySave('r').recovery_blocked).toBe(false);
+
     await jobs.close();
     db.close();
   });

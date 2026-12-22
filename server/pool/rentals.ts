@@ -1,3 +1,4 @@
+import { reservation } from '../core/db.js';
 import type Database from 'better-sqlite3';
 import { transition, type Transitions } from '../core/states.js';
 import type { Diagnostics } from '../core/diagnostics.js';
@@ -64,7 +65,7 @@ export const fallbackActivity = 'Downloading base models through this PC';
 /** Copies the worker's preparation and current-job activity from a health check. */
 export function observeHealth(w: RentalRecord, health: WorkerHealth) {
   w.preparation = health.preparation;
-  if (w.current_job_id && health.active_job_id === w.current_job_id) {
+  if (w.current_job_id && health.active_job_id === w.attempt_id) {
     w.current_activity = health.activity;
     if (health.phase) w.current_phase = health.phase;
     else delete w.current_phase;
@@ -92,28 +93,7 @@ function actions(w: RentalRecord, fallback: boolean): PoolAction[] {
   const stop: PoolAction[] = w.state === 'releasing' ? ['quit'] : ['finish', 'quit'];
   return [...recovery, ...stop];
 }
-/**
- * The public view of a rental at `now`. `assigned` is the state of its current job;
- * `fallback` says whether this PC can relay its base models.
- */
-export function publicWorker(
-  rental: RentalRecord,
-  now: string,
-  assigned: { unknown: boolean; recovering: boolean } | null,
-  fallback: boolean,
-): PoolWorker {
-  let w = rental;
-  if (
-    (assigned?.unknown || assigned?.recovering) &&
-    !w.quit_mode &&
-    !w.issue &&
-    ['generating', 'saving'].includes(w.state)
-  )
-    w = {
-      ...w,
-      state: 'needs_attention',
-      current_activity: assigned.recovering ? 'Checking request…' : 'Request status unknown',
-    };
+export function publicWorker(w: RentalRecord, now: string, fallback: boolean): PoolWorker {
   const end = Date.parse(w.released_at ?? now),
     start = Date.parse(w.allocated_at ?? w.created_at),
     elapsed = w.create_sent ? Math.max(0, (end - start) / 1000) : 0;
@@ -180,6 +160,17 @@ export class RentalStore {
     this.startupLogs = startupLogs;
     this.diagnostics = diagnostics;
   }
+  private read(row: { id: string; snapshot_json: string }) {
+    const w = readRental(row.snapshot_json);
+    if (w) {
+      const a = reservation(this.db, w.id);
+      w.current_job_id = a?.job_id;
+      w.attempt_id = a?.id;
+      if (!a && ['generating', 'saving'].includes(w.state))
+        move(w, w.quit_mode === 'finish' ? 'finishing' : w.ready ? 'ready' : 'reconnecting');
+    }
+    return w;
+  }
   private rows(where: string, ...args: string[]) {
     return this.db
       .prepare<string[], { id: string; snapshot_json: string }>(
@@ -191,7 +182,7 @@ export class RentalStore {
   /** Every readable rental. A damaged one is skipped so it cannot stop the pool. */
   all() {
     return this.rows('ORDER BY rowid').flatMap((row) => {
-      const w = readRental(row.snapshot_json);
+      const w = this.read(row);
       if (w) return [w];
       if (this.reported.has(row.id)) return [];
       this.reported.add(row.id);
@@ -208,7 +199,7 @@ export class RentalStore {
   get(id: string): RentalRecord | null {
     const [row] = this.rows('AND id=?', id);
     if (!row) return null;
-    const w = readRental(row.snapshot_json);
+    const w = this.read(row);
     if (!w) throw Error('This saved worker record is damaged.');
     return w;
   }
@@ -224,7 +215,7 @@ export class RentalStore {
       .prepare(
         'INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json',
       )
-      .run(w.id, JSON.stringify(w));
+      .run(w.id, JSON.stringify({ ...w, current_job_id: undefined, attempt_id: undefined }));
     this.diagnostics?.acquisition(w, previous);
     this.startupLogs.observe(w, previous);
   }

@@ -1,14 +1,5 @@
 import { test, expect } from './support/seed.js';
-import {
-  expectPhoneLayout,
-  openWorkers,
-  openPreview,
-  expectWorkerStatus,
-  prompt,
-  stepPreview,
-} from './support/ui.js';
-
-const onPhone = () => test.info().project.name === 'phone';
+import { openWorkers, openPreview, expectWorkerStatus, prompt, stepPreview } from './support/ui.js';
 
 test('a lost submission is checked on its worker and finishes once', async ({ page, seed }) => {
   await seed.rent('image');
@@ -16,71 +7,23 @@ test('a lost submission is checked on its worker and finishes once', async ({ pa
   seed.gpu.scenario.submission = 'lost';
   await prompt(page).fill('A heron in the reeds');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(
-    page.getByRole('region', { name: 'Latest generation' }).getByRole('status').first(),
-  ).toHaveText('Needs attention');
-  await page.getByRole('button', { name: 'View issue' }).click();
-  const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
-  await expect(details.getByRole('heading', { name: 'Needs attention' })).toBeVisible();
-  await expect(
-    details.getByText('Seed couldn’t confirm this request.', { exact: false }),
-  ).toBeVisible();
-  if (onPhone()) {
-    await details.getByText('Technical details').click();
-    await expect(details.getByLabel('Request JSON')).toBeVisible();
-    await expectPhoneLayout(page, 'job details');
-  }
-
-  // Retry checks the worker first. While it checks, a poll that left before the retry was
-  // accepted must not bring Retry back.
-  const stale = await seed.api<object>('GET', '/api/v1/jobs');
-  let polls = 0;
-  await page.route('**/api/v1/jobs', (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    polls++;
-    return route.fulfill({ json: stale });
-  });
+  await expect.poll(() => seed.gpu.calls.filter((c) => c === 'submit').length).toBe(1);
   seed.gpu.scenario.submission = 'ok';
-  seed.gpu.scenario.probe = 'hold';
-  await details.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(details.getByRole('button', { name: 'Checking worker…' })).toBeDisabled();
-  const before = polls;
-  await expect.poll(() => polls).toBeGreaterThan(before);
-  await expect(details.getByRole('button', { name: 'Checking worker…' })).toBeVisible();
-  await expect(details.getByRole('button', { name: 'Retry', exact: true })).toBeHidden();
-  await expect(details.getByRole('button', { name: 'View worker' })).toBeEnabled();
-
-  await page.unroute('**/api/v1/jobs');
-  seed.gpu.scenario.probe = 'ready';
-  await expect(details.getByRole('heading', { name: 'Complete' })).toBeVisible();
-  await details.getByRole('button', { name: 'Close' }).click();
-  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+  await expect(page.getByText('1 image saved to Library').first()).toBeVisible({ timeout: 15000 });
+  expect(seed.gpu.submissions).toHaveLength(1);
 });
 
-test('a request its restarted engine cannot run again says why and links its worker', async ({
-  page,
-  seed,
-}) => {
+test('a rental engine restart leads to a fresh attempt', async ({ page, seed }) => {
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   seed.gpu.scenario.generation = 'hold';
   seed.gpu.scenario.engine = 'restarted';
   await prompt(page).fill('A heron taking flight');
-  await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(
-    page.getByRole('region', { name: 'Latest generation' }).getByRole('status').first(),
-  ).toHaveText('Needs attention');
-  await page.getByRole('button', { name: 'View issue' }).click();
-  const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
-  await expect(
-    details.getByText(
-      'The worker accepted this request before its engine was interrupted. Seed cannot safely start it again.',
-    ),
-  ).toBeVisible();
-  await expect(details.getByRole('button', { name: 'Retry', exact: true })).toBeHidden();
-  await details.getByRole('button', { name: 'View worker' }).click();
-  await expect(details).toBeHidden();
-  await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeVisible();
+  await page.getByRole('button', { name: /^Create image/ }).click();
+  await expect.poll(() => seed.gpu.submissions.length).toBe(2);
+  seed.gpu.scenario.generation = 'ok';
+  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+  expect(seed.gpu.submissions).toHaveLength(2);
 });
 
 test('browse a batch of outputs in Generate while they are deleted elsewhere', async ({
@@ -182,26 +125,21 @@ test.describe('This PC', () => {
     await expectWorkerStatus(page, 'This PC on demand');
   });
 
-  test('an interrupted run waits for Retry on This PC before generating again', async ({
+  test('an interrupted run on This PC automatically retries with a fresh id', async ({
     page,
     seed,
   }) => {
     seed.gpu.scenario.generation = 'hold';
     await page.getByRole('button', { name: /^Create image/ }).click();
-    await expect(page.getByRole('button', { name: 'Running', exact: true })).toBeVisible();
-    seed.gpu.crash();
-    await page.getByRole('button', { name: 'View issue' }).click();
-    const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
-    await expect(details.getByText(/Retry on This PC checks saved output/)).toBeVisible();
     const attempts = seed.gpu.localAttempts;
-    expect(attempts).toHaveLength(1);
-    await details.getByRole('button', { name: 'Retry on This PC' }).click();
+    await expect.poll(() => attempts.length).toBe(1);
+    seed.gpu.crash();
     await expect.poll(() => attempts.length).toBe(2);
     seed.gpu.scenario.generation = 'ok';
-    await expect(details.getByRole('heading', { name: 'Complete' })).toBeVisible();
+
     expect(attempts).toHaveLength(2);
     expect(attempts[1]).not.toBe(attempts[0]);
-    await details.getByRole('button', { name: 'Close' }).click();
+
     await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
   });
 });

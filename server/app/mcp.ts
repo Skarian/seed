@@ -122,7 +122,7 @@ function unavailable(jobs: Jobs, workflow: WorkflowId) {
   const worker = jobs.pool.local?.get();
   if (!worker?.enabled) return 'The local GPU is disabled. ' + notifyUser;
   if (worker.paused) return 'The local GPU is paused. ' + notifyUser;
-  if (worker.issue || worker.interrupted) return 'The local GPU needs attention. ' + notifyUser;
+  if (worker.issue) return 'The local GPU needs attention. ' + notifyUser;
   if (!worker.workflows.includes(workflow))
     return 'This PC cannot run ' + workflow + '. ' + notifyUser;
   return null;
@@ -297,31 +297,26 @@ function snapshot(jobs: Jobs, ids?: string[]) {
   const worker = jobs.pool.local?.get();
   const blocked =
     worker?.issue || (worker?.current_job_id && jobs.get(worker.current_job_id)?.error);
-  return jobs
-    .agentJobs(ids)
-    .map(({ id, seed, state, progress, error, agent, recovery_blocked }) => {
-      const stuck =
-        recovery_blocked ||
-        ['needs_attention', 'blocked'].includes(state) ||
-        (state === 'queued' && blocked);
-      return {
-        id,
-        seed,
-        error: error || stuck ? notifyUser + ' ' + (error ?? 'The local GPU is blocked.') : null,
-        phase: progress?.phase ?? state,
-        percent: progress?.percent ?? null,
-        outputs: agent?.file ? [agent.file] : [],
-        ...(state === 'completed' &&
-          !agent?.file && { error: 'Could not save the output to save_to.' }),
-        state: stuck
-          ? 'stuck'
-          : state === 'completed'
-            ? 'done'
-            : ['queued', 'failed', 'cancelled'].includes(state)
-              ? state
-              : 'running',
-      };
-    });
+  return jobs.agentJobs(ids).map(({ id, seed, state, progress, error, agent }) => {
+    const stuck = state === 'queued' && blocked;
+    return {
+      id,
+      seed,
+      error: error || stuck ? notifyUser + ' ' + (error ?? 'The local GPU is blocked.') : null,
+      phase: progress?.phase ?? state,
+      percent: progress?.percent ?? null,
+      outputs: agent?.file ? [agent.file] : [],
+      ...(state === 'completed' &&
+        !agent?.file && { error: 'Could not save the output to save_to.' }),
+      state: stuck
+        ? 'stuck'
+        : state === 'completed'
+          ? 'done'
+          : ['queued', 'failed', 'cancelled'].includes(state)
+            ? state
+            : 'running',
+    };
+  });
 }
 async function call(
   db: Database.Database,

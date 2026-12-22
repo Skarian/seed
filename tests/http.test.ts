@@ -358,10 +358,10 @@ describe('local studio boundary', () => {
       expect(result.headers['access-control-allow-origin']).toBeUndefined();
     }
   });
-  it('requires same origin for recovery and removes global queue controls', async () => {
+  it('requires same origin for retry and removes global queue controls', async () => {
     const missing = await app.inject({
       method: 'POST',
-      url: '/api/v1/jobs/missing/continue',
+      url: '/api/v1/jobs/missing/retry',
       payload: {},
       headers: { host },
     });
@@ -373,19 +373,19 @@ describe('local studio boundary', () => {
       ).toBe(404);
     const unexpected = await app.inject({
       method: 'POST',
-      url: '/api/v1/jobs/missing/continue',
+      url: '/api/v1/jobs/missing/retry',
       payload: { unexpected: true },
       headers,
     });
     expect(unexpected.statusCode).toBe(400);
     const resume = await app.inject({
       method: 'POST',
-      url: '/api/v1/jobs/missing/continue',
+      url: '/api/v1/jobs/missing/retry',
       payload: {},
       headers,
     });
     expect(resume.statusCode).toBe(409);
-    expect(resume.json()).toHaveProperty('error.code', 'recovery_failed');
+    expect(resume.json()).toHaveProperty('error.code', 'retry_failed');
   });
   it('does not serve private config or disguise unknown APIs as HTML', async () => {
     for (const url of ['/api/v1/connection', '/server/db.ts']) {

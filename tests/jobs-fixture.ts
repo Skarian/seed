@@ -127,3 +127,15 @@ export function addLora(f: JobsFixture, availability: 'all' | 'spicy') {
   );
   return f.jobs.loras.all()[0]!;
 }
+
+/** Undo the attempt schema on an empty synthetic database to exercise boot upgrades. */
+export function restoreV11(db: JobsFixture['db']) {
+  db.exec(`DELETE FROM schema_migrations WHERE version=12;
+  DROP TABLE worker_health;
+ DROP INDEX jobs_state;
+ DROP TABLE job_attempts;
+ CREATE TABLE job_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES jobs(id),worker_id TEXT NOT NULL REFERENCES pool_workers(id),state TEXT NOT NULL,snapshot_json TEXT NOT NULL);
+ CREATE UNIQUE INDEX one_worker_attempt ON job_attempts(worker_id) WHERE state='active';
+ CREATE UNIQUE INDEX one_job_attempt ON job_attempts(job_id) WHERE state='active';
+`);
+}
