@@ -60,16 +60,13 @@ function untrusted(access: HttpAccess, request: FastifyRequest): [string, string
   const origin = access.originFor(request.headers.host);
   if (!origin)
     return ['untrusted_host', 'Open Seed using its local address or configured remote URL.'];
-  if (request.routeOptions.url === '/mcp') {
-    if (
-      origin !== access.snapshot().localUrl ||
-      !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.ip) ||
-      Object.keys(request.headers).some((k) => /^(cf-|x-forwarded-|forwarded$|cdn-loop$)/.test(k))
-    )
-      return ['local_only', 'MCP requires a direct local connection.'];
-    if (request.headers.origin === undefined && !request.headers['sec-fetch-site'])
-      return undefined;
-  }
+  // MCP clients are not browsers: they send no Origin, so browser-only checks do not apply.
+  if (
+    request.routeOptions.url === '/mcp' &&
+    request.headers.origin === undefined &&
+    !request.headers['sec-fetch-site']
+  )
+    return undefined;
   const site = request.headers['sec-fetch-site'];
   const read = ['GET', 'HEAD'].includes(request.method);
   // Identity-provider redirects retain cross-site metadata on the return navigation.

@@ -11,7 +11,7 @@ import { workflowIds } from '../shared/studio.js';
 const result = Type.Object({
   jobs: Type.Array(Type.Object({ id: Type.String(), seed: Type.String() })),
 });
-it('keeps MCP local and validates agent submissions', async () => {
+it('serves MCP to non-browser clients and validates agent submissions', async () => {
   const seed = await launch();
   try {
     const client = await seed.mcp();
@@ -20,20 +20,14 @@ it('keeps MCP local and validates agent submissions', async () => {
     expect((await client.listTools()).tools).toHaveLength(6);
     const remote = 'https://seed.example.test';
     await seed.api('PATCH', '/api/v1/admin/access', { publicOrigin: remote });
-    const refused: Record<string, string>[] = [
-      { origin: remote },
-      { 'cf-ray': 'proxy' },
-      { 'cf-connecting-ip': '127.0.0.1' },
-      { 'x-forwarded-for': '127.0.0.1' },
-    ];
-    for (const headers of refused) {
+    for (const headers of [{ origin: 'https://evil.test' }, { 'sec-fetch-site': 'cross-site' }]) {
       expect((await fetch(seed.url + '/mcp', { method: 'POST', headers })).status).toBe(403);
     }
     expect((await fetch(seed.url + '/api/v1/jobs', { method: 'POST' })).status).toBe(403);
     const hostStatus = await new Promise((resolve, reject) =>
       request(
         seed.url + '/mcp',
-        { method: 'POST', headers: { host: 'seed.example.test', origin: remote } },
+        { method: 'POST', headers: { host: 'seed.example.test' } },
         (res) => {
           res.resume();
           resolve(res.statusCode);
@@ -42,7 +36,7 @@ it('keeps MCP local and validates agent submissions', async () => {
         .on('error', reject)
         .end(),
     );
-    expect(hostStatus).toBe(403);
+    expect(hostStatus).not.toBe(403);
     for (const workflow of workflowIds) {
       const response = await call('guide', { workflow });
       expect(response.structuredContent).toMatchObject({ ready: false });
