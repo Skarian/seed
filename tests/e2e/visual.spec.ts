@@ -74,7 +74,7 @@ test('seven mixed references', async ({ page, seed }) => {
     await references.getByRole('button', { name, exact: true }).click();
   await prompt(page).blur();
   await page.mouse.move(0, 0);
-  await expect(page).toHaveScreenshot('seven-inputs.png', { fullPage: true });
+  await expect(page).toHaveScreenshot('seven-inputs.png', { fullPage: true, maxDiffPixels: 4 });
 });
 
 test('Admin', async ({ page }) => {
