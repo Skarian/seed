@@ -2,23 +2,16 @@ import { trial } from './correctives.ts';
 import { comparison } from './comparison.ts';
 import type { Asset, App, View, Study } from './types.ts';
 import { mirrorPose, handPose, setFingerCurl, groundPose } from './character/posing.ts';
-import {
-  fitForm,
-  thumbnails,
-  castAction,
-  prepare,
-  preset,
-  reshape,
-  drawCast,
-  previewMotion,
-} from './cast.ts';
+import { fitForm, thumbnails, castAction, prepare, preset, reshape, drawCast } from './cast.ts';
 import { Stage, sets } from './scene.ts';
-import { panel, $, setup, defaults, filter } from './panel.ts';
+import { panel, tune, $, setup, defaults, filter } from './panel.ts';
 import { library } from './library.ts';
 import { freeArms, pinsFor, dragJoint } from './poses.ts';
 import { fitPins as constrain } from './contacts.ts';
 import * as study from './study.ts';
 import { markers } from './gestures.ts';
+import { player } from './play.ts';
+import { knead } from './build.ts';
 const example = new URLSearchParams(location.search).get('study');
 trial.compare = example === 'pilot' || new URLSearchParams(globalThis.location.search).has('pilot');
 trial.joints = trial.contact = trial.compare;
@@ -35,6 +28,7 @@ const mobile = matchMedia('(max-width:850px), (max-height:540px)');
 let asset: Asset,
   stage: View,
   updateMarkers: () => void,
+  live: ReturnType<typeof player>,
   timer: number,
   frame: number,
   saveTimer: number;
@@ -72,6 +66,7 @@ function applyStudy(data: Study) {
   app.state = data.state;
   title.value = data.title;
   study.setCamera(stage, data.camera);
+  if (live.active) live.stop();
   Object.assign(app, prepare(asset, app.state));
   refresh(app.state.format === 'Free' && Math.abs(stage.camera.aspect - data.camera.aspect) > 0.01);
 }
@@ -82,7 +77,7 @@ function historyStep(from: string[], to: string[]) {
   applyStudy(study.readStudy(old));
 }
 function draw() {
-  stage.render();
+  if (!live?.active) stage.render();
   updateMarkers?.();
 }
 function update(quality: boolean) {
@@ -91,10 +86,15 @@ function update(quality: boolean) {
     stage.format = s.format;
     stage.resize();
   }
-  drawCast(app, asset, stage, quality);
+  if (live.active) live.sync();
+  else drawCast(app, asset, stage, quality);
+  for (const [i, { value }] of stage.wear.entries()) {
+    const { shape } = (i && s.partner) || s;
+    value.set(Number(s.wear && shape.gender >= 0.4), Number(s.wear));
+  }
   stage.renderer.toneMappingExposure = s.exposure;
-  const azimuth = (s.angle * Math.PI) / 180;
-  stage.key.position.set(4 * Math.sin(azimuth), 4.3, 4 * Math.cos(azimuth));
+  stage.azimuth = (s.angle * Math.PI) / 180;
+  stage.centre(stage.origin);
   stage.grid.visible = s.grid;
   stage.set.visible = s.set !== sets[0];
   stage.set.rotation.y = (s.bearing * Math.PI) / 180;
@@ -173,13 +173,16 @@ function action(id: string) {
   if (s.lock && ['fit', 'focus', 'zoomIn', 'zoomOut'].includes(id))
     return message('Unlock the camera in Stage to change view');
   const actions: Record<string, () => void> = {
-    breathe: () => previewMotion(app, asset, stage, true),
-    sway: () => previewMotion(app, asset, stage),
+    live: () => {
+      live.start();
+      draw();
+    },
     undo: () => historyStep(back, forward),
     redo: () => historyStep(forward, back),
     open: () => $('#open').click(),
     export: () => {
-      drawCast(app, asset, stage, true, true);
+      if (live.active) live.pause();
+      else drawCast(app, asset, stage, true, true);
       draw();
       $('#export', HTMLDialogElement).showModal();
     },
@@ -239,7 +242,16 @@ function action(id: string) {
   if (['ground', 'mirror'].includes(id)) s.edited = true;
   if (Object.hasOwn(changes, id)) changes[id]();
   else
-    for (const k of ['limits', 'assist', 'contact', 'grid', 'handles', 'lock', 'seated'] as const)
+    for (const k of [
+      'limits',
+      'assist',
+      'contact',
+      'grid',
+      'wear',
+      'handles',
+      'lock',
+      'seated',
+    ] as const)
       if (k === id) s[k] = !s[k];
   refresh(['reset', 'add', 'remove', 'pair'].includes(id));
 }
@@ -283,7 +295,7 @@ function click(event: MouseEvent) {
 }
 function slider(input: HTMLInputElement) {
   if (!input.dataset.field) return;
-  if (!input.dataset.started) {
+  if (!input.dataset.started && !input.dataset.field.startsWith('live')) {
     remember();
     input.dataset.started = '1';
   }
@@ -298,6 +310,12 @@ function slider(input: HTMLInputElement) {
   if (input.previousElementSibling)
     input.previousElementSibling.textContent = input.value + (input.dataset.unit ?? '');
   if (type === 'shape') reshape(app, asset, { ...s.shape, [key]: v });
+  if (type === 'dial') reshape(app, asset, knead(s.shape, Number(key), v));
+  if (type === 'live' && (key === 'assist' || key === 'tone')) {
+    tune[key] = v;
+    live.retune();
+    return;
+  }
   if (type === 'stage' && (key === 'exposure' || key === 'angle' || key === 'bearing')) s[key] = v;
   if (type === 'camera') {
     if (s.lock) return;
@@ -376,9 +394,26 @@ async function start() {
   stage = new Stage($('#stage', HTMLCanvasElement), asset, draw);
   stage.resize();
   const state = structuredClone(study.initial);
-  app = { state, ...prepare(asset, state), remember, refresh, preview, message, select };
+  app = {
+    state,
+    ...prepare(asset, state),
+    remember,
+    refresh,
+    preview,
+    message,
+    select,
+    live: () => live?.active,
+  };
   preset(app, 3);
   thumbnails(app, stage);
+  live = player(asset, stage, app, (pose) => {
+    live.stop();
+    if (pose) {
+      remember();
+      Object.assign(app.state, { pose, pins: {}, seated: false, edited: true });
+    }
+    refresh(Boolean(pose));
+  });
   updateMarkers = markers(stage, app);
   let saved;
   try {

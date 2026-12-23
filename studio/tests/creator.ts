@@ -9,7 +9,8 @@ import { prepare } from '../cast.ts';
 import { surface } from '../surface.ts';
 import { library } from '../library.ts';
 import { asset, sub, enclosed, assertClear } from './model.ts';
-import { body, sculpt, dials } from '../creator.ts';
+import { sculpt } from '../creator.ts';
+import { body, dials } from '../build.ts';
 import { chestSections, landmarks, silhouette } from '../tools/profile.ts';
 import { initial, readStudy } from '../study.ts';
 for (const gender of [0, 1]) {

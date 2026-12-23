@@ -29,7 +29,7 @@ import { applyBuild, readStudy, initial } from '../study.ts';
 import { prepare } from '../cast.ts';
 import { tissueContact, touching } from '../contacts.ts';
 import { defaults } from '../panel.ts';
-import { body } from '../creator.ts';
+import { body } from '../build.ts';
 import type { Entry } from '../types.ts';
 
 trial.contact = trial.joints = process.argv.includes('--candidate');

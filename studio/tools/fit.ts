@@ -1,5 +1,6 @@
 ﻿import { asset, assertClear, sub } from '../tests/model.ts';
-import { dials, sculpt, foldOffset } from '../creator.ts';
+import { sculpt } from '../creator.ts';
+import { dials, foldOffset } from '../build.ts';
 import { Matrix } from 'ml-matrix';
 import fs from 'node:fs';
 import { Type as S } from 'typebox';

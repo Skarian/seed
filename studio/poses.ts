@@ -230,49 +230,6 @@ export function pinsFor(rig: Rig, pose: Pose, keys: string[]) {
   return Object.fromEntries(keys.map((key) => [key, rig.position(key).toArray()]));
 }
 
-// Sample from the original pose every frame so no error accumulates in
-// the feet or the saved joint angles. Let the shoulders follow the hips.
-export function sway(rig: Rig, actor: import('./types.ts').Actor, seconds: number) {
-  const { pose, shape, seated, pins } = actor;
-  const wave = (time: number) => {
-    const phase = Math.max(0, Math.min(1, time / 0.48)) * Math.PI;
-    return Math.sin(phase * 2) * Math.sin(phase) * 1.3;
-  };
-  const hips = wave(seconds);
-  if (seconds <= 0 || seconds >= 0.526) return pose;
-  let torso = wave(seconds - 0.046);
-  if (seated) {
-    // Lean into the supporting hand. Leaning away can pull the shoulder
-    // beyond arm's reach even with the elbow fully extended.
-    rig.apply(pose);
-    const side = rig.position('wrist.L').y < rig.position('wrist.R').y ? 1 : -1;
-    torso = side * Math.sin((Math.PI * seconds) / 0.526) ** 2;
-  }
-  const turned = rotate(pose, 'spine03', [0, 9 * torso, -7 * torso]);
-  if (seated) {
-    let supported = turned;
-    for (const key of ['wrist.L', 'wrist.R']) {
-      rig.apply(pose);
-      const original = rig.nodes[key].getWorldQuaternion(new Quaternion());
-      const target = pins[key] ? new Vector3(...pins[key]) : rig.position(key);
-      const elbow = rig.position(key.replace('wrist', 'lowerarm01'));
-      supported = rig.reach(supported, key, target, elbow);
-      const wrist = rig.nodes[key];
-      const parent = wrist.parent;
-      if (parent)
-        wrist.quaternion.copy(
-          parent.getWorldQuaternion(new Quaternion()).invert().multiply(original),
-        );
-      supported = rig.capture(supported, [key]);
-    }
-    return supported;
-  }
-  const targets = pinsFor(rig, pose, ['foot.L', 'foot.R']);
-  const position = pose.position.slice();
-  position[0] += ((0.046 * shape.height) / 170) * hips;
-  return fitPins(rig, { ...turned, position }, { ...targets, ...pins });
-}
-
 export function dragJoint(
   rig: Rig,
   pose: Pose,

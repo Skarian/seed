@@ -18,6 +18,14 @@ const paths: Record<string, string> = {
   edit: 'm4 16-1 5 5-1L21 7l-4-4Zm10-10 4 4',
   dropdown: 'm6 9 6 6 6-6',
   controls: 'M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4v4m6 2v4M8 16v4',
+  play: 'M7 4v16l13-8Z',
+  pause: 'M8 5v14M16 5v14',
+  ball: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18',
+  limp: 'M5 15a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm4-1h5l3-5 4 6M3 19h18',
+  slow: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-14v5l3 2',
+  repeat: 'M4 11V9a3 3 0 0 1 3-3h12l-3-3m4 10v2a3 3 0 0 1-3 3H5l3 3',
+  check: 'm5 12 5 5 9-10',
+  close: 'M6 6l12 12M18 6 6 18',
   folder: 'M3 6V4h7l2 3h9v13H3Zm0 4h18',
 };
 export function icon(name: string) {

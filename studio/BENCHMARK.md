@@ -1,5 +1,7 @@
 # FORMA benchmark contract v1
 
+Commands below that use `build-orbit.ts` need commit 504b397 or earlier. The Live body replaced that viewer.
+
 Baseline 93272af on feature/figure-studio. Locked before product edits. This document operationalizes the active goal. No single aggregate score. Every gate is required to claim the full goal. Publish failures and missing evidence. Freeze the evaluation software and original numeric targets. If an evaluation bug is discovered, report it and rerun both versions, retaining v1 results.
 
 ## Two named multiplier claims

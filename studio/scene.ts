@@ -4,7 +4,7 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { subdivision } from './surface.ts';
-import { groundShadow, ambient, applyAmbient, studioShader, shadeSurface } from './light.ts';
+import { groundShadow, ambient, applyAmbient, studioShader, dress, shadeSurface } from './light.ts';
 
 export const colors: Record<string, string> = {
   Porcelain: '#ede2d3',
@@ -166,6 +166,10 @@ export class Stage {
   other;
   set;
   palette;
+  wear: { value: T.Vector2 }[];
+  // Ground point the lights, shadow and grid stay centered on.
+  origin = new T.Vector3();
+  azimuth = 0;
   cached?: Actor | null;
   constructor(canvas: HTMLCanvasElement, asset: Asset, redraw: () => void) {
     this.palette = colors;
@@ -203,7 +207,9 @@ export class Stage {
       geometry,
       new T.MeshStandardMaterial({ color: colors.Porcelain, roughness: 0.76, vertexColors: true }),
     );
-    this.figure.material.onBeforeCompile = studioShader;
+    this.wear = [dress(this.figure.material)];
+    this.subdivision.update(asset.chart);
+    geometry.setAttribute('chart', new T.BufferAttribute(this.subdivision.positions.slice(), 3));
     geometry.setAttribute(
       'color',
       new T.BufferAttribute(new Float32Array(this.subdivision.positions.length).fill(1), 3),
@@ -257,7 +263,7 @@ export class Stage {
 
     other.figure.geometry = this.figure.geometry.clone();
     other.figure.material = this.figure.material.clone();
-    other.figure.material.onBeforeCompile = studioShader;
+    this.wear.push(dress(other.figure.material));
 
     other.add(other.figure, other.bench, other.shadow.plane);
     other.visible = false;
@@ -279,11 +285,7 @@ export class Stage {
         ambient(result.vertices, result.indices, size),
       );
     this.subdivision.update(result.vertices, result.settings, result.seat, root);
-    const geo = layer.figure.geometry;
-    if (layer !== this) geo.attributes.position.array.set(this.subdivision.positions);
-    geo.attributes.position.needsUpdate = true;
-
-    shadeSurface(geo, this.subdivision);
+    this.present(layer);
     layer.bench.visible = result.seat !== null;
     const seat =
       result.seat === null
@@ -294,7 +296,27 @@ export class Stage {
       layer.bench.position.set(root.x, result.seat / 2, root.z);
       layer.bench.scale.set(seat.width, Math.max(0.01, result.seat), seat.depth);
     }
-    if (quality) layer.shadow.draw(result.vertices, seat);
+    if (quality) layer.shadow.draw(result.vertices, seat, this.origin);
+  }
+  present({ figure: { geometry } }: Pick<Stage, 'figure'> = this) {
+    const { position } = geometry.attributes;
+    if (position.array !== this.subdivision.positions)
+      position.array.set(this.subdivision.positions);
+    position.needsUpdate = true;
+    shadeSurface(geometry, this.subdivision);
+  }
+  centre({ x, z }: T.Vector3) {
+    this.origin.set(x, 0, z);
+    this.key.position.set(x + 4 * Math.sin(this.azimuth), 4.3, z + 4 * Math.cos(this.azimuth));
+    this.key.target.position.set(x, 0.9, z);
+    // Move the grid by whole cells so its lines hold still in the world.
+    this.grid.position.set(Math.round(x * 5) / 5, 0, Math.round(z * 5) / 5);
+  }
+  // Bring the view back from wherever the figure traveled.
+  home() {
+    this.camera.position.sub(this.origin);
+    this.controls.target.sub(this.origin);
+    this.centre(new T.Vector3());
   }
   format = 'Free';
   resize() {

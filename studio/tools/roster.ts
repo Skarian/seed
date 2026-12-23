@@ -1,6 +1,6 @@
 import { Type as S } from 'typebox';
 import { Check } from 'typebox/value';
-import { dials } from '../creator.ts';
+import { dials } from '../build.ts';
 import { $ } from '../panel.ts';
 const nums = S.Array(S.Number()),
   score = S.Array(S.Union([S.Number(), S.Null()]));

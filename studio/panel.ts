@@ -11,7 +11,9 @@ import { buildOptions, measureLabel, tapeFields } from './measure.ts';
 import { config } from './character/kernel.ts';
 import { colors, sets, formats } from './scene.ts';
 import { icon, button } from './icons.ts';
+import type { Tune } from './sim/director.ts';
 import { library } from './library.ts';
+import { dials, kneaded, quick } from './build.ts';
 
 export function $<T extends HTMLElement = HTMLElement>(selector: string, kind?: new () => T) {
   const node = document.querySelector<T>(selector);
@@ -41,6 +43,9 @@ export const defaults: Shape = {
   back: 0.22,
   vShape: 0.2,
 };
+
+// How hard a live figure works to stay up and hold its pose.
+export const tune: Tune = { assist: 3, tone: 1, speed: 1, repeat: true };
 
 export function setup() {
   $('#tools').innerHTML = ['Pose', 'Body', 'Stage']
@@ -197,13 +202,18 @@ function bodyPanel(state: State, rig: Rig) {
     range('Head scale', 'shape:headSize', s.headSize, 0.78, 1.65, 0.01, '×') +
     '</section>' +
     group(
+      'Quick shape',
+      quick.map((i) => range(dials[i], 'dial:' + i, kneaded(s)[i], -1, 1, 0.01)).join(''),
+      true,
+    ) +
+    group(
       'Soft tissue',
       range('Belly softness', 'shape:bellySoft', s.bellySoft, 0, 1, 0.01) +
         range('Glute softness', 'shape:gluteSoft', s.gluteSoft, 0, 1, 0.01) +
-        range('Bust softness', 'shape:bustSoft', s.bustSoft, 0, 1, 0.01) +
-        '<div class="buttons"><button type="button" data-action="sway">Preview weight shift · ½ speed</button><button type="button" data-action="breathe">Preview breath</button></div>',
+        range('Bust softness', 'shape:bustSoft', s.bustSoft, 0, 1, 0.01),
       true,
     ) +
+    '<div class="subhead">Detailed regions</div>' +
     groups
   );
 }
@@ -286,6 +296,10 @@ function posePanel(state: State, rig: Rig) {
     toggle('contact', 'Partner contact', state.contact) +
     toggle('feet', 'Pin both feet', Boolean(pins['foot.L'] && pins['foot.R'])) +
     '</section>' +
+    '<section><h3>Live body</h3>' +
+    range('Balance', 'live:assist', tune.assist, 0, 3, 0.05) +
+    range('Muscle tone', 'live:tone', tune.tone, 0.1, 1, 0.01) +
+    '</section>' +
     '<section class="buttons">' +
     button('mirror', 'mirror', 'Mirror pose', true) +
     button('ground', 'grid', 'Place on floor', true) +
@@ -325,6 +339,7 @@ function stagePanel(state: State, stage: View) {
     range('Exposure', 'stage:exposure', state.exposure, 0.5, 1.8, 0.01) +
     range('Light angle', 'stage:angle', state.angle, -180, 180, 1, '°') +
     '</section><section>' +
+    toggle('wear', 'Training wear', state.wear) +
     toggle('seated', 'Seat block', state.seated) +
     '</section>'
   );

@@ -6,7 +6,7 @@
     "demo": "vite --host 127.0.0.1 --port 4338 --strictPort",
     "build": "vite build --base ./",
     "test:e2e": "node tests/browser.ts",
-    "test": "node --test tests/geometry.ts tests/lineup.ts tests/impact.ts tests/creator.ts",
+    "test": "node --test tests/geometry.ts tests/lineup.ts tests/impact.ts tests/creator.ts tests/live.ts",
     "pilot": "node tests/pilot.ts",
     "stress": "node tests/geometry.ts --stress",
     "typecheck": "tsc --noEmit"

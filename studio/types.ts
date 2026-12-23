@@ -40,6 +40,7 @@ export type State = Actor & {
   assist: boolean;
   contact: boolean;
   grid: boolean;
+  wear: boolean;
   handles: boolean;
   lock: boolean;
   exposure: number;
@@ -51,6 +52,7 @@ export type App = {
   mask: Float32Array;
   prepared: Prepared;
   origin?: Pose | null;
+  live: () => boolean;
   remember: () => void;
   refresh: (fit?: boolean) => void;
   preview: () => void;

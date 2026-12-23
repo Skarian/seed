@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { Stencil } from './types.ts';
-import { Box3, Sphere, BufferAttribute, ShaderChunk, Vector3 } from 'three';
+import { Box3, Sphere, BufferAttribute, ShaderChunk, Vector2 } from 'three';
 
 // Estimate diffuse visibility from oriented patches of the final posed surface.
 // Combine adjacent samples before integration and reuse the result on camera moves.
@@ -140,6 +140,49 @@ export function studioShader(shader: import('three').WebGLProgramParametersWithU
   );
 }
 
+// Fitted training wear, drawn per pixel from the resting body coordinates so
+// the edges stay sharp on every build and move with the skin.
+export function dress(material: import('three').Material) {
+  const wear = { value: new Vector2() };
+  material.userData.wear = wear;
+  material.onBeforeCompile = (shader) => {
+    studioShader(shader);
+    shader.uniforms.wear = wear;
+    shader.vertexShader =
+      'attribute vec3 chart;\nvarying vec3 vChart;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n vChart = chart;',
+      );
+    shader.fragmentShader =
+      `uniform vec2 wear;
+varying vec3 vChart;
+float cloth() {
+  float x = abs(vChart.x), y = vChart.y, front = smoothstep(-.03, .03, vChart.z);
+  float shorts = min(min(.07 - y, y + .2 + .25 * (x - .1)), .27 - x);
+  float neck = (length(vec2(x / .072, (y - .53) / mix(.075, .135, front))) - 1.) * .072;
+  float arm = (length(vec2((x - .215) / .095, (y - .46) / .15)) - 1.) * .095;
+  float top = min(min(min(y - .235, neck), arm), min(.2 - x, .62 - y));
+  return max(mix(-1., shorts, wear.y), mix(-1., top, wear.x));
+}
+` +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+  float seam = cloth(), edge = fwidth(seam);
+  float worn = smoothstep(-edge, edge, seam);
+  vec3 fabric = vec3(.052, .06, .078) * vColor * mix(.72, 1., smoothstep(.004, .0065, seam));
+  diffuseColor.rgb = mix(diffuseColor.rgb, fabric, worn);`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .92, worn);',
+        );
+  };
+  return wear;
+}
+
 export function applyAmbient(
   geometry: import('three').BufferGeometry,
   stencil: Stencil,
@@ -164,27 +207,43 @@ export function shadeSurface(geometry: import('three').BufferGeometry, stencil: 
   }
   const normals = attribute.array;
   normals.fill(0);
-  const a = new Vector3(),
-    b = new Vector3(),
-    c = new Vector3();
   for (let i = 0; i < triangles.length; i += 3) {
-    a.fromArray(v, 3 * triangles[i]);
-    b.fromArray(v, 3 * triangles[i + 1]);
-    c.fromArray(v, 3 * triangles[i + 2]);
-    c.sub(b).cross(a.sub(b));
-    for (let j = i; j < i + 3; j++) {
-      const k = 3 * triangles[j];
-      normals[k] += c.x;
-      normals[k + 1] += c.y;
-      normals[k + 2] += c.z;
+    const a = 3 * triangles[i],
+      b = 3 * triangles[i + 1],
+      c = 3 * triangles[i + 2];
+    const ux = v[c] - v[b],
+      uy = v[c + 1] - v[b + 1],
+      uz = v[c + 2] - v[b + 2],
+      wx = v[a] - v[b],
+      wy = v[a + 1] - v[b + 1],
+      wz = v[a + 2] - v[b + 2];
+    const x = uy * wz - uz * wy,
+      y = uz * wx - ux * wz,
+      z = ux * wy - uy * wx;
+    normals[a] += x;
+    normals[a + 1] += y;
+    normals[a + 2] += z;
+    normals[b] += x;
+    normals[b + 1] += y;
+    normals[b + 2] += z;
+    normals[c] += x;
+    normals[c + 1] += y;
+    normals[c + 2] += z;
+  }
+  const low = [Infinity, Infinity, Infinity],
+    high = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < v.length; i += 3) {
+    const scale = 1 / (Math.sqrt(normals[i] ** 2 + normals[i + 1] ** 2 + normals[i + 2] ** 2) || 1);
+    for (let k = 0; k < 3; k++) {
+      const value = v[i + k];
+      normals[i + k] *= scale;
+      if (value < low[k]) low[k] = value;
+      if (value > high[k]) high[k] = value;
     }
   }
   const bounds = (geometry.boundingBox ??= new Box3());
-  bounds.makeEmpty();
-  for (let i = 0; i < v.length; i += 3) {
-    a.fromArray(normals, i).normalize().toArray(normals, i);
-    bounds.expandByPoint(b.fromArray(v, i));
-  }
+  bounds.min.fromArray(low);
+  bounds.max.fromArray(high);
   bounds.getBoundingSphere((geometry.boundingSphere ??= new Sphere()));
   attribute.needsUpdate = true;
 }
@@ -210,7 +269,10 @@ export function groundShadow() {
     draw(
       vertices: Float32Array,
       seat: { x: number; z: number; width: number; depth: number } | null,
+      { x, z }: { x: number; z: number },
     ) {
+      plane.position.x = x;
+      plane.position.z = z;
       context.clearRect(0, 0, 512, 512);
       for (const [blur, strength, depth] of [
         [15, 0.23, 2.5],
@@ -224,8 +286,8 @@ export function groundShadow() {
           if (y > depth) continue;
           brush.globalAlpha = 0.22 * (1 - y / depth);
           brush.fillRect(
-            254 + 128 * (vertices[i] + y * 0.45),
-            254 + 128 * (vertices[i + 2] - y * 0.23),
+            254 + 128 * (vertices[i] - x + y * 0.45),
+            254 + 128 * (vertices[i + 2] - z - y * 0.23),
             4,
             4,
           );
@@ -233,8 +295,8 @@ export function groundShadow() {
         if (seat) {
           brush.globalAlpha = 0.7;
           brush.fillRect(
-            256 + 128 * seat.x - seat.width * 64,
-            256 + 128 * seat.z - seat.depth * 64,
+            256 + 128 * (seat.x - x) - seat.width * 64,
+            256 + 128 * (seat.z - z) - seat.depth * 64,
             seat.width * 128,
             seat.depth * 128,
           );

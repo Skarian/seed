@@ -1,8 +1,7 @@
-import { standingMeasures } from '../measure.ts';
-import { breathe, inertia, replayContact } from '../dynamics.ts';
+import { inertia, replayContact } from '../dynamics.ts';
 import { asset, assertClear, sub, enclosed } from './model.ts';
 import { library } from '../library.ts';
-import { compose, pinsFor, sway } from '../poses.ts';
+import { compose } from '../poses.ts';
 import { contactHistory, surface } from '../surface.ts';
 import { Quaternion, Vector3 } from 'three';
 import { prepare } from '../cast.ts';
@@ -11,7 +10,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluatePose, presetPose, handPose, setFingerCurl } from '../character/posing.ts';
 import { lineup } from '../lineup.ts';
-import { applyBuild, initial } from '../study.ts';
+import { applyBuild } from '../study.ts';
 import type { Shape } from '../types.ts';
 
 // Fixed orthographic landmarks, relative to chin-to-crown height.
@@ -484,30 +483,6 @@ for (const i of [3, 6]) {
   );
 }
 
-await test('Weight shift keeps support points in reach and returns the original pose', () => {
-  for (const i of [3, 6]) {
-    const shape = applyBuild(defaults, 'lineup' + i);
-    const { rig, prepared, mask } = prepare(asset, { shape });
-    for (const j of [3, 8, 9]) {
-      const pose = compose(prepared, library[j], shape, mask);
-      const seated = !!library[j].seat;
-      const actor = { ...initial, pose, shape, seated, pins: {} };
-      const keys = seated ? ['wrist.L', 'wrist.R'] : ['foot.L', 'foot.R'];
-      const original = structuredClone(pose);
-      const anchors = pinsFor(rig, pose, keys);
-      for (let t = 0; t < 0.57; t += 0.033) {
-        const sample = sway(rig, actor, t);
-        rig.apply(sample);
-        for (const key of keys) {
-          const error = rig.position(key).distanceTo(new Vector3(...anchors[key]));
-          assert.ok(error < 0.003, key + ' moved ' + error);
-        }
-      }
-      assert.deepEqual(sway(rig, actor, 0.65), original);
-      assert.deepEqual(pose, original);
-    }
-  }
-});
 await test('Upward acceleration compresses and releases the two sides symmetrically', () => {
   const shape = applyBuild(defaults, 'lineup3');
   const { rig } = prepare(asset, { shape });
@@ -538,23 +513,6 @@ await test('Upward acceleration compresses and releases the two sides symmetrica
   // displacement must be below one nanometre and rendering settled.
   assert.ok(history[100].length() < 1e-9);
   assert.equal(inertia(rig, { shape, pose, seated: false }, false, false, 1010).active, false);
-});
-
-await test('Breath follows waist tape excursions on both builds', () => {
-  for (const id of ['lineup3', 'lineup6']) {
-    const shape = applyBuild(defaults, id);
-    const { rig, prepared, mask } = prepare(asset, { shape });
-    const base = surface(prepared, rig, presetPose(), mask, shape, false);
-    const ref = standingMeasures(prepared, base);
-    for (const mm of [0, 6, 24, 41]) {
-      const vertices = base.vertices.slice();
-      breathe(rig, vertices, mm);
-      const { waist, arm } = standingMeasures(prepared, { ...base, vertices });
-      assert.ok(Math.abs(10 * (waist - ref.waist) - mm) < 1.5);
-      assert.equal(arm, ref.arm);
-      if (!mm) assert.deepEqual(vertices, base.vertices);
-    }
-  }
 });
 
 await test('Fitted finger pads stay clear in closed grips without moving the open hand', () => {

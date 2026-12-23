@@ -55,6 +55,7 @@ const schema = T.Object({
     assist: T.Boolean(),
     contact: T.Boolean(),
     grid: T.Boolean(),
+    wear: T.Optional(T.Boolean()),
     handles: T.Boolean(),
     lock: T.Boolean(),
   }),
@@ -78,6 +79,7 @@ export const initial: State = {
   assist: true,
   contact: true,
   grid: true,
+  wear: true,
   handles: true,
   lock: false,
   exposure: 0.88,
@@ -113,6 +115,7 @@ function readSettings(state: Input) {
     safe[key] = state[key];
   for (const [key, value] of Object.entries(state.pins))
     if (Object.hasOwn(CHAINS, key)) safe.pins[key] = value;
+  safe.wear = state.wear ?? true;
   if (Object.hasOwn(formats, state.format)) safe.format = state.format;
   if (sets.includes(state.set)) safe.set = state.set;
   if (Number.isFinite(state.bearing)) safe.bearing = Math.max(-180, Math.min(180, state.bearing));
@@ -141,8 +144,8 @@ export function readStudy(json: string) {
 
 export function snapshot(state: State, stage: View, title: string) {
   const camera = {
-    position: stage.camera.position.toArray(),
-    target: stage.controls.target.toArray(),
+    position: stage.camera.position.clone().sub(stage.origin).toArray(),
+    target: stage.controls.target.clone().sub(stage.origin).toArray(),
     aspect: stage.camera.aspect,
     closeup: stage.closeup,
     fov: stage.camera.fov,
@@ -307,8 +310,8 @@ export function bindFiles(
   });
 }
 
-export async function loadAsset() {
-  const response = await fetch(new URL('./character/anny.bin.gz', document.baseURI));
+export async function loadAsset(base = document.baseURI) {
+  const response = await fetch(new URL('./character/anny.bin.gz', base));
   if (!response.ok || !response.body) throw Error('Unable to load figure data.');
   const raw = await response.arrayBuffer();
   const buffer =

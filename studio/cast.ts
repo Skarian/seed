@@ -1,6 +1,6 @@
 import { review } from './comparison.ts';
 import { measureLabel, fitMeasures } from './measure.ts';
-import { breathe, inertia } from './dynamics.ts';
+import { inertia } from './dynamics.ts';
 import type { Asset, Shape, State, App, View, Actor, Rig } from './types.ts';
 import {
   AnnyRig,
@@ -10,7 +10,7 @@ import {
   mirrorPose,
 } from './character/posing.ts';
 import { library } from './library.ts';
-import { compose, sway } from './poses.ts';
+import { compose } from './poses.ts';
 import { chestLoft, supportStrength } from './chest.ts';
 import { weights, surface, yieldArm } from './surface.ts';
 import { meetPalm } from './support.ts';
@@ -127,7 +127,6 @@ export function drawCast(
   quality: boolean,
   stop = matchMedia('(prefers-reduced-motion: reduce)').matches,
   sample?: number,
-  breath?: number,
 ) {
   cancelAnimationFrame(motionFrame);
 
@@ -152,7 +151,6 @@ export function drawCast(
           }
         : undefined,
     );
-    breathe(rig, result.vertices, breath);
     return { result, snapshot };
   }
   let frame: ReturnType<typeof primary> | undefined;
@@ -211,39 +209,6 @@ export function drawCast(
     });
   stage.update(result, rig.position('root'), s.shape.height / 170, quality && !drift.active);
   stage.figure.material.color.set(stage.palette[s.color]);
-}
-
-export function previewMotion(app: App, asset: Asset, stage: View, breathing = false) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches)
-    return app.message('Motion preview is off while reduced motion is enabled');
-  let sample = 0,
-    last = performance.now();
-  function frame() {
-    const state = breathing
-      ? app.state
-      : { ...app.state, pose: sway(app.rig, app.state, sample / 1000) };
-    if (sample >= (breathing ? 4800 : 1350)) drawCast(app, asset, stage, true, true);
-    else {
-      drawCast(
-        { ...app, state },
-        asset,
-        stage,
-        false,
-        sample === 0,
-        sample,
-        breathing ? 24 * Math.sin((Math.PI * sample) / 4800) ** 2 : 0,
-      );
-      app.rig.apply(app.state.pose);
-      motionFrame = requestAnimationFrame(() => {
-        const now = performance.now();
-        sample += Math.min(42, (now - last) / (breathing ? 1 : 2));
-        last = now;
-        frame();
-      });
-    }
-    stage.render();
-  }
-  frame();
 }
 
 export function thumbnails(app: App, stage: View) {

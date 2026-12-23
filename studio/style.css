@@ -404,7 +404,7 @@ summary {
   left: 18px;
 }
 #cameraTools {
-  bottom: 20px;
+  bottom: 124px;
   right: 18px;
   flex-direction: column;
 }
@@ -438,7 +438,7 @@ summary {
   max-width: 84%;
   left: 50%;
   transform: translateX(-50%);
-  bottom: 80px;
+  bottom: 160px;
   color: white;
   padding: 8px 14px;
   background: #262627e8;
@@ -999,5 +999,86 @@ dialog::backdrop {
     left: 10px;
     width: 121px;
     font-size: 12px;
+  }
+}
+#dock {
+  position: absolute;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  font-size: 12px;
+}
+#dock > div,
+#dock > button {
+  border: 1px solid #ffffff90;
+  box-shadow: 0 2px 10px #36332f10;
+  background: #f6f5f1e6;
+  backdrop-filter: blur(16px);
+  border-radius: 11px;
+}
+#dock > div {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+}
+#dock i {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: #0000001f;
+}
+#dock > div button {
+  min-height: 30px;
+  gap: 6px;
+  white-space: nowrap;
+}
+#view #dock > button {
+  min-height: 40px;
+  padding: 0 18px 0 14px;
+  color: var(--ink);
+  background: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+#stage[data-live] {
+  cursor: grab;
+}
+#stage[data-live]:active {
+  cursor: grabbing;
+}
+@media (max-width: 850px), (max-height: 540px) {
+  #dock {
+    bottom: 58px;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  #dock[data-live] {
+    bottom: 12px;
+  }
+  #dock[data-live] ~ #viewbar {
+    display: none;
+  }
+  #dock > div {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #dock > div button {
+    flex: none;
+    min-height: 36px;
+  }
+  #dock > div button span {
+    display: none;
+  }
+  #cameraTools {
+    display: none;
   }
 }

@@ -6,14 +6,14 @@ import { jointLabel } from './character/posing.ts';
 
 const raycaster = new Raycaster();
 const ndc = new Vector2();
-function ray(event: PointerEvent, stage: View) {
+export function ray(event: PointerEvent, stage: View) {
   const box = stage.canvas.getBoundingClientRect();
   ndc.set(
     ((event.clientX - box.left) * 2) / box.width - 1,
     1 - ((event.clientY - box.top) * 2) / box.height,
   );
   raycaster.setFromCamera(ndc, stage.camera);
-  return raycaster.ray;
+  return raycaster;
 }
 
 export function markers(stage: View, app: App) {
@@ -45,13 +45,12 @@ export function markers(stage: View, app: App) {
   function start(event: PointerEvent) {
     if (event.button !== 0 || !event.isPrimary || drag) return;
     const { state, rig } = app;
-    if (state.mode !== 'Pose') return;
+    if (state.mode !== 'Pose' || app.live()) return;
     const target = event.target;
     if (!(target instanceof HTMLElement) || !state.handles) return;
     let key: string | undefined;
     if (target === stage.canvas) {
-      ray(event, stage);
-      const hit = raycaster.intersectObject(stage.figure)[0];
+      const [hit] = ray(event, stage).intersectObject(stage.figure);
       if (!hit) return;
       key = handles
         .map(([name]) => ({ name, d: rig.position(name).distanceToSquared(hit.point) }))
@@ -84,7 +83,7 @@ export function markers(stage: View, app: App) {
       stage.camera.getWorldDirection(new Vector3()),
       center,
     );
-    const hit = ray(event, stage).intersectPlane(plane, new Vector3());
+    const hit = ray(event, stage).ray.intersectPlane(plane, new Vector3());
     if (!hit) return;
     drag = {
       key,
@@ -100,7 +99,7 @@ export function markers(stage: View, app: App) {
   }
   function move(event: PointerEvent) {
     if (!drag || drag.id !== event.pointerId) return;
-    const hit = ray(event, stage).intersectPlane(drag.plane, new Vector3());
+    const hit = ray(event, stage).ray.intersectPlane(drag.plane, new Vector3());
     if (!hit) return;
     if (!drag.changed && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 3) return;
     if (!drag.changed) app.remember();
@@ -135,7 +134,7 @@ export function markers(stage: View, app: App) {
 
   return () => {
     const { state, rig } = app;
-    layer.hidden = !state.handles || state.mode !== 'Pose';
+    layer.hidden = !state.handles || state.mode !== 'Pose' || app.live();
     if (layer.hidden) return;
     const w = stage.canvas.clientWidth,
       h = stage.canvas.clientHeight;

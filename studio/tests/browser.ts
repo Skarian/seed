@@ -122,17 +122,28 @@ try {
   await action('remove').click();
   await page.setViewportSize({ width: 390, height: 844 });
   await action('Body').tap();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await action('sway').tap();
-  await page.getByText('Motion preview is off while reduced motion is enabled').waitFor();
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // Play the figure live, change its build while it moves, then keep the pose.
+  const live = (id: string) => page.locator('[data-live="' + id + '"]');
   const originalPose = readStudy((await output('scene')).toString()).state.pose;
-  await action('breathe').tap();
-  await page.waitForTimeout(300);
-  await action('sway').tap();
-  await page.waitForTimeout(300);
-  const during = readStudy((await output('scene')).toString()).state.pose;
-  assert.deepEqual(during, originalPose);
+  await action('live').tap();
+  await page.locator('#stage[data-live]').waitFor({ timeout: 60000 });
+  await page.locator('[data-motion="squat"]').tap();
+  await live('throw').tap();
+  await page.locator('[data-field="dial:0"]').fill('0.5');
+  await page.waitForTimeout(2500);
+  await live('pause').tap();
+  assert.equal((await output('studio')).toString('ascii', 1, 4), 'PNG');
+  await live('stop').tap();
+  await action('live').waitFor();
+  await action('live').tap();
+  await page.locator('#stage[data-live]').waitFor({ timeout: 60000 });
+  await page.locator('[data-motion="squat"]').tap();
+  await page.waitForTimeout(2500);
+  await live('keep').tap();
+  await action('live').waitFor();
+  const kept = readStudy((await output('scene')).toString()).state.pose;
+  assert.notDeepEqual(kept.rotations, originalPose.rotations);
+  await action('undo').tap();
   for (const [label, min, max] of [
     ['Tall', 8.2, 8.7],
     ['Athletic', 7.2, 7.7],
