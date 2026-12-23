@@ -190,6 +190,15 @@ it.each([false, true])('keeps image edit feedback in its workflow (queued: %s)',
         number: 2,
         request: { workflow: 'image-to-image' },
       });
+      chats.send(c.id, {
+        version: c.version,
+        text: `/reference-to-video [Request 2](request:${id}) Animate this`,
+        assets: [],
+        ...video,
+      });
+      await idle(chats, c.id);
+      expect(store.get(c.id).runs.at(-1)?.workflow).toBe(video.workflow);
+      expect(names(requests.at(-1))).toContain('use_workflow');
     },
     script(requests, [
       call('create_request', { prompt: 'Animate [[input1]]', inputs }),

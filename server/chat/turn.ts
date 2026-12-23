@@ -107,10 +107,8 @@ export class ChatTurns {
     const recent = (group ?? chat.groups.at(-1))?.cards ?? [];
     const requests = mentionedRequests(chat, batch[0].text);
     const contextCards = [...new Set([...recent, ...requests])];
-    const workflow =
-      requests.at(-1)?.workflow ??
-      batch.filter((m) => m.workflow).at(-1)?.workflow ??
-      recent.at(-1)?.workflow;
+    const command = batch[0].workflow;
+    const workflow = command ?? (requests.at(-1) ?? recent.at(-1))?.workflow;
     const inputs = selectedAssets(this.store, chat, batch, requests, recent);
     const { text, assets, selected, referenced } = inputs;
     const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, workflow ?? null);
@@ -145,7 +143,8 @@ export class ChatTurns {
     });
     this.store.save(chat);
     const failures = new Map<string, string>();
-    const turn = { id, epoch, runId, referenced, failures, feedback: requests.length > 0 };
+    const feedback = !command && requests.length > 0;
+    const turn = { id, epoch, runId, referenced, failures, feedback };
     const contextIds = contextCards.map((c) => c.id);
     const task = this.run(turn, key, selected, contextIds).finally(() => {
       this.tasks.delete(chat.id);

@@ -52,8 +52,9 @@ export class ChatQueue {
         if (!batch.length && resume) hold.resume = resume;
         break;
       }
-      // Card feedback needs its own workflow and tools. Only a turn start supplies resume.
-      if (requestMentionPattern.test(message.text) && (!resume || batch.length)) break;
+      // Commands and card mentions select tools at turn start, when resume is supplied.
+      const startsTurn = message.workflow || requestMentionPattern.test(message.text);
+      if (startsTurn && (!resume || batch.length)) break;
       batch.push(message);
     }
     return batch;
