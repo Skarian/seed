@@ -302,9 +302,11 @@ async function loadBranch(search: string, mode: Mode) {
   const same = query.get('seed') !== 'new';
   const request: GenerationRequest = {
     ...job.request,
-    count: outputs.length,
     seed: same ? job.seed : 'random',
-    resolved_seeds: same ? outputs.map((output) => output.seed) : undefined,
+    resolved_seeds:
+      same && outputs.length === job.request.count
+        ? outputs.map((output) => output.seed)
+        : undefined,
   };
   return {
     draft: { sourceJob: job.id, request },

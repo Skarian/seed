@@ -94,16 +94,18 @@ test('a failed generation explains itself', async ({ page, seed }) => {
 });
 
 test('edit a saved image from its Library preview', async ({ page, seed }) => {
-  await seed.create();
+  await seed.create('text-to-image', 3);
   await page.goto('/library');
   await openPreview(page, 'Generated image');
   await page.getByRole('button', { name: /^Edit/ }).last().click();
   await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
 
+  // One output's request keeps the whole request's quantity.
   await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
+  await expect(page.getByLabel('Quantity')).toHaveValue('3');
   await prompt(page).fill('Make the sky pink');
-  await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Create 3 images ↗' }).click();
+  await expect(page.getByText('3 images saved to Library').first()).toBeVisible();
 });
 
 test('create a video with sound, then pick a frame from it', async ({ page, seed }) => {
