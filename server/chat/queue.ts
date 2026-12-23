@@ -1,6 +1,11 @@
 import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
-import type { ChatMessage, ChatMessageBody, QueueEdit } from '../../shared/contracts/chat.js';
+import {
+  requestMentionPattern,
+  type ChatMessage,
+  type ChatMessageBody,
+  type QueueEdit,
+} from '../../shared/contracts/chat.js';
 import { bindChatMentions, mentionedRequests, requestScope } from './context.js';
 import { now, type ChatStore, type StoredChat } from './store.js';
 
@@ -47,6 +52,9 @@ export class ChatQueue {
         if (!batch.length && resume) hold.resume = resume;
         break;
       }
+      // Commands and card mentions select tools at turn start, when resume is supplied.
+      const startsTurn = message.workflow || requestMentionPattern.test(message.text);
+      if (startsTurn && (!resume || batch.length)) break;
       batch.push(message);
     }
     return batch;
