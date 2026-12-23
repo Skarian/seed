@@ -8,14 +8,15 @@ import { mentionPattern, workflowIn } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
 import { useMode } from './store.js';
 import { Confirm } from './overlays.js';
-import { Button, IconButton, Spinner, icons, toast } from './ui.js';
+import { Button, ChevronIcon, IconButton, Spinner, icons, toast } from './ui.js';
 
 // Chat's sending and scrolling: posting a message with everything attached to it, and keeping
 // the newest content in view.
 
 type Send = { state: 'compose' | 'uploading' | 'sending' | 'failed'; error?: string };
 
-const toEnd = () => scrollTo({ top: document.documentElement.scrollHeight });
+const toEnd = (behavior: ScrollBehavior = 'auto') =>
+  scrollTo({ top: document.documentElement.scrollHeight, behavior });
 const isTextInput = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -23,15 +24,22 @@ const isTextInput = (target: EventTarget | null) =>
  *  paging up pauses that; reaching the bottom or sending resumes it. */
 export function useFollow(content: RefObject<HTMLElement | null>, signature: string) {
   const following = useRef(true);
+  const [show, setShow] = useState(false);
   useEffect(() => {
     const root = document.documentElement;
     let last = { top: scrollY, height: root.scrollHeight };
+    let reveal: number | undefined;
     let touch: number | undefined;
     const pause = () => void (following.current = false);
     const scroll = () => {
       const height = root.scrollHeight;
       if (innerHeight + scrollY >= height - 5) following.current = true;
       else if (scrollY < last.top && height === last.height) pause();
+      if (following.current) {
+        clearTimeout(reveal);
+        reveal = undefined;
+        setShow(false);
+      } else reveal ??= window.setTimeout(() => setShow(!following.current), 150);
       last = { top: scrollY, height };
     };
     const wheel = (event: WheelEvent) => event.deltaY < 0 && pause();
@@ -52,11 +60,13 @@ export function useFollow(content: RefObject<HTMLElement | null>, signature: str
     const listening = new AbortController();
     const passive = { passive: true, signal: listening.signal };
     addEventListener('scroll', scroll, passive);
+    addEventListener('resize', scroll, passive);
     addEventListener('wheel', wheel, passive);
     addEventListener('touchstart', start, passive);
     addEventListener('touchmove', drag, passive);
     addEventListener('keydown', key, { signal: listening.signal });
     return () => {
+      clearTimeout(reveal);
       observer.disconnect();
       listening.abort();
     };
@@ -64,10 +74,25 @@ export function useFollow(content: RefObject<HTMLElement | null>, signature: str
   useLayoutEffect(() => {
     if (signature && following.current) toEnd();
   }, [signature]);
-  return () => {
+  function resume(smooth = false) {
     following.current = true;
-    toEnd();
-  };
+    setShow(false);
+    toEnd(smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto');
+  }
+  const button = show && (
+    <div className="pointer-events-none absolute inset-x-0 bottom-full flex justify-center pb-2">
+      <IconButton
+        label="Scroll to bottom"
+        variant="secondary"
+        className="pointer-events-auto size-11! animate-fade rounded-full! shadow-float"
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => resume(true)}
+      >
+        <ChevronIcon className="size-5" />
+      </IconButton>
+    </div>
+  );
+  return { button, resume };
 }
 
 /** Send: upload deferred files, create the chat on first send (or propose the branch draft,

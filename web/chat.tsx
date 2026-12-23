@@ -172,7 +172,7 @@ function ChatView({ chatId, query }: { chatId?: string; query: ReturnType<typeof
         composer={composer}
         draft={editing ? { ...draft, pending: false, branch: undefined } : draft}
         {...handlers}
-        onSent={follow}
+        follow={follow}
         connection={connection}
       />
       {review && chat && (
@@ -205,7 +205,7 @@ type BarProps = Pick<TimelineProps, 'onOpen' | 'onReview'> & {
   chatId?: string;
   composer: React.RefObject<ComposerHandle | null>;
   draft: ReturnType<typeof useBranchDraft>;
-  onSent: () => void;
+  follow: ReturnType<typeof useFollow>;
   connection: { state: Connection; reconnect: () => void };
 };
 /** The message being written: its attached request and files, the text, and Send or Stop. */
@@ -239,7 +239,7 @@ function ComposerBar(props: BarProps) {
       if (failed) write([raw, latest.current].filter(Boolean).join('\n\n'));
       else {
         inputs.reset();
-        props.onSent();
+        props.follow.resume();
       }
       if (!id) return;
       if (!chatId) {
@@ -285,6 +285,7 @@ function ComposerBar(props: BarProps) {
   const error = (mentions.missing && 'Remove or replace the missing input mentions.') || send.error;
   return (
     <div className="sticky bottom-0 z-10 bg-gradient-to-t from-canvas from-80% to-transparent pb-[max(16px,env(safe-area-inset-bottom))] pt-4">
+      {props.follow.button}
       {!configured && (
         <Notice
           tone="neutral"
