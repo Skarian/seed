@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node dist/server/main.js",
     "dev": "npm run build && npm start",
+    "diagnose": "node scripts/diagnose.ts",
     "test": "vitest run",
     "check:publication": "node scripts/check-publication.ts",
     "prepack": "npm run build",
