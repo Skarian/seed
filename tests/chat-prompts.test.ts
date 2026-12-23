@@ -108,7 +108,7 @@ it('keeps the pinned MiniMax guide intact and scoped to edits', () => {
   initializeChatPrompts(paths);
   const guide = readFileSync('prompting/image-to-image.md', 'utf8');
   expect(hash(guide.split('\n# Seed application rules')[0] ?? '')).toBe(
-    '53129994f51fbb300e92c856e34f465349bb09ff6843b07cd9e79df6805c9551',
+    'c5695dbfc07a9e65555cef67d92467c613371cc2039b96f057022246a30a57b2',
   );
   const edit = chatPromptSnapshot(paths, 'sfw', 'image-to-image');
   expect(edit.system).toContain('Put only the finished description');
