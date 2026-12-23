@@ -1,3 +1,6 @@
+import { offline } from '../worker/transport.js';
+import { reservation } from '../core/db.js';
+import type { WorkerGate } from '../worker/gate.js';
 import { preparationFallback } from '../../shared/pool.js';
 import type { Provider, WorkerState } from '../../shared/contracts/pool.js';
 import type { Diagnostics } from '../core/diagnostics.js';
@@ -46,7 +49,7 @@ function applyHealth(w: RentalRecord, health: WorkerHealth, now: string) {
   }
   const failed = preparationFailed(health.preparation);
   const foreignBusy =
-    Boolean(health.busy) && (!health.active_job_id || health.active_job_id !== w.current_job_id);
+    Boolean(health.busy) && (!health.active_job_id || health.active_job_id !== w.attempt_id);
   w.ready = health.ready && !failed && !foreignBusy;
   if (w.ready && !w.ready_at) w.ready_at = now;
   const assigned: WorkerState = w.state === 'saving' ? 'saving' : 'generating';
@@ -76,6 +79,7 @@ export class RentalSupervisor {
   private accessChecks = new Map<string, number>();
   private store: RentalStore;
   private dependencies: PoolDependencies;
+  private gate: WorkerGate;
   private now: () => number;
   /** Whether a queued job still waits for this rental, which delays Finish. */
   private pending: (w: RentalRecord) => boolean;
@@ -85,12 +89,14 @@ export class RentalSupervisor {
     dependencies: PoolDependencies,
     now: () => number,
     pending: (w: RentalRecord) => boolean,
+    gate: WorkerGate,
     diagnostics?: Diagnostics,
   ) {
     this.store = store;
     this.dependencies = dependencies;
     this.now = now;
     this.pending = pending;
+    this.gate = gate;
     this.diagnostics = diagnostics;
   }
   private date() {
@@ -119,7 +125,12 @@ export class RentalSupervisor {
           data: { message: 'Startup logs are temporarily unavailable.' },
         }),
       );
-      if (w.quit_mode === 'now') {
+      if (
+        w.quit_mode === 'now' ||
+        (w.quit_mode === 'finish' &&
+          (this.gate.down(w.id) || this.gate.expired(w.id)) &&
+          reservation(this.store.db, w.id)?.state !== 'saving')
+      ) {
         this.releaseNow(w.id);
         continue;
       }
@@ -141,6 +152,9 @@ export class RentalSupervisor {
       });
       return;
     }
+    if (error instanceof PoolError && error.issue.code === 'incompatible_worker')
+      this.gate.startFailed(w.id, true);
+
     this.diagnostics?.error('worker.advance', error, rental(w));
     this.store.update(w.id, (current) => {
       if (!live(current)) return;
@@ -205,7 +219,58 @@ export class RentalSupervisor {
       return;
     }
     if (!(await this.access(w, provider))) return;
-    const health = await this.dependencies.worker.prepare(this.store.require(id));
+
+    const health = await this.gate.run(id, async () => {
+      const driver = this.dependencies.worker;
+      const current = this.store.require(id);
+      const row = this.store.db
+        .prepare<
+          [string],
+          { id: string; cleanup: number; ended_at: string; engine_session_id: string | null }
+        >(
+          'SELECT id,cleanup,ended_at,engine_session_id FROM job_attempts WHERE worker_id=? AND cleanup!=0 LIMIT 1',
+        )
+        .get(id);
+      if (row) {
+        // Once cancellation is confirmed in progress, a lost reply cannot free the worker.
+        const cancelling = row.cleanup === 2;
+        try {
+          let receipt = await driver.receipt(current, row.id).catch(() => undefined);
+          if ((cancelling || receipt !== null) && !receipt?.manifest_digest) {
+            const session = cancelling ? (await driver.probe(current)).session_id : null;
+            const changed = session && row.engine_session_id && session !== row.engine_session_id;
+            const result = changed ? null : await driver.cancel(current, row.id);
+            if (result === 'cancelling') {
+              this.store.db
+                .prepare('UPDATE job_attempts SET cleanup=2 WHERE id=? AND cleanup=1')
+                .run(row.id);
+              return undefined;
+            }
+            if (result === 'cancelled' || result === 'already_finished')
+              receipt = await driver.receipt(current, row.id).catch(() => null);
+          }
+          if (receipt?.manifest_digest)
+            void driver.acknowledge(current, row.id, receipt.manifest_digest).catch(() => {});
+        } catch (error) {
+          if (cancelling || !this.gate.expired(id, Date.parse(row.ended_at))) {
+            this.gate.defer(id, true);
+            throw error;
+          }
+          this.diagnostics?.error('worker.cleanup', error, rental(current));
+        }
+        this.store.db.prepare('UPDATE job_attempts SET cleanup=0 WHERE id=?').run(row.id);
+      }
+      return driver.prepare(current).catch((error: unknown) => {
+        if (current.ready_at && (!(error instanceof WorkerStarting) || offline(error)))
+          this.gate.defer(id, true);
+        throw error;
+      });
+    });
+    if (!health) return;
+    if (health.ready) this.gate.online(id, health.session_id);
+    else if (!this.store.require(id).current_job_id && health.preparation.error)
+      this.gate.startFailed(id);
+
     if (live(this.store.require(id)))
       this.store.update(id, (current) => applyHealth(current, health, this.date()));
   }

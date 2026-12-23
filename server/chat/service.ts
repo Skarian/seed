@@ -53,12 +53,7 @@ export class Chats {
     return this.store.subscribe(id, listener);
   }
   private generating(jobs: ReturnType<ChatStore['chatJobs']>) {
-    return jobs.some(
-      (job) =>
-        ![...terminal, 'needs_attention', 'blocked'].includes(job.state) &&
-        !job.recovery_blocked &&
-        !cancelIntent(this.db, job.id),
-    );
+    return jobs.some((job) => !terminal.includes(job.state) && !cancelIntent(this.db, job.id));
   }
   private working(id: string) {
     return this.turns.running(id) || this.preparing.has(id);

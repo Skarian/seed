@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { Upload } from 'tus-js-client';
-import { errorCode } from '../core/storage.js';
+
 /** A bounded attempt, not a retry loop. The preparation/job owner decides retries. */
 export class WorkerHttpError extends Error {
   readonly status: number;
@@ -10,19 +10,9 @@ export class WorkerHttpError extends Error {
     this.status = status;
     this.code = code;
   }
-  get permanent() {
-    return ![408, 425, 429, 502, 503, 504].includes(this.status);
-  }
 }
 export class TransferIntegrityError extends Error {}
-export function actionableTransfer(error: unknown) {
-  return (
-    error instanceof TransferIntegrityError ||
-    (error instanceof WorkerHttpError && error.permanent) ||
-    ['ENOSPC', 'EACCES', 'EPERM', 'ENOENT', 'EDQUOT'].includes(errorCode(error) ?? '')
-  );
-}
-
+export class OutputChecksumError extends TransferIntegrityError {}
 /** Calls onIdle unless touch() is called again within the wait. */
 export function idleTimer(onIdle: () => void, ms = 30000) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,7 +32,7 @@ export async function transferFetch(
 ): Promise<Response> {
   const abort = new AbortController();
   const { touch, clear } = idleTimer(
-    () => abort.abort(new Error('Transfer stopped making progress.')),
+    () => abort.abort(new DOMException('Transfer stopped making progress.', 'TimeoutError')),
     idleMs,
   );
   // Request encodes multipart using the native implementation. Observe its body

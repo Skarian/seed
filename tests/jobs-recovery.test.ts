@@ -1,6 +1,16 @@
-import { it, expect } from 'vitest';
+import { appendFile, writeFile } from 'node:fs/promises';
 import { WorkerHttpError } from '../server/worker/transfer.js';
-import { addLora, eventually, fixture, gate, hold, type JobsFixture } from './jobs-fixture.js';
+import { jobsFixture } from './local-fixture.js';
+import { it, expect } from 'vitest';
+import { openDatabase } from '../server/core/db.js';
+import {
+  eventually,
+  simulation,
+  restoreV11,
+  fixture,
+  gate,
+  type JobsFixture,
+} from './jobs-fixture.js';
 async function unknownSubmission(f: JobsFixture, request: unknown = f.request) {
   if (!f.pool.all().length) await f.ready();
   f.worker.submit.mockRejectedValueOnce(
@@ -9,118 +19,14 @@ async function unknownSubmission(f: JobsFixture, request: unknown = f.request) {
   const created = await f.one('unknown-recovery-fixture', request);
   await f.jobs.reconcile();
   const job = f.jobs.get(created!.id)!;
-  expect(job).toMatchObject({ state: 'needs_attention', submission_pending: true });
-  expect(f.receipts.has(job.id)).toBe(false);
+  expect(job).toMatchObject({ state: 'running' });
+  expect(f.receipts.has(job.current_attempt_id ?? '')).toBe(false);
   expect(f.worker.submit).toHaveBeenCalledTimes(1);
   return {
     job,
     worker: f.pool.get(job.worker!.id!)!,
-    body: structuredClone(f.worker.submit.mock.calls[0]![1]),
   };
 }
-
-it.each(['image', 'video'] as const)(
-  'retries the original %s envelope and seed on the same worker only after a fresh read-only probe',
-  (role) =>
-    fixture(async (f) => {
-      await f.ready(role);
-      const { job, worker, body } = await unknownSubmission(
-          f,
-          role === 'image' ? f.request : f.video,
-        ),
-        prepareCalls = f.worker.prepare.mock.calls.length;
-      // Nonterminal acceptance avoids fabricating a video output with the image fixture.
-      f.worker.submit.mockImplementation((record, replayed) => {
-        f.receipts.set(String(replayed.prompt_id), {
-          submission: {
-            job_id: job.id,
-            engine_session_id: record.session_id,
-            workspace_id: 'workspace-' + record.id,
-          },
-        });
-        return Promise.resolve();
-      });
-      const pending = f.jobs.recover(job.id);
-      expect(pending.recovery).toMatchObject({ pending: true, worker_id: worker.id });
-      expect(f.jobs.isInFlight(job.id)).toBe(true);
-      await f.jobs.reconcile();
-      expect(f.worker.probe).toHaveBeenCalled();
-      expect(f.worker.prepare).toHaveBeenCalledTimes(prepareCalls);
-      expect(f.worker.submit).toHaveBeenCalledTimes(2);
-      expect(f.worker.submit.mock.calls[1]![0].id).toBe(worker.id);
-      expect(f.worker.submit.mock.calls[1]![1]).toEqual(body);
-      expect(body).toMatchObject({ prompt_id: job.id, route: role === 'image' ? 'image' : 'fl' });
-      expect(body).not.toHaveProperty('video_profile');
-      expect(f.jobs.get(job.id)).toMatchObject({
-        state: 'running',
-        seed: '42',
-        submission_pending: false,
-      });
-      expect(f.jobs.all()).toHaveLength(1);
-      expect(f.attempts(job.id)).toBe(1);
-      expect(f.providers.vast.create).toHaveBeenCalledTimes(1);
-    }),
-);
-
-it('recovers a newly visible receipt without submitting the request again', () =>
-  fixture(async (f) => {
-    const accepted = f.worker.submit.getMockImplementation()!,
-      { job, worker, body } = await unknownSubmission(f);
-    await accepted(worker, body);
-    f.jobs.recover(job.id);
-    await f.jobs.reconcile();
-    expect(f.jobs.get(job.id)).toMatchObject({
-      state: 'completed',
-      worker: { acknowledged: true },
-    });
-    expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    expect(f.worker.download).toHaveBeenCalledTimes(1);
-    expect(f.pool.get(worker.id)!.current_job_id).toBeUndefined();
-  }));
-
-it('coalesces duplicate recovery clicks with background reconciliation while the probe is pending', () =>
-  fixture(async (f) => {
-    const { job } = await unknownSubmission(f),
-      held = hold(f.worker.probe);
-    try {
-      expect(f.jobs.recover(job.id).recovery?.pending).toBe(true);
-      expect(f.jobs.recover(job.id).recovery?.pending).toBe(true);
-      await f.jobs.reconcile(true);
-      await eventually(() => f.worker.probe.mock.calls.length === 1);
-      expect(f.worker.submit).toHaveBeenCalledTimes(1);
-      held.release();
-      await f.jobs.reconcile();
-      expect(f.worker.probe).toHaveBeenCalledTimes(1);
-      expect(f.worker.submit).toHaveBeenCalledTimes(2);
-      expect(f.jobs.get(job.id)!.state).toBe('completed');
-    } finally {
-      held.release();
-    }
-  }));
-
-it.each(['cancel', 'quit'] as const)(
-  'does not replay when %s is accepted during a pending recovery probe',
-  (action) =>
-    fixture(async (f) => {
-      const { job, worker } = await unknownSubmission(f),
-        held = hold(f.worker.probe);
-      try {
-        f.jobs.recover(job.id);
-        await eventually(() => f.worker.probe.mock.calls.length === 1);
-        if (action === 'cancel') f.jobs.stopJobs([job.id]);
-        else await f.pool.action(worker.id, 'quit');
-        held.release();
-        await f.jobs.reconcile();
-        expect(f.worker.submit).toHaveBeenCalledTimes(1);
-        expect(f.jobs.get(job.id)!.state).toBe(
-          action === 'cancel' ? 'cancel_requested' : 'cancelled',
-        );
-        expect(f.jobs.publicJob(f.jobs.get(job.id)!).recovery?.action).toBeUndefined();
-      } finally {
-        held.release();
-      }
-    }),
-);
 
 it.each(['cancel', 'quit'] as const)(
   'fences the actual recovery POST when %s arrives during transport preflight',
@@ -135,18 +41,16 @@ it.each(['cancel', 'quit'] as const)(
         admitted = true;
       });
       try {
-        f.jobs.recover(job.id);
+        f.advance(5000);
+        await f.jobs.tick();
         await eventually(() => f.worker.submit.mock.calls.length === 2);
         if (action === 'cancel') f.jobs.stopJobs([job.id]);
         else await f.pool.action(worker.id, 'quit');
         held.release();
         await f.jobs.reconcile();
         expect(admitted).toBe(false);
-        expect(f.jobs.get(job.id)!.state).toBe(
-          action === 'cancel' ? 'cancel_requested' : 'cancelled',
-        );
-        expect(f.receipts.has(job.id)).toBe(false);
-        expect(f.jobs.publicJob(f.jobs.get(job.id)!).recovery?.action).toBeUndefined();
+        expect(f.jobs.get(job.id)!.state).toBe('cancelled');
+        expect(f.receipts.has(job.current_attempt_id ?? '')).toBe(false);
       } finally {
         held.release();
       }
@@ -172,214 +76,28 @@ it.each(['unreachable', 'busy', 'preparing', 'no session'] as const)(
               ? { state: 'preparing' as const }
               : { session_id: null }),
         });
-      f.jobs.recover(job.id);
+      f.advance(5000);
+      await f.jobs.tick();
       await f.jobs.reconcile();
       expect(f.worker.submit).toHaveBeenCalledTimes(1);
-      expect(f.jobs.get(job.id)!.state).toBe('needs_attention');
+      expect(f.jobs.get(job.id)!.state).toBe('running');
       expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);
       expect(f.jobs.isInFlight(job.id)).toBe(false);
     }),
 );
 
-it.each(['recovery', 'reconciliation'] as const)(
-  'does not mistake an old engine acceptance for running work during %s',
-  (entry) =>
-    fixture(async (f) => {
-      const { job, worker } = await unknownSubmission(f),
-        probe = await f.worker.probe.getMockImplementation()!(worker);
-      f.receipts.set(job.id, {
-        submission: {
-          job_id: job.id,
-          engine_session_id: worker.session_id,
-          workspace_id: probe.workspace_id,
-        },
-      });
-      f.worker.probe.mockResolvedValue({ ...probe, session_id: 'restarted-engine' });
-      if (entry === 'recovery') f.jobs.recover(job.id);
-      await f.jobs.reconcile();
-      await f.jobs.reconcile();
-      expect(f.jobs.publicJob(f.jobs.get(job.id)!)).toMatchObject({
-        state: 'needs_attention',
-        worker: { interruption: 'engine_interrupted' },
-        recovery: { pending: false, reason: 'engine_interrupted' },
-      });
-      expect(f.jobs.publicJob(f.jobs.get(job.id)!).recovery?.action).toBeUndefined();
-      // The graph is kept for recovery but never sent to the browser.
-      expect(f.jobs.get(job.id)!.worker?.graph).toBeDefined();
-      expect(f.jobs.publicJob(f.jobs.get(job.id)!).worker).not.toHaveProperty('graph');
-      expect(() => f.jobs.recover(job.id)).toThrow('cannot be retried safely');
-      expect(f.worker.submit).toHaveBeenCalledTimes(1);
-      expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);
-    }),
-);
-
-it('keeps a recorded acceptance unknown while its current engine identity is unavailable', () =>
-  fixture(async (f) => {
-    const { job, worker } = await unknownSubmission(f),
-      probe = await f.worker.probe.getMockImplementation()!(worker);
-    f.receipts.set(job.id, {
-      submission: {
-        job_id: job.id,
-        engine_session_id: worker.session_id,
-        workspace_id: probe.workspace_id,
-      },
-    });
-    f.worker.probe.mockResolvedValue({ ...probe, session_id: null });
-    f.jobs.recover(job.id);
-    await f.jobs.reconcile();
-    await f.jobs.reconcile();
-    expect(f.jobs.get(job.id)).toMatchObject({ state: 'needs_attention' });
-    expect(f.jobs.get(job.id)!.worker!.interruption).toBeUndefined();
-    expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);
-  }));
-
-async function loraSubmission(f: JobsFixture) {
-  const lora = addLora(f, 'all');
-  await f.ready();
-  const submitted = await unknownSubmission(f, {
-    ...f.request,
-    loras: [{ id: lora.id, revision: lora.revision, scale: 0.75 }],
-  });
-  expect(submitted.body.loras).toEqual([
-    expect.objectContaining({ strength_model: 0.75, sha256: 'a'.repeat(64) }),
-  ]);
-  return submitted;
-}
-it('preserves the exact selected LoRA and original graph for a saved envelope', () =>
-  fixture(async (f) => {
-    const { job, body } = await loraSubmission(f);
-    f.jobs.recover(job.id);
-    await f.jobs.reconcile();
-    expect(f.worker.submit).toHaveBeenCalledTimes(2);
-    expect(f.worker.submit.mock.calls[1]![1]).toEqual(body);
-    expect(f.jobs.get(job.id)!.state).toBe('completed');
-  }));
-it('preserves the exact selected LoRA and original graph for a missing envelope', () =>
-  fixture(async (f) => {
-    const { job } = await loraSubmission(f);
-    delete job.worker!.submission;
-    f.jobs.save(job);
-    expect(f.jobs.publicJob(f.jobs.get(job.id)!).recovery).toMatchObject({
-      reason: 'submission_unavailable',
-    });
-    expect(() => f.jobs.recover(job.id)).toThrow('cannot be retried safely');
-    expect(f.worker.submit).toHaveBeenCalledTimes(1);
-  }));
-
-it('does not start recovery for a released request', () =>
-  fixture(async (f) => {
-    const { job, worker } = await unknownSubmission(f);
-    await f.pool.action(worker.id, 'quit');
-    await f.pool.tick();
-    expect(f.jobs.recover(job.id).recovery?.action).toBeUndefined();
-    expect(f.worker.probe).not.toHaveBeenCalled();
-    expect(f.worker.submit).toHaveBeenCalledTimes(1);
-  }));
-it.each(['cancelled', 'unassigned', 'missing graph', 'closed app'] as const)(
-  'does not start recovery for a %s request',
-  (condition) =>
-    fixture(async (f) => {
-      const { job } = await unknownSubmission(f);
-      if (condition === 'cancelled') f.jobs.stopJobs([job.id]);
-      else if (condition === 'unassigned') f.pool.complete(job.id);
-      else if (condition === 'missing graph') {
-        delete job.worker!.graph;
-        f.jobs.save(job);
-      } else await f.jobs.close();
-      expect(() => f.jobs.recover(job.id)).toThrow('cannot be retried safely');
-      expect(f.worker.probe).not.toHaveBeenCalled();
-      expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    }),
-);
-
-it('keeps unknown work available for explicit recovery across restart without automatic replay', () =>
-  fixture(async (f) => {
-    const { job, worker } = await unknownSubmission(f);
-    await f.restart(async (restarted) => {
-      for (let i = 0; i < 3; i++) await restarted.reconcile();
-      expect(restarted.publicJob(restarted.get(job.id)!)).toMatchObject({
-        state: 'needs_attention',
-        recovery: { pending: false, action: 'retry' },
-      });
-      expect(f.worker.submit).toHaveBeenCalledTimes(1);
-      expect(f.worker.probe).not.toHaveBeenCalled();
-      expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);
-    });
-  }));
-
-it('preserves durable cancellation when a pending recovery probe fails afterward', () =>
-  fixture(async (f) => {
-    const { job } = await unknownSubmission(f),
-      held = gate();
-    f.worker.probe.mockImplementation(async () => {
-      await held.promise;
-      throw new DOMException('Synthetic late timeout', 'TimeoutError');
-    });
-    try {
-      f.jobs.recover(job.id);
-      await eventually(() => f.worker.probe.mock.calls.length === 1);
-      f.jobs.stopJobs([job.id]);
-      held.release();
-      await f.jobs.reconcile();
-      expect(f.jobs.get(job.id)!.state).toBe('cancel_requested');
-      expect(f.db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(job.id)).toEqual({
-        id: job.id,
-      });
-      expect(f.jobs.publicJob(f.jobs.get(job.id)!).recovery?.action).toBeUndefined();
-      expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    } finally {
-      held.release();
-    }
-  }));
-
-it('keeps a recovery POST conflict unknown and reserved rather than treating it as initial rejection', () =>
-  fixture(async (f) => {
-    const { job, worker } = await unknownSubmission(f);
-    f.worker.submit.mockRejectedValueOnce(new WorkerHttpError(409));
-    f.jobs.recover(job.id);
-    await f.jobs.reconcile();
-    expect(f.jobs.get(job.id)!.state).toBe('needs_attention');
-    expect(f.pool.get(worker.id)!.current_job_id).toBe(job.id);
-    expect(f.worker.submit).toHaveBeenCalledTimes(2);
-  }));
-
-it('offers Retry saving after recovering a completed receipt with a local write failure', () =>
-  fixture(async (f) => {
-    const accepted = f.worker.submit.getMockImplementation()!,
-      { job, worker, body } = await unknownSubmission(f);
-    await accepted(worker, body);
-    f.worker.download.mockRejectedValueOnce(
-      Object.assign(Error('Synthetic disk full'), { code: 'ENOSPC' }),
-    );
-    f.jobs.recover(job.id);
-    await f.jobs.reconcile();
-    expect(f.jobs.get(job.id)).toMatchObject({
-      recovery_blocked: true,
-      worker: { receipt: { manifest: { state: 'completed' } } },
-    });
-    expect(f.worker.acknowledge).not.toHaveBeenCalled();
-    f.jobs.retrySave(job.id);
-    await f.jobs.reconcile();
-    expect(f.jobs.get(job.id)!.state).toBe('completed');
-    expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
-  }));
-it('keeps a completed receipt that lacks its digest, so its output can be saved again', () =>
+it('regenerates an output with no digest', () =>
   fixture(async (f) => {
     await f.ready();
-    const submit = f.worker.submit.getMockImplementation()!;
+    const submit = f.worker.submit.getMockImplementation();
     f.worker.submit.mockImplementationOnce(async (...args) => {
-      await submit(...args);
+      await submit?.(...args);
       for (const receipt of f.receipts.values()) delete receipt.manifest_digest;
     });
     const job = await f.one('missing-digest-fixture');
     await f.settle();
-    expect(f.jobs.get(job!.id)).toMatchObject({
-      recovery_blocked: true,
-      worker: { receipt: { manifest: { state: 'completed' } } },
-    });
-    expect(f.worker.download).not.toHaveBeenCalled();
+    expect(f.attempts(job?.id ?? '')).toBe(2);
+    expect(f.jobs.get(job?.id ?? '')?.state).toBe('completed');
   }));
 it('checks each output of a receipt before downloading it', () =>
   fixture(async (f) => {
@@ -388,10 +106,301 @@ it('checks each output of a receipt before downloading it', () =>
     f.worker.submit.mockImplementationOnce(async (...args) => {
       await submit(...args);
       for (const { manifest } of f.receipts.values())
-        if (manifest?.outputs[0]) manifest.outputs[0].size = 0;
+        if (manifest?.outputs[0]) manifest.outputs[0] = { ...manifest.outputs[0], size: 0 };
     });
     const job = await f.one('empty-output-fixture');
     await f.settle();
-    expect(f.jobs.get(job!.id)).toMatchObject({ recovery_blocked: true, outputs: [] });
-    expect(f.worker.download).not.toHaveBeenCalled();
+    expect(f.attempts(job!.id)).toBe(2);
+    expect(f.jobs.get(job!.id)?.state).toBe('completed');
   }));
+
+it('resets crash credits and clears a durable cancel without changing the seed', () =>
+  fixture(async (f) => {
+    await f.ready();
+    const [job] = (await f.jobs.submit(f.request, 'manual-retry-fixture')).jobs;
+    if (!job) throw Error('Missing job');
+    f.worker.submit.mockImplementationOnce((w, body) => {
+      f.receipts.set(String(body.prompt_id), { submission: { engine_session_id: w.session_id } });
+      return Promise.resolve();
+    });
+    await f.jobs.reconcile();
+    const first = f.jobs.get(job.id)?.current_attempt_id;
+    f.jobs.cancel(job.id);
+    const retry = f.jobs.retry(job.id);
+    expect(retry).toMatchObject({ seed: job.seed, id: job.id, state: 'queued', retries_left: 3 });
+    await f.settle();
+    expect(f.jobs.get(job.id)?.state).toBe('completed');
+    expect(f.jobs.get(job.id)?.current_attempt_id).not.toBe(first);
+    expect(f.worker.submit).toHaveBeenCalledTimes(2);
+  }));
+
+it('waits at most three minutes for a null session', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing worker');
+    f.worker.probe.mockResolvedValue({
+      ...(await f.worker.probe(w)),
+      session_id: null,
+      state: 'preparing',
+    });
+    f.worker.submit.mockImplementationOnce((worker, body) => {
+      f.receipts.set(String(body.prompt_id), {
+        submission: { engine_session_id: worker.session_id },
+      });
+      return Promise.resolve();
+    });
+    const job = await f.one('session-null-fixture');
+    await f.jobs.reconcile();
+    await f.jobs.reconcile();
+    f.advance(179999);
+    await f.jobs.reconcile();
+    expect(f.jobs.get(job?.id ?? '')?.state).toBe('running');
+    f.advance(1);
+    await f.jobs.reconcile();
+    expect(f.jobs.get(job?.id ?? '')?.state).toBe('queued');
+    expect(f.pool.gate.healthy(w.id)).toBe(false);
+  }));
+
+it('migrates active, cancelled and unacknowledged attempts once on boot', () =>
+  fixture((f) => {
+    restoreV11(f.db);
+    const db = f.db;
+    const states = [
+      'queued',
+      'blocked',
+      'uploading',
+      'submitting',
+      'running',
+      'copying',
+      'needs_attention',
+      'cancel_requested',
+      'completed',
+      'failed',
+      'cancelled',
+    ];
+    for (const state of states) {
+      const local = state === 'running';
+      const id = local ? 'local-gpu' : 'worker-' + state;
+      const worker = {
+        id,
+        loras: [],
+        execution_id: local ? 'uuid' : undefined,
+        graph: {},
+        submission: { route: 'image', loras: [] },
+        local_retry_count: 1,
+        receipt: ['completed', 'cancelled', 'failed'].includes(state)
+          ? { manifest: { state: 'completed', outputs: [] }, manifest_digest: 'digest' }
+          : undefined,
+      };
+      const job = {
+        id: state,
+        worker,
+        request: f.request,
+        state,
+        seed: '42',
+        outputs: [],
+        submission_id: state,
+        submission_index: 0,
+        error: null,
+        created_at: 't',
+        updated_at: 't',
+        recovery_blocked: true,
+      };
+      db.prepare('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)').run(
+        state,
+        'text-to-image',
+        state,
+        JSON.stringify(job),
+        't',
+        't',
+        state,
+        0,
+      );
+      db.prepare('INSERT INTO pool_workers VALUES (?,?)').run(
+        id,
+        JSON.stringify({ id, current_job_id: state, interrupted: true, state: 'recovering' }),
+      );
+      if (local)
+        db.prepare('INSERT INTO job_attempts VALUES (?,?,?,?,?)').run(
+          'uuid',
+          state,
+          id,
+          'active',
+          '{}',
+        );
+    }
+    for (let boot = 0; boot < 2; boot++) {
+      const upgraded = openDatabase(f.paths.data);
+      try {
+        expect(
+          upgraded.prepare('SELECT count(*) n FROM job_attempts WHERE ended_at IS NULL').get(),
+        ).toEqual({ n: 9 });
+        expect(
+          upgraded.prepare("SELECT count(*) n FROM job_attempts WHERE state='saving'").get(),
+        ).toEqual({ n: 4 });
+        expect(upgraded.prepare('SELECT id FROM job_cancel_intents').all()).toEqual([
+          { id: 'cancel_requested' },
+        ]);
+        expect(
+          upgraded
+            .prepare(
+              "SELECT count(*) n FROM pool_workers WHERE json_extract(snapshot_json,'$.current_job_id') IS NOT NULL",
+            )
+            .get(),
+        ).toEqual({ n: 0 });
+        expect(f.jobs.get('running')?.current_attempt_id).toBe('uuid');
+        expect(f.jobs.get('cancel_requested')).toMatchObject({
+          state: 'cancelled',
+          current_attempt_id: 'cancel_requested',
+        });
+        expect(f.jobs.get('blocked')?.state).toBe('queued');
+        expect(f.jobs.get('copying')).not.toHaveProperty('recovery_blocked');
+        expect(upgraded.pragma('foreign_key_check')).toEqual([]);
+      } finally {
+        upgraded.close();
+      }
+    }
+    return Promise.resolve();
+  }));
+
+it('never adopts a returning lost attempt and cancels it if still running', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing worker');
+    f.worker.submit.mockImplementationOnce((worker, body) => {
+      f.receipts.set(String(body.prompt_id), {
+        submission: { engine_session_id: worker.session_id },
+      });
+      return Promise.resolve();
+    });
+    const job = await f.one('worker-returns-running');
+    await f.jobs.reconcile();
+    const attempt = f.jobs.get(job?.id ?? '')?.current_attempt_id;
+    f.worker.receipt.mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'));
+    await f.jobs.reconcile();
+    f.advance(600000);
+    await f.jobs.reconcile();
+    expect(f.jobs.get(job?.id ?? '')?.state).toBe('queued');
+    await f.pool.tick();
+    expect(f.worker.cancel.mock.calls[0]?.[1]).toBe(attempt);
+    await f.pool.tick();
+    await f.settle();
+    expect(f.worker.acknowledge.mock.calls[0]?.[1]).toBe(attempt);
+    expect(f.jobs.get(job?.id ?? '')?.state).toBe('completed');
+    expect(f.worker.download).toHaveBeenCalledOnce();
+  }));
+it('polls again on the next tick after a healthy cancelling reply', () =>
+  fixture(async (f) => {
+    const { job } = await unknownSubmission(f);
+    f.worker.cancel.mockResolvedValueOnce('cancelling').mockResolvedValueOnce('previous_session');
+    f.advance(5000);
+    f.jobs.cancel(job.id);
+    await f.jobs.reconcile();
+    expect(f.worker.cancel).toHaveBeenCalledOnce();
+    f.advance(1500);
+    await f.jobs.reconcile();
+    expect(f.worker.cancel).toHaveBeenCalledTimes(2);
+    expect(f.pool.assigned(job.id)).toBeNull();
+  }));
+it('charges a changed rental session across Seed restart', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing rental');
+    const sim = simulation(f);
+    sim.hold();
+    await sim.enqueue('rental-restart');
+    await sim.step();
+    f.worker.probe.mockResolvedValue({ ...(await f.worker.probe(w)), session_id: 'changed' });
+    await f.restart(async (jobs) => {
+      await jobs.reconcile();
+      sim.check();
+      expect(sim.attempts()[0]?.reason).toBe('engine_crashed');
+    });
+  }));
+
+it('releases a finishing rental even when pending work remains after ten minutes offline', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing rental');
+    const sim = simulation(f);
+    sim.hold();
+    await sim.enqueue('finish-first');
+    await sim.step();
+    await sim.enqueue('finish-next');
+    await f.pool.action(w.id, 'finish');
+    await f.pool.tick();
+    f.worker.prepare.mockRejectedValue(new DOMException('offline', 'TimeoutError'));
+    await f.pool.tick();
+    await sim.step(0);
+    expect(f.pool.gate.status(w.id)?.since).toBe(f.pool.now());
+    await sim.step(600000);
+    await eventually(() => f.pool.get(w.id)?.state === 'released');
+    sim.check();
+  }));
+it('recovers an idle live local engine after the gate deadline', () =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    await sim.enqueue('local-ready');
+    await sim.step();
+    await sim.step();
+    const w = f.local.get();
+    if (!w) throw Error('Missing local');
+    expect(f.runtime.alive).toBe(true);
+    f.local.gate.defer(w.id, false);
+    const id = await sim.enqueue('local-recovered');
+    await sim.step(4999);
+    await sim.step(1);
+    await sim.step();
+    expect(f.jobs.get(id)?.state).toBe('completed');
+  }));
+
+it('keeps a down worker from failing jobs and releases a finishing rental', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing worker');
+    const sim = simulation(f);
+    f.pool.gate.startFailed(w.id, true);
+    const id = await sim.enqueue('down-worker');
+    sim.down.add(id);
+    await sim.step();
+    await sim.step();
+    expect(f.jobs.get(id)?.state).toBe('queued');
+    await f.pool.action(w.id, 'finish');
+    await eventually(() => f.pool.get(w.id)?.state === 'released');
+    sim.check();
+  }));
+
+it('gates local status checks during a submit backoff', () =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    f.worker.submit.mockRejectedValueOnce(new WorkerHttpError(409, 'queue_busy'));
+    const id = await sim.enqueue('local-backoff');
+    await sim.step();
+    await sim.step();
+    await sim.step(4999);
+    expect(f.status).toHaveBeenCalledOnce();
+    await sim.step(1);
+    expect(f.jobs.get(id)?.state).toBe('completed');
+  }));
+
+it.each([true, false])(
+  'times rental saves by advancing resume offset (advancing %s)',
+  (advancing) =>
+    fixture(async (f) => {
+      await f.ready();
+      const sim = simulation(f);
+      for (let i = 0; i < 5; i++)
+        f.worker.download.mockImplementationOnce(async (_w, _id, _output, target) => {
+          const write = advancing ? appendFile : writeFile;
+          await write(target + '.part', 'chunk');
+          throw new DOMException('idle', 'TimeoutError');
+        });
+      const id = await sim.enqueue('slow-download');
+      await sim.step();
+      for (let i = 0; i < (advancing ? 5 : 2); i++) await sim.step(300000);
+      expect(f.worker.submit).toHaveBeenCalledOnce();
+      expect(f.worker.download).toHaveBeenCalledTimes(advancing ? 6 : 2);
+      expect(sim.attempts()[0]?.reason).toBe(advancing ? null : 'save_timeout');
+      expect(f.jobs.get(id)?.outputs).toHaveLength(advancing ? 1 : 0);
+    }),
+);

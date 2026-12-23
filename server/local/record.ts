@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { randomUUID } from 'node:crypto';
+import { reservation } from '../core/db.js';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { optional } from '../../shared/contracts/common.js';
@@ -14,20 +14,18 @@ import type { WorkerStatus } from '../worker/connection.js';
 import type { LocalInstallation } from './installation.js';
 
 type Db = Database.Database;
-/** This PC's durable reservation: the public view plus the job attempt it holds. */
+/** This PC's saved settings and runtime state. The reservation comes from its open attempt. */
 const LocalWorkerRecord = Type.Object({
   ...LocalWorkerView.properties,
-  attempt_id: optional.string,
-  interrupted: optional.boolean,
   profile: optional.string,
   adapter_sources: Type.Optional(Type.Array(LoraSourceManifest)),
   adapters_ready: optional.boolean,
 });
-export type LocalWorkerRecord = Static<typeof LocalWorkerRecord>;
+export type LocalWorkerRecord = Static<typeof LocalWorkerRecord> & { attempt_id?: string };
 
 const localStates = LocalWorkerState.anyOf.flatMap((schema) => schema.enum);
-/** Sleeping and ready workers hold no job, so they cannot be saving or recovering one. */
-const unassigned = localStates.filter((state) => state !== 'saving' && state !== 'recovering');
+/** Sleeping and ready workers hold no job, so they cannot be saving one. */
+const unassigned = localStates.filter((state) => state !== 'saving');
 /**
  * Stops, failures and engine observations can move a local worker between most states.
  * A disabled worker may still hold an unacknowledged output, so it can resume any of them.
@@ -40,7 +38,7 @@ export const localTransitions = {
   preparing: localStates,
   generating: localStates,
   saving: localStates,
-  recovering: localStates,
+
   releasing: localStates,
   needs_attention: localStates,
 } as const satisfies Transitions<LocalWorkerState>;
@@ -48,7 +46,7 @@ export const move = (record: LocalWorkerRecord, next: LocalWorkerState) =>
   transition(localTransitions, record, next);
 /** Where a worker without a running engine waits. */
 export const resting = (record: LocalWorkerRecord): LocalWorkerState =>
-  record.current_job_id ? 'recovering' : record.enabled && !record.paused ? 'sleeping' : 'disabled';
+  record.current_job_id ? 'starting' : record.enabled && !record.paused ? 'sleeping' : 'disabled';
 export const rest = (record: LocalWorkerRecord) => {
   record.ready = false;
   delete record.session_id;
@@ -101,15 +99,13 @@ export function restarted(record: LocalWorkerRecord) {
   record.ready = false;
   delete record.session_id;
   if (record.issue?.code !== 'local_adapter_failed') delete record.issue;
-  if (record.current_job_id) record.interrupted = true;
   move(record, resting(record));
 }
 /** Mirrors an engine `status` onto the reservation, with the phase of its own attempt only. */
 export function mirror(record: LocalWorkerRecord, status: WorkerStatus, now: number) {
   record.session_id = status.engine_session_id ?? undefined;
   record.ready = status.state !== 'preparing';
-  const active = record.state === 'saving' ? 'saving' : 'generating';
-  move(record, record.interrupted ? 'recovering' : record.ready ? active : 'preparing');
+  move(record, record.ready ? 'generating' : 'preparing');
   const phase =
     status.active_prompt_id === record.attempt_id
       ? enginePhase(status.execution_activity)
@@ -123,19 +119,18 @@ export function mirror(record: LocalWorkerRecord, status: WorkerStatus, now: num
 export function release(record: LocalWorkerRecord, alive: boolean, now: number) {
   delete record.current_job_id;
   delete record.attempt_id;
-  delete record.interrupted;
   delete record.adapter_sources;
   delete record.adapters_ready;
   delete record.adapter_download;
   delete record.current_activity;
   delete record.current_phase;
-  if (record.issue?.code === 'local_adapter_failed') delete record.issue;
+  record.ready = alive;
   move(record, alive ? 'ready' : resting(record));
   record.idle_deadline = new Date(now + LOCAL_MODEL_IDLE_MINUTES * 60_000).toISOString();
 }
 
 const LOCAL_ROWS =
-  "SELECT id, snapshot_json FROM pool_workers WHERE json_extract(snapshot_json,'$.executor')='local'";
+  "SELECT id, snapshot_json FROM pool_workers WHERE CASE WHEN json_valid(snapshot_json) THEN json_extract(snapshot_json,'$.executor') END='local'";
 const UPSERT =
   'INSERT INTO pool_workers(id,snapshot_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json';
 /** The saved local device row; `record` is null when its snapshot is damaged. */
@@ -147,28 +142,14 @@ export function read(db: Db): LocalRow | undefined {
   const [row] = rows;
   if (!row) return undefined;
   const record = parseJson(row.snapshot_json);
-  return { id: row.id, record: Value.Check(LocalWorkerRecord, record) ? record : null };
+  if (!Value.Check(LocalWorkerRecord, record)) return { id: row.id, record: null };
+  const a = reservation(db, row.id);
+  return { id: row.id, record: { ...record, current_job_id: a?.job_id, attempt_id: a?.id } };
 }
 export const save = (db: Db, record: LocalWorkerRecord) =>
-  db.prepare(UPSERT).run(record.id, JSON.stringify(record));
-export function recordAttempt(db: Db, job: string, record: LocalWorkerRecord, now: number) {
-  const id = randomUUID();
-  const { worker_class: role, profile, runtime_revision } = record;
-  const attempt = { id, job_id: job, worker_id: record.id, executor: 'local', role, profile };
-  const snapshot = { ...attempt, runtime_revision, created_at: new Date(now).toISOString() };
-  const insert = db.prepare('INSERT INTO job_attempts VALUES (?,?,?,?,?)');
-  insert.run(id, job, record.id, 'active', JSON.stringify(snapshot));
-  return id;
-}
-/** Replaces the interrupted attempt of `job` with a fresh one, which the engine starts anew. */
-export function retryAttempt(db: Db, job: string, record: LocalWorkerRecord, now: number) {
-  db.prepare(
-    "UPDATE job_attempts SET state='interrupted' WHERE worker_id=? AND state='active'",
-  ).run(record.id);
-  record.attempt_id = recordAttempt(db, job, record, now);
-  record.interrupted = false;
-  record.ready = false;
-  move(record, 'starting');
-  delete record.session_id;
-  return record.attempt_id;
-}
+  db
+    .prepare(UPSERT)
+    .run(
+      record.id,
+      JSON.stringify({ ...record, current_job_id: undefined, attempt_id: undefined }),
+    );

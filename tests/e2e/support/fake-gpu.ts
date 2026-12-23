@@ -92,9 +92,10 @@ export async function fakeGpu(
   };
   const cancel = (id: string) => {
     const job = jobs.get(id);
-    if (job?.state !== 'running') return;
+    if (job?.state !== 'running') return 'unknown' as const;
     calls.push('cancel');
     job.state = scenario.finishOnCancel ? 'completed' : 'cancelled';
+    return 'cancelled' as const;
   };
   const omitted = new Set<string>();
   let offset = 0;
@@ -226,7 +227,7 @@ export async function fakeGpu(
     const ready = !waiting && !states.some((file) => file.error);
     return {
       ready,
-      active_job_id: worker.current_job_id,
+      active_job_id: worker.attempt_id,
       phase: worker.current_job_id ? scenario.phase : undefined,
       workflows:
         worker.worker_class === 'image'
@@ -309,8 +310,7 @@ export async function fakeGpu(
   json.mockImplementation(async (route, options) => {
     if (route === '/comfy/capabilities') return capabilities;
     if (route === '/comfy/cancel' && matches(Cancel, options?.body)) {
-      cancel(options.body.job_id);
-      return {};
+      return { result: cancel(options.body.job_id) };
     }
     if (route === '/comfy/prompt') {
       options?.beforePost?.();
@@ -360,7 +360,8 @@ export async function fakeGpu(
     },
     submit: async (_value, body) => {
       calls.push('submit');
-      if (scenario.submission === 'lost') throw Error('The connection to the worker was reset.');
+      if (scenario.submission === 'lost')
+        throw Object.assign(Error('Connection reset'), { code: 'ECONNRESET' });
       submit(body);
     },
     receipt: async (_value, id) => receipt(id),

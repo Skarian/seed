@@ -80,7 +80,7 @@ async function setup() {
         res.setHeader('Content-Type', 'application/json');
         res.end(
           JSON.stringify({
-            protocol_version: 2,
+            protocol_version: 3,
             runtime_revision: 'seed-pool-v2',
             worker_class: 'image',
             worker_instance_id: 'instance-fixture',
@@ -126,7 +126,7 @@ async function setup() {
     worker_credential: 'synthetic-worker-credential-'.repeat(3),
     worker_instance_id: 'instance-fixture',
     workspace_id: 'workspace-fixture',
-    protocol_version: 2,
+    protocol_version: 3,
   });
   writeFileSync(path.join(paths.config, 'worker-connection.json'), savedConnection);
   const workerDirectory = path.join(paths.config, 'workers', worker.id);

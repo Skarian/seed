@@ -240,7 +240,7 @@ export function fakePool(
         manifest: { state: 'cancelled', outputs: [] },
         manifest_digest: 'fixture-digest',
       });
-      return Promise.resolve();
+      return Promise.resolve('cancelled' as const);
     }),
     download: vi.fn<WorkerDriver['download']>(async (_record, _id, _output, target) => {
       await writeFile(target, (await image()).bytes);

@@ -1,3 +1,4 @@
+import { PoolError, unreachable } from '../worker/errors.js';
 import type { RentalRecord, WorkerDriver, WorkerProbe } from '../worker/contracts.js';
 import type { LocalWorkerRecord } from '../local/record.js';
 import type { LocalRuntime } from '../local/runtime.js';
@@ -8,10 +9,10 @@ export const localExecutor = (worker: ExecutionWorker): worker is LocalWorkerRec
   'executor' in worker && worker.executor === 'local';
 type JobMethods = 'probe' | 'upload' | 'submit' | 'receipt' | 'cancel' | 'download' | 'acknowledge';
 export function bindExecutor<W>(driver: Pick<WorkerDriver<W>, JobMethods>, worker: W) {
-  const probe = driver.probe?.bind(driver);
   return {
-    probe: probe ? () => probe(worker) : undefined,
-    upload: (job: string, file: string, name: string) => driver.upload(worker, job, file, name),
+    probe: () => driver.probe(worker),
+    upload: (job: string, file: string, name: string, signal?: AbortSignal) =>
+      driver.upload(worker, job, file, name, signal),
     submit: (body: Record<string, unknown>, options?: { beforePost?: () => void }) =>
       driver.submit(worker, body, options),
     receipt: (job: string) => driver.receipt(worker, job),
@@ -38,7 +39,8 @@ export class LocalTransport extends WorkerTransport<LocalWorkerRecord> {
   async probe(): Promise<WorkerProbe> {
     const connection = await this.connection(),
       status = await connection.status({ fresh: true });
-    if (status?.worker_class !== 'all')
+    if (!status) throw new PoolError(unreachable);
+    if (status.worker_class !== 'all')
       throw Error('The local engine identity could not be verified.');
     return this.probed(status);
   }

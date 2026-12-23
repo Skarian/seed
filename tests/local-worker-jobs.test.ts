@@ -1,12 +1,18 @@
-import { it, expect, vi } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
+import * as media from '../server/library/media.js';
+import { JobStore } from '../server/jobs/store.js';
+import { simulation } from './jobs-fixture.js';
+import { TransferIntegrityError } from '../server/worker/transfer.js';
+import { it, expect, vi, afterEach } from 'vitest';
+
 import { fakePool } from './fake-pool.js';
-import type { WorkerReceipt } from '../server/worker/contracts.js';
+
 import type { AdapterInventory } from '../server/local/adapters.js';
 import { catalog, deferred, fixture, jobsFixture, type JobsContext } from './local-fixture.js';
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 it('routes Auto to existing rentals first, uses local capacity when busy, and respects overrides', () =>
-  fixture(async ({ local, db, paths, request, job }) => {
+  fixture(async ({ local, end, db, paths, request, job }) => {
     const cloud = fakePool(db, paths);
     cloud.pool.local = local;
     try {
@@ -17,7 +23,7 @@ it('routes Auto to existing rentals first, uses local capacity when busy, and re
       expect(claim(job())?.id).toBe(rental?.id);
       const second = job();
       expect(claim(second)?.id).toBe(local.get()?.id);
-      local.complete(second);
+      end(second);
       expect(claim(job(), 'cloud')).toBeNull();
       expect(claim(job(), 'local')?.id).toBe(local.get()?.id);
       expect(cloud.providers.vast.create).toHaveBeenCalledOnce();
@@ -69,23 +75,24 @@ it('downloads selected LoRAs added after enablement, including additions while t
     expect(f.runtime.start).toHaveBeenCalledOnce();
     expect(f.local.get()?.installed_loras).toHaveLength(3);
   }));
-it('keeps failed LoRA downloads retryable without submitting or replacing the image attempt', () =>
+it('rejects unavailable adapters and retries on a new attempt', () =>
   jobsFixture(async (f) => {
     const loras = catalog(f.paths, ['a']);
     f.runtime.prepareAdapters.mockRejectedValueOnce(Error('HTTP 401: check the Civitai key'));
     const job = await f.one('retry-local-lora', { target: 'local', loras });
     await f.settle();
     const attempt = f.attempt(job.id);
-    expect(f.read(job.id).state).toBe('needs_attention');
+    expect(f.read(job.id).state).toBe('failed');
     expect(f.read(job.id).error).toContain('401');
     expect(f.runtime.start).not.toHaveBeenCalled();
     expect(f.worker.submit).not.toHaveBeenCalled();
     await f.local.recover();
+    f.jobs.retry(job.id);
     await f.settle();
     expect(f.read(job.id)).toMatchObject({
       state: 'completed',
-      worker: { execution_id: attempt },
     });
+    expect(f.attempt(job.id)).not.toBe(attempt);
     expect(f.worker.submit).toHaveBeenCalledOnce();
   }));
 it.each(['auto', 'local'])('explains local LoRA preparation for queued %s requests', (target) =>
@@ -130,13 +137,14 @@ it('recovers completed local output after engine death before considering replay
     const submit = f.worker.submit.getMockImplementation();
     f.worker.submit.mockImplementationOnce(async (...args) => {
       await submit?.(...args);
-      throw Error('lost response');
+      throw new DOMException('lost response', 'TimeoutError');
     });
     const job = await f.one('local-completed-recovery', { target: 'local' });
     await f.jobs.reconcile();
     await f.local.tick();
     await f.jobs.reconcile();
     f.crash();
+    f.advance(5000);
     await f.settle();
     expect(f.read(job.id)).toMatchObject({ state: 'completed', worker: { executor: 'local' } });
     expect(f.worker.submit).toHaveBeenCalledOnce();
@@ -144,177 +152,12 @@ it('recovers completed local output after engine death before considering replay
     expect(f.local.get()?.current_job_id).toBeUndefined();
     expect(f.runtime.start.mock.calls.some((call) => call[0] === true)).toBe(true);
   }));
-it('requires an explicit retry after every interrupted local attempt and preserves its seed', () =>
+it('automatically retries a crashed engine with the original seed', () =>
   jobsFixture(async (f) => {
-    const { job, attempt: first } = await interrupted(f, 'local-interrupted-replay');
-    expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.jobs.publicJob(f.read(job.id))).toMatchObject({
-      state: 'needs_attention',
-      recovery: { action: 'retry_local' },
-    });
-    f.jobs.recover(job.id);
-    await f.settle();
-    const retried = f.read(job.id);
-    expect(retried.seed).toBe(job.seed);
-    expect(retried.worker?.execution_id).not.toBe(first);
-    expect(retried.worker?.local_retry_count).toBe(1);
+    const { job, attempt } = await interrupted(f, 'automatic-local-retry');
+    expect(f.attempt(job.id)).not.toBe(attempt);
+    expect(f.read(job.id).seed).toBe(job.seed);
     expect(f.worker.submit).toHaveBeenCalledTimes(2);
-    expect(f.worker.submit.mock.calls.map((call) => call[1].prompt_id)).toEqual([
-      first,
-      retried.worker?.execution_id,
-    ]);
-    f.crash();
-    await f.settle();
-    expect(f.read(job.id).state).toBe('needs_attention');
-    expect(f.worker.submit).toHaveBeenCalledTimes(2);
-  }));
-it.each([
-  ['local_adapter_failed', 'local_preparation_failed'],
-  ['local_stop_pending', 'local_stop_pending'],
-])('describes %s without claiming the engine was interrupted', (code, reason) =>
-  jobsFixture(async (f) => {
-    f.accept();
-    const job = await f.one('local-issue-' + code, { target: 'local' });
-    await f.settle();
-    const record = {
-      ...f.local.get(),
-      issue: { code, message: 'Synthetic fixture', retryable: true },
-    };
-    f.db
-      .prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?')
-      .run(JSON.stringify(record), record.id);
-    const publicJob = f.jobs.publicJob({ ...f.read(job.id), state: 'needs_attention' });
-    expect(publicJob.recovery).toMatchObject({ reason });
-    expect(publicJob.recovery?.action).toBeUndefined();
-  }),
-);
-it('does not replay a cancelled or deterministically failed local attempt', () =>
-  jobsFixture(async (f) => {
-    f.accept();
-    const cancelled = await f.one('local-cancelled-replay', { target: 'local' });
-    await f.settle();
-    f.jobs.stopJobs([cancelled.id]);
-    f.crash();
-    await f.settle();
-    expect(f.read(cancelled.id).state).toBe('cancelled');
-    expect(f.worker.submit).toHaveBeenCalledOnce();
-    f.worker.submit.mockImplementation((_worker, body) => {
-      f.receipts.set(String(body.prompt_id), {
-        submission: { engine_session_id: 'engine' },
-        manifest: { state: 'failed', outputs: [], error: 'CUDA out of memory' },
-        manifest_digest: 'failed',
-      });
-      return Promise.reject(Error('lost response'));
-    });
-    const failed = await f.one('local-oom-no-replay', { target: 'local' });
-    await f.jobs.reconcile();
-    await f.local.tick();
-    await f.jobs.reconcile();
-    f.crash();
-    await f.settle();
-    expect(f.read(failed.id).state).toBe('failed');
-    expect(f.worker.submit).toHaveBeenCalledTimes(2);
-  }));
-it.each([false, true])(
-  'preserves a non-user cancelled attempt and handles orphan output: %s',
-  (orphan) =>
-    jobsFixture(async (f) => {
-      f.accept();
-      const job = await f.one('unrequested-cancel-' + orphan, { target: 'local' });
-      await f.settle();
-      const attempt = f.attempt(job.id);
-      f.receipts.set(attempt, {
-        submission: { engine_session_id: 'engine' },
-        manifest: { state: 'cancelled', outputs: [], error: null },
-        manifest_digest: 'cancelled',
-      });
-      const directory = path.join(f.runtime.workspace, '.seed/spool/outputs/seed', attempt);
-      if (orphan) {
-        mkdirSync(directory, { recursive: true });
-        writeFileSync(path.join(directory, 'output.png'), 'retained synthetic output');
-      }
-      f.crash();
-      await f.settle();
-      expect(f.jobs.publicJob(f.read(job.id))).toMatchObject({
-        state: 'needs_attention',
-        recovery: { action: 'retry_local' },
-      });
-      expect(f.worker.acknowledge).not.toHaveBeenCalled();
-      expect(f.worker.submit).toHaveBeenCalledOnce();
-      f.jobs.recover(job.id);
-      await f.settle();
-      expect(f.worker.acknowledge).not.toHaveBeenCalled();
-      expect(f.worker.submit).toHaveBeenCalledTimes(orphan ? 1 : 2);
-      const output = path.join(directory, 'output.png');
-      const retained = existsSync(output) ? readFileSync(output, 'utf8') : undefined;
-      expect(retained).toBe(orphan ? 'retained synthetic output' : undefined);
-      expect(f.attempt(job.id) === attempt).toBe(orphan);
-      expect(f.receipts.has(attempt)).toBe(true);
-    }),
-);
-it('preserves an orphan output and refuses replay when its terminal receipt is missing', () =>
-  jobsFixture(async (f) => {
-    f.accept();
-    const job = await f.one('local-orphan-output', { target: 'local' });
-    await f.settle();
-    const attempt = f.attempt(job.id),
-      directory = path.join(f.runtime.workspace, '.seed/spool/outputs/seed', attempt);
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(path.join(directory, 'output.png'), 'unacknowledged');
-    f.crash();
-    await f.settle();
-    expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.local.get()?.current_job_id).toBe(job.id);
-    f.jobs.recover(job.id);
-    await f.settle();
-    expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.attempt(job.id)).toBe(attempt);
-    expect(f.read(job.id).state).toBe('needs_attention');
-    expect(f.local.get()?.current_job_id).toBe(job.id);
-    expect(readFileSync(path.join(directory, 'output.png'), 'utf8')).toBe('unacknowledged');
-  }));
-it('refuses explicit retry once the engine is no longer recovery-only', () =>
-  jobsFixture(async (f) => {
-    const { job, attempt } = await interrupted(f, 'local-retry-not-recovery-only');
-    f.runtime.recovering = false;
-    expect(() => f.jobs.recover(job.id)).toThrow('cannot be retried safely');
-    expect(f.attempt(job.id)).toBe(attempt);
-    expect(f.worker.submit).toHaveBeenCalledOnce();
-  }));
-it.each(['cancel', 'receipt_error'])(
-  'does not replay when explicit retry preconditions change: %s',
-  (mode) =>
-    jobsFixture(async (f) => {
-      const { job, attempt } = await interrupted(f, 'local-retry-race-' + mode);
-      const receipt = deferred<WorkerReceipt>();
-      f.worker.receipt.mockImplementationOnce(() =>
-        mode === 'receipt_error'
-          ? Promise.reject(Error('Synthetic receipt failure'))
-          : receipt.promise,
-      );
-      f.jobs.recover(job.id);
-      if (mode === 'cancel') {
-        f.jobs.stopJobs([job.id]);
-        receipt.resolve({ submission: { engine_session_id: 'engine' } });
-      }
-      await f.settle();
-      expect(f.attempt(job.id)).toBe(attempt);
-      expect(f.worker.submit).toHaveBeenCalledOnce();
-    }),
-);
-it('recovers a terminal receipt found during explicit local retry without generating again', () =>
-  jobsFixture(async (f) => {
-    const { job, attempt } = await interrupted(f, 'local-late-terminal');
-    f.receipts.set(attempt, {
-      submission: { engine_session_id: 'engine' },
-      manifest: { state: 'failed', outputs: [], error: 'Synthetic fixture failure' },
-      manifest_digest: 'failed',
-    });
-    f.jobs.recover(job.id);
-    await f.settle();
-    expect(f.read(job.id).state).toBe('failed');
-    expect(f.worker.submit).toHaveBeenCalledOnce();
-    expect(f.attempt(job.id)).toBe(attempt);
   }));
 it('schedules an older video before a newer image', () =>
   jobsFixture(async (f) => {
@@ -347,3 +190,193 @@ it('cloud-wide quit preserves the running local reservation and local-only queue
     expect(f.read(queued.id).state).toBe('queued');
     expect(f.read(cloud.id).state).toBe('cancelled');
   }));
+
+it('frees This PC on save, pauses dispatch on disk errors and resumes automatically', () =>
+  jobsFixture(async (f) => {
+    f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
+    const first = await f.one('local-save-first');
+    const next = await f.one('local-save-second');
+    await f.settle();
+    expect(f.local.get()?.current_job_id).toBeUndefined();
+    expect(f.read(next.id).waiting_reason).toContain('disk is full');
+    expect(f.read(first.id).state).toBe('running');
+    f.advance(5000);
+    await f.settle();
+    expect(f.read(first.id).state).toBe('completed');
+    expect(f.read(next.id).state).toBe('completed');
+    expect(f.worker.submit).toHaveBeenCalledTimes(2);
+  }));
+it('requeues without charging retries after three starts fail', () =>
+  jobsFixture(async (f) => {
+    f.runtime.start.mockRejectedValue(Error('Cannot launch engine'));
+    const job = await f.one('local-start-failure');
+    for (const delay of [0, 5000, 10000]) {
+      f.advance(delay);
+      await f.settle();
+    }
+    expect(f.runtime.start).toHaveBeenCalledTimes(3);
+    expect(f.jobs.publicJob(f.read(job.id))).toMatchObject({ state: 'queued', retries_left: 3 });
+    expect(f.worker.submit).not.toHaveBeenCalled();
+  }));
+
+for (const target of ['local', 'cloud'] as const) {
+  it.each(['receipt', 'probe'] as const)(target + ' running survives a plain %s error', (stage) =>
+    jobsFixture(async (f) => {
+      if (target === 'cloud') await f.ready();
+      const sim = simulation(f);
+      const submit = f.worker.submit.getMockImplementation();
+      sim.hold();
+      const { id } = await f.one('running-error-' + stage, { target });
+      await sim.step();
+      if (target === 'local') await sim.step();
+      const call = f.worker.submit.mock.calls[0];
+      if (!call || !submit) throw Error('Expected accepted submission');
+      f.worker[stage].mockRejectedValueOnce(Error('Local worker is asleep or unavailable.'));
+      await sim.step();
+      expect(f.read(id).state).toBe('running');
+      await sim.step(4999);
+      await submit(...call);
+      await sim.step(1);
+      expect(f.read(id).state).toBe('completed');
+      expect(f.worker.submit).toHaveBeenCalledOnce();
+    }),
+  );
+  it(target + ' saving recovers after ffprobe timeout', () =>
+    jobsFixture(async (f) => {
+      if (target === 'cloud') await f.ready('video');
+      const sim = simulation(f);
+      const submit = f.worker.submit.getMockImplementation();
+      f.worker.submit.mockImplementationOnce(async (...args) => {
+        await submit?.(...args);
+        const output = f.receipts.get(String(args[1].prompt_id))?.manifest?.outputs[0];
+        if (output) output.mime_type = 'video/mp4';
+      });
+      const probe = vi
+        .spyOn(media, 'probe')
+        .mockRejectedValueOnce(Object.assign(Error('timeout'), { killed: true, signal: 'SIGTERM' }))
+        .mockResolvedValueOnce({
+          duration: 5,
+          width: 640,
+          height: 480,
+          has_video: true,
+          has_audio: false,
+          format: 'mp4',
+        });
+      const { id } = await f.one('video-probe-retry', {
+        target,
+        workflow: 'text-to-video',
+        audio: { output: 'generated' },
+        output: {
+          size: target === 'local' ? '480p' : '768p',
+          aspect: '16:9',
+          duration_seconds: 5,
+        },
+      });
+      await sim.step();
+      if (target === 'local') await sim.step();
+      expect(sim.attempts()[0]?.state).toBe('saving');
+      await sim.step(4999);
+      expect(probe).toHaveBeenCalledOnce();
+      await sim.step(1);
+      expect(f.read(id).state).toBe('completed');
+      expect(f.worker.download).toHaveBeenCalledOnce();
+    }),
+  );
+  it.each(['download', 'receipt', 'EBUSY', 'SQLITE_BUSY'] as const)(
+    target + ' saving recovers after %s',
+    (stage) =>
+      jobsFixture(async (f) => {
+        if (target === 'cloud') await f.ready();
+        const sim = simulation(f);
+        const { id } = await f.one('saving-error-' + stage, { target });
+        if (stage === 'SQLITE_BUSY') {
+          vi.spyOn(JobStore.prototype, 'publish').mockImplementationOnce(() => {
+            throw Object.assign(Error('busy'), { code: stage });
+          });
+        } else {
+          const code = stage === 'receipt' ? 'ENOSPC' : stage;
+          f.worker.download.mockRejectedValueOnce(
+            stage === 'download'
+              ? Error('connection lost')
+              : Object.assign(Error('busy'), { code }),
+          );
+        }
+        await sim.step();
+        if (target === 'local') await sim.step();
+        if (stage === 'receipt') {
+          // Legacy saving rows can have a spool reference but no cached manifest.
+          f.db
+            .prepare(
+              "UPDATE jobs SET snapshot_json=json_remove(snapshot_json,'$.worker.receipt') WHERE id=?",
+            )
+            .run(id);
+          f.worker.receipt.mockRejectedValueOnce(Error('gateway restarting'));
+          await sim.step(5000);
+        }
+        expect(sim.attempts()[0]?.state).toBe('saving');
+        expect(f.worker.acknowledge).not.toHaveBeenCalled();
+        f.worker.probe.mockRejectedValue(Error('no engine while saving'));
+        const delay = stage === 'receipt' ? 10000 : 5000;
+        await sim.step(delay - 1);
+        expect(sim.attempts()[0]?.state).toBe('saving');
+        expect(f.worker.download).toHaveBeenCalledOnce();
+        await sim.step(1);
+        expect(f.read(id).state).toBe('completed');
+        expect(f.worker.probe).not.toHaveBeenCalled();
+        expect(f.worker.receipt).toHaveBeenCalledTimes(stage === 'receipt' ? 3 : 1);
+        expect(f.worker.submit).toHaveBeenCalledOnce();
+      }),
+  );
+}
+
+it.each(['running', 'saving'] as const)(
+  'backs off a local recovery start failure while %s',
+  (stage) =>
+    jobsFixture(async (f) => {
+      const sim = simulation(f);
+      if (stage === 'running') sim.hold();
+      else
+        f.worker.download.mockRejectedValueOnce(Object.assign(Error('full'), { code: 'ENOSPC' }));
+      const id = await sim.enqueue('start-' + stage);
+      await sim.step();
+      await sim.step();
+      f.crash();
+      f.runtime.start.mockRejectedValueOnce(Error('The local worker did not start in time.'));
+      await sim.step(5000);
+      expect(sim.attempts()[0]?.state).toBe(stage);
+      expect(f.runtime.start).toHaveBeenCalledTimes(2);
+      await sim.step(4999);
+      expect(f.runtime.start).toHaveBeenCalledTimes(2);
+      await sim.step(5001);
+      expect(f.read(id).state).toBe(stage === 'saving' ? 'completed' : 'queued');
+      expect(f.local.get()?.issue).toBeUndefined();
+    }),
+);
+
+it.each([Error('offline'), new TransferIntegrityError('bad receipt')])(
+  'bounds cleanup after %s',
+  (error) =>
+    jobsFixture(async (f) => {
+      const [w] = await f.ready();
+      if (!w) throw Error('Missing worker');
+      const sim = simulation(f);
+      sim.hold();
+      const { id } = await f.one('cleanup-failure-case', { target: 'cloud' });
+      await sim.step();
+      f.worker.receipt
+        .mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'))
+        .mockRejectedValue(error);
+      f.worker.cancel.mockRejectedValue(error);
+      sim.cancel(id);
+      await sim.step();
+      await sim.step(600000);
+      expect(f.pool.gate.healthy(w.id)).toBe(false);
+      await sim.step(600000);
+      expect(
+        f.db
+          .prepare('SELECT cleanup FROM job_attempts WHERE job_id=? ORDER BY rowid LIMIT 1')
+          .get(id),
+      ).toEqual({ cleanup: 0 });
+      expect(f.pool.gate.healthy(w.id)).toBe(true);
+    }),
+);

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
-import { randomUUID } from 'node:crypto';
+import { beginAttempt } from '../core/db.js';
+import { WorkerGate } from '../worker/gate.js';
 import type { Loras } from '../loras/loras.js';
 import type { LoraSelection } from '../../shared/contracts/generation.js';
 import type { CredentialField } from '../../shared/credentials.js';
@@ -46,7 +47,6 @@ const checkedAfter: PoolAction[] = ['finish', 'reconnect', 'retry_preparation', 
 type JobHooks = {
   pending: (w: RentalRecord) => boolean;
   cancel: (id?: string) => void;
-  assigned?: (id: string) => { unknown: boolean; recovering: boolean };
 };
 export class WorkerPool {
   local?: LocalWorker;
@@ -61,10 +61,7 @@ export class WorkerPool {
   private launches: Launches;
   private pendingJobs: JobHooks['pending'] = () => false;
   private cancelJobs: JobHooks['cancel'] = () => {};
-  private assignedJob: NonNullable<JobHooks['assigned']> = () => ({
-    unknown: false,
-    recovering: false,
-  });
+  readonly gate: WorkerGate;
   constructor(
     db: Database.Database,
     loras: Loras,
@@ -75,6 +72,7 @@ export class WorkerPool {
     this.dependencies = dependencies;
     this.diagnostics = diagnostics;
     this.now = dependencies.now ?? Date.now;
+    this.gate = new WorkerGate(db, this.now);
     this.startupLogs = new StartupLogs(db, diagnostics, this.now);
     this.store = new RentalStore(db, this.startupLogs, diagnostics);
     this.launches = new Launches(db, loras, dependencies, this.now, diagnostics);
@@ -83,6 +81,7 @@ export class WorkerPool {
       dependencies,
       this.now,
       (w) => this.pendingJobs(w),
+      this.gate,
       diagnostics,
     );
   }
@@ -97,10 +96,6 @@ export class WorkerPool {
   executor(id: string): ExecutionWorker | null {
     const local = this.local?.get();
     return local?.id === id ? local : this.get(id);
-  }
-  assignedExecutor(job: string): ExecutionWorker | null {
-    const local = this.local?.get();
-    return local?.current_job_id === job ? local : this.assigned(job);
   }
   executionDriver(worker: ExecutionWorker) {
     if (localExecutor(worker)) {
@@ -124,7 +119,6 @@ export class WorkerPool {
   bindJobs(hooks: JobHooks) {
     this.pendingJobs = hooks.pending;
     this.cancelJobs = hooks.cancel;
-    if (hooks.assigned) this.assignedJob = hooks.assigned;
   }
   private date() {
     return new Date(this.now()).toISOString();
@@ -143,7 +137,7 @@ export class WorkerPool {
         publicWorker(
           w,
           now,
-          w.current_job_id ? this.assignedJob(w.current_job_id) : null,
+
           fallback,
         ),
       ),
@@ -234,6 +228,7 @@ export class WorkerPool {
   }
   private async reconnect(w: RentalRecord) {
     await this.dependencies.worker.reconnect(w);
+    this.gate.online(w.id);
     this.store.update(w.id, (current) => {
       current.issue = undefined;
       move(current, 'reconnecting');
@@ -295,6 +290,7 @@ export class WorkerPool {
       );
       this.store.update(w.id, (current) => {
         if (!live(current)) return;
+        this.gate.online(w.id);
         observeHealth(current, health);
         move(current, 'preparing');
         current.issue = undefined;
@@ -336,15 +332,12 @@ export class WorkerPool {
       const w = this.all().find(
         (candidate) =>
           !candidate.current_job_id &&
+          this.gate.healthy(candidate.id) &&
           this.compatible(candidate, role, loras, created_at) &&
           (workflow !== 'image-to-image' || candidate.workflows?.includes(workflow)),
       );
       if (!w) return null;
-      const id = randomUUID(),
-        attempt = { id, job_id: job, worker_id: w.id, created_at: this.date() };
-      this.db
-        .prepare('INSERT INTO job_attempts VALUES (?,?,?,?,?)')
-        .run(id, job, w.id, 'active', JSON.stringify(attempt));
+      w.attempt_id = beginAttempt(this.db, job, w.id);
       w.current_job_id = job;
       move(w, 'generating');
       this.store.save(w);
@@ -355,27 +348,8 @@ export class WorkerPool {
     return this.all().find((w) => w.current_job_id === job) ?? null;
   }
   saving(job: string) {
-    if (this.local?.get()?.current_job_id === job) return this.local.saving(job);
     const w = this.assigned(job);
     if (w && !stopped(w)) this.store.update(w.id, (current) => move(current, 'saving'));
-  }
-  complete(job: string) {
-    if (this.local?.get()?.current_job_id === job) return this.local.complete(job);
-    const w = this.assigned(job);
-    if (!w) return;
-    this.db.transaction(() => {
-      this.db
-        .prepare("UPDATE job_attempts SET state='finished' WHERE job_id=? AND state='active'")
-        .run(job);
-      this.store.update(w.id, (current) => {
-        delete current.current_job_id;
-        if (live(current))
-          move(
-            current,
-            current.quit_mode === 'finish' ? 'finishing' : current.ready ? 'ready' : 'reconnecting',
-          );
-      });
-    })();
   }
   /** Changes a provider key only when the replacement still owns every active rental. */
   async withCredentialChange(field: CredentialField, next: string | null, commit: () => void) {

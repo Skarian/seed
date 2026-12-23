@@ -1,4 +1,4 @@
-import { WorkerTransport } from '../worker/transport.js';
+import { WorkerTransport, classify } from '../worker/transport.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
@@ -19,7 +19,7 @@ import {
   rental,
 } from '../worker/contracts.js';
 import { WorkerConnection, type WorkerStatus } from '../worker/connection.js';
-import { WorkerHttpError, TransferIntegrityError } from '../worker/transfer.js';
+import { TransferIntegrityError } from '../worker/transfer.js';
 import { credential } from '../core/credential-store.js';
 import { PoolError, poolError, unreachable, WorkerStarting } from '../worker/errors.js';
 import { downloadAndRelayBaseModel } from '../worker/base-model.js';
@@ -110,7 +110,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     };
   }
   protected connection(w: RentalRecord): Promise<WorkerConnection> {
-    if (this.closing || this.retired.has(w.id)) throw Error('Worker connection is stopping.');
+    if (this.closing || this.retired.has(w.id))
+      throw new WorkerStarting('Worker connection is stopping.');
     const pending = this.connecting.get(w.id);
     if (pending) return pending;
     const task = this.connect(w).finally(() => this.connecting.delete(w.id));
@@ -132,7 +133,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   }
   private async connect(w: RentalRecord) {
     const ssh = w.resource?.ssh;
-    if (!matches(Ssh, ssh)) throw Error('Worker SSH is not ready.');
+    if (!matches(Ssh, ssh)) throw new WorkerStarting('Worker SSH is not ready.');
     const session = this.session(w, ssh);
     if (session.error) throw poolError('ssh_failed', session.error, false);
     if (!session.ready) {
@@ -146,9 +147,9 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       } catch (cause) {
         if (Date.now() - session.startedAt < 30000)
           throw new WorkerStarting('SSH tunnel is connecting.', { cause });
-        throw Error('SSH tunnel did not become reachable.', { cause });
+        throw new PoolError(unreachable);
       }
-      if (response.status !== 401 && response.status !== 200) throw Error('Worker is starting.');
+      if (response.status !== 401 && response.status !== 200) throw new PoolError(unreachable);
       if (session.connection.connected) await session.connection.reconnect();
       else await pairThrough(session, bootstrap(this.paths, w.id).pairing_secret);
       session.ready = true;
@@ -157,7 +158,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     if (this.closing || this.retired.has(w.id)) {
       session.child.kill();
       this.sessions.delete(w.id);
-      throw Error('Worker connection is stopping.');
+      throw new WorkerStarting('Worker connection is stopping.');
     }
     return session.connection;
   }
@@ -168,6 +169,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     const connection = await this.connection(w),
       status = await connection.status();
     if (!status) throw new PoolError(unreachable);
+    if (status.protocol_version !== 3)
+      throw poolError('incompatible_worker', 'Update required, quit and relaunch.', false);
     if (!runtimeMatches(status, w))
       throw poolError(
         'incompatible_worker',
@@ -220,7 +223,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       })
       .catch((error: unknown) => {
         this.diagnostics?.error('worker.preparation_request', error, rental(w));
-        if (error instanceof WorkerHttpError && [400, 409].includes(error.status))
+        if (['bug', 'rejected'].includes(classify(error, true)))
           throw poolError(
             'preparation_failed',
             'The worker rejected its model preparation request. Check that Seed and the worker image use the same release before retrying.',
@@ -288,7 +291,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   }
   async reconnect(w: RentalRecord) {
     this.connectionStarted.delete(w.id);
-    if (this.closing || this.retired.has(w.id)) throw Error('Worker connection is stopping.');
+    if (this.closing || this.retired.has(w.id))
+      throw new WorkerStarting('Worker connection is stopping.');
     const session = this.sessions.get(w.id);
     if (session) {
       // An SSH process can stay alive with a stalled forwarding channel.

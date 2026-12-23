@@ -47,7 +47,7 @@ export const workerStatus = (fields: Partial<WorkerStatus> = {}): WorkerStatus =
   worker_class: 'all',
   runtime_revision: 'seed-engine-v3',
   installed_loras: [],
-  protocol_version: 2,
+  protocol_version: 3,
   worker_instance_id: 'local',
   workspace_id: 'workspace',
   state: 'ready',
@@ -157,7 +157,11 @@ function setup() {
       .prepare('UPDATE pool_workers SET snapshot_json=? WHERE id=?')
       .run(JSON.stringify(record), record.id);
   const context = { root, db, paths, local, runtime, engine, status, json, request, job, crash };
-  return { ...context, advance, rewrite };
+  const end = (id: string) => {
+    db.prepare("UPDATE job_attempts SET state='succeeded',ended_at='now' WHERE job_id=?").run(id);
+    local.idleAfterAttempt(local.get()?.id ?? '');
+  };
+  return { ...context, advance, rewrite, end };
 }
 type Context = ReturnType<typeof setup>;
 /** Runs `run` against a fresh local worker with a fake engine, then removes its studio. */
@@ -197,8 +201,12 @@ function jobsSetup(context: Context) {
   const one = async (key: string, extra: object = {}) =>
     (await jobs.submit({ ...context.request, ...extra }, key)).jobs[0] ?? fail('No job.');
   const read = (id: string) => jobs.get(id) ?? fail('Missing job.');
-  const attempt = (id: string) => read(id).worker?.execution_id ?? fail('Missing attempt.');
-  return { ...context, ...cloud, jobs, settle, accept, one, read, attempt };
+  const attempt = (id: string) => read(id).current_attempt_id ?? fail('Missing attempt.');
+  const advance = (ms: number) => {
+    context.advance(ms);
+    cloud.advance(ms);
+  };
+  return { ...context, ...cloud, advance, jobs, settle, accept, one, read, attempt };
 }
 export type JobsContext = ReturnType<typeof jobsSetup>;
 export function jobsFixture(run: (context: JobsContext) => Promise<void>) {

@@ -1,3 +1,4 @@
+import { WorkerHttpError } from '../server/worker/transfer.js';
 import { it, expect } from 'vitest';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -5,21 +6,21 @@ import { createApp } from '../server/app/http.js';
 import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
 import { fakePool, tempStudio } from './fake-pool.js';
-import { jobNeedsAttention } from '../shared/jobs.js';
-import { JobRecord, JobsPage, StudioSnapshot } from '../shared/contracts/jobs.js';
+
+import { JobRecord, JobsPage } from '../shared/contracts/jobs.js';
 import { PoolSnapshot } from '../shared/contracts/pool.js';
 import { checked } from './jobs-fixture.js';
 
-it('serves recovery immediately, projects its state, and accepts no replacement settings', async () => {
+it('retries the same job, and accepts no replacement settings', async () => {
   const { root, paths } = tempStudio('recovery-http-');
   const db = openDatabase(paths.data),
     fake = fakePool(db, paths),
     jobs = new Jobs(db, paths, fake.pool);
   let app: Awaited<ReturnType<typeof createApp>> | undefined;
-  let release: () => void = () => {};
+
   try {
     await fake.ready();
-    fake.worker.submit.mockRejectedValueOnce(Error('Submission transport unavailable.'));
+    fake.worker.submit.mockRejectedValueOnce(new WorkerHttpError(422));
     const {
       jobs: [original],
     } = await jobs.submit(
@@ -44,7 +45,7 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
     });
     const host = '127.0.0.1:4311',
       headers = { host, origin: 'http://' + host },
-      url = '/api/v1/jobs/' + original!.id + '/recover';
+      url = '/api/v1/jobs/' + original!.id + '/retry';
     expect(
       (await app.inject({ method: 'POST', url, payload: {}, headers: { host } })).statusCode,
     ).toBe(403);
@@ -55,54 +56,23 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
     ])
       expect((await app.inject({ method: 'POST', url, payload, headers })).statusCode).toBe(400);
     // Repeat requires its request; a missing body is a validation error, not an internal one.
-    const repeat = url.replace(/recover$/, 'repeat');
+    const repeat = url.replace(/retry$/, 'repeat');
     for (const payload of [undefined, {}, { request: {}, seed: '43' }]) {
       const refused = await app.inject({ method: 'POST', url: repeat, payload, headers });
       expect(refused.statusCode).toBe(400);
       expect(refused.body).not.toContain('Cannot read');
     }
-    const probe = fake.worker.probe.getMockImplementation()!;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    fake.worker.probe.mockImplementationOnce(async (worker) => {
-      await held;
-      return probe(worker);
+    const result = await app.inject({ method: 'POST', url, headers, payload: {} });
+    expect(result.statusCode).toBe(202);
+    expect(checked(JobRecord, result.json())).toMatchObject({
+      id: original?.id,
+      seed: '42',
+      state: 'queued',
+      attempts: 1,
+      retries_left: 3,
     });
-    const response = await app.inject({ method: 'POST', url, payload: {}, headers });
-    expect(response.statusCode).toBe(202);
-    expect(response.json()).toMatchObject({
-      id: original!.id,
-      recovery: { pending: true, worker_id: jobs.get(original!.id)!.worker!.id },
-    });
-    const get = async (target: string) =>
-      (await app!.inject({ url: target, headers })).json<unknown>();
-    const job = async () => checked(JobRecord, await get('/api/v1/jobs/' + original!.id));
-    const second = await app.inject({ method: 'POST', url, payload: {}, headers });
-    expect(checked(JobRecord, second.json()).recovery?.pending).toBe(true);
-    const listed = checked(JobsPage, await get('/api/v1/jobs?mode=sfw')).items[0];
-    const single = await job();
-    expect(listed?.recovery?.pending).toBe(true);
-    expect(single.recovery?.pending).toBe(true);
-    expect(jobNeedsAttention(single)).toBe(true);
-    const studio = checked(StudioSnapshot, await get('/api/v1/studio'));
-    expect(studio.activity.needs_attention).toBe(1);
-    expect(checked(PoolSnapshot, await get('/api/v1/pool')).workers[0]).toMatchObject({
-      state: 'needs_attention',
-      current_activity: 'Checking request…',
-    });
-    expect(fake.worker.submit).toHaveBeenCalledTimes(1);
-    release();
-    let completed = single;
-    for (let i = 0; i < 200 && completed.state !== 'completed'; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      completed = await job();
-    }
-    expect(completed.state).toBe('completed');
-    expect(completed.recovery).toBeUndefined();
-    expect(fake.worker.submit).toHaveBeenCalledTimes(2);
-    expect(fake.worker.submit.mock.calls[1]![1]).toEqual(fake.worker.submit.mock.calls[0]![1]);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM jobs').get()).toEqual({ n: 1 });
+    expect((await app.inject({ method: 'POST', url, headers, payload: {} })).statusCode).toBe(409);
   } finally {
-    release();
     await app?.close();
     await jobs.close();
     await jobs.media.close();
@@ -121,7 +91,7 @@ it('keeps paging, polls and the pool working around a damaged job', async () => 
   try {
     // A job assigned to a worker that is damaged after it was saved.
     await fake.ready();
-    fake.worker.submit.mockRejectedValueOnce(Error('Submission transport unavailable.'));
+    fake.worker.submit.mockRejectedValueOnce(new DOMException('Connection lost', 'TimeoutError'));
     const request = {
       workflow: 'text-to-image',
       prompt: 'Synthetic paging fixture',

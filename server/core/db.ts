@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
@@ -167,7 +168,7 @@ export function openDatabase(dataDirectory: string) {
       db
         .prepare('INSERT INTO schema_migrations VALUES (?,?)')
         .run(version, new Date().toISOString());
-    // Version 10 is the oldest schema an existing database may have; 11 is current.
+    // Version 10 is the oldest schema an existing database may have; 12 is current.
     const version = db.transaction(() => {
       const current =
         db
@@ -178,9 +179,9 @@ export function openDatabase(dataDirectory: string) {
       if (current === 0) {
         db.exec(schema);
         record(11);
-      } else if (current < 10 || current > 11)
+      } else if (current < 10 || current > 12)
         throw Error('This database belongs to another Seed schema. Use a fresh data directory.');
-      return current || 11;
+      return current;
     })();
     if (version === 10) {
       // The migration deletes retired records, so keep a copy of the database as it was.
@@ -191,6 +192,14 @@ export function openDatabase(dataDirectory: string) {
         return retireLegacyRecords(db, dataDirectory);
       })()();
     }
+    if (version < 12) {
+      const backup = path.join(dataDirectory, 'studio-before-v12.sqlite');
+      if (version && !existsSync(backup)) db.prepare('VACUUM INTO ?').run(backup);
+      db.transaction(() => {
+        migrateAttempts(db);
+        record(12);
+      })();
+    }
     db.exec(
       `CREATE INDEX IF NOT EXISTS assets_library_scope ON assets(COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw'), created_at DESC,id DESC,kind) WHERE COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
     );
@@ -200,4 +209,109 @@ export function openDatabase(dataDirectory: string) {
     db.close();
     throw error;
   }
+}
+
+// This PC's spool survives engine shutdown. Rental spools disappear on release.
+const holdsGpu = "ended_at IS NULL AND (state!='saving' OR worker_id NOT LIKE 'local-%')";
+function migrateAttempts(db: Database.Database) {
+  db.exec(`
+    DROP INDEX one_worker_attempt;
+    DROP INDEX one_job_attempt;
+    ALTER TABLE job_attempts DROP COLUMN snapshot_json;
+    ALTER TABLE job_attempts ADD COLUMN engine_session_id TEXT;
+    ALTER TABLE job_attempts ADD COLUMN reason TEXT;
+    ALTER TABLE job_attempts ADD COLUMN ended_at TEXT;
+    ALTER TABLE job_attempts ADD COLUMN null_since INTEGER;
+    ALTER TABLE job_attempts ADD COLUMN failure_since INTEGER;
+    ALTER TABLE job_attempts ADD COLUMN retry_at INTEGER;
+    ALTER TABLE job_attempts ADD COLUMN failures INTEGER DEFAULT 0;
+    ALTER TABLE job_attempts ADD COLUMN cleanup INTEGER DEFAULT 0;
+    CREATE TABLE worker_health(worker_id TEXT PRIMARY KEY, since INTEGER, due INTEGER, failures INTEGER DEFAULT 0, starts INTEGER DEFAULT 0, restart_session TEXT);
+    CREATE INDEX jobs_state ON jobs(state,created_at);
+    CREATE INDEX attempt_history ON job_attempts(job_id);
+    UPDATE job_attempts AS a SET ended_at=j.updated_at,
+      state=CASE j.state WHEN 'completed' THEN 'succeeded' WHEN 'failed' THEN 'failed' WHEN 'cancelled' THEN 'cancelled' ELSE 'lost' END
+      FROM jobs j WHERE j.id=a.job_id AND a.state!='active';
+    CREATE TEMP TABLE owners AS SELECT id,json_extract(snapshot_json,'$.current_job_id') job_id,
+      json_extract(snapshot_json,'$.attempt_id') attempt FROM pool_workers
+      WHERE json_extract(${valid('snapshot_json')},'$.current_job_id') IS NOT NULL;
+    CREATE TEMP TABLE migrating AS SELECT j.id job_id,
+      coalesce(json_extract(j.snapshot_json,'$.worker.id'),a.worker_id,w.id) worker_id,
+      coalesce(json_extract(j.snapshot_json,'$.worker.execution_id'),a.id,w.attempt,j.id) attempt,
+      json_extract(j.snapshot_json,'$.worker.receipt.submission.engine_session_id') session,
+      CASE WHEN j.state IN ('completed','cancelled','failed','copying') OR json_extract(j.snapshot_json,'$.worker.receipt.manifest.state')='completed' THEN 'saving'
+        WHEN j.state IN ('queued','uploading') OR json_extract(j.snapshot_json,'$.worker.graph') IS NULL AND j.state='needs_attention' THEN 'starting'
+        WHEN j.state='submitting' OR json_extract(j.snapshot_json,'$.submission_pending') THEN 'submitted' ELSE 'running' END phase
+      FROM jobs j LEFT JOIN job_attempts a ON a.job_id=j.id AND a.state='active'
+      LEFT JOIN owners w ON w.job_id=j.id
+      WHERE ${valid('j.snapshot_json')} IS NOT NULL AND (a.id IS NOT NULL OR j.state IN ('uploading','submitting','running','copying','cancel_requested','needs_attention')
+        OR (j.state IN ('completed','cancelled','failed') AND json_extract(j.snapshot_json,'$.worker.receipt') IS NOT NULL AND NOT coalesce(json_extract(j.snapshot_json,'$.worker.acknowledged'),0)));
+    UPDATE migrating SET attempt=job_id WHERE worker_id NOT LIKE 'local-%';
+    UPDATE job_attempts SET state='lost',reason='worker_gone',ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE state='active' AND job_id NOT IN (SELECT job_id FROM migrating);
+    DELETE FROM job_attempts WHERE state='active';
+    INSERT OR REPLACE INTO job_attempts(id,job_id,worker_id,state,engine_session_id)
+      SELECT attempt,job_id,worker_id,phase,session FROM migrating JOIN pool_workers ON id=worker_id;
+    -- Legacy snapshots can claim the same GPU. Prefer its recorded owner, then
+    -- unfinished work, then the newest job. A released rental has no spool left.
+    WITH ranked AS (
+      SELECT a.id, j.state job_state, j.updated_at, json_extract(${valid('p.snapshot_json')},'$.state')='released' released,
+        row_number() OVER (PARTITION BY a.worker_id ORDER BY w.job_id IS NOT NULL DESC,
+          j.state NOT IN ('completed','failed','cancelled') DESC, j.updated_at DESC, j.id) position
+      FROM (SELECT * FROM job_attempts WHERE ${holdsGpu}) a JOIN jobs j ON j.id=a.job_id JOIN pool_workers p ON p.id=a.worker_id
+      LEFT JOIN owners w ON w.id=a.worker_id AND w.job_id=j.id
+    )
+    UPDATE job_attempts SET ended_at=r.updated_at,
+      state=CASE r.job_state WHEN 'completed' THEN 'succeeded' WHEN 'failed' THEN 'failed' WHEN 'cancelled' THEN 'cancelled' ELSE 'lost' END,
+      reason=CASE WHEN r.job_state NOT IN ('completed','failed','cancelled') THEN 'worker_gone' END,
+      cleanup=worker_id NOT LIKE 'local-%' AND NOT coalesce(r.released,0)
+      FROM ranked r WHERE r.id=job_attempts.id AND (r.released OR r.position>1);
+    INSERT OR IGNORE INTO job_cancel_intents SELECT id FROM jobs WHERE state='cancel_requested';
+    UPDATE jobs SET snapshot_json=json_set(snapshot_json,'$.current_attempt_id',json_extract(snapshot_json,'$.worker.execution_id'))
+      WHERE json_extract(${valid('snapshot_json')},'$.worker.execution_id') IS NOT NULL AND state IN ('failed','cancelled','completed');
+    UPDATE jobs SET snapshot_json=json_set(jobs.snapshot_json,'$.current_attempt_id',a.id,'$.worker.id',a.worker_id)
+      FROM job_attempts a WHERE jobs.id=a.job_id AND a.ended_at IS NULL;
+    UPDATE jobs SET state=CASE WHEN state='cancel_requested' THEN 'cancelled' WHEN state IN ('completed','cancelled','failed') THEN state
+      WHEN id IN (SELECT job_id FROM job_attempts WHERE ended_at IS NULL) THEN 'running' ELSE 'queued' END
+      WHERE ${valid('snapshot_json')} IS NOT NULL;
+    UPDATE jobs SET snapshot_json=json_remove(json_set(snapshot_json,'$.state',state),
+      '$.interruption','$.local_retry_count','$.recovery_blocked','$.submission_pending','$.recovery','$.worker.interruption','$.worker.local_retry_count','$.worker.local_preparation_blocked','$.worker.submitted','$.worker.execution_id','$.worker.acknowledged','$.worker.quit_now')
+      WHERE ${valid('snapshot_json')} IS NOT NULL;
+    UPDATE jobs SET snapshot_json=json_set(snapshot_json,'$.failure',json_object('code','unknown','message',coalesce(json_extract(snapshot_json,'$.error'),'Generation failed.'))) WHERE state='failed' AND ${valid('snapshot_json')} IS NOT NULL;
+    UPDATE pool_workers SET snapshot_json=json_remove(snapshot_json,'$.current_job_id','$.attempt_id','$.interrupted') WHERE ${valid('snapshot_json')} IS NOT NULL;
+    UPDATE pool_workers SET snapshot_json=json_set(snapshot_json,'$.state','starting') WHERE json_extract(${valid('snapshot_json')},'$.state')='recovering';
+    DROP TABLE owners;
+    DROP TABLE migrating;
+    CREATE UNIQUE INDEX one_worker_attempt ON job_attempts(worker_id) WHERE ${holdsGpu};
+    CREATE UNIQUE INDEX one_job_attempt ON job_attempts(job_id) WHERE ended_at IS NULL;
+    CREATE INDEX pending_cleanup ON job_attempts(worker_id) WHERE cleanup!=0;
+  `);
+}
+
+export type Attempt = {
+  id: string;
+  job_id: string;
+  worker_id: string;
+  state:
+    'starting' | 'submitted' | 'running' | 'saving' | 'succeeded' | 'failed' | 'lost' | 'cancelled';
+  engine_session_id: string | null;
+  reason: string | null;
+  null_since: number | null;
+  failure_since: number | null;
+  retry_at: number | null;
+  failures: number;
+};
+export function reservation(db: Database.Database, worker: string) {
+  return db
+    .prepare<[string], Attempt>(`SELECT * FROM job_attempts WHERE worker_id=? AND ${holdsGpu}`)
+    .get(worker);
+}
+export function beginAttempt(db: Database.Database, job: string, worker: string) {
+  const id = randomUUID();
+  db.prepare("INSERT INTO job_attempts(id,job_id,worker_id,state) VALUES(?,?,?,'starting')").run(
+    id,
+    job,
+    worker,
+  );
+  return id;
 }

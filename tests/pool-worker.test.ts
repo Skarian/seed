@@ -14,7 +14,7 @@ import { rentalRecord, tempStudio } from './fake-pool.js';
 
 const worker = rentalRecord({ id: 'worker', worker_class: 'video', session_id: 'session' });
 const ready: WorkerStatus = {
-  protocol_version: 2,
+  protocol_version: 3,
   runtime_revision: 'seed-pool-v2',
   worker_class: 'video',
   state: 'ready',
@@ -95,7 +95,7 @@ async function fixture(
   writeFileSync(
     path.join(connectionDirectory, 'worker-connection.json'),
     JSON.stringify({
-      protocol_version: 2,
+      protocol_version: 3,
       workspace_id: 'workspace',
       worker_instance_id: 'instance',
     }),
@@ -174,7 +174,7 @@ it('does not connect or pair when the original saved worker identity is missing 
     for (const saved of [
       '{}',
       '{invalid',
-      JSON.stringify({ protocol_version: 2, workspace_id: 'workspace' }),
+      JSON.stringify({ protocol_version: 3, workspace_id: 'workspace' }),
     ]) {
       writeFileSync(file, saved);
       await expect(driver.probe(worker)).rejects.toThrow('original worker identity is unavailable');

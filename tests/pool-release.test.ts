@@ -142,7 +142,11 @@ it('Finish jobs drains already-approved work while excluding requests created af
     pending = false;
     await f.pool.tick();
     expect(f.providers.vast.destroy).not.toHaveBeenCalled();
-    f.pool.complete('existing-job');
+    f.db
+      .prepare(
+        "UPDATE job_attempts SET ended_at='now',state='succeeded' WHERE job_id='existing-job'",
+      )
+      .run();
     await f.pool.tick();
     await eventually(() => f.pool.get(w.id)!.state === 'released');
   }));
@@ -287,7 +291,7 @@ it('shows a rental with an unreadable date without changing its record or exposi
       workers: [{ id: 'odd', estimated_spend: null, elapsed_seconds: null }],
     });
     const before = structuredClone(odd),
-      view = publicWorker(odd, '2026-01-01T01:00:00.000Z', null, false);
+      view = publicWorker(odd, '2026-01-01T01:00:00.000Z', false);
     expect(odd).toEqual(before);
     expect(view).not.toHaveProperty('current_phase');
     expect(view).not.toHaveProperty('offer');

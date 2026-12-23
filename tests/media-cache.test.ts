@@ -278,21 +278,18 @@ it('keeps the original and record when a derivative unlink fails, then retries s
   }
 });
 
-it.each(['queued', 'running', 'blocked', 'needs_attention', 'cancel_requested'] as const)(
-  'protects %s job inputs from deletion',
-  async (state) => {
-    const f = fixture();
-    try {
-      await f.image('photo');
-      const prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
-      f.job('using-file', [prepared], state);
-      expect(() => removeAssetCaches(f.db, f.paths, f.jobs, ['photo'])).toThrow('still needs');
-      expect(existsSync(prepared.file)).toBe(true);
-    } finally {
-      await f.close();
-    }
-  },
-);
+it.each(['queued', 'running'] as const)('protects %s job inputs from deletion', async (state) => {
+  const f = fixture();
+  try {
+    await f.image('photo');
+    const prepared = await prepareReference(f.media, f.ref('photo'), 'source', 5);
+    f.job('using-file', [prepared], state);
+    expect(() => removeAssetCaches(f.db, f.paths, f.jobs, ['photo'])).toThrow('still needs');
+    expect(existsSync(prepared.file)).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
 
 it('protects a cancelled job until its real upload task unwinds', async () => {
   const f = fixture(),

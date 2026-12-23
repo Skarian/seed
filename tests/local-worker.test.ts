@@ -33,11 +33,12 @@ it('treats a job from a previous coordinator as interrupted without starting gen
       issue: { code: 'local_ownership_unknown', message: 'old', retryable: true },
     };
     rewrite(legacy);
+    db.prepare("UPDATE job_attempts SET state='running' WHERE job_id=?").run(id);
     const restored = new LocalWorker(db, paths, { runtime: engine });
     expect(restored.get()).toMatchObject({
       current_job_id: id,
-      interrupted: true,
-      state: 'recovering',
+
+      state: 'starting',
     });
     expect(restored.get()?.issue).toBeUndefined();
     await restored.tick();
@@ -89,12 +90,12 @@ it.each(['status', 'download'])('ignores a %s reply that settles after close', (
   }),
 );
 it('keeps a stopping engine reserved until its exit is confirmed', () =>
-  fixture(async ({ local, runtime, request, job }) => {
+  fixture(async ({ local, end, runtime, request, job }) => {
     await local.enable(true);
     const first = job();
     local.claim(first, request);
     await local.tick();
-    local.complete(first);
+    end(first);
     runtime.stop.mockResolvedValueOnce({ outcome: 'stop_pending' });
     await expect(local.sleep()).rejects.toThrow('stopping');
     expect(local.get()?.issue?.code).toBe('local_stop_pending');
@@ -108,14 +109,14 @@ it('keeps a stopping engine reserved until its exit is confirmed', () =>
     expect(local.get()?.state).toBe('sleeping');
   }));
 it('unloads through the normal stop only while no job runs', () =>
-  fixture(async ({ local, runtime, request, job }) => {
+  fixture(async ({ local, end, runtime, request, job }) => {
     await local.enable(true);
     const id = job();
     local.claim(id, request);
     await local.tick();
     await expect(local.unload()).rejects.toThrow('reserved');
     expect(runtime.stop).not.toHaveBeenCalled();
-    local.complete(id);
+    end(id);
     expect(local.get()?.state).toBe('ready');
     await local.unload();
     expect(runtime.stop).toHaveBeenCalledOnce();
@@ -123,7 +124,7 @@ it('unloads through the normal stop only while no job runs', () =>
     expect(local.get()?.idle_deadline).toBeUndefined();
   }));
 it('keeps Windows awake only while a job is assigned', () =>
-  fixture(async ({ local, runtime, request, job }) => {
+  fixture(async ({ local, end, runtime, request, job }) => {
     await local.enable(true);
     await local.tick();
     expect(runtime.keepAwake).toHaveBeenLastCalledWith(false);
@@ -131,7 +132,7 @@ it('keeps Windows awake only while a job is assigned', () =>
     local.claim(id, request);
     await local.tick();
     expect(runtime.keepAwake).toHaveBeenLastCalledWith(true);
-    local.complete(id);
+    end(id);
     await local.tick();
     expect(runtime.keepAwake).toHaveBeenLastCalledWith(false);
   }));
@@ -171,28 +172,27 @@ it('runs video LoRAs for their own route and never for image editing', () =>
     expect(claimed?.worker_class).toBe('video');
     expect(claimed?.adapter_sources?.map((item) => item.route)).toEqual(['fl']);
   }));
-it('never force-stops: cancellation keeps the job until the engine confirms its exit', () =>
+it('cancel now ends the job and blocks dispatch until exit', () =>
   fixture(async (f) => {
     await f.local.enable(true);
     const id = f.job();
     f.local.claim(id, f.request);
     await f.local.tick();
     f.runtime.stop.mockResolvedValueOnce({ outcome: 'stop_pending' });
-    const cancel = vi.fn(() => f.local.complete(id));
+    const cancel = vi.fn(() => f.end(id));
     await expect(f.local.cancelNow(cancel)).rejects.toThrow('stopping');
     expect(f.local.get()).toMatchObject({
-      current_job_id: id,
       state: 'needs_attention',
       issue: { code: 'local_stop_pending' },
     });
-    expect(cancel).not.toHaveBeenCalled();
-    await f.local.cancelNow(cancel);
     expect(cancel).toHaveBeenCalledOnce();
+    await f.local.cancelNow(cancel);
+    expect(cancel).toHaveBeenCalledTimes(2);
     expect(f.local.get()).toMatchObject({ paused: true, state: 'disabled' });
     expect(f.local.get()?.current_job_id).toBeUndefined();
   }));
-it('reserves the physical device before startup and holds it through saving', () =>
-  fixture(async ({ local, runtime, request, job, advance, db }) => {
+it('reserves before startup and releases at the idle deadline', () =>
+  fixture(async ({ local, end, runtime, request, job, advance, db }) => {
     await local.enable(true);
     const first = job(),
       second = job();
@@ -201,14 +201,14 @@ it('reserves the physical device before startup and holds it through saving', ()
     expect(runtime.start).not.toHaveBeenCalled();
     expect(local.claim(second, request)).toBeNull();
     await local.tick();
-    local.saving(first);
+
     advance(300000);
     await local.tick();
     expect(runtime.stop).not.toHaveBeenCalled();
-    expect(db.prepare("SELECT COUNT(*) n FROM job_attempts WHERE state='active'").get()).toEqual({
+    expect(db.prepare('SELECT COUNT(*) n FROM job_attempts WHERE ended_at IS NULL').get()).toEqual({
       n: 1,
     });
-    local.complete(first);
+    end(first);
     advance(20 * 60_000 - 1);
     await local.tick();
     expect(runtime.stop).not.toHaveBeenCalled();
@@ -221,7 +221,7 @@ it('reserves the physical device before startup and holds it through saving', ()
 it.each(['status', 'capabilities'])(
   'ignores a late %s response after the output releases its reservation',
   (stage) =>
-    fixture(async ({ local, status, json, request, job }) => {
+    fixture(async ({ local, end, status, json, request, job }) => {
       await local.enable(true);
       const first = job(),
         second = job();
@@ -237,8 +237,8 @@ it.each(['status', 'capabilities'])(
       else json.mockImplementationOnce(() => late.promise.then(() => capabilities));
       const polling = local.tick();
       await vi.waitFor(() => expect(stage === 'status' ? status : json).toHaveBeenCalledTimes(2));
-      local.saving(first);
-      local.complete(first);
+
+      end(first);
       const deadline = local.get()?.idle_deadline;
       late.resolve();
       await polling;
@@ -249,7 +249,7 @@ it.each(['status', 'capabilities'])(
     }),
 );
 it('ignores a late status error after the output has already completed', () =>
-  fixture(async ({ local, status, request, job }) => {
+  fixture(async ({ local, end, status, request, job }) => {
     await local.enable(true);
     const first = job();
     local.claim(first, request);
@@ -257,14 +257,14 @@ it('ignores a late status error after the output has already completed', () =>
     const late = deferred<null>();
     status.mockReturnValueOnce(late.promise);
     const polling = local.tick();
-    local.complete(first);
+    end(first);
     late.reject(Error('old request failed'));
     await polling;
     expect(local.get()).toMatchObject({ state: 'ready', ready: true });
     expect(local.get()?.issue).toBeUndefined();
   }));
 it('serves image and video from one engine without a restart', () =>
-  fixture(async ({ local, runtime, request, job }) => {
+  fixture(async ({ local, end, runtime, request, job }) => {
     await local.enable(true);
     const first = job(),
       second = job();
@@ -276,26 +276,26 @@ it('serves image and video from one engine without a restart', () =>
       output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
     };
     expect(local.claim(second, video)).toBeNull();
-    local.complete(first);
+    end(first);
     expect(local.claim(second, video)?.state).toBe('generating');
     await local.tick();
     expect(runtime.start).toHaveBeenCalledOnce();
     expect(runtime.stop).not.toHaveBeenCalled();
   }));
 it('pauses after the current output', () =>
-  fixture(async ({ local, runtime, request, job }) => {
+  fixture(async ({ local, end, runtime, request, job }) => {
     await local.enable(true);
     const first = job();
     local.claim(first, request);
     await local.tick();
     await local.pause();
     expect(runtime.stop).not.toHaveBeenCalled();
-    local.complete(first);
+    end(first);
     await local.tick();
     expect(local.get()?.state).toBe('disabled');
     expect(local.claim(job(), request)).toBeNull();
   }));
-it('keeps the assignment during brief gateway loss and requires recovery after prolonged loss', () =>
+it('stops the engine on gateway loss and backs off', () =>
   fixture(async ({ local, runtime, status, request, job, advance }) => {
     await local.enable(true);
     const id = job();
@@ -303,15 +303,11 @@ it('keeps the assignment during brief gateway loss and requires recovery after p
     await local.tick();
     status.mockResolvedValue(null);
     await local.tick();
-    advance(29000);
+    expect(runtime.stop).toHaveBeenCalledOnce();
+    advance(4999);
     await local.tick();
-    expect(local.get()?.issue).toBeUndefined();
+    expect(runtime.stop).toHaveBeenCalledOnce();
     expect(local.get()?.current_job_id).toBe(id);
-    advance(1000);
-    await local.tick();
-    expect(local.get()?.state).toBe('needs_attention');
-    expect(local.get()?.current_job_id).toBe(id);
-    expect(runtime.stop).not.toHaveBeenCalled();
   }));
 it('times only continuous preparation, so a ready engine survives a brief preparing status', () =>
   fixture(async ({ local, runtime, status, request, job, advance }) => {
@@ -343,7 +339,7 @@ it('stops an engine that never becomes ready while preserving its assignment for
     await local.tick();
     expect(runtime.stop).toHaveBeenCalledOnce();
     expect(local.get()).toMatchObject({
-      state: 'needs_attention',
+      state: 'starting',
       current_job_id: id,
       ready: false,
     });

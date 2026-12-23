@@ -106,7 +106,7 @@ for (const [workflow, role] of [
               ...health,
               workflows,
               busy: true,
-              active_job_id: w.current_job_id,
+              active_job_id: w.attempt_id,
               phase,
               activity: workerPhaseLabel(phase),
             }

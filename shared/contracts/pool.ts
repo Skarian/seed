@@ -169,7 +169,7 @@ export type PoolWorker = Static<typeof PoolWorker>;
 export const LocalWorkerState = Type.Union([
   Type.Enum(['starting', 'preparing', 'ready', 'needs_attention']),
   Working,
-  Type.Enum(['sleeping', 'disabled', 'recovering']),
+  Type.Enum(['sleeping', 'disabled']),
 ]);
 export type LocalWorkerState = Static<typeof LocalWorkerState>;
 export const LocalWorkerView = Type.Object({

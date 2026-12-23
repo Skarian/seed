@@ -12,14 +12,15 @@ import { Loras, sourceReady } from '../loras/loras.js';
 import { localExecutor } from '../pool/executors.js';
 import type { WorkerPool } from '../pool/pool.js';
 import { imageRequest, seeds } from '../requests/workflows.js';
-import { JobRecovery } from './recovery.js';
+import type { Attempt } from '../core/db.js';
 import { JobRunner } from './runner.js';
 import { busyAssets } from '../library/cache.js';
-import { assignment, JobStore, move, terminal, unavailable, type Job } from './store.js';
+import { assignment, JobStore, move, terminal, type Job } from './store.js';
 
+const storageWait = "Seed's disk is full. Waiting to save output.";
 /**
  * The job queue: submissions, scheduling onto workers and cancellation. Saved jobs live in
- * `JobStore`, a running attempt in `JobRunner` and retries of stuck jobs in `JobRecovery`.
+ * `JobStore`, a running attempt in `JobRunner`.
  */
 export class Jobs {
   readonly media: Media;
@@ -28,7 +29,7 @@ export class Jobs {
   private readonly db: Database.Database;
   private readonly store: JobStore;
   private readonly runner: JobRunner;
-  private readonly recovery: JobRecovery;
+
   private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   constructor(db: Database.Database, paths: StudioPaths, pool: WorkerPool) {
@@ -38,28 +39,25 @@ export class Jobs {
     this.loras = new Loras(paths);
     this.store = new JobStore(db, pool);
     this.runner = new JobRunner(this.store, this.media, this.loras);
-    this.recovery = new JobRecovery(this.store, this.runner);
+
     pool.bindJobs({
       pending: (w) =>
-        this.all().some(
-          (j) =>
-            j.state === 'queued' &&
-            j.request.target !== 'local' &&
-            j.worker &&
-            workerClassFor(j.request.workflow) === w.worker_class &&
-            (supportsWorkflow(w, j.request.workflow) || (!w.ready_at && !w.workflows)) &&
-            (!w.finish_before || j.created_at <= w.finish_before) &&
-            j.worker.loras.every((l) =>
-              (w.adapters_frozen ? w.installed_loras : w.requested_loras).some(
-                (i) => i.id === l.id && i.revision === l.revision,
+        this.store
+          .queued()
+          .some(
+            (j) =>
+              j.request.target !== 'local' &&
+              j.worker &&
+              workerClassFor(j.request.workflow) === w.worker_class &&
+              (supportsWorkflow(w, j.request.workflow) || (!w.ready_at && !w.workflows)) &&
+              (!w.finish_before || j.created_at <= w.finish_before) &&
+              j.worker.loras.every((l) =>
+                (w.adapters_frozen ? w.installed_loras : w.requested_loras).some(
+                  (i) => i.id === l.id && i.revision === l.revision,
+                ),
               ),
-            ),
-        ),
+          ),
       cancel: (id) => this.quitJobs(id),
-      assigned: (id) => ({
-        unknown: this.get(id)?.state === 'needs_attention',
-        recovering: this.store.task(id)?.recovery ?? false,
-      }),
     });
   }
   get = (id: string) => this.store.get(id);
@@ -70,8 +68,18 @@ export class Jobs {
     this.store.page(limit, cursor, mode);
   save = (job: Job) => this.store.save(job);
   isInFlight = (id: string) => this.store.isInFlight(id);
-  publicJob = (job: Job) => this.recovery.publicJob(job);
-  recover = (id: string) => this.recovery.recover(id);
+  publicJob(record: Job) {
+    const { attempts, losses, storage } = this.store.counts(record);
+    const { agent: _agent, retry_after: _after, queued_at: _queued, ...job } = record;
+    const {
+      graph: _graph,
+      receipt: _receipt,
+      submission: _submission,
+      ...worker
+    } = job.worker ?? {};
+    if (storage && job.state === 'running') job.waiting_reason = storageWait;
+    return { ...job, worker, attempts, retries_left: Math.max(0, 3 - losses) };
+  }
   serialize<T>(fn: () => T | Promise<T>): Promise<T> {
     const next = this.chain.then(fn);
     this.chain = next.catch(() => {});
@@ -91,22 +99,16 @@ export class Jobs {
     await this.store.tasks();
     await this.media.previews.drain();
   }
-  retrySave(id: string) {
-    const job = this.open(id);
-    if (!job?.recovery_blocked || !job.worker?.receipt)
-      throw Error('This output does not need saving again.');
-    job.recovery_blocked = false;
-    job.error = null;
-    this.save(job);
-    return job;
-  }
-  continueRequest(id: string) {
-    const job = this.open(id);
-    if (!job || job.state !== 'blocked') throw Error('This request is not waiting for action.');
-    const batch = () => this.all().filter((j) => j.submission_id === job.submission_id);
-    for (const item of batch())
-      if (item.state === 'blocked') this.store.settle(item, 'queued', null);
-    return { jobs: batch() };
+  retry(id: string) {
+    return this.db.transaction(() => {
+      const job = this.open(id);
+      if (!job || !['failed', 'cancelled'].includes(job.state))
+        throw Error('Only failed or cancelled jobs can be retried.');
+      this.db.prepare('DELETE FROM job_cancel_intents WHERE id=?').run(id);
+      job.retry_after = this.store.counts(job).last;
+      this.store.requeue(job);
+      return this.publicJob(job);
+    })();
   }
   async submit(raw: unknown, key: string) {
     return this.db.transaction((await this.prepareSubmission(raw, key)).commit)();
@@ -197,8 +199,8 @@ export class Jobs {
         const job = this.get(id);
         if (!job || terminal.includes(job.state)) continue;
         this.db.prepare('INSERT OR IGNORE INTO job_cancel_intents VALUES (?)').run(id);
-        move(job, ['queued', 'blocked'].includes(job.state) ? 'cancelled' : 'cancel_requested');
-        job.recovery_blocked = false;
+        move(job, 'cancelled');
+        this.store.uploads.get(job.id)?.abort();
         this.save(job);
       }
     })();
@@ -218,92 +220,65 @@ export class Jobs {
       workerId
         ? j.worker?.id === workerId
         : j.request.target !== 'local' && (!j.worker?.id || local !== j.worker.id);
-    for (const job of this.all().filter((j) => !terminal.includes(j.state) && quits(j))) {
-      if (job.worker) job.worker.quit_now = true;
-      job.error = 'Cancelled when the worker was terminated. Unsaved output may be unavailable.';
-      this.store.settle(job, 'cancelled', undefined, true);
-    }
+    this.db.transaction(() => {
+      this.stopJobs(
+        this.store
+          .queued()
+          .filter(quits)
+          .map((j) => j.id),
+      );
+      for (const a of this.store.openAttempts()) {
+        const job = this.get(a.job_id);
+        if (!job || !(workerId ? a.worker_id === workerId : a.worker_id !== local)) continue;
+        this.stopJobs([job.id]);
+        this.store.change(job, a, 'cancelled');
+      }
+    })();
   }
   async tick() {
     if (!this.store.stopped) await this.reconcile(true);
   }
   async reconcile(background = false) {
-    for (const job of this.all()) {
-      if (!job.worker || this.isInFlight(job.id) || job.recovery_blocked || job.worker.quit_now)
-        continue;
-      if (terminal.includes(job.state) && (!job.worker.receipt || job.worker.acknowledged))
-        continue;
-      this.step(job);
-      const task = this.store.task(job.id)?.task;
-      if (task && !background) await task;
+    const active = this.store.openAttempts();
+    for (const a of active) this.step(a);
+    const saving = active.some((a) => a.state === 'saving' && a.reason === 'storage');
+    const held = new Set(active.map((a) => a.job_id));
+    for (const job of this.store.queued()) {
+      if (!job.worker || held.has(job.id) || this.isInFlight(job.id)) continue;
+      const attempt = saving ? null : this.db.transaction(() => this.assign(job))();
+      if (attempt) this.step(attempt);
+      else {
+        const reason = saving ? storageWait : this.waitingReason(job);
+        if (reason !== job.waiting_reason) {
+          job.waiting_reason = reason;
+          this.save(job);
+        }
+      }
     }
     if (!background) await this.store.tasks();
   }
-  /** Moves one job forward. Work that waits on its worker starts as a tracked task. */
-  private step(job: Job) {
-    const assigned = assignment(job);
-    if (job.state === 'queued' && !this.assign(job)) return;
-    const worker = assigned.id ? this.pool.executor(assigned.id) : null;
-    if (!worker) {
-      job.error =
-        'The assigned worker record is missing. This request will not be submitted again automatically.';
-      this.store.settle(job, 'needs_attention');
-      return;
-    }
-    const unsent = !assigned.submitted && !job.submission_pending,
-      local = this.pool.local;
-    if (localExecutor(worker)) {
-      if (local && this.store.cancelled(job.id) && unsent && !worker.interrupted) {
-        void this.store.track(job.id, async () => {
-          await local.cancelPreparation(job.id);
-          this.store.settle(job, 'cancelled', null, true);
-        });
-        return;
-      }
-      if (worker.issue) {
-        if (worker.issue.code === 'local_adapter_failed' && unsent)
-          assigned.local_preparation_blocked = true;
-        this.store.settle(job, 'needs_attention', worker.issue.message);
-        return;
-      }
-      if (assigned.local_preparation_blocked && unsent) {
-        delete assigned.local_preparation_blocked;
-        this.store.settle(job, 'uploading', null);
-      }
-    }
-    if (worker.state === 'released') {
-      if (terminal.includes(job.state)) this.pool.complete(job.id);
-      else {
-        job.error =
-          'The worker rental ended before this output was saved. Submit a new request to try again.';
-        this.store.settle(job, 'failed', undefined, true);
-      }
-      return;
-    }
-    if (unavailable(worker)) this.store.refreshProgress(job);
-    else void this.store.track(job.id, () => this.runner.execute(job, worker));
+  private step(a: Attempt) {
+    if (this.isInFlight(a.job_id)) return;
+    const job = this.get(a.job_id);
+    if (job) void this.store.track(job.id, () => this.runner.execute(job, a));
   }
-  /** Claims a worker for a queued job, or records why it is still waiting. */
   private assign(job: Job) {
-    const assigned = assignment(job),
-      w =
-        this.pool.assignedExecutor(job.id) ??
-        this.pool.claimExecutor(job.id, job.request, assigned.loras, job.created_at);
-    if (!w) {
-      job.waiting_reason = this.waitingReason(job);
-      this.save(job);
-      return false;
-    }
+    const assigned = assignment(job);
+    const w = this.pool.claimExecutor(job.id, job.request, assigned.loras, job.created_at);
+    if (!w) return null;
+    const a = this.db
+      .prepare<[string], Attempt>('SELECT * FROM job_attempts WHERE job_id=? AND ended_at IS NULL')
+      .get(job.id);
+    if (!a) throw Error('Missing attempt.');
     assigned.id = w.id;
     assigned.executor = localExecutor(w) ? 'local' : 'cloud';
     assigned.profile = executionProfile(job.request);
-    if (localExecutor(w)) {
-      assigned.runtime_revision = w.runtime_revision;
-      assigned.execution_id = w.attempt_id;
-    }
+    if (localExecutor(w)) assigned.runtime_revision = w.runtime_revision;
+    job.current_attempt_id = a.id;
     delete job.waiting_reason;
-    this.store.settle(job, 'uploading');
-    return true;
+    move(job, 'running');
+    this.save(job);
+    return a;
   }
   private waitingReason(job: Job) {
     const local = this.pool.local,
@@ -311,6 +286,8 @@ export class Jobs {
       loras = assignment(job).loras.length,
       { target, workflow } = job.request;
     if (target !== 'cloud' && localWorker?.enabled && local?.supports(job.request)) {
+      if (!local?.gate.healthy(localWorker.id))
+        return 'This PC is offline. Waiting for it to reconnect.';
       if (localWorker.issue) return 'This PC needs attention. Open Workers to review its status.';
       if (localWorker.paused) return 'Resume This PC in Workers to run this request.';
       return loras
@@ -321,6 +298,17 @@ export class Jobs {
       return localWorker?.enabled
         ? 'These settings are unavailable on This PC. Check the workflow, output settings, and selected LoRA sources in Admin.'
         : 'Enable and set up This PC in Workers to run this request locally.';
+    if (
+      this.pool
+        .all()
+        .some(
+          (w) =>
+            w.state !== 'released' &&
+            w.worker_class === workerClassFor(workflow) &&
+            !this.pool.gate.healthy(w.id),
+        )
+    )
+      return 'The compatible worker is offline. Waiting for it to reconnect.';
     if (loras)
       return 'Waiting for a ready worker with the selected LoRAs. Start a new worker to include recently added adapters.';
     return workflow === 'image-to-image'

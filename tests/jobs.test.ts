@@ -79,9 +79,9 @@ it('retries local saving without generating a second output', () =>
     f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
     const job = await f.one('save-retry-fixture');
     await f.settle();
-    expect(f.jobs.get(job!.id)!.recovery_blocked).toBe(true);
+    expect(f.jobs.get(job!.id)?.state).toBe('running');
     expect(f.worker.acknowledge).not.toHaveBeenCalled();
-    f.jobs.retrySave(job!.id);
+    f.advance(5000);
     await f.settle();
     expect(f.jobs.get(job!.id)!.state).toBe('completed');
     expect(f.worker.submit).toHaveBeenCalledTimes(1);
@@ -118,7 +118,8 @@ it('recovers an accepted submission after restart using its durable receipt with
     });
     const job = await f.one('restart-receipt-fixture');
     await f.jobs.reconcile();
-    expect(f.jobs.get(job!.id)!.submission_pending).toBe(true);
+    expect(f.jobs.get(job!.id)?.state).toBe('running');
+    f.advance(5000);
     await f.restart(async (restarted) => {
       for (let i = 0; i < 4; i++) await restarted.reconcile();
       expect(restarted.get(job!.id)!.state).toBe('completed');
@@ -168,19 +169,20 @@ it('executes image and video work concurrently in separate worker classes', () =
     );
   }));
 
-it('recovers a durable claim when the process stopped before the job snapshot recorded its worker', () =>
+it('commits the job snapshot and reservation together', () =>
   fixture(async (f) => {
     await f.ready('image', 2);
     const job = await f.one('claim-crash-fixture');
-    const claimed = f.pool.claim(job!.id, 'image', [], job!.created_at)!;
-    expect(f.jobs.get(job!.id)!.worker!.id).toBeUndefined();
+    await f.jobs.reconcile(true);
+    const claimed = f.pool.assigned(job!.id);
+    expect(f.jobs.get(job!.id)?.worker?.id).toBe(claimed?.id);
     await f.settle();
     expect(f.jobs.get(job!.id)!.state).toBe('completed');
     expect(f.worker.submit).toHaveBeenCalledTimes(1);
-    expect(f.worker.submit.mock.calls[0]![0].id).toBe(claimed.id);
+    expect(f.worker.submit.mock.calls[0]![0].id).toBe(claimed?.id);
     expect(f.attempts(job!.id)).toBe(1);
   }));
-it('Finish jobs retains its rental until local saving and worker acknowledgement both finish', () =>
+it('Finish jobs waits for saving but never waits for acknowledgement', () =>
   fixture(async (f) => {
     await f.ready();
     const download = gate(),
@@ -200,14 +202,13 @@ it('Finish jobs retains its rental until local saving and worker acknowledgement
       await eventually(() => f.worker.download.mock.calls.length === 1);
       await f.pool.action(worker.id, 'finish');
       await f.pool.tick();
-      expect(f.jobs.get(job!.id)!.state).toBe('copying');
+      expect(f.jobs.get(job!.id)!.state).toBe('running');
       expect(f.providers.vast.destroy).not.toHaveBeenCalled();
       download.release();
       await eventually(() => f.worker.acknowledge.mock.calls.length === 1);
       await f.pool.tick();
       expect(f.jobs.get(job!.id)!.state).toBe('completed');
-      expect(f.pool.get(worker.id)!.current_job_id).toBe(job!.id);
-      expect(f.providers.vast.destroy).not.toHaveBeenCalled();
+      expect(f.pool.get(worker.id)?.current_job_id).toBeUndefined();
       ack.release();
       await f.settle();
       await f.pool.tick();
@@ -236,7 +237,6 @@ it('Quit now during submission releases immediately and a late response cannot r
       expect(f.jobs.get(job!.id)).toMatchObject({
         state: 'cancelled',
         outputs: [],
-        worker: { quit_now: true },
       });
       expect(f.worker.download).not.toHaveBeenCalled();
       expect(f.worker.acknowledge).not.toHaveBeenCalled();
@@ -261,10 +261,9 @@ it('Quit now during saving preserves cancellation when a late download arrives',
       expect(f.jobs.get(job!.id)).toMatchObject({
         state: 'cancelled',
         outputs: [],
-        worker: { quit_now: true },
       });
       expect(f.jobs.media.get(job!.id + '-0')).toBeNull();
-      expect(f.worker.acknowledge).not.toHaveBeenCalled();
+      expect(f.worker.acknowledge).toHaveBeenCalledOnce();
     } finally {
       held.release();
     }
@@ -278,7 +277,7 @@ it('accepted cancellation during saving never publishes the late output', () =>
     try {
       await f.jobs.reconcile(true);
       await eventually(() => f.worker.download.mock.calls.length === 1);
-      expect(f.jobs.cancel(job!.id).state).toBe('cancel_requested');
+      expect(f.jobs.cancel(job!.id).state).toBe('cancelled');
       held.release();
       await f.settle();
       expect(f.jobs.get(job!.id)).toMatchObject({ state: 'cancelled', outputs: [] });
@@ -322,13 +321,12 @@ it('cancellation releases a save-blocked request without requiring Retry saving'
     f.worker.download.mockRejectedValueOnce(Object.assign(Error('disk full'), { code: 'ENOSPC' }));
     const job = await f.one('cancel-blocked-save-fixture');
     await f.settle();
-    expect(f.jobs.get(job!.id)!.recovery_blocked).toBe(true);
+    expect(f.jobs.get(job!.id)?.state).toBe('running');
     f.jobs.cancel(job!.id);
     await f.settle();
     expect(f.jobs.get(job!.id)).toMatchObject({
       state: 'cancelled',
       outputs: [],
-      recovery_blocked: false,
     });
     expect(f.worker.download).toHaveBeenCalledTimes(1);
     expect(f.worker.acknowledge).toHaveBeenCalledTimes(1);
@@ -354,7 +352,6 @@ it('retains accepted cancellation across restart when terminal acknowledgement w
         expect(restarted.get(job!.id)).toMatchObject({
           state: 'cancelled',
           outputs: [],
-          worker: { acknowledged: true },
         });
         expect(f.worker.submit).toHaveBeenCalledTimes(1);
         expect(f.worker.download).toHaveBeenCalledTimes(1);

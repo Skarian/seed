@@ -192,8 +192,9 @@ export async function createApp(options: {
     };
     const pool = new WorkerPool(db, new Loras(paths), dependencies, diagnostics);
     const localSetup = options.localSetup ?? new LocalSetup(paths);
-    if (!options.poolDependencies || options.localRuntime)
-      pool.local = new LocalWorker(db, paths, { diagnostics, runtime: options.localRuntime });
+    const runtime = options.localRuntime;
+    if (!options.poolDependencies || runtime)
+      pool.local = new LocalWorker(db, paths, { diagnostics, runtime, localSetup });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
     const activity = new Activity(paths);
@@ -286,6 +287,8 @@ export async function createApp(options: {
       // Every shutdown stage runs even if another fails. Diagnostics never throw.
       const attempt = (stage: string, close: () => Promise<unknown>) =>
         close().catch(() => record('close.incomplete', { stage }));
+      // Stop dispatch before /studio/stop interrupts the local engine.
+      const jobsClosed = attempt('jobs', () => jobs.close());
       await Promise.all([
         attempt('local', () => pool.local?.close() ?? Promise.resolve()),
         attempt('background_0', () => localSetup.close()),
@@ -293,7 +296,7 @@ export async function createApp(options: {
         attempt('background_2', () => chats.close()),
       ]);
       await attempt('cloud', () => pool.close({ skipLocal: true }));
-      await attempt('jobs', () => jobs.close());
+      await jobsClosed;
     });
     app.addHook('onClose', async () => {
       await jobs.media.close();

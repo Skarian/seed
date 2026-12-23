@@ -1,5 +1,6 @@
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePaths, prepareStorage } from '../server/core/storage.js';
 import { openDatabase } from '../server/core/db.js';
@@ -48,7 +49,7 @@ describe('persistent local storage', () => {
         },
       ]);
       expect(reopened.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get()).toEqual({
-        count: 1,
+        count: 2,
       });
       expect(reopened.pragma('synchronous', { simple: true })).toBe(2);
     } finally {
@@ -157,7 +158,7 @@ describe('records saved by older versions', () => {
       db = openDatabase(paths.data),
       jobs = new Jobs(db, paths, fakePool(db, paths).pool);
     // The worker's whole job record, as the transport returned it. Its empty output was
-    // refused at download, so the job kept its receipt and waits for Retry save.
+    // refused at download, so the job kept its receipt.
     const manifest = {
       job_id: 'r',
       workspace_id: 'w',
@@ -178,18 +179,18 @@ describe('records saved by older versions', () => {
     const job = savedJob('r', 'image-768', '1');
     const saved = {
       ...job,
-      state: 'copying',
-      recovery_blocked: true,
+      state: 'running',
+
       worker: { ...job.worker, id: 'w1', submitted: true, acknowledged: false, receipt },
     };
-    db.prepare("INSERT INTO jobs VALUES ('r','text-to-image','copying',?,'c','u','r',0)").run(
+    db.prepare("INSERT INTO jobs VALUES ('r','text-to-image','running',?,'c','u','r',0)").run(
       JSON.stringify(saved),
     );
     expect(jobs.get('r')).toMatchObject({
-      state: 'copying',
+      state: 'running',
       worker: { receipt: { manifest_digest: 'd'.repeat(64) } },
     });
-    expect(jobs.retrySave('r').recovery_blocked).toBe(false);
+
     await jobs.close();
     db.close();
   });
@@ -218,4 +219,28 @@ describe('records saved by older versions', () => {
     ]);
     expect(new LoraImports(paths, loras).list('sfw').map((job) => job.id)).toEqual(['i1']);
   });
+});
+it('creates the current schema for a new database and refuses older or newer schemas', () => {
+  const fresh = fixture().data;
+  const db = openDatabase(fresh);
+  try {
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toEqual({ v: 12 });
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='sequences'").get()).toBe(
+      undefined,
+    );
+  } finally {
+    db.close();
+  }
+  expect(existsSync(path.join(fresh, 'studio-before-v11.sqlite'))).toBe(false);
+  expect(existsSync(path.join(fresh, 'studio-before-v12.sqlite'))).toBe(false);
+  for (const version of [9, 13]) {
+    const data = fixture().data;
+    const old = new Database(path.join(data, 'studio.sqlite'));
+    old.exec(
+      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)',
+    );
+    old.prepare('INSERT INTO schema_migrations VALUES (?,?)').run(version, 't');
+    old.close();
+    expect(() => openDatabase(data)).toThrow('another Seed schema');
+  }
 });
