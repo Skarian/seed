@@ -8,11 +8,11 @@ image previews, display prompt text, or request either from another agent.
 Use metadata only: job IDs and states, timing and resource measurements, download
 progress, hashes, sizes, and technical errors that do not contain prompt text.
 Prefer endpoints and diagnostic exports that omit private content at the source.
-For live debugging, run `npm run diagnose -- --profile C:/Services/Seed/profile --since 2h`
-from a worktree with dependencies installed. Use the actual profile directory.
-Never query snapshot or chat JSON by hand or inspect raw logs. The report uses
-fixed error descriptions and estimates local engine launches from log creation
-times without reading log contents.
+For live debugging, run `npm run diagnose -- --profile C:/Services/Seed/profile --since 2h`.
+It is read-only and safe to run in the live checkout. Never query snapshot or
+chat JSON by hand or inspect raw logs. The report uses fixed error descriptions
+and estimates local engine launches from log creation times without reading log
+contents.
 Tests may use agent-authored synthetic fixtures that contain no user content.
 
 ## Synthetic test instances are exempt
