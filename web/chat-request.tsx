@@ -217,7 +217,7 @@ export function BranchAttachment({
           onClose={() => setDetails(false)}
         >
           <RequestSummary
-            request={{ ...request, count: branch.jobs.length }}
+            request={request}
             seed={branch.fresh ? 'Random' : branch.jobs.map((job) => job.seed).join(', ')}
             inputs={first.input_snapshot}
           />
