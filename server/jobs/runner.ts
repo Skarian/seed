@@ -1,4 +1,5 @@
 // Runs one job on its worker: upload, submit, follow the receipt and save the output.
+import { jobErrors } from './messages.js';
 import { saveAgentFile } from './agent-files.js';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -54,8 +55,7 @@ export class JobRunner {
         if (record?.manifest) return await this.advance(job, worker, record);
         if (this.store.cancelled(job.id) || worker.quit_mode === 'now')
           return this.store.settle(job, 'cancelled', null, true);
-        job.error =
-          'The local engine was interrupted. Saved output recovery was checked. Retry on This PC when you are ready; generation will not restart automatically.';
+        job.error = jobErrors.localInterrupted;
         return this.store.settle(job, 'needs_attention');
       }
       if (job.state === 'uploading' && !assignment(job).submitted && !job.submission_pending)
@@ -72,16 +72,12 @@ export class JobRunner {
     if (this.retained(job, error)) return this.store.save(job);
     if (localExecutor(worker) && worker.interrupted) {
       move(job, 'needs_attention');
-      job.error =
-        'Local recovery needs attention. Check the worker card for This PC and retry recovery.';
+      job.error = jobErrors.localRecovery;
     } else if (job.submission_pending) {
       move(job, 'needs_attention');
-      job.error =
-        'The worker has not confirmed this submission. Seed will check its receipt without generating it twice.';
+      job.error = jobErrors.unconfirmed;
     } else {
-      job.error = localExecutor(worker)
-        ? 'Cannot reach This PC. Check its worker card for recovery options.'
-        : 'Cannot reach the assigned worker. Reconnect it or quit the rental; no replacement worker will be rented automatically.';
+      job.error = localExecutor(worker) ? jobErrors.localUnreachable : jobErrors.unreachable;
     }
     this.store.save(job);
   }
@@ -89,8 +85,7 @@ export class JobRunner {
   retained(job: Job, error: unknown) {
     if (job.worker?.receipt?.manifest?.state !== 'completed') return false;
     job.recovery_blocked = actionableTransfer(error);
-    job.error =
-      'The output is retained on the worker. Retry saving after checking local storage or reconnecting.';
+    job.error = jobErrors.retained;
     return true;
   }
   submission(job: Job) {
@@ -133,8 +128,7 @@ export class JobRunner {
         !(await driver.receipt(attempt))
       ) {
         job.submission_pending = false;
-        job.error =
-          'The worker rejected these settings before generation. Review the request and worker version.';
+        job.error = jobErrors.rejected;
         return this.store.settle(job, 'failed', undefined, true);
       }
       throw error;
@@ -157,8 +151,7 @@ export class JobRunner {
     if (this.store.cancelled(job.id) && !terminal.includes(job.state)) await driver.cancel(attempt);
     const record = found ?? assignment(job).receipt ?? (await driver.receipt(attempt));
     if (!record) {
-      job.error =
-        'The worker has no receipt for this request. Retry checks the worker and safely resubmits the original request if needed.';
+      job.error = jobErrors.missingReceipt;
       return this.store.settle(job, 'needs_attention');
     }
     assignment(job).submitted = true;
@@ -191,8 +184,7 @@ export class JobRunner {
       return false;
     if (w.quit_mode === 'now') return false;
     assignment(job).interruption = 'engine_interrupted';
-    job.error =
-      'The local engine stopped without a cancellation request. The prior attempt and any output files are preserved. Retry on This PC after recovery.';
+    job.error = jobErrors.localStopped;
     this.store.settle(job, 'needs_attention');
     return true;
   }
@@ -212,14 +204,12 @@ export class JobRunner {
         ? (await driver.probe()).session_id
         : engineSession;
     if (accepted && session === null && !assignment(job).interruption) {
-      job.error =
-        'The worker has a receipt, but its engine is not ready. View the worker while Seed continues checking for a result.';
+      job.error = jobErrors.engineNotReady;
       return this.store.settle(job, 'needs_attention');
     }
     if (assignment(job).interruption || (session && accepted && session !== accepted)) {
       assignment(job).interruption = 'engine_interrupted';
-      job.error =
-        'The worker restarted after accepting this request, before saving a result. Automatic replay is unsafe; view the worker to reconnect or quit.';
+      job.error = jobErrors.restarted;
       return this.store.settle(job, 'needs_attention');
     }
     move(job, this.store.cancelled(job.id) ? 'cancel_requested' : 'running');
@@ -249,9 +239,7 @@ export class JobRunner {
               : 'unknown',
         },
       });
-    job.error = failed
-      ? 'The worker could not generate this output. Review the request or reconnect the worker.'
-      : null;
+    job.error = failed ? jobErrors.generationFailed : null;
     this.store.save(job);
   }
   private outputFile(job: Job) {
