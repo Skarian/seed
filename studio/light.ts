@@ -111,7 +111,7 @@ export function studioShader(shader: import('three').WebGLProgramParametersWithU
   const physical = ShaderChunk.lights_physical_pars_fragment.replace(
     'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
     `float incident = dot(geometryNormal, directLight.direction);
-     float energy = (incident + sqrt(incident * incident + 0.18)) * 0.478;
+     float energy = (incident + sqrt(incident * incident + 0.03)) * 0.496;
      reflectedLight.directDiffuse += energy * directLight.color * BRDF_Lambert(material.diffuseColor);`,
   );
   shader.fragmentShader = shader.fragmentShader.replace(
@@ -140,8 +140,7 @@ export function studioShader(shader: import('three').WebGLProgramParametersWithU
   );
 }
 
-// Fitted training wear, drawn per pixel from the resting body coordinates so
-// the edges stay sharp on every build and move with the skin.
+// Training wear is drawn per pixel from the pattern in tissue.ts.
 export function dress(material: import('three').Material) {
   const wear = { value: new Vector2() };
   material.userData.wear = wear;
@@ -149,20 +148,20 @@ export function dress(material: import('three').Material) {
     studioShader(shader);
     shader.uniforms.wear = wear;
     shader.vertexShader =
-      'attribute vec3 chart;\nvarying vec3 vChart;\n' +
+      'attribute vec3 fit;\nvarying vec3 vFit;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\n vChart = chart;',
+        '#include <begin_vertex>\n vFit = fit;',
       );
     shader.fragmentShader =
       `uniform vec2 wear;
-varying vec3 vChart;
+varying vec3 vFit;
 float cloth() {
-  float x = abs(vChart.x), y = vChart.y, front = smoothstep(-.03, .03, vChart.z);
-  float shorts = min(min(.07 - y, y + .2 + .25 * (x - .1)), .27 - x);
-  float neck = (length(vec2(x / .072, (y - .53) / mix(.075, .135, front))) - 1.) * .072;
-  float arm = (length(vec2((x - .215) / .095, (y - .46) / .15)) - 1.) * .095;
-  float top = min(min(min(y - .235, neck), arm), min(.2 - x, .62 - y));
+  float x = abs(vFit.x), y = vFit.y, front = smoothstep(-.03, .03, vFit.z);
+  float shorts = min(.43 - x, min(.05 - .03 * front * exp(-pow(x / .15, 2.)) - y, y + .185));
+  float scoop = mix(.45, .392, front) + .16 * pow(x / .088, 2.6);
+  float arm = mix(.24, .124, smoothstep(.28, .47, y)) - x;
+  float top = min(min(y - .235, .6 - y), min(max(scoop - y, x - .088), arm));
   return max(mix(-1., shorts, wear.y), mix(-1., top, wear.x));
 }
 ` +
@@ -172,7 +171,7 @@ float cloth() {
           `#include <color_fragment>
   float seam = cloth(), edge = fwidth(seam);
   float worn = smoothstep(-edge, edge, seam);
-  vec3 fabric = vec3(.052, .06, .078) * vColor * mix(.72, 1., smoothstep(.004, .0065, seam));
+  vec3 fabric = vec3(.075, .1, .165) * vColor * mix(.72, 1., smoothstep(.004, .0065, seam));
   diffuseColor.rgb = mix(diffuseColor.rgb, fabric, worn);`,
         )
         .replace(

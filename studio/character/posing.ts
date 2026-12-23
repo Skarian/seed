@@ -106,6 +106,7 @@ export function prepareCharacter(asset: Asset, settings: Shape) {
     scale,
     floor: lo,
     standingHeads: 0,
+    pattern: new Float32Array(asset.chart.length),
     relief: new Float32Array(asset.chart.length / 3),
     chestProfile: new Float32Array(asset.chart.length),
     chestLoft,
@@ -387,23 +388,33 @@ export function handPose(rig: Rig, pose: Pose, side: string, preset: string) {
   let out = pose;
   const choices: Record<string, number[]> = {
     open: [0, 0, 0, 0, 0],
-    hanging: [0.1, 0.12, 0.17, 0.22, 0.26],
+    hanging: [0.08, 0.06, 0.09, 0.12, 0.15],
     relaxed: [0.15, 0.2, 0.28, 0.34, 0.4],
     fist: [0.38, 0.72, 0.74, 0.75, 0.76],
     point: [0.34, 0, 0.69, 0.73, 0.75],
   };
   const curls = choices[preset];
-  for (let f = 1; f <= 5; f++) out = setFingerCurl(rig, out, side, f, curls[f - 1]);
+  // A resting hand gathers its fingers. The rig's neutral hand is spread.
+  const gather = preset === 'hanging' || preset === 'relaxed' ? [-14, -12, -1, 5, 6] : [];
+  for (let f = 1; f <= 5; f++)
+    out = setFingerCurl(rig, out, side, f, curls[f - 1], gather.at(f - 1));
   return out;
 }
-export function setFingerCurl(rig: Rig, pose: Pose, side: string, finger: number, value: number) {
+export function setFingerCurl(
+  rig: Rig,
+  pose: Pose,
+  side: string,
+  finger: number,
+  value: number,
+  gather = 0,
+) {
   let out = pose;
   for (let j = 1; j <= 3; j++) {
     const key = `finger${finger}-${j}.${side}`,
       angles = rig.angles(out, key);
     angles[0] = value * (finger === 1 ? [35, 50, 60] : [63, 85, 55])[j - 1];
     angles[1] = 0;
-    angles[2] = 0;
+    angles[2] = j === 1 ? gather : 0;
     out = rig.setAngles(out, key, angles, false);
   }
   return out;

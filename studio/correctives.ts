@@ -1,19 +1,14 @@
-import { reliefMap } from './relief.ts';
+import { reliefHeights } from './character/form.ts';
 import { relaxSkin } from './strain.ts';
 import { Vector3, Quaternion } from 'three';
 import type { Prepared, Rig, Shape } from './types.ts';
 
 export const trial = { joints: false, contact: false, compare: false };
-const reliefCache = new WeakMap<Float32Array, ReturnType<typeof reliefMap>>();
 const restAreas = new WeakMap<Prepared, Float32Array>();
 export function bindAreas(body: Prepared, v: Float32Array) {
   const { chart, arrays } = body.asset;
-  let relief = reliefCache.get(chart);
-  if (!relief) {
-    relief = reliefMap(chart, Uint32Array.from(arrays.triangles));
-    reliefCache.set(chart, relief);
-  }
-  relief(v, body.model.settings, body.relief);
+  const heights = reliefHeights(body.asset.form)(body.model.settings);
+  for (let i = 0; i < body.relief.length; i++) body.relief[i] = Math.max(0, heights[i]);
   if (!trial.joints && !trial.compare) return;
   const { triangles } = arrays;
   const rows: number[] = [];

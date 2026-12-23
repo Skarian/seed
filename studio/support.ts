@@ -1,5 +1,4 @@
 import { surface } from './surface.ts';
-import { reliefScale, thighRelief, kneeRelief } from './leg-relief.ts';
 import { smoothFolds } from './folds.ts';
 import { relaxSkin } from './strain.ts';
 import type { Rig, Pose, Shape } from './types.ts';
@@ -232,19 +231,10 @@ export function palmOnThigh(rig: Rig, pose: Pose, v: Float32Array) {
   const flat = flattenHand(rig, placed, 'L', forward, new Vector3(-0.27, -1, 0).normalize());
   const { vertices } = evaluatePose(prepared, flat);
   const thigh: number[] = [];
-  const force = reliefScale(prepared.model.settings);
-  const c = prepared.asset.chart;
-  const shape = prepared.model.settings;
-  const bone = size * (1 - 0.45 * shape.weight - 0.28 * shape.adipose);
   for (const [i, n] of prepared.asset.dominant.entries()) {
     if (n.endsWith('L') && /^(upperleg|lowerleg)/.test(n) && v[i * 3 + 2] > knee.z - 0.24 * size) {
       const j = i * 3;
-      thigh.push(
-        j,
-        v[j + 1] +
-          force * thighRelief(c[j], c[j + 1], c[j + 2]) +
-          bone * kneeRelief(c[j], c[j + 1], c[j + 2]),
-      );
+      thigh.push(j, v[j + 1] + prepared.relief[i]);
     }
   }
   let gap = 0.016 * size;
@@ -320,15 +310,17 @@ export function palmOnBelly(rig: Rig, pose: Pose, mask: Float32Array, shape: Sha
         hand[3 * j + 1] - vertices[i + 1],
         hand[3 * j + 2] - vertices[i + 2],
       );
-      gap = Math.min(gap, p.dot(front) + (p.dot(up) ** 2 + p.dot(across) ** 2) / (0.092 * size));
+      gap = Math.min(
+        gap,
+        p.dot(front) +
+          (p.dot(up) ** 2 + p.dot(across) ** 2) / (0.092 * size) -
+          prepared.relief[i / 3],
+      );
     }
   }
   target.addScaledVector(
     front,
-    Math.min(
-      0.07 * size,
-      -gap + (0.002 + 0.004 * shape.maturity + 0.005 * reliefScale(shape)) * size,
-    ),
+    Math.min(0.07 * size, -gap + (0.002 + 0.004 * shape.maturity) * size),
   );
   return rig.reach(flat, key, target, pole);
 }

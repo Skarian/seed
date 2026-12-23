@@ -27,7 +27,7 @@ const asset = unpack(
     new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).arrayBuffer(),
 );
-const sub = subdivision(asset.arrays.triangles, asset.chart);
+const sub = subdivision(asset);
 const stage = $('#stage'),
   panel = $('#render'),
   cut = $('#cut'),

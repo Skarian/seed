@@ -530,8 +530,8 @@ export function fitNavel(v: Float32Array, chart: Float32Array, scale: number) {
   // Compensate for a convex wall bowing outward across the local rim.
   const bow = Math.max(0, -0.024 * (controls[3].dot(normal) + controls[5].dot(normal)));
   const depth = Math.min(
-    0.008 * scale + 0.9 * bow,
-    0.0115 * scale,
+    0.011 * scale + 0.9 * bow,
+    0.015 * scale,
     0.18 * controls[1].length(),
     0.21 * controls[2].length(),
   );

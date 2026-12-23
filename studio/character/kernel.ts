@@ -1,3 +1,4 @@
+import { shapeSkin, unpackForm } from './form.ts';
 import { tissueChart, fitTissue, fingerWeights } from '../tissue.ts';
 import type { Asset, Model, Pose, Shape } from '../types.ts';
 // Browser/Node adapter for NAVER Anny, Apache-2.0. See THIRD_PARTY.md.
@@ -22,6 +23,13 @@ export function unpack(meta: typeof import('./anny.json'), buffer: ArrayBuffer) 
   if (buffer.byteLength !== meta.byteLength)
     throw new Error('Character data is incomplete. Reload to try again.');
   const arrays: Record<string, Float32Array | Uint32Array> = {};
+  const learned = (name: 'skin' | 'relief') => {
+    const { offset, length, slots, points } = meta.form.sections[name];
+    return {
+      data: new Int16Array(buffer, offset, length),
+      slots: new Uint32Array(buffer, slots, points),
+    };
+  };
   for (const [name, section] of Object.entries(meta.sections)) {
     const Type = section.type === '<u4' ? Uint32Array : Float32Array;
     arrays[name] = new Type(buffer, section.offset, section.length);
@@ -59,6 +67,7 @@ export function unpack(meta: typeof import('./anny.json'), buffer: ArrayBuffer) 
   return {
     meta,
     chart: tissueChart(meta, arrays),
+    form: unpackForm(meta.form, { skin: learned('skin'), relief: learned('relief') }),
     sculpt: sculptFields(meta, arrays, adjacent, pairs),
     arrays,
     dominant,
@@ -280,6 +289,7 @@ export function createRestModel(asset: Asset, input: Shape) {
     for (let i = 0; i < field.length; i += 2) vertices[field[i]] += field[i + 1] * s[key];
   }
   fitTissue(asset, vertices, heads, s);
+  shapeSkin(asset.form, vertices, s);
   const rest: Matrix4[] = [],
     inverse: Matrix4[] = [],
     reference: Matrix4[] = [],

@@ -199,17 +199,17 @@ export class Stage {
     this.controls.maxPolarAngle = Math.PI * 0.82;
     this.controls.update();
     this.controls.addEventListener('change', redraw);
-    this.subdivision = subdivision(asset.arrays.triangles, asset.chart);
+    this.subdivision = subdivision(asset);
     const geometry = new T.BufferGeometry();
     geometry.setIndex(new T.BufferAttribute(this.subdivision.triangles, 1));
     geometry.setAttribute('position', new T.BufferAttribute(this.subdivision.positions, 3));
     this.figure = new T.Mesh(
       geometry,
-      new T.MeshStandardMaterial({ color: colors.Porcelain, roughness: 0.76, vertexColors: true }),
+      new T.MeshStandardMaterial({ color: colors.Porcelain, roughness: 0.58, vertexColors: true }),
     );
     this.wear = [dress(this.figure.material)];
     this.subdivision.update(asset.chart);
-    geometry.setAttribute('chart', new T.BufferAttribute(this.subdivision.positions.slice(), 3));
+    geometry.setAttribute('fit', new T.BufferAttribute(this.subdivision.positions.slice(), 3));
     geometry.setAttribute(
       'color',
       new T.BufferAttribute(new Float32Array(this.subdivision.positions.length).fill(1), 3),
@@ -251,7 +251,7 @@ export class Stage {
       this.key,
       this.key.target,
       this.grid,
-      new T.HemisphereLight(0xe6edff, 0xdfc6bc, 0.52),
+      new T.HemisphereLight(0xe6edff, 0xdfc6bc, 0.42),
       lamp(0xcae0ff, 0.56, 3, 1, 2),
       lamp(0xfff8ea, 1.68, 1.8, 2.8, -3),
     );
@@ -284,6 +284,13 @@ export class Stage {
         this.subdivision,
         ambient(result.vertices, result.indices, size),
       );
+    const { fit } = layer.figure.geometry.attributes;
+    if (layer.figure.userData.pattern !== result.pattern) {
+      layer.figure.userData.pattern = result.pattern;
+      this.subdivision.update(result.pattern);
+      fit.array.set(this.subdivision.positions);
+      fit.needsUpdate = true;
+    }
     this.subdivision.update(result.vertices, result.settings, result.seat, root);
     this.present(layer);
     layer.bench.visible = result.seat !== null;

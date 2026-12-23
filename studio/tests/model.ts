@@ -16,7 +16,7 @@ export const asset = unpack(
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
 );
 
-export const sub = subdivision(asset.arrays.triangles, asset.chart);
+export const sub = subdivision(asset);
 // Check the actual shaded surface, including subdivision and muscle relief.
 // Sweep the triangle bounds and test each candidate in both directions.
 const chart = (() => {

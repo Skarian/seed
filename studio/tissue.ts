@@ -2,7 +2,7 @@ import { roundChest } from './strain.ts';
 import { supportStrength } from './chest.ts';
 
 import { MathUtils, Vector3 } from 'three';
-import type { Asset, Shape } from './types.ts';
+import type { Asset, Evaluated, Prepared, Shape } from './types.ts';
 
 // Follow material points on the same neutral mesh under every proportion
 // change. Using the deformed height here would slide the masks across skin.
@@ -820,4 +820,32 @@ export function fingerWeights(asset: Asset, v: Float64Array, heads: Float64Array
     }
   }
   return { boneIndices, weights, spread };
+}
+
+// Fitted training wear, drawn per pixel. Its pattern is cut once on the
+// standing figure, so edges run straight on every build and move with the skin.
+export function pattern({ asset, index }: Prepared, { vertices, joints }: Evaluated) {
+  const at = (name: string) => joints[index[name]];
+  const shoulder = at('upperarm01.L'),
+    levels = [at('lowerleg01.L')[1], at('upperleg01.L')[1], shoulder[1]],
+    chart = [-0.433, -0.013, 0.467];
+  const fit = vertices.slice(),
+    { boneIndices, weights: skin } = asset.arrays,
+    { influences, boneLabels } = asset.meta;
+  const arm = boneLabels.map((name) => /^(upperarm|lowerarm|wrist|metacarpal|finger)/.test(name));
+  for (let i = 0; i < fit.length; i += 3) {
+    const k = vertices[i + 1] < levels[1] ? 0 : 1;
+    let limb = 0;
+    for (let b = 0, at = (i / 3) * influences; b < influences; b++)
+      if (arm[boneIndices[at + b]]) limb += skin[at + b];
+    // Sleeves are cut away: the arm lies outside every panel.
+    fit[i] =
+      (vertices[i] * 0.169) / shoulder[0] +
+      Math.sign(asset.chart[i]) * 0.3 * MathUtils.smoothstep(limb, 0.45, 0.9);
+    fit[i + 1] =
+      chart[k] +
+      ((vertices[i + 1] - levels[k]) * (chart[k + 1] - chart[k])) / (levels[k + 1] - levels[k]);
+    fit[i + 2] = asset.chart[i + 2];
+  }
+  return fit;
 }

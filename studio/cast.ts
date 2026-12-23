@@ -14,6 +14,7 @@ import { compose } from './poses.ts';
 import { chestLoft, supportStrength } from './chest.ts';
 import { weights, surface, yieldArm } from './surface.ts';
 import { meetPalm } from './support.ts';
+import { pattern } from './tissue.ts';
 import { $, defaults } from './panel.ts';
 import { fitPins, touching } from './contacts.ts';
 
@@ -27,10 +28,10 @@ export function prepare(asset: Asset, state: { shape: Shape }) {
   const rig = new AnnyRig(prepared);
   // Calibrate once after gravity, support and skin relaxation have settled.
   // Fitting a moving frame would cancel inertia and contact displacement.
-  if (supportStrength(state.shape)) {
-    const neutral = surface(prepared, rig, presetPose(), mask, state.shape, false);
+  const neutral = surface(prepared, rig, presetPose(), mask, state.shape, false);
+  if (supportStrength(state.shape))
     prepared.chestLoft = chestLoft(neutral.unloaded, asset, state.shape);
-  }
+  prepared.pattern = pattern(prepared, neutral);
   return { prepared, mask, rig };
 }
 export function preset(app: App, index: number) {

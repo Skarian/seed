@@ -15,7 +15,8 @@ import { standingMeasures } from './measure.ts';
 import { fairChest, reliefMap } from './relief.ts';
 import { smoothFolds, shapeFolds, tuck } from './folds.ts';
 import { tissueMasks } from './tissue.ts';
-import type { Prepared, Rig, Pose, Shape } from './types.ts';
+import type { Asset, Prepared, Rig, Pose, Shape } from './types.ts';
+import type { Form } from './character/form.ts';
 import { Vector3, Quaternion, MathUtils, Triangle } from 'three';
 import { evaluatePose, presetPose } from './character/posing.ts';
 import { rollHip, flexArm, tissueContact, torsoSections } from './contacts.ts';
@@ -387,6 +388,7 @@ export function surface(
   const height = supportHeight(v, prepared, root.z, factor, seat);
   return {
     ...result,
+    pattern: prepared.pattern,
     unloaded: compressed ? anchor : v,
     unloadedSeat: compressed ? supportHeight(anchor, prepared, root.z, factor, seat) : height,
     settings: { ...result.settings, gluteSoft: shape.gluteSoft },
@@ -466,7 +468,8 @@ function contactPatch(body: Prepared, tissue: Float32Array) {
       return 3 * (remap.get(other) ?? -1);
     }),
   );
-  const mesh = refinement(indices, local);
+  const { edge } = refinement(t, chart, body.asset.form);
+  const mesh = refinement(indices, local, body.asset.form, { points: [...remap.keys()], edge });
   // Average the material coordinate over each refined triangle before
   // the first pose overwrites the chart. A press can span the hip crease.
   const legWeight = new Float32Array(end / 3);
@@ -938,8 +941,10 @@ function supportHeight(
       minimum = Math.min(minimum, v[i + 1]);
   return Number.isFinite(minimum) ? minimum : seat;
 }
+// A cut-out names the body vertex of each point and finds its split edges.
+type Patch = { points: number[]; edge: (a: number, b: number) => number };
 // Loop subdivision with shared edge indices. Build the stencil once for every pose.
-function refinement(indices: ArrayLike<number>, chart: Float32Array) {
+function refinement(indices: ArrayLike<number>, chart: Float32Array, form: Form, patch?: Patch) {
   const count = chart.length / 3;
   const neighbors = Array.from({ length: count }, () => new Set<number>());
   const lookup = new Map<number, number>(),
@@ -1013,14 +1018,20 @@ function refinement(indices: ArrayLike<number>, chart: Float32Array) {
     }
   }
   refine(chart);
-  const displace = reliefMap(positions, triangles);
-  return { refine, displace, positions, triangles };
+  const ids = patch && [
+    ...patch.points,
+    ...edges.map(([a, b]) => patch.edge(patch.points[a], patch.points[b])),
+  ];
+  const displace = reliefMap(form, triangles, ids);
+  const edge = (a: number, b: number) =>
+    count + (lookup.get(Math.min(a, b) * count + Math.max(a, b)) ?? 0);
+  return { refine, displace, positions, triangles, edge };
 }
 // A pose evaluation owns a fresh vertex buffer. Unloaded controls, copied
 // meshes and unrelated renders must not inherit a previous frame's dent.
 const flankPress = new WeakMap<Float32Array, { delta: Float32Array; load: number[] }>();
-export function subdivision(indices: ArrayLike<number>, chart: Float32Array) {
-  const { refine, displace, positions, triangles } = refinement(indices, chart);
+export function subdivision({ arrays, chart, form }: Asset) {
+  const { refine, displace, positions, triangles } = refinement(arrays.triangles, chart, form);
   const contact = volumeConstraint(positions, triangles, true);
   const before = new Float32Array(positions.length),
     area = before.slice();
