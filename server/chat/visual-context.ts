@@ -7,7 +7,7 @@ import type { ImageContent } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { ffmpegPath as ffmpeg } from '../core/runtime.js';
 import type { ChatCard, ChatMessage } from '../../shared/contracts/chat.js';
-import { latest, type ChatStore, type StoredChat } from './store.js';
+import { assetIds, latest, type ChatStore, type StoredChat } from './store.js';
 import { settingsOnlyMessage } from './context.js';
 import type { ToolAsset } from './tool-inputs.js';
 const exec = promisify(execFile);
@@ -259,25 +259,26 @@ export function selectedAssets(
   store: ChatStore,
   chat: StoredChat,
   batch: ChatMessage[],
-  contextCards: ChatCard[],
-  inherit = true,
+  requests: ChatCard[],
+  recent?: ChatCard[],
 ) {
   const assets = [...new Set(batch.flatMap((m) => m.assets))];
   const mentioned = batch.flatMap((m) => m.mention_bindings?.map((b) => b.asset_id) ?? []);
   const text = batch.map((m) => m.text).join('\n');
   const settingsOnly = settingsOnlyMessage(text);
-  const inherited = settingsOnly
-    ? []
-    : contextCards.flatMap((c) => latest(c).request.references?.map((r) => r.asset_id) ?? []);
+  const cards = requests.length ? requests : (recent ?? []);
+  const inherited = settingsOnly ? [] : cards.flatMap((c) => assetIds(latest(c).request));
   const priorInputs =
-    inherit && !assets.length && !inherited.length && !settingsOnly
+    recent && !assets.length && !inherited.length && !settingsOnly
       ? (chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [])
       : [];
+  const referenced = [...assets, ...mentioned];
+  if (requests.length) referenced.push(...inherited);
   const selected = [...new Set([...assets, ...mentioned, ...inherited, ...priorInputs])];
   store.assertAssets(chat, selected);
   if (selected.filter((asset) => store.jobs.media.get(asset)?.kind === 'image').length > 9)
     throw Error('Choose at most nine images for this message.');
-  return { selected, assets, text };
+  return { selected, referenced, assets, text };
 }
 
 export function sampleInputs(store: ChatStore, selected: string[], contextCards: ChatCard[]) {

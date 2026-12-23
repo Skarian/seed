@@ -42,7 +42,6 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
       "UPDATE assets SET metadata_json=json_set(metadata_json,'$.prompt',?) WHERE id=?",
     ).run('Amber reeds in the foreground', 'reference');
     db.prepare('INSERT INTO asset_notes VALUES (?,?,0)').run('reference', 'Keep the crop wide');
-    stored.assets = ['reference'];
     stored.groups = [
       {
         id: 'prior',
@@ -80,13 +79,14 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     expect(images(last())).toHaveLength(1);
     expect(c.asset_manifest[0]?.metadata).not.toHaveProperty('prompt');
     expect(c.asset_manifest[0]?.note).toBe('Keep the crop wide');
-    expect(partText(last())).not.toContain('Amber reeds in the foreground');
+    expect(partText(last())).toContain('Amber reeds in the foreground');
     expect(partText(last())).toContain('Keep the crop wide');
     expect(partText(last())).toContain('Green scene');
     expect(partText(last())).toContain('first_frame');
     chats.send(c.id, { version: c.version, text: 'Make the background darker', assets: [] });
     c = await idle(chats, c.id);
     expect(images(last())).toHaveLength(1);
+    expect(partText(last())).not.toContain('Amber reeds in the foreground');
     chats.send(c.id, { version: c.version, text: 'Set seed to 42', assets: [] });
     c = await idle(chats, c.id);
     expect(images(last())).toHaveLength(0);

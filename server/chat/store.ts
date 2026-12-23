@@ -304,19 +304,20 @@ export class ChatStore {
       if (!chat.assets.includes(ref.asset_id)) throw Error(unattached);
     this.assertAssets(chat, assetIds(request));
   }
-  contextAssets(chat: StoredChat, extra: string[] = []) {
+  contextAssets(chat: StoredChat, extra: string[] = [], referenced: string[] = []) {
     const note = this.db.prepare<[string], { note: string }>(
       'SELECT note FROM asset_notes WHERE id=?',
     );
     return [...new Set([...chat.assets, ...extra])].map((id) => {
       const found = this.jobs.media.get(id);
       const asset = (found?.metadata.mode ?? 'sfw') === chat.mode ? found : undefined;
-      const { prompt: _prompt, ...metadata } = asset?.metadata ?? {};
+      const metadata = asset && { ...asset.metadata };
+      if (metadata && !referenced.includes(id)) delete metadata.prompt;
       return {
         id,
         name: asset?.name ?? 'Missing media',
         kind: asset?.kind,
-        metadata: asset ? metadata : undefined,
+        metadata,
         note: asset ? (note.get(id)?.note ?? '') : '',
       };
     });
