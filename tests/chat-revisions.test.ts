@@ -4,7 +4,7 @@ import { it, expect } from 'vitest';
 import { requestTools } from '../server/chat/request-tools.js';
 import { addImage, drafted, idle, request, scripted } from './chat-fixture.js';
 
-it('inherits quantity from a selected output for drafts and image edits unless overridden', () =>
+it('Edit request on one output keeps the request quantity; a new edit request uses the default', () =>
   scripted(async (studio) => {
     const { chats, jobs, store } = studio;
     const chat = await drafted(studio, 'Four images', [
@@ -33,7 +33,7 @@ it('inherits quantity from a selected output for drafts and image edits unless o
     const args = { prompt: 'Add mist', inputs: [{ asset: 'input1' }] };
     const [create] = tools('image-to-image');
     expect.assert(create);
-    expect((await create.execute('inherit', args)).details.request.batch_size).toBe(4);
+    expect((await create.execute('edit', args)).details.request.batch_size).toBe(5);
     expect(
       (await create.execute('override', { ...args, batch_size: 1 })).details.request.batch_size,
     ).toBe(1);
