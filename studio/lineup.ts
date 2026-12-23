@@ -1,4 +1,27 @@
 import type { Shape } from './types.ts';
+import { config } from './character/kernel.ts';
+import sheets from './character/people.json' with { type: 'json' };
+
+// The people on the reference sheets, as slider and learned dial values.
+export const people: { label: string; values: Shape }[] = sheets.rows.map((row) => ({
+  label: row.label,
+  values: Object.fromEntries(sheets.keys.map((key, i) => [key, row.values[i]])),
+}));
+
+const part = (group: string, match: RegExp) =>
+  config.regions
+    .filter((r) => r.group === group || match.test(r.key))
+    .map((r) => r.key)
+    .filter((key) => !key.endsWith('Bias'));
+// Settings that carry one part of a person over to another figure.
+export const parts: Record<string, string[]> = {
+  Arms: part('Arms', /^(arm|fore|delt|wrist|hands|fingers|shoulderMuscle)/),
+  Torso: part('Torso', /^(back|latMass|pecMass|ribcage|torsoLength)$/),
+  Bust: ['cupsize', ...part('Bust', /^$/)],
+  Midsection: part('Midsection', /^$/),
+  Hips: part('Hips & glutes', /^$/),
+  Legs: part('Legs', /^(thigh|cal[fv]|leg|shin|knee|ankle|quad|feet)/),
+};
 
 // Silhouette studies of adult figures. Heights and obscured proportions
 // are artistic choices. Source coverage is recorded in LINEUP.md.

@@ -7,6 +7,7 @@ import {
   FINGERS,
   jointLabel,
 } from './character/posing.ts';
+import { people, parts } from './lineup.ts';
 import { buildOptions, measureLabel, tapeFields } from './measure.ts';
 import { config } from './character/kernel.ts';
 import { colors, sets, formats } from './scene.ts';
@@ -159,7 +160,7 @@ function bodyPanel(state: State, rig: Rig) {
     Face: 'head',
   };
   const names = new Set([...Object.keys(areas), 'Asymmetry']);
-  for (const r of config.regions) names.add(r.group);
+  for (const r of config.regions) if (!('learned' in r)) names.add(r.group);
   const groups = [...names]
     .map((name) => {
       const options = config.profiles
@@ -172,7 +173,7 @@ function bodyPanel(state: State, rig: Rig) {
         })
         .join('');
       const fields = config.regions
-        .filter((r) => r.group === name)
+        .filter((r) => r.group === name && !('learned' in r))
         .map((r) => range(r.label, 'shape:' + r.key, s[r.key], r.min, r.max, 0.01))
         .join('');
       return group(
@@ -205,6 +206,15 @@ function bodyPanel(state: State, rig: Rig) {
       'Quick shape',
       quick.map((i) => range(dials[i], 'dial:' + i, kneaded(s)[i], -1, 1, 0.01)).join(''),
       true,
+    ) +
+    group(
+      'Mix bodies',
+      Object.keys(parts)
+        .map(
+          (part) =>
+            `<label>${part}<select class="mix"><option value="">Take from</option>${people.map((p, i) => `<option value="${part}${i}">${p.label}</option>`).join('')}</select></label>`,
+        )
+        .join(''),
     ) +
     group(
       'Soft tissue',

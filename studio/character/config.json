@@ -213,15 +213,14 @@
     "chest21": 0,
     "chest22": 0,
     "chest23": 0,
-    "chest24": 0
+    "chest24": 0,
+    "cut": 0
   },
   "regions": [
     {
       "key": "chest",
       "label": "Chest fullness",
-      "targets": [
-        "torso-muscle-pectoral-incr"
-      ],
+      "targets": ["torso-muscle-pectoral-incr"],
       "min": -0.3,
       "max": 0.8,
       "group": "Torso"
@@ -229,9 +228,7 @@
     {
       "key": "waist",
       "label": "Waist",
-      "targets": [
-        "measure-waist-circ-incr"
-      ],
+      "targets": ["measure-waist-circ-incr"],
       "min": -0.25,
       "max": 0.8,
       "group": "Midsection"
@@ -239,9 +236,7 @@
     {
       "key": "hips",
       "label": "Hip width",
-      "targets": [
-        "hip-scale-horiz-incr"
-      ],
+      "targets": ["hip-scale-horiz-incr"],
       "min": -0.25,
       "max": 0.65,
       "group": "Hips & glutes"
@@ -249,9 +244,7 @@
     {
       "key": "glutes",
       "label": "Glute volume",
-      "targets": [
-        "buttocks-volume-incr"
-      ],
+      "targets": ["buttocks-volume-incr"],
       "min": -0.3,
       "max": 0.85,
       "group": "Hips & glutes"
@@ -259,9 +252,7 @@
     {
       "key": "arms",
       "label": "Upper arms",
-      "targets": [
-        "measure-upperarm-circ-incr"
-      ],
+      "targets": ["measure-upperarm-circ-incr"],
       "min": -0.3,
       "max": 0.7,
       "group": "Limbs"
@@ -269,9 +260,7 @@
     {
       "key": "thighs",
       "label": "Thighs",
-      "targets": [
-        "measure-thigh-circ-incr"
-      ],
+      "targets": ["measure-thigh-circ-incr"],
       "min": -0.25,
       "max": 0.7,
       "group": "Limbs"
@@ -279,9 +268,7 @@
     {
       "key": "calves",
       "label": "Calves",
-      "targets": [
-        "measure-calf-circ-incr"
-      ],
+      "targets": ["measure-calf-circ-incr"],
       "min": -0.3,
       "max": 0.7,
       "group": "Limbs"
@@ -289,9 +276,7 @@
     {
       "key": "shoulders",
       "label": "Shoulder breadth",
-      "targets": [
-        "measure-shoulder-dist-incr"
-      ],
+      "targets": ["measure-shoulder-dist-incr"],
       "min": -0.25,
       "max": 0.6,
       "group": "Torso"
@@ -299,9 +284,7 @@
     {
       "key": "abdomen",
       "label": "Abdominal tone",
-      "targets": [
-        "stomach-tone-incr"
-      ],
+      "targets": ["stomach-tone-incr"],
       "min": -0.3,
       "max": 0.7,
       "group": "Midsection"
@@ -309,9 +292,7 @@
     {
       "key": "torsoLength",
       "label": "Torso length",
-      "targets": [
-        "torso-scale-vert-incr"
-      ],
+      "targets": ["torso-scale-vert-incr"],
       "min": -0.5,
       "max": 0.65,
       "group": "Proportions"
@@ -319,9 +300,7 @@
     {
       "key": "legLength",
       "label": "Thigh length",
-      "targets": [
-        "upperlegs-height-incr"
-      ],
+      "targets": ["upperlegs-height-incr"],
       "min": -0.6,
       "max": 0.8,
       "group": "Proportions"
@@ -329,9 +308,7 @@
     {
       "key": "armLength",
       "label": "Upper arm length",
-      "targets": [
-        "measure-upperarm-length-incr"
-      ],
+      "targets": ["measure-upperarm-length-incr"],
       "min": -0.5,
       "max": 0.65,
       "group": "Proportions"
@@ -339,9 +316,7 @@
     {
       "key": "torsoDepth",
       "label": "Ribcage depth",
-      "targets": [
-        "torso-scale-depth-incr"
-      ],
+      "targets": ["torso-scale-depth-incr"],
       "min": -0.35,
       "max": 0.8,
       "group": "Torso"
@@ -349,9 +324,7 @@
     {
       "key": "hipDepth",
       "label": "Pelvis depth",
-      "targets": [
-        "hip-scale-depth-incr"
-      ],
+      "targets": ["hip-scale-depth-incr"],
       "min": -0.35,
       "max": 0.8,
       "group": "Hips & glutes"
@@ -359,9 +332,7 @@
     {
       "key": "belly",
       "label": "Abdomen projection",
-      "targets": [
-        "stomach-pregnant-incr"
-      ],
+      "targets": ["stomach-pregnant-incr"],
       "min": 0,
       "max": 0.85,
       "group": "Midsection"
@@ -369,9 +340,7 @@
     {
       "key": "bustPosition",
       "label": "Bust position",
-      "targets": [
-        "breast-trans-up"
-      ],
+      "targets": ["breast-trans-up"],
       "min": -0.5,
       "max": 0.5,
       "group": "Bust"
@@ -379,9 +348,7 @@
     {
       "key": "bustSeparation",
       "label": "Bust spacing",
-      "targets": [
-        "breast-dist-incr"
-      ],
+      "targets": ["breast-dist-incr"],
       "min": -0.75,
       "max": 1,
       "group": "Bust"
@@ -389,9 +356,7 @@
     {
       "key": "shin",
       "label": "Shin length",
-      "targets": [
-        "lowerlegs-height-incr"
-      ],
+      "targets": ["lowerlegs-height-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Proportions"
@@ -399,9 +364,7 @@
     {
       "key": "forearm",
       "label": "Forearm length",
-      "targets": [
-        "measure-lowerarm-length-incr"
-      ],
+      "targets": ["measure-lowerarm-length-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Proportions"
@@ -409,9 +372,7 @@
     {
       "key": "neckLength",
       "label": "Neck length",
-      "targets": [
-        "measure-neck-height-incr"
-      ],
+      "targets": ["measure-neck-height-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Proportions"
@@ -419,9 +380,7 @@
     {
       "key": "neck",
       "label": "Neck width",
-      "targets": [
-        "measure-neck-circ-incr"
-      ],
+      "targets": ["measure-neck-circ-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Proportions"
@@ -429,9 +388,7 @@
     {
       "key": "headWidth",
       "label": "Head width",
-      "targets": [
-        "head-scale-horiz-incr"
-      ],
+      "targets": ["head-scale-horiz-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Proportions"
@@ -439,9 +396,7 @@
     {
       "key": "headDepth",
       "label": "Head depth",
-      "targets": [
-        "head-scale-depth-incr"
-      ],
+      "targets": ["head-scale-depth-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Proportions"
@@ -449,10 +404,7 @@
     {
       "key": "hands",
       "label": "Hand size",
-      "targets": [
-        "l-hand-scale-incr",
-        "r-hand-scale-incr"
-      ],
+      "targets": ["l-hand-scale-incr", "r-hand-scale-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Limbs"
@@ -460,10 +412,7 @@
     {
       "key": "fingers",
       "label": "Finger length",
-      "targets": [
-        "l-hand-fingers-length-incr",
-        "r-hand-fingers-length-incr"
-      ],
+      "targets": ["l-hand-fingers-length-incr", "r-hand-fingers-length-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Limbs"
@@ -471,10 +420,7 @@
     {
       "key": "feet",
       "label": "Foot size",
-      "targets": [
-        "l-foot-scale-incr",
-        "r-foot-scale-incr"
-      ],
+      "targets": ["l-foot-scale-incr", "r-foot-scale-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Limbs"
@@ -482,10 +428,7 @@
     {
       "key": "shoulderMuscle",
       "label": "Deltoids",
-      "targets": [
-        "l-upperarm-shoulder-muscle-incr",
-        "r-upperarm-shoulder-muscle-incr"
-      ],
+      "targets": ["l-upperarm-shoulder-muscle-incr", "r-upperarm-shoulder-muscle-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Definition"
@@ -493,10 +436,7 @@
     {
       "key": "armMuscle",
       "label": "Upper arms",
-      "targets": [
-        "l-upperarm-muscle-incr",
-        "r-upperarm-muscle-incr"
-      ],
+      "targets": ["l-upperarm-muscle-incr", "r-upperarm-muscle-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Definition"
@@ -504,10 +444,7 @@
     {
       "key": "forearmMuscle",
       "label": "Forearms",
-      "targets": [
-        "l-lowerarm-muscle-incr",
-        "r-lowerarm-muscle-incr"
-      ],
+      "targets": ["l-lowerarm-muscle-incr", "r-lowerarm-muscle-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Definition"
@@ -515,10 +452,7 @@
     {
       "key": "thighMuscle",
       "label": "Thighs",
-      "targets": [
-        "l-upperleg-muscle-incr",
-        "r-upperleg-muscle-incr"
-      ],
+      "targets": ["l-upperleg-muscle-incr", "r-upperleg-muscle-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Definition"
@@ -526,10 +460,7 @@
     {
       "key": "calfMuscle",
       "label": "Calves",
-      "targets": [
-        "l-lowerleg-muscle-incr",
-        "r-lowerleg-muscle-incr"
-      ],
+      "targets": ["l-lowerleg-muscle-incr", "r-lowerleg-muscle-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Definition"
@@ -537,9 +468,7 @@
     {
       "key": "back",
       "label": "Upper back",
-      "targets": [
-        "torso-muscle-dorsi-incr"
-      ],
+      "targets": ["torso-muscle-dorsi-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Definition"
@@ -547,9 +476,7 @@
     {
       "key": "vShape",
       "label": "Torso taper",
-      "targets": [
-        "torso-vshape-incr"
-      ],
+      "targets": ["torso-vshape-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Torso"
@@ -557,9 +484,7 @@
     {
       "key": "hipsTone",
       "label": "Pelvic definition",
-      "targets": [
-        "pelvis-tone-incr"
-      ],
+      "targets": ["pelvis-tone-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Hips & glutes"
@@ -567,10 +492,7 @@
     {
       "key": "armFat",
       "label": "Arm fullness",
-      "targets": [
-        "l-upperarm-fat-incr",
-        "r-upperarm-fat-incr"
-      ],
+      "targets": ["l-upperarm-fat-incr", "r-upperarm-fat-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Limbs"
@@ -578,10 +500,7 @@
     {
       "key": "legFat",
       "label": "Thigh fullness",
-      "targets": [
-        "l-upperleg-fat-incr",
-        "r-upperleg-fat-incr"
-      ],
+      "targets": ["l-upperleg-fat-incr", "r-upperleg-fat-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Limbs"
@@ -589,9 +508,7 @@
     {
       "key": "bustContour",
       "label": "Contour",
-      "targets": [
-        "breast-point-incr"
-      ],
+      "targets": ["breast-point-incr"],
       "min": -0.45,
       "max": 0.7,
       "group": "Bust"
@@ -880,9 +797,7 @@
       "key": "verticalVolume",
       "label": "Volume balance",
       "group": "Bust",
-      "targets": [
-        "breast-volume-vert-up"
-      ],
+      "targets": ["breast-volume-vert-up"],
       "min": -0.55,
       "max": 0.55
     },
@@ -905,9 +820,7 @@
     {
       "key": "wristWidth",
       "label": "Wrist circumference",
-      "targets": [
-        "measure-wrist-circ-incr"
-      ],
+      "targets": ["measure-wrist-circ-incr"],
       "min": -0.45,
       "max": 0.65,
       "group": "Proportions"
@@ -915,9 +828,7 @@
     {
       "key": "kneeWidth",
       "label": "Knee circumference",
-      "targets": [
-        "measure-knee-circ-incr"
-      ],
+      "targets": ["measure-knee-circ-incr"],
       "min": -0.35,
       "max": 0.55,
       "group": "Proportions"
@@ -925,9 +836,7 @@
     {
       "key": "ankleWidth",
       "label": "Ankle circumference",
-      "targets": [
-        "measure-ankle-circ-incr"
-      ],
+      "targets": ["measure-ankle-circ-incr"],
       "min": -0.4,
       "max": 0.58,
       "group": "Proportions"
@@ -935,9 +844,7 @@
     {
       "key": "ribcage",
       "label": "Rib cage circumference",
-      "targets": [
-        "measure-underbust-circ-incr"
-      ],
+      "targets": ["measure-underbust-circ-incr"],
       "min": -0.45,
       "max": 0.52,
       "group": "Proportions"
@@ -945,9 +852,7 @@
     {
       "key": "jawWidth",
       "label": "Jaw breadth",
-      "targets": [
-        "chin-bones-incr"
-      ],
+      "targets": ["chin-bones-incr"],
       "min": -0.6,
       "max": 0.68,
       "group": "Face"
@@ -955,9 +860,7 @@
     {
       "key": "chinWidth",
       "label": "Chin width",
-      "targets": [
-        "chin-width-incr"
-      ],
+      "targets": ["chin-width-incr"],
       "min": -0.58,
       "max": 0.65,
       "group": "Face"
@@ -965,9 +868,7 @@
     {
       "key": "chinHeight",
       "label": "Chin length",
-      "targets": [
-        "chin-height-incr"
-      ],
+      "targets": ["chin-height-incr"],
       "min": -0.48,
       "max": 0.52,
       "group": "Face"
@@ -975,9 +876,7 @@
     {
       "key": "chinDepth",
       "label": "Chin projection",
-      "targets": [
-        "chin-prominent-incr"
-      ],
+      "targets": ["chin-prominent-incr"],
       "min": -0.47,
       "max": 0.55,
       "group": "Face"
@@ -985,10 +884,7 @@
     {
       "key": "cheekbones",
       "label": "Cheekbones",
-      "targets": [
-        "l-cheek-bones-incr",
-        "r-cheek-bones-incr"
-      ],
+      "targets": ["l-cheek-bones-incr", "r-cheek-bones-incr"],
       "min": -0.5,
       "max": 0.62,
       "group": "Face"
@@ -996,10 +892,7 @@
     {
       "key": "cheekVolume",
       "label": "Cheek fullness",
-      "targets": [
-        "l-cheek-volume-incr",
-        "r-cheek-volume-incr"
-      ],
+      "targets": ["l-cheek-volume-incr", "r-cheek-volume-incr"],
       "min": -0.62,
       "max": 0.7,
       "group": "Face"
@@ -1007,10 +900,7 @@
     {
       "key": "eyeSize",
       "label": "Eye size",
-      "targets": [
-        "l-eye-scale-incr",
-        "r-eye-scale-incr"
-      ],
+      "targets": ["l-eye-scale-incr", "r-eye-scale-incr"],
       "min": -0.25,
       "max": 0.44,
       "group": "Face"
@@ -1018,9 +908,7 @@
     {
       "key": "noseWidth",
       "label": "Nose width",
-      "targets": [
-        "nose-scale-horiz-incr"
-      ],
+      "targets": ["nose-scale-horiz-incr"],
       "min": -0.42,
       "max": 0.56,
       "group": "Face"
@@ -1028,9 +916,7 @@
     {
       "key": "noseDepth",
       "label": "Nose projection",
-      "targets": [
-        "nose-scale-depth-incr"
-      ],
+      "targets": ["nose-scale-depth-incr"],
       "min": -0.46,
       "max": 0.56,
       "group": "Face"
@@ -1038,9 +924,7 @@
     {
       "key": "mouthWidth",
       "label": "Mouth width",
-      "targets": [
-        "mouth-scale-horiz-incr"
-      ],
+      "targets": ["mouth-scale-horiz-incr"],
       "min": -0.45,
       "max": 0.54,
       "group": "Face"
@@ -1048,10 +932,7 @@
     {
       "key": "lipVolume",
       "label": "Lip fullness",
-      "targets": [
-        "mouth-upperlip-volume-incr",
-        "mouth-lowerlip-volume-incr"
-      ],
+      "targets": ["mouth-upperlip-volume-incr", "mouth-lowerlip-volume-incr"],
       "min": -0.4,
       "max": 0.54,
       "group": "Face"
@@ -1059,10 +940,7 @@
     {
       "key": "earSize",
       "label": "Ear size",
-      "targets": [
-        "l-ear-scale-incr",
-        "r-ear-scale-incr"
-      ],
+      "targets": ["l-ear-scale-incr", "r-ear-scale-incr"],
       "min": -0.42,
       "max": 0.58,
       "group": "Face"
@@ -1070,9 +948,7 @@
     {
       "key": "faceAge",
       "label": "Facial maturity",
-      "targets": [
-        "head-age-incr"
-      ],
+      "targets": ["head-age-incr"],
       "min": 0,
       "max": 0.9,
       "group": "Face"
@@ -2110,77 +1986,37 @@
       "max": 3.2,
       "group": "Torso",
       "learned": true
+    },
+    {
+      "key": "cut",
+      "label": "Muscle detail",
+      "targets": [],
+      "min": -0.5,
+      "max": 1.5,
+      "group": "Definition"
     }
   ],
   "poses": {
     "standing": {
       "label": "Standing",
       "rotations": {
-        "upperarm01.L": [
-          0,
-          30,
-          0
-        ],
-        "upperarm01.R": [
-          0,
-          -30,
-          0
-        ],
-        "lowerarm01.L": [
-          -6,
-          0,
-          0
-        ],
-        "lowerarm01.R": [
-          -6,
-          0,
-          0
-        ]
+        "upperarm01.L": [0, 30, 0],
+        "upperarm01.R": [0, -30, 0],
+        "lowerarm01.L": [-6, 0, 0],
+        "lowerarm01.R": [-6, 0, 0]
       }
     },
     "seated": {
       "label": "Seated",
       "rotations": {
-        "upperleg01.L": [
-          -85,
-          0,
-          0
-        ],
-        "upperleg01.R": [
-          -85,
-          0,
-          0
-        ],
-        "lowerleg01.L": [
-          88,
-          0,
-          0
-        ],
-        "lowerleg01.R": [
-          88,
-          0,
-          0
-        ],
-        "upperarm01.L": [
-          4.372996,
-          30.366505,
-          3.435109
-        ],
-        "upperarm01.R": [
-          4.372996,
-          -30.366505,
-          -3.435109
-        ],
-        "lowerarm01.L": [
-          -23.121497,
-          6.074465,
-          -30.200642
-        ],
-        "lowerarm01.R": [
-          -23.121497,
-          -6.074465,
-          30.200642
-        ]
+        "upperleg01.L": [-85, 0, 0],
+        "upperleg01.R": [-85, 0, 0],
+        "lowerleg01.L": [88, 0, 0],
+        "lowerleg01.R": [88, 0, 0],
+        "upperarm01.L": [4.372996, 30.366505, 3.435109],
+        "upperarm01.R": [4.372996, -30.366505, -3.435109],
+        "lowerarm01.L": [-23.121497, 6.074465, -30.200642],
+        "lowerarm01.R": [-23.121497, -6.074465, 30.200642]
       }
     }
   },
@@ -2188,10 +2024,7 @@
     "height": 0.5,
     "proportions": 0.5
   },
-  "heightRange": [
-    95,
-    265
-  ],
+  "heightRange": [95, 265],
   "builds": [
     {
       "label": "Balanced",
@@ -2901,10 +2734,7 @@
       "values": {}
     }
   ],
-  "adultAges": [
-    0.6666666666666666,
-    1.0
-  ],
+  "adultAges": [0.6666666666666666, 1.0],
   "survey": [
     {
       "label": "Male - Lean",
@@ -2928,11 +2758,7 @@
         "cinch": 0.036,
         "glutes": -0.002
       },
-      "target": [
-        76,
-        91.2,
-        28.8
-      ]
+      "target": [76, 91.2, 28.8]
     },
     {
       "label": "Male - Middle",
@@ -2959,11 +2785,7 @@
         "ribcage": 0.006,
         "glutes": -0.008
       },
-      "target": [
-        101.5,
-        103.3,
-        34.3
-      ]
+      "target": [101.5, 103.3, 34.3]
     },
     {
       "label": "Male - Full",
@@ -2990,11 +2812,7 @@
         "ribcage": 0.009,
         "glutes": -0.004
       },
-      "target": [
-        115.2,
-        110.5,
-        36.9
-      ]
+      "target": [115.2, 110.5, 36.9]
     },
     {
       "label": "Male - Very full",
@@ -3020,11 +2838,7 @@
         "cinch": 0.02,
         "ribcage": 0.008
       },
-      "target": [
-        142.4,
-        136.3,
-        43
-      ]
+      "target": [142.4, 136.3, 43]
     },
     {
       "label": "Male - Hip dominant",
@@ -3047,11 +2861,7 @@
         "cinch": 0.116,
         "ribcage": -0.011
       },
-      "target": [
-        79.7,
-        96.6,
-        31
-      ]
+      "target": [79.7, 96.6, 31]
     },
     {
       "label": "Male - Waist dominant",
@@ -3077,11 +2887,7 @@
         "ribcage": 0.015,
         "glutes": -0.003
       },
-      "target": [
-        122.8,
-        110.9,
-        37.4
-      ]
+      "target": [122.8, 110.9, 37.4]
     },
     {
       "label": "Male - Short",
@@ -3108,11 +2914,7 @@
         "ribcage": 0.004,
         "glutes": -0.007
       },
-      "target": [
-        94.2,
-        96.3,
-        31.5
-      ]
+      "target": [94.2, 96.3, 31.5]
     },
     {
       "label": "Male - Tall",
@@ -3139,11 +2941,7 @@
         "ribcage": 0.007,
         "glutes": -0.008
       },
-      "target": [
-        104.5,
-        110.4,
-        36.3
-      ]
+      "target": [104.5, 110.4, 36.3]
     },
     {
       "label": "Female - Lean",
@@ -3167,11 +2965,7 @@
         "ribcage": -0.008,
         "glutes": -0.005
       },
-      "target": [
-        71.5,
-        91.7,
-        25.4
-      ]
+      "target": [71.5, 91.7, 25.4]
     },
     {
       "label": "Female - Middle",
@@ -3197,11 +2991,7 @@
         "ribcage": 0.004,
         "glutes": -0.003
       },
-      "target": [
-        95.8,
-        106.3,
-        32.2
-      ]
+      "target": [95.8, 106.3, 32.2]
     },
     {
       "label": "Female - Full",
@@ -3227,11 +3017,7 @@
         "ribcage": 0.005,
         "glutes": -0.005
       },
-      "target": [
-        113.1,
-        121.1,
-        37.2
-      ]
+      "target": [113.1, 121.1, 37.2]
     },
     {
       "label": "Female - Very full",
@@ -3257,11 +3043,7 @@
         "glutes": 0.007,
         "ribcage": -0.002
       },
-      "target": [
-        136.6,
-        143.8,
-        44
-      ]
+      "target": [136.6, 143.8, 44]
     },
     {
       "label": "Female - Hip dominant",
@@ -3285,11 +3067,7 @@
         "ribcage": -0.011,
         "glutes": -0.01
       },
-      "target": [
-        78.7,
-        104.7,
-        29.5
-      ]
+      "target": [78.7, 104.7, 29.5]
     },
     {
       "label": "Female - Waist dominant",
@@ -3315,11 +3093,7 @@
         "ribcage": 0.008,
         "glutes": -0.005
       },
-      "target": [
-        113.5,
-        110.4,
-        35
-      ]
+      "target": [113.5, 110.4, 35]
     },
     {
       "label": "Female - Short",
@@ -3345,11 +3119,7 @@
         "ribcage": 0.004,
         "glutes": -0.003
       },
-      "target": [
-        96.2,
-        104.5,
-        31.9
-      ]
+      "target": [96.2, 104.5, 31.9]
     },
     {
       "label": "Female - Tall",
@@ -3375,11 +3145,7 @@
         "ribcage": 0.003,
         "glutes": -0.008
       },
-      "target": [
-        96.7,
-        112,
-        32.7
-      ]
+      "target": [96.7, 112, 32.7]
     }
   ]
 }

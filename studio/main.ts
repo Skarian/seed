@@ -357,7 +357,7 @@ function bind() {
       refresh(true);
       return;
     }
-    if (e.target.matches('#build,.profile select')) {
+    if (e.target.matches('#build,.mix,.profile select')) {
       remember();
       reshape(app, asset, study.applyBuild(app.state.shape, e.target.value));
     }

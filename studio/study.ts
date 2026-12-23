@@ -1,4 +1,4 @@
-import { lineup } from './lineup.ts';
+import { lineup, parts, people } from './lineup.ts';
 import type { App, Asset, Shape, State, View, Study } from './types.ts';
 import { retained, fitMeasures, buildOptions } from './measure.ts';
 import { actor, reshape, preset, castAction } from './cast.ts';
@@ -244,9 +244,16 @@ export function renderFile(stage: View, pass: string, size: number, color: strin
 
 export function applyBuild(shape: Shape, index: string | number): Shape {
   if (index === '') return shape;
-  if (typeof index === 'string' && /^lineup[0-9]+$/.test(index)) {
-    const row = lineup[Number(index.slice(6))];
+  const study = /^(lineup|person)([0-9]+)$/.exec(String(index));
+  if (study) {
+    const row = (study[1] === 'person' ? people : lineup)[Number(study[2])];
     return row ? { ...defaults, ...config.defaults, ...row.values } : shape;
+  }
+  const mix = /^([A-Z][a-z]+)([0-9]+)$/.exec(String(index));
+  if (mix) {
+    const from: Shape = { ...config.defaults, ...people[Number(mix[2])]?.values };
+    const taken = (parts[mix[1]] ?? []).map((key) => [key, from[key]]);
+    return { ...shape, ...Object.fromEntries(taken) };
   }
   if (typeof index === 'string' && index.startsWith('region')) {
     const profile = config.profiles[Number(index.slice(6))];

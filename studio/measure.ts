@@ -1,4 +1,4 @@
-import { lineup } from './lineup.ts';
+import { lineup, people } from './lineup.ts';
 import { Vector3 } from 'three';
 import { config } from './character/kernel.ts';
 import type { Prepared, Shape, Asset } from './types.ts';
@@ -81,8 +81,9 @@ export const retained = new Set([
 export function buildOptions(s: Shape, studiesOnly = false) {
   const group = (
     name: string,
-    list: typeof config.builds | typeof config.survey | typeof lineup,
+    list: { label: string; values: Partial<Shape> }[],
     offset: number | string,
+    gender?: number,
   ) => {
     return (
       '<optgroup label="' +
@@ -90,10 +91,13 @@ export function buildOptions(s: Shape, studiesOnly = false) {
       '">' +
       list
         .map(({ label, values }, i) => {
+          if (gender !== undefined && values.gender !== gender) return '';
           const match =
             Object.entries({
               ...config.defaults,
-              ...(list === lineup ? { bellySoft: 0.45, bustSoft: 0.55, gluteSoft: 0.6 } : {}),
+              ...(typeof offset === 'string'
+                ? { bellySoft: 0.45, bustSoft: 0.55, gluteSoft: 0.6 }
+                : {}),
               ...values,
             }).every(
               ([key, value]) => (retained.has(key) && !(key in values)) || s[key] === value,
@@ -107,13 +111,15 @@ export function buildOptions(s: Shape, studiesOnly = false) {
   const studies = group('Figure studies', lineup, 'lineup');
   if (studiesOnly) return studies;
   return (
+    group('Women', people, 'person', 1) +
+    group('Men', people, 'person', 0) +
     studies +
     group('Artist builds', config.builds, 0) +
     group('US adult averages - NHANES', config.survey, config.builds.length)
   );
 }
 export function measureLabel({ measures: { arm, waist, hip } }: Prepared) {
-  return `Waist ${waist.toFixed(1)} / Hips ${hip.toFixed(1)} / Arm ${arm.toFixed(1)} cm`;
+  return `Waist at navel ${waist.toFixed(1)} / Hips ${hip.toFixed(1)} / Arm ${arm.toFixed(1)} cm`;
 }
 
 export function tapeFields({ measures }: Prepared) {
@@ -122,7 +128,7 @@ export function tapeFields({ measures }: Prepared) {
     (['waist', 'hip', 'arm'] as const)
       .map(
         (key, i) =>
-          `<label>${['Waist', 'Hips', 'Arm'][i]}<input name="${key}" type="number" inputmode="decimal" min="1" max="500" required step="any" value="${measures[key].toFixed(1)}"></label>`,
+          `<label>${['Navel', 'Hips', 'Arm'][i]}<input name="${key}" type="number" inputmode="decimal" min="1" max="500" required step="any" value="${measures[key].toFixed(1)}"></label>`,
       )
       .join('') +
     '</div><label>Composition<select name="composition"><option value="same">Start from current build</option><option value="soft">Softer tissue</option><option value="strong">More muscular</option></select></label><button type="submit">Fit measurements</button><p>Approximate standing circumferences in cm. Fit adjusts body fat and regional volume.</p></form>'
