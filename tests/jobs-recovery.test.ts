@@ -1,3 +1,4 @@
+import { appendFile, writeFile } from 'node:fs/promises';
 import { WorkerHttpError } from '../server/worker/transfer.js';
 import { jobsFixture } from './local-fixture.js';
 import { it, expect } from 'vitest';
@@ -381,3 +382,25 @@ it('gates local status checks during a submit backoff', () =>
     await sim.step(1);
     expect(f.jobs.get(id)?.state).toBe('completed');
   }));
+
+it.each([true, false])(
+  'times rental saves by advancing resume offset (advancing %s)',
+  (advancing) =>
+    fixture(async (f) => {
+      await f.ready();
+      const sim = simulation(f);
+      for (let i = 0; i < 5; i++)
+        f.worker.download.mockImplementationOnce(async (_w, _id, _output, target) => {
+          const write = advancing ? appendFile : writeFile;
+          await write(target + '.part', 'chunk');
+          throw new DOMException('idle', 'TimeoutError');
+        });
+      const id = await sim.enqueue('slow-download');
+      await sim.step();
+      for (let i = 0; i < (advancing ? 5 : 2); i++) await sim.step(300000);
+      expect(f.worker.submit).toHaveBeenCalledOnce();
+      expect(f.worker.download).toHaveBeenCalledTimes(advancing ? 6 : 2);
+      expect(sim.attempts()[0]?.reason).toBe(advancing ? null : 'save_timeout');
+      expect(f.jobs.get(id)?.outputs).toHaveLength(advancing ? 1 : 0);
+    }),
+);

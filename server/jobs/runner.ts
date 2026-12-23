@@ -369,8 +369,17 @@ export class JobRunner {
     const file = this.outputFile(job, a);
     const intact = async () =>
       statSync(file).size === output.size && (await fileDigest(file)) === output.sha256;
-    if (!existsSync(file) || !(await intact()))
-      await this.pool.executionDriver(w).download(executionId(job), output, file);
+    if (!existsSync(file) || !(await intact())) {
+      const offset = () =>
+        localExecutor(w) ? 0 : (statSync(file + '.part', { throwIfNoEntry: false })?.size ?? 0);
+      const before = offset();
+      try {
+        await this.pool.executionDriver(w).download(executionId(job), output, file);
+      } catch (error) {
+        if (offset() > before) a.failure_since = null;
+        throw error;
+      }
+    }
     if (this.discard(job, a)) return;
     if (!(await intact())) throw new OutputChecksumError('Saved output checksum failed.');
     const media = image ? await verifyImage(file) : await verifyVideo(file);
