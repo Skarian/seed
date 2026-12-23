@@ -1,12 +1,10 @@
+import { jobActive } from './jobs.js';
 import type { ClearedActivity, JobRecord } from './contracts/jobs.js';
 import type { LoraImportActivity } from './contracts/loras.js';
 import type { PoolWorker } from './contracts/pool.js';
 
 export const emptyClearedActivity = (): ClearedActivity => ({ jobs: {}, imports: {}, workers: {} });
-export const finishedActivityJob = (job: JobRecord) =>
-  ['completed', 'failed', 'cancelled'].includes(job.state) &&
-  !job.recovery_blocked &&
-  !job.recovery?.pending;
+export const finishedActivityJob = (job: Pick<JobRecord, 'state'>) => !jobActive(job);
 /** The worker fields that decide whether a released rental still shows in Activity. */
 export type ActivityWorker = Pick<PoolWorker, 'id' | 'state' | 'created_at' | 'released_at'>;
 export const workerActivityRevision = (worker: ActivityWorker) =>

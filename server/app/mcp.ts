@@ -1,3 +1,5 @@
+import { jobReason, jobActive } from '../../shared/jobs.js';
+import { jobPhase } from '../../shared/generation-progress.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -82,7 +84,7 @@ const generate_video = Closed({
   ),
 });
 const status = Closed({ ids: Type.Optional(jobIds), wait: optional.boolean });
-const cancel = Closed({ ids: jobIds });
+const selection = Closed({ ids: jobIds });
 const descriptions: Record<string, string> = {
   guide: 'Read the official prompting guide, limits, available LoRAs and local GPU readiness.',
   generate_image: 'Generate images from text. Reuse request_id only to retry the same submission.',
@@ -90,8 +92,9 @@ const descriptions: Record<string, string> = {
   generate_video:
     'Generate video from text or labeled inputs. Supply range for audio and video clips.',
   status:
-    'Check agent jobs or recent submissions. Set wait to hold until a state changes. Report blocked jobs to the user. Never present substitute media as Seed output.',
+    'Check agent jobs or recent submissions. Set wait to hold until status changes. Report problems to the user. Do not try to fix Seed. Never present substitute media as Seed output.',
   cancel: 'Cancel agent jobs by ID.',
+  retry: 'Retry failed or cancelled agent jobs with the same IDs and seeds.',
 };
 const tools = Object.entries({
   guide,
@@ -99,7 +102,8 @@ const tools = Object.entries({
   edit_image,
   generate_video,
   status,
-  cancel,
+  cancel: selection,
+  retry: selection,
 }).map(([name, inputSchema]) => ({
   name,
   description: descriptions[name],
@@ -294,27 +298,24 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
 }
 
 function snapshot(jobs: Jobs, ids?: string[]) {
-  const worker = jobs.pool.local?.get();
-  const blocked =
-    worker?.issue || (worker?.current_job_id && jobs.get(worker.current_job_id)?.error);
-  return jobs.agentJobs(ids).map(({ id, seed, state, progress, error, agent }) => {
-    const stuck = state === 'queued' && blocked;
+  return jobs.agentJobs(ids).map((record) => {
+    const { id, seed, state, progress } = record;
+    const reason = jobReason(jobs.publicJob(record));
+    const phase = progress && jobPhase(progress).toLowerCase();
+    const file = record.agent?.file;
+    const error = state === 'failed' ? reason : null;
+    const missing = state === 'completed' && !file;
     return {
       id,
       seed,
-      error: error || stuck ? notifyUser + ' ' + (error ?? 'The local GPU is blocked.') : null,
-      phase: progress?.phase ?? state,
+      state,
+      phase: progress?.preparing_loras ? 'preparing' : (phase ?? null),
+      preparing_loras: progress?.preparing_loras,
       percent: progress?.percent ?? null,
-      outputs: agent?.file ? [agent.file] : [],
-      ...(state === 'completed' &&
-        !agent?.file && { error: 'Could not save the output to save_to.' }),
-      state: stuck
-        ? 'stuck'
-        : state === 'completed'
-          ? 'done'
-          : ['queued', 'failed', 'cancelled'].includes(state)
-            ? state
-            : 'running',
+      waiting_reason: jobActive(record) ? reason : undefined,
+      error: missing ? 'Could not save the output to save_to.' : error,
+      outputs: file ? [file] : [],
+      advice: missing || reason ? notifyUser : undefined,
     };
   });
 }
@@ -330,26 +331,28 @@ async function call(
       return instructions(jobs, validate(guide, args).workflow);
     case 'status': {
       const q = validate(status, args);
-      const before = snapshot(jobs, q.ids),
+      let result = snapshot(jobs, q.ids);
+      const before = JSON.stringify(result),
         end = Date.now() + 55000;
-      let result = before;
-      const active = (list: typeof before) =>
-        list.some((j) => j.state === 'queued' || j.state === 'running');
-      while (q.wait && active(result) && Date.now() < end && !signal.aborted) {
+      while (q.wait && result.some(jobActive) && Date.now() < end && !signal.aborted) {
         await delay(500);
         result = snapshot(jobs, q.ids);
-        if (
-          result.length !== before.length ||
-          result.some((j, i) => j.id !== before[i]?.id || j.state !== before[i]?.state)
-        )
-          break;
+        if (JSON.stringify(result) !== before) break;
       }
       return { jobs: result };
     }
+    case 'retry':
     case 'cancel': {
-      const selected = jobs.agentJobs(validate(cancel, args).ids).map((j) => j.id);
-      jobs.stopJobs(selected);
-      void jobs.tick();
+      const selected = jobs.agentJobs(validate(selection, args).ids).map((j) => j.id);
+      if (name === 'retry')
+        db.transaction(() => {
+          for (const id of new Set(selected)) jobs.retry(id);
+        })();
+      else {
+        jobs.stopJobs(selected);
+        void jobs.tick();
+      }
+
       return { jobs: snapshot(jobs, selected) };
     }
     case 'generate_image':

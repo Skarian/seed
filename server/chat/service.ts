@@ -1,8 +1,10 @@
+import { jobActive, jobFailed, jobReason } from '../../shared/jobs.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type {
   CardRepeatBody,
   ChatCard,
+  ChatDetails,
   ChatMessageBody,
   ChatSettings,
   ChatView,
@@ -11,7 +13,6 @@ import { revising } from '../../shared/contracts/chat.js';
 import type { Mode } from '../../shared/contracts/common.js';
 import type { StudioPaths } from '../core/storage.js';
 import { errorMessage } from '../core/http.js';
-import { cancelIntent } from '../core/db.js';
 import { seeds } from '../requests/workflows.js';
 import type { Jobs } from '../jobs/jobs.js';
 import { chatCredential } from './credentials.js';
@@ -31,8 +32,6 @@ import {
 } from './store.js';
 import { ChatTurns } from './turn.js';
 
-const terminal = ['completed', 'failed', 'cancelled'];
-
 /** Chats: their messages, agent turns and the review of the requests the agent prepares. */
 export class Chats {
   private store: ChatStore;
@@ -51,9 +50,6 @@ export class Chats {
   }
   subscribe(id: string, listener: (update: ChatUpdate) => void) {
     return this.store.subscribe(id, listener);
-  }
-  private generating(jobs: ReturnType<ChatStore['chatJobs']>) {
-    return jobs.some((job) => !terminal.includes(job.state) && !cancelIntent(this.db, job.id));
   }
   private working(id: string) {
     return this.turns.running(id) || this.preparing.has(id);
@@ -82,41 +78,46 @@ export class Chats {
         chat,
         chat.queued?.flatMap((m) => m.assets),
       ),
-      jobs: jobs.map((job) => this.jobs.publicJob(job)),
+      jobs,
       accounting: [...runs.flatMap((run) => run.accounting), ...(chat.title_accounting ?? [])],
     };
   }
-  private activity(id: string, jobs: ReturnType<ChatStore['chatJobs']>): ChatView['activity'] {
+  private activity(id: string, jobs: ChatDetails['jobs']): ChatView['activity'] {
     return this.turns.running(id)
       ? 'thinking'
       : this.preparing.has(id)
         ? 'preparing'
-        : this.generating(jobs)
+        : jobs.some(jobActive)
           ? 'generating'
           : 'idle';
   }
   list(mode: Mode) {
     return this.store
       .all(mode)
-      .map((chat) => ({ chat, jobs: this.store.chatJobs(chat) }))
-      .map(({ chat: c, jobs }) => ({
-        id: c.id,
-        title: c.title,
-        last_reply_id: c.messages.filter((m) => m.role === 'assistant').at(-1)?.id ?? '',
-        activity: this.activity(c.id, jobs),
-        error:
-          c.error ??
-          c.groups
-            .flatMap((g) => (g.state === 'reviewing' ? g.cards.map(latest) : []))
-            .find((r) => r.start_error)?.start_error ??
-          jobs.find((j) => j.state === 'failed')?.error,
-        status: jobs.some((j) => j.state === 'failed')
-          ? 'Failed'
-          : jobs.length && jobs.every((j) => terminal.includes(j.state))
-            ? 'Completed'
-            : '',
-        updated_at: c.updated_at,
-      }))
+      .map((c) => {
+        const jobs = this.store.storedJobs(c),
+          failed = jobs.find(jobFailed);
+        return {
+          id: c.id,
+          title: c.title,
+          last_reply_id: c.messages.filter((m) => m.role === 'assistant').at(-1)?.id ?? '',
+          activity: this.activity(c.id, jobs),
+          error:
+            c.error ??
+            c.groups
+              .flatMap((g) => (g.state === 'reviewing' ? g.cards.map(latest) : []))
+              .find((r) => r.start_error)?.start_error ??
+            (failed && jobReason(this.jobs.publicJob(failed))),
+          status: failed
+            ? 'Failed'
+            : jobs.length && jobs.every((j) => j.state === 'cancelled')
+              ? 'Cancelled'
+              : jobs.length && !jobs.some(jobActive)
+                ? 'Completed'
+                : '',
+          updated_at: c.updated_at,
+        };
+      })
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
   create(mode: Mode) {

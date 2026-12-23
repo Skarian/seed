@@ -1,3 +1,5 @@
+import { jobReason } from '../../shared/jobs.js';
+import { progressLabel } from '../../shared/generation-progress.js';
 import {
   requestMentionPattern,
   type ChatCard,
@@ -342,7 +344,7 @@ export function turnContext(
   const text = JSON.stringify({
     available_loras: parts.loras && loraCatalog(parts.loras),
     worker_policy:
-      'Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.',
+      'Report job problems to the user. Do not try to fix Seed. Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.',
     last_attempt: lastAttempt(chat, runId),
     earlier_conversation_summary: parts.compact.summary?.text,
     conversation: parts.compact.recent,
@@ -392,7 +394,13 @@ export function turnContext(
         decision: latest(c).decision,
         jobs: parts.jobs
           .filter((j) => latest(c).job_ids.includes(j.id))
-          .map(({ id, state, outputs }) => ({ id, state, outputs })),
+          .map((job) => ({
+            id: job.id,
+            state: job.state,
+            outputs: job.outputs,
+            reason: jobReason(job),
+            phase: job.progress && progressLabel(job.progress),
+          })),
         ...(c.based_on ? { based_on: c.based_on.card_id } : {}),
         prompt_start: latest(c).request.prompt.slice(0, 120),
       })),

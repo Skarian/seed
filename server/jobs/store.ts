@@ -47,12 +47,9 @@ const Assignment = Type.Object({
   receipt: Type.Optional(Receipt),
 });
 const StoredJob = Type.Object({
-  ...Type.Omit(JobRecord, ['recovery', 'submission_pending', 'recovery_blocked']).properties,
-  state: Type.Enum(['queued', 'running', 'completed', 'cancelled', 'failed']),
-  current_attempt_id: optional.string,
+  ...Type.Omit(JobRecord, ['attempts', 'retries_left']).properties,
   retry_after: optional.number,
   queued_at: optional.string,
-  failure: Type.Optional(Type.Object({ code: Type.String(), message: Type.String() })),
   agent: Type.Optional(Type.Object({ directory: Type.String(), file: optional.string })),
   worker: Type.Optional(Assignment),
   prepared: Type.Optional(Type.Array(PreparedReference)),
@@ -276,7 +273,7 @@ export class JobStore {
     if (
       this.db.prepare('SELECT 1 FROM job_attempts WHERE job_id=? AND ended_at IS NULL').get(job.id)
     )
-      job.waiting_reason = 'Waiting for the previous attempt to finish cancelling.';
+      job.waiting_reason = 'Waiting for cancellation to finish.';
     else delete job.waiting_reason;
     if (job.metrics) job.metrics = { inputs: job.metrics.inputs };
     job.error = null;

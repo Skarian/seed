@@ -17,7 +17,7 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
     const client = await seed.mcp();
     const call = (name: string, args: Record<string, unknown> = {}) =>
       client.callTool({ name, arguments: args });
-    expect((await client.listTools()).tools).toHaveLength(6);
+    expect((await client.listTools()).tools).toHaveLength(7);
     const remote = 'https://seed.example.test';
     await seed.api('PATCH', '/api/v1/admin/access', { publicOrigin: remote });
     const browsers: Record<string, string>[] = [
@@ -84,7 +84,7 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
     await seed.close();
   }
 }, 20000);
-it('reports a blocked local queue without exposing the job ahead', async () => {
+it('reports a local GPU issue without exposing the job ahead', async () => {
   const seed = await launch();
   try {
     const client = await seed.mcp();
@@ -103,14 +103,19 @@ it('reports a blocked local queue without exposing the job ahead', async () => {
       name: 'generate_image',
       arguments: { request_id: 'queued', prompt: 'fixture', aspect: '16:9', save_to: seed.root },
     });
-    const status = async (wait = false) =>
-      (await client.callTool({ name: 'status', arguments: { wait } })).structuredContent;
+    const status = async () => (await client.callTool({ name: 'status' })).structuredContent;
     expect(await status()).toMatchObject({ jobs: [{ state: 'queued', error: null }] });
     vi.spyOn(seed.gpu.runtime.connection(), 'json').mockRejectedValue(Error('unreachable'));
-    const blocked = await status(true);
-    expect(blocked).toMatchObject({ jobs: [{ state: 'stuck', phase: 'queued' }] });
-    expect(JSON.stringify(blocked)).toContain('Tell the user');
-    expect(JSON.stringify(blocked)).not.toContain('Cannot reach This PC');
+    await vi.waitFor(
+      async () =>
+        expect(await status()).toMatchObject({
+          jobs: [{ state: 'queued', waiting_reason: 'This PC needs attention.' }],
+        }),
+      { timeout: 12000, interval: 250 },
+    );
+    const offline = JSON.stringify(await status());
+    expect(offline).toContain('Tell the user');
+    expect(offline).not.toContain('Cannot reach This PC');
   } finally {
     await seed.close();
   }
@@ -131,7 +136,7 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
       output: { size: 'image-768', aspect: '16:9' },
     });
     const ids = owner.jobs.map((j) => j.id);
-    for (const name of ['status', 'cancel'])
+    for (const name of ['status', 'cancel', 'retry'])
       expect(await call(name, { ids })).toEqual({ jobs: [] });
     const args = {
       request_id: 'one',
@@ -157,7 +162,7 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
     expect(readFileSync(file, 'utf8')).toBe('existing');
     expect(readFileSync(copy)).toEqual(readFileSync((await fixtureMedia()).image));
     expect(await call('status')).toMatchObject({
-      jobs: [{ id, state: 'done', seed: '7', outputs: [copy] }],
+      jobs: [{ id, state: 'completed', seed: '7', outputs: [copy] }],
     });
     expect(await seed.api('GET', '/api/v1/assets')).toMatchObject({ items: [] });
     expect(await seed.api('GET', '/api/v1/assets?agents=true')).toMatchObject({
@@ -168,7 +173,7 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
     await new Promise((resolve) => setTimeout(resolve, 150));
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start + 56000);
     try {
-      expect(await waiting).toMatchObject({ jobs: [{ id, state: 'done' }] });
+      expect(await waiting).toMatchObject({ jobs: [{ id, state: 'completed' }] });
     } finally {
       clock.mockRestore();
     }
@@ -183,6 +188,9 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
     if (!matches(result, edit)) throw Error('Missing edit job');
     expect(await call('cancel', { ids: edit.jobs.map((j) => j.id) })).toMatchObject({
       jobs: [{ state: 'cancelled' }],
+    });
+    expect(await call('retry', { ids: edit.jobs.map((j) => j.id) })).toMatchObject({
+      jobs: edit.jobs.map((j) => ({ ...j, state: 'queued' })),
     });
     const repeated = await seed.api<{ jobs: { id: string }[] }>(
       'POST',
@@ -218,13 +226,23 @@ it('isolates, retries and delivers jobs after a restart without polling', async 
       labels: { input_1: '<Picture 1>', input_2: '<Video 1>', 'input_2:audio': '<Audio 1>' },
     });
     if (!matches(result, video)) throw Error('Missing video job');
+    const selection = { ids: video.jobs.map((j) => j.id) };
     await vi.waitFor(
       async () =>
-        expect(
-          JSON.stringify(await call('status', { ids: video.jobs.map((j) => j.id) })),
-        ).toContain('Do not operate or try to fix Seed'),
+        expect(await call('status', selection)).toMatchObject({
+          jobs: [
+            {
+              state: 'failed',
+              error: 'Generation failed before the output was ready.',
+              advice: 'Tell the user about this problem. Do not operate or try to fix Seed.',
+            },
+          ],
+        }),
       { timeout: 12000 },
     );
+    expect(await call('retry', selection)).toMatchObject({
+      jobs: video.jobs.map((j) => ({ ...j, state: 'queued' })),
+    });
   } finally {
     await seed.close();
   }

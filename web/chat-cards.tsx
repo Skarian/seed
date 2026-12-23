@@ -7,13 +7,13 @@ import {
   type ChatRevision,
 } from '../shared/contracts/chat.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobActive, jobNeedsAttention, jobState, outputRatio } from '../shared/jobs.js';
+import { jobActive, jobFailed, jobReason, outputRatio } from '../shared/jobs.js';
 import { errorText, useJobAction } from './api.js';
 import { useChatActions } from './chat-api.js';
 import { workflowNames } from './format.js';
 import { RequestHeader } from './chat-request.js';
 import { JobDetails } from './job-details.js';
-import { BranchMenu, OutputTile, requestJobState } from './jobs.js';
+import { BranchMenu, OutputTile } from './jobs.js';
 import { fitRow } from './library-grid.js';
 import { ContextMenu } from './overlays.js';
 import { OutputPreview } from './preview.js';
@@ -112,14 +112,12 @@ type CardProps = {
 function useCardActions(
   { chat, group, card, revision, onMention, onReview }: CardProps,
   jobs: JobRecord[],
-  show: (job: string) => void,
 ) {
   const actions = useChatActions();
-  const cancel = useJobAction();
+  const action = useJobAction();
   const status = requestStatus(chat, group, card, revision);
   const decide = (approved: boolean) => actions.decide(chat.id, card.id, revision.number, approved);
-  const running = jobs.filter((job) => jobActive(job) && jobState(job) !== 'cancelling');
-  const attention = jobs.find((job) => ['unknown', 'blocked'].includes(requestJobState(job)));
+  const running = jobs.filter(jobActive);
   const list: Action[] = [];
   const pending = reviewable(group) && revision.decision === 'undecided' && !status;
   if (pending)
@@ -137,19 +135,18 @@ function useCardActions(
       label: 'Cancel',
       tone: 'danger-outline',
       run: () =>
-        Promise.all(running.map((job) => cancel.mutateAsync({ id: job.id, action: 'cancel' }))),
+        Promise.all(running.map((job) => action.mutateAsync({ id: job.id, action: 'cancel' }))),
     });
-  const failed = jobs.filter((job) => requestJobState(job) === 'failed').length;
+  const failed = jobs.filter(jobFailed).length;
   const allFailed = failed > 0 && failed === jobs.length;
-  if (allFailed)
+  if (jobs.length && jobs.every((job) => ['failed', 'cancelled'].includes(job.state)))
     list.push({
       label: 'Retry',
-      run: () => actions.retry(chat.id, card.id, revision.number),
-      tone: 'primary',
+      run: () =>
+        Promise.all(jobs.map((job) => action.mutateAsync({ id: job.id, action: 'retry' }))),
+      tone: allFailed ? 'primary' : undefined,
     });
-  if (attention)
-    list.push({ label: 'Resolve issue', run: () => show(attention.id), tone: 'primary' });
-  const branch = jobs.length > 0 && !jobs.some(jobActive) && !jobs.every(jobNeedsAttention);
+  const branch = jobs.length > 0 && !running.length && !allFailed;
   const editable = pending || running.length > 0 || status === 'refused';
   let failure = status === 'refused' ? 'Couldn’t start' : undefined;
   if (failed) failure = allFailed ? 'Failed' : `${failed} of ${jobs.length} failed`;
@@ -173,7 +170,7 @@ export function RequestCard(props: CardProps) {
     return () => observer.disconnect();
   }, []);
   // Wrap before labels lose their padding. The last row cannot outgrow a fuller row.
-  const { jobs, rows } = React.useMemo(() => {
+  const { jobs, rows, reason } = React.useMemo(() => {
     const outputs = chat.jobs
       .filter((job) => revision.job_ids.includes(job.id))
       .sort((a, b) => a.submission_index - b.submission_index);
@@ -197,12 +194,17 @@ export function RequestCard(props: CardProps) {
     }
     const last = outputRows.at(-1);
     if (last) last.height = Math.min(last.height, outputRows.at(-2)?.height ?? 288);
-    return { jobs: outputs, rows: outputRows };
+    const lead =
+      outputs.find(jobFailed) ?? outputs.find((job) => jobActive(job) && job.waiting_reason);
+    return {
+      jobs: outputs,
+      rows: outputRows,
+      reason: lead && <p className="px-4 pb-3 text-sm text-muted">{jobReason(lead)}</p>,
+    };
   }, [chat.jobs, revision.job_ids, width]);
   const { items, list, status, pending, branch, editable, failure, failed } = useCardActions(
     props,
     jobs,
-    setDetails,
   );
 
   return (
@@ -229,6 +231,7 @@ export function RequestCard(props: CardProps) {
             {statusLabels[status]}
           </p>
         )}
+        {reason}
         {failed < jobs.length && (
           <div ref={measure} className="flex flex-col gap-2 px-3 pb-3">
             {width > 0 &&

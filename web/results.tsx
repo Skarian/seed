@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { Mode } from '../shared/contracts/common.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobActive, jobNeedsAttention, jobState } from '../shared/jobs.js';
+import { jobActive, jobFailed } from '../shared/jobs.js';
 import type { WorkflowId } from '../shared/studio.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobs } from './api.js';
 import { plural } from './format.js';
 import { JobDetails } from './job-details.js';
-import { OutputTile, requestJobState } from './jobs.js';
+import { OutputTile } from './jobs.js';
 import { OutputPreview } from './preview.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
@@ -22,35 +22,26 @@ const saved = (job: JobRecord) => job.state === 'completed' && job.outputs.lengt
 
 /** Toasts shown for generations: they belong to the mode they were made in. */
 const notified = new Map<string, string>();
-export function jobIssues(records: JobRecord[]) {
-  const issues = records.filter(jobNeedsAttention);
-  const failed = issues.filter((job) => requestJobState(job) === 'failed');
-  return {
-    first: failed[0] ?? issues[0],
-    failed: failed.length,
-    waiting: issues.length - failed.length,
-  };
-}
 function notify(
   records: JobRecord[],
   workflow: WorkflowId,
   id: string,
   view: (id: string) => void,
 ) {
-  const { first, failed, waiting } = jobIssues(records);
+  const failed = records.filter(jobFailed);
+  const [first] = failed;
   const done = records.filter(saved).length;
   if (first) {
-    const count = failed || waiting;
     const subject =
-      count === 1 ? (isVideoWorkflow(workflow) ? 'Video' : 'Image') : media(workflow, count);
-    const message = failed ? 'failed' : count === 1 ? 'needs attention' : 'need attention';
-    const summary = [
-      done && `${done} of ${records.length} saved`,
-      failed && `${failed} failed`,
-      waiting && `${waiting} need${waiting === 1 ? 's' : ''} attention`,
-    ].filter(Boolean);
-    const text = summary.length > 1 ? summary.join(' · ') : subject + ' ' + message;
-    return notifyIssue(id, text, () => view(first.id), !failed);
+      failed.length === 1
+        ? isVideoWorkflow(workflow)
+          ? 'Video'
+          : 'Image'
+        : media(workflow, failed.length);
+    const text = done
+      ? `${done} of ${records.length} saved · ${failed.length} failed`
+      : subject + ' failed';
+    return notifyIssue(id, text, () => view(first.id));
   }
   if (done) toast.success(media(workflow, done) + ' saved to Library', { id, duration: 5000 });
   else toast('Generation cancelled', { id });
@@ -72,7 +63,7 @@ export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boo
       const records = jobs.filter((job) => ids.includes(job.id));
       if (records.length < ids.length || records.some(jobActive)) continue;
       const id = `generation-${ids[0]}`;
-      const signature = records.map(jobState).join();
+      const signature = records.map((job) => job.state).join();
       if (notified.get(id) === signature) continue;
       notified.set(id, signature);
       if (made !== mode) continue;
@@ -108,7 +99,7 @@ export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boo
 function status(jobs: JobRecord[], workflow: WorkflowId) {
   const done = jobs.filter(saved).length;
   const active = jobs.filter(jobActive).length;
-  const queued = jobs.filter((job) => jobState(job) === 'queued').length;
+  const queued = jobs.filter((job) => job.state === 'queued').length;
   if (active)
     return [
       active > queued && `${media(workflow, active - queued)} in progress`,
@@ -117,13 +108,7 @@ function status(jobs: JobRecord[], workflow: WorkflowId) {
     ]
       .filter(Boolean)
       .join(' · ');
-  const { first, failed } = jobIssues(jobs);
-  if (first)
-    return failed ? (
-      <span className="text-danger">Failed</span>
-    ) : (
-      <span className="text-warn">Needs attention</span>
-    );
+  if (jobs.some(jobFailed)) return <span className="text-danger">Failed</span>;
   if (done) return `${media(workflow, done)} saved to Library`;
   return jobs.some((job) => job.state === 'completed') ? 'Output deleted' : 'Generation cancelled';
 }
@@ -140,7 +125,7 @@ export function Results(props: {
   const video = isVideoWorkflow(workflow);
   if (!latest.length) return <Empty icon={icons.generate} title="Nothing created yet" />;
   const active = latest.some(jobActive);
-  const issue = jobIssues(latest).first ?? latest.find(jobActive);
+  const issue = latest.find(jobFailed) ?? latest.find(jobActive);
   const aspect = latest[0]?.request.output.aspect ?? '16:9';
   return (
     <section aria-label="Latest generation" className="grid gap-4">
@@ -152,7 +137,7 @@ export function Results(props: {
         </p>
         {issue && (
           <Button size="sm" onClick={() => setDetails(issue.id)}>
-            {latest.some(jobNeedsAttention) ? 'View issue' : 'View progress'}
+            {latest.some(jobFailed) ? 'View issue' : 'View progress'}
           </Button>
         )}
         {latest.some(saved) && (

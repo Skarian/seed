@@ -2,7 +2,7 @@ import { isRecord } from '../core/storage.js';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { visibleActivityImport, visibleActivityJob } from '../../shared/activity.js';
-import { jobNeedsAttention } from '../../shared/jobs.js';
+import { jobFailed } from '../../shared/jobs.js';
 import { EmptyBody, ModeBody, type IdParams } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/jobs.js';
 import { conflict, fail } from '../core/http.js';
@@ -46,7 +46,7 @@ export function registerJobs(
           active: activityJobs.filter((j) => j.state === 'running').length,
           needs_attention:
             importJobs.filter((j) => j.state === 'failed').length +
-            activityJobs.filter((j) => jobNeedsAttention(j)).length,
+            activityJobs.filter(jobFailed).length,
         },
         outputs: {
           pending: all.filter((j) => j.state === 'running' && j.worker?.receipt?.manifest).length,

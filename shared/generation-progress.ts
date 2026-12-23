@@ -1,12 +1,6 @@
 import type { GenerationProgress } from './contracts/jobs.js';
 import type { EnginePhase } from './contracts/pool.js';
 
-/**
- * What the user sees while one output runs. Engines report many technical steps;
- * Seed shows Starting engine, Loading models, Generating (with percent when available), and
- * Finishing (decoding and saving). Only the phase and a number cross from the
- * engine. Prompt text and media never do.
- */
 type GenerationPhase = GenerationProgress['phase'];
 
 const engineNames: Record<string, EnginePhase['phase']> = {
@@ -66,37 +60,18 @@ export function projectedPercent(percent: number, pace: number, elapsed: number,
   return start + (end - start) * Math.min(1, Math.max(0, elapsed / 500));
 }
 
-function elapsedSeconds(progress: GenerationProgress, now: number) {
-  const started = Date.parse(progress.since);
-  return Number.isFinite(started) ? Math.max(0, Math.floor((now - started) / 1000)) : 0;
-}
-
 export const formatElapsed = (seconds: number) =>
   seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 
-/** Phase name plus its detail: a percent while generating, otherwise elapsed time once it passes a second. */
-export function progressParts(progress: GenerationProgress, workflow: string, now = Date.now()) {
-  if (progress.phase === 'generating')
-    return {
-      name: workflow === 'image-to-image' ? 'Editing' : 'Generating',
-      detail: `${progress.percent ?? 0}%`,
-    };
-  const name = progress.preparing_loras
-    ? 'Preparing LoRAs'
-    : { starting: 'Starting engine', loading: 'Loading models', finishing: 'Finishing' }[
-        progress.phase
-      ];
-  const seconds = elapsedSeconds(progress, now);
-  return { name, detail: seconds > 0 ? formatElapsed(seconds) : '' };
+export function jobPhase(progress: GenerationProgress) {
+  if (progress.preparing_loras) return 'Preparing LoRAs';
+  if (progress.phase === 'generating') return 'Generating';
+  return progress.phase === 'finishing' ? 'Saving' : 'Preparing';
 }
-
-/** Short text for rows, for example "Generating · 42%" or "Loading models · 18s". */
-export function progressLabel(progress: GenerationProgress, workflow: string, now = Date.now()) {
-  const { name, detail } = progressParts(progress, workflow, now);
-  return detail ? `${name} · ${detail}` : name + '…';
+export function progressLabel(progress: GenerationProgress) {
+  const name = jobPhase(progress);
+  return progress.phase === 'generating' ? name + ' ' + (progress.percent ?? 0) + '%' : name;
 }
-
-/** Worker cards show the same words without a timer. */
 export function workerPhaseLabel(phase: EnginePhase | undefined) {
   if (!phase) return undefined;
   if (phase.phase === 'generating') return `Generating · ${phase.percent ?? 0}%`;

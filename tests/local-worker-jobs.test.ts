@@ -104,11 +104,11 @@ it.each(['auto', 'local'])('explains local LoRA preparation for queued %s reques
     const queued = await f.one('local-lora-waits', { target, loras });
     await f.jobs.reconcile();
     expect(f.read(queued.id).state).toBe('queued');
-    expect(f.read(queued.id).waiting_reason).toContain('Missing LoRAs download automatically');
+    expect(f.read(queued.id).waiting_reason).toContain('download missing LoRAs');
     expect(f.read(queued.id).waiting_reason).not.toContain('Start a new worker');
     await f.local.pause();
     await f.jobs.reconcile();
-    expect(f.read(queued.id).waiting_reason).toBe('Resume This PC in Workers to run this request.');
+    expect(f.read(queued.id).waiting_reason).toBe('This PC is paused.');
   }),
 );
 it('cancels an active LoRA download before releasing its reservation and never starts the engine', () =>

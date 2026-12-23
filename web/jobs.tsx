@@ -3,8 +3,8 @@ import { useQueries } from '@tanstack/react-query';
 import type { GenerationRequest, InputReference } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { AssetDetails } from '../shared/contracts/library.js';
-import { progressLabel, progressParts } from '../shared/generation-progress.js';
-import { outputRatio, jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
+import { jobPhase } from '../shared/generation-progress.js';
+import { outputRatio, jobActive, jobStateLabels } from '../shared/jobs.js';
 import { displayLabels, displayPrompt } from '../shared/reference-labels.js';
 import { dimensionLabel, resolveDimensions, type Dimensions } from '../shared/resolution.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../shared/video-settings.js';
@@ -17,20 +17,13 @@ import { MediaPreview } from './preview.js';
 import { Menu } from './overlays.js';
 import { navigate, useRoute } from './router.js';
 import { useStore } from './store.js';
-import { Button, Disclosure, Spinner, cx, icons, useNow } from './ui.js';
+import { Button, Disclosure, Spinner, cx, icons } from './ui.js';
 
 // A job's tile and progress, branching from it, and the summary of what a request asked for.
 
-const useProgressClock = (job: JobRecord) =>
-  useNow(1000, !!job.progress && job.progress.phase !== 'generating');
-/** "Generating · 42%" or "Loading models · 18s". */
-export function ProgressText({ job }: { job: JobRecord }) {
-  const now = useProgressClock(job);
-  return job.progress ? <>{progressLabel(job.progress, job.request.workflow, now)}</> : null;
-}
 /** Branches into Generate, which reads `fromJob`, `seed` and `outputs` from the address, or
  *  into a Chat draft in the request's chat (or a new one) that is proposed when sent. */
-export function branchJobs(jobs: JobRecord[], fresh: boolean, destination: 'chat' | 'generate') {
+function branchJobs(jobs: JobRecord[], fresh: boolean, destination: 'chat' | 'generate') {
   const [first] = jobs;
   if (!first) return;
   useStore.setState({ activityOpen: false });
@@ -79,8 +72,6 @@ export function BranchMenu(
 
 export const jobText: Record<string, string> = {
   failed: 'text-danger',
-  unknown: 'text-warn',
-  blocked: 'text-warn',
   completed: 'text-success',
 };
 function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: boolean }) {
@@ -128,11 +119,7 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
 const tileLabel = (state: string) => (state === 'missing' ? 'Deleted' : jobStateLabels[state]);
 function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
   const label = state === 'unavailable' ? 'Unavailable' : tileLabel(state);
-  const now = useProgressClock(job);
-  const stage =
-    jobActive(job) && job.progress
-      ? progressParts(job.progress, job.request.workflow, now)
-      : undefined;
+  const stage = jobActive(job) ? job.progress : undefined;
   return (
     <span
       className={cx(
@@ -141,14 +128,13 @@ function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
       )}
     >
       {state === 'queued' ? icons.clock : jobActive(job) ? <Spinner /> : icons.info}
-      <span role={stage ? 'status' : undefined}>{stage?.name ?? label}</span>
-      {stage?.detail && <span className="tabular-nums">{stage.detail}</span>}
+      <span role={stage ? 'status' : undefined}>{stage ? jobPhase(stage) : label}</span>
+      {stage?.phase === 'generating' && <span className="tabular-nums">{stage.percent ?? 0}%</span>}
     </span>
   );
 }
 export function requestJobState(job: JobRecord) {
-  if (job.recovery_blocked) return 'blocked';
-  return job.state === 'completed' && !job.outputs[0] ? 'missing' : jobState(job);
+  return job.state === 'completed' && !job.outputs[0] ? 'missing' : job.state;
 }
 /** One output: its media when saved, otherwise its state and progress. */
 export function OutputTile(props: {

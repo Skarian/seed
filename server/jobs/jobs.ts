@@ -17,7 +17,7 @@ import { JobRunner } from './runner.js';
 import { busyAssets } from '../library/cache.js';
 import { assignment, JobStore, move, terminal, type Job } from './store.js';
 
-const storageWait = "Seed's disk is full. Waiting to save output.";
+const storageWait = "Seed's disk is full.";
 /**
  * The job queue: submissions, scheduling onto workers and cancellation. Saved jobs live in
  * `JobStore`, a running attempt in `JobRunner`.
@@ -286,34 +286,22 @@ export class Jobs {
       loras = assignment(job).loras.length,
       { target, workflow } = job.request;
     if (target !== 'cloud' && localWorker?.enabled && local?.supports(job.request)) {
-      if (!local?.gate.healthy(localWorker.id))
-        return 'This PC is offline. Waiting for it to reconnect.';
-      if (localWorker.issue) return 'This PC needs attention. Open Workers to review its status.';
-      if (localWorker.paused) return 'Resume This PC in Workers to run this request.';
-      return loras
-        ? 'Waiting for This PC to finish its current output. Missing LoRAs download automatically when this request starts.'
-        : 'Waiting for This PC to finish its current output.';
+      if (!local?.gate.healthy(localWorker.id)) return 'This PC is offline.';
+      if (localWorker.issue) return 'This PC needs attention.';
+      if (localWorker.paused) return 'This PC is paused.';
+      return loras ? 'This PC will download missing LoRAs when it’s free.' : 'This PC is busy.';
     }
     if (target === 'local')
-      return localWorker?.enabled
-        ? 'These settings are unavailable on This PC. Check the workflow, output settings, and selected LoRA sources in Admin.'
-        : 'Enable and set up This PC in Workers to run this request locally.';
-    if (
-      this.pool
-        .all()
-        .some(
-          (w) =>
-            w.state !== 'released' &&
-            w.worker_class === workerClassFor(workflow) &&
-            !this.pool.gate.healthy(w.id),
-        )
-    )
-      return 'The compatible worker is offline. Waiting for it to reconnect.';
-    if (loras)
-      return 'Waiting for a ready worker with the selected LoRAs. Start a new worker to include recently added adapters.';
+      return localWorker?.enabled ? 'This PC can’t run these settings.' : 'This PC isn’t enabled.';
+    const kind = workerClassFor(workflow);
+    const rentals = this.pool
+      .all()
+      .filter((w) => w.state !== 'released' && w.worker_class === kind);
+    if (rentals.some((w) => !this.pool.gate.healthy(w.id))) return 'The rented GPU is offline.';
+    if (loras) return 'Waiting for a rented GPU with the selected LoRAs.';
     return workflow === 'image-to-image'
-      ? 'Waiting for an Image worker that can edit. Editing needs an RTX 5090 or RTX PRO 6000.'
-      : `Waiting for a ready ${workerClassFor(workflow)} worker.`;
+      ? 'Waiting for a rented GPU that can edit images.'
+      : `Waiting for a rented GPU to generate ${kind === 'image' ? 'images' : 'video'}.`;
   }
 }
 

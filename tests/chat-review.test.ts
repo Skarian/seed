@@ -406,7 +406,7 @@ it('reports current job states each turn and leaves jobs alone on Stop and delet
       c = await idle(chats, c.id);
       const body = requests.at(-1);
       if (!body) throw Error('Missing provider request');
-      expect(partText(body)).toContain(JSON.stringify({ id: job.id, state, outputs: [] }));
+      expect(partText(body)).toContain(`"id":"${job.id}","state":"${state}","outputs":[]`);
     }
     job.state = 'running';
     jobs.save(job);

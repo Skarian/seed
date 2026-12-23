@@ -1,12 +1,9 @@
-// What the web app says: assistant Markdown, worker setup progress and job recovery.
+// What the web app says: assistant Markdown, worker setup progress and job reasons.
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { PoolWorker } from '../shared/contracts/pool.js';
-import { jobState } from '../shared/jobs.js';
-import { emptyDraft } from '../web/drafts.js';
-import { explanation, outputButtons } from '../web/job-details.js';
+import { jobReason } from '../shared/jobs.js';
 import { Markdown } from '../web/markdown.js';
 import { Preparation } from '../web/worker-setup.js';
 import { poolWorker } from './fake-pool.js';
@@ -169,100 +166,19 @@ describe('worker setup progress', () => {
   });
 });
 
-const job = (values: Partial<JobRecord> = {}): JobRecord => ({
-  id: 'job-1',
-  state: 'needs_attention',
-  submission_id: 'submission-1',
-  submission_index: 0,
-  request: emptyDraft('text-to-image').request,
-  seed: '42',
-  outputs: [],
-  error: null,
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
-  ...values,
-});
-/** What a job's details say about it, and the actions offered. */
-function recovery(values: Partial<JobRecord>, checking = false) {
-  const value = job(values);
-  const state = jobState(value);
-  const none = () => undefined;
-  const handlers = { run: none, retry: none, recover: none, viewWorker: none, openWorkers: none };
-  const buttons = outputButtons(value, state, checking, handlers).map((button) => button.label);
-  return { text: explanation(value, state), buttons };
-}
-
-describe('job recovery', () => {
-  it('offers Retry, or Retry on This PC, only for jobs the server says can be retried', () => {
-    const retry = { pending: false, action: 'retry', reason: 'submission_unknown' } as const;
-    expect(recovery({ recovery: retry })).toEqual({
-      text: 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.',
-      buttons: ['Retry', 'Cancel'],
-    });
-    const local = { pending: false, action: 'retry_local', reason: 'engine_interrupted' } as const;
-    expect(recovery({ recovery: local })).toEqual({
-      text: 'The local engine was interrupted. Retry on This PC checks saved output before starting a new attempt.',
-      buttons: ['Retry on This PC', 'Cancel'],
-    });
-    const remote = { recovery: { ...retry, worker_id: 'w1' } };
-    expect(recovery(remote).buttons).toEqual(['Retry', 'View worker', 'Cancel']);
-    expect(recovery(remote, true).buttons).toEqual(['View worker', 'Cancel']);
-  });
-
-  it('explains why a job cannot be retried', () => {
-    const reasons = [
-      [
-        'worker_unavailable',
-        'The original worker is unavailable. View its status to check the connection.',
-      ],
-      [
-        'local_preparation_failed',
-        'A selected LoRA could not be prepared. Open This PC and retry the download.',
-      ],
-      [
-        'local_stop_pending',
-        'This PC is confirming that the previous engine has stopped. The request is retained.',
-      ],
-      [
-        'submission_unavailable',
-        'The saved submission is incomplete. Seed cannot safely retry this request.',
-      ],
-      [
-        'engine_interrupted',
-        'The worker accepted this request before its engine was interrupted. Seed cannot safely start it again.',
-      ],
-      ['cancelled', 'Cancellation has been requested for this output.'],
-      ['submission_unknown', 'Seed still cannot confirm this request.'],
-    ] as const;
-    for (const [reason, text] of reasons)
-      expect(recovery({ recovery: { pending: false, reason } })).toEqual({
-        text,
-        buttons: reason === 'cancelled' ? [] : ['Cancel'],
-      });
-    expect(recovery({ recovery: { pending: true, reason: 'submission_unknown' } }).text).toMatch(
-      /^Seed couldn’t confirm this request/,
-    );
-    expect(recovery({ worker: { id: 'w1' } }).buttons).toEqual(['View worker', 'Cancel']);
-    expect(recovery({})).toEqual({
-      text: 'The worker hasn’t confirmed whether it received this request.',
-      buttons: ['Cancel'],
-    });
-  });
-
-  it('retries failed jobs as a new request and saves generated output again without generating', () => {
-    expect(recovery({ state: 'failed', error: 'Out of memory\nRaw diagnostics' })).toEqual({
-      text: 'Out of memory',
-      buttons: ['Retry'],
-    });
-    expect(recovery({ state: 'running', recovery_blocked: true })).toEqual({
-      text: 'This output is already generated. Fix the connection or storage issue, then retry saving. This does not generate again.',
-      buttons: ['Retry saving'],
-    });
-    expect(
-      recovery({ state: 'blocked', waiting_reason: 'The selected model is unavailable.' }),
-    ).toEqual({
-      text: 'The selected model is unavailable.',
-      buttons: ['Continue request', 'View workers', 'Cancel'],
-    });
-  });
+it('keeps technical messages out of job explanations', () => {
+  const failed = { state: 'failed', retries_left: 0 } as const;
+  const failure = { code: 'engine_crashed', message: 'technical details' };
+  expect(jobReason({ ...failed, failure })).toBe(
+    'Stopped after 4 tries. The engine kept crashing.',
+  );
+  expect(jobReason({ ...failed, failure: { ...failure, code: 'out_of_memory' } })).toBe(
+    'The GPU ran out of memory.',
+  );
+  expect(jobReason({ ...failed, failure: { ...failure, code: 'unrecognized' } })).toBe(
+    'Generation failed before the output was ready.',
+  );
+  expect(
+    jobReason({ ...failed, state: 'cancelled', waiting_reason: 'Old reason' }),
+  ).toBeUndefined();
 });

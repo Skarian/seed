@@ -2,7 +2,7 @@ import { SamplingBar } from './sampling-bar.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { progressParts } from '../shared/generation-progress.js';
+import { jobPhase } from '../shared/generation-progress.js';
 import { outputRatio, jobActive, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
@@ -361,7 +361,7 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
         status:
           jobActive(job) && job.progress
-            ? progressParts(job.progress, job.request.workflow).name
+            ? jobPhase(job.progress)
             : jobStateLabels[requestJobState(job)],
         since: job.progress?.since,
         percent:

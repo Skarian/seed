@@ -168,7 +168,7 @@ export const ChatSummary = Type.Object({
   last_reply_id: Type.String(),
   activity: ChatActivity,
   error: maybe.string,
-  status: Type.Enum(['Failed', 'Completed', '']),
+  status: Type.Enum(['Failed', 'Cancelled', 'Completed', '']),
   updated_at: Type.String(),
 });
 export type ChatSummary = Static<typeof ChatSummary>;
