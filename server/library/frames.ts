@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
@@ -15,20 +16,20 @@ export async function pickFrame(
 ) {
   const { paths, previews } = media;
   const source = readAsset(db, sourceId);
-  if (!source || source.kind !== 'video') throw Error('Choose a saved video.');
+  if (!source || source.kind !== 'video') throw new SeedError('Choose a saved video.');
   const { metadata } = source;
   if (metadata.state && metadata.state !== 'ready')
-    throw Error('Wait for the video to finish saving.');
+    throw new SeedError('Wait for the video to finish saving.');
   const original = assetFile(paths.data, source.relative_path);
   if (
     !original ||
     !existsSync(original) ||
     !realpathSync(original).startsWith(realpathSync(paths.data) + path.sep)
   )
-    throw Error('The video is no longer available.');
+    throw new SeedError('The video is no longer available.');
   const info = await probe(original);
   if (!info.has_video || !Number.isFinite(seconds) || seconds < 0 || seconds >= info.duration)
-    throw Error('Choose a frame within the video.');
+    throw new SeedError('Choose a frame within the video.');
   const time = Number(seconds.toFixed(6));
   const id =
     'frame-' +
@@ -47,7 +48,7 @@ export async function pickFrame(
     await transcode(['-i', original, '-ss', String(time), ...output, temporary]);
     const image = await sharp(temporary).metadata();
     if (!image.width || !image.height || image.format !== 'png')
-      throw Error('Could not read the selected frame.');
+      throw new SeedError('Could not read the selected frame.');
     renameSync(temporary, file);
     const saved = {
       state: 'ready' as const,

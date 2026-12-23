@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type Database from 'better-sqlite3';
 import { transition, type Transitions } from '../core/states.js';
 import type { Diagnostics } from '../core/diagnostics.js';
@@ -209,13 +210,13 @@ export class RentalStore {
     const [row] = this.rows('AND id=?', id);
     if (!row) return null;
     const w = readRental(row.snapshot_json);
-    if (!w) throw Error('This saved worker record is damaged.');
+    if (!w) throw new SeedError('This saved worker record is damaged.');
     return w;
   }
   /** A rental that must exist; records are never deleted. */
   require(id: string) {
     const w = this.get(id);
-    if (!w) throw Error('Worker not found.');
+    if (!w) throw new SeedError('Worker not found.');
     return w;
   }
   save(w: RentalRecord) {

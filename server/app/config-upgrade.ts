@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import path from 'node:path';
 import { isRecord, readJson, writeJson as write, type StudioPaths } from '../core/storage.js';
 import { loraGroupId, sourceReady } from '../loras/loras.js';
@@ -18,7 +19,7 @@ const read = (file: string, description: string) =>
 const list = (file: string, description: string) => {
   const value = read(file, description);
   if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw Error(`Cannot read ${description}.`);
+  if (!Array.isArray(value)) throw new SeedError(`Cannot read ${description}.`);
   return value.filter(isRecord);
 };
 
@@ -105,7 +106,8 @@ export function upgradeConfig(paths: StudioPaths) {
   const marker = path.join(paths.config, 'config-version.json');
   const current = read(marker, 'the config version');
   if (isRecord(current) && current.version === version) return;
-  if (current !== undefined) throw Error('This config directory belongs to another Seed version.');
+  if (current !== undefined)
+    throw new SeedError('This config directory belongs to another Seed version.');
 
   const lorasFile = path.join(paths.config, 'loras.json'),
     importsFile = path.join(paths.config, 'lora-imports.json'),

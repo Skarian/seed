@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -108,13 +109,15 @@ const tools = Object.entries({
 function validate<T extends TSchema>(schema: T, args: unknown): Static<T> {
   if (Value.Check(schema, args)) return args;
   throw new VideoRequestError(
-    Value.Errors(schema, args).map((e) => ({
-      field:
-        e.instancePath.slice(1).replaceAll('/', '.') ||
-        ('requiredProperties' in e.params ? e.params.requiredProperties.join(', ') : 'request'),
-      message: e.message,
-      fix: 'Use the tool schema and guide for valid values.',
-    })),
+    Value.Errors(schema, args)
+      .filter((e) => !e.schemaPath.endsWith('/additionalProperties'))
+      .map((e) => ({
+        field:
+          e.instancePath.slice(1).replaceAll('/', '.') ||
+          ('requiredProperties' in e.params ? e.params.requiredProperties.join(', ') : 'request'),
+        message: e.keyword === 'additionalProperties' ? 'Remove unexpected properties.' : e.message,
+        fix: 'Use the tool schema and guide for valid values.',
+      })),
   );
 }
 const notifyUser = 'Tell the user about this problem. Do not operate or try to fix Seed.';
@@ -270,7 +273,7 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
     const request = imageRequest({ ...raw, loras });
     const error = unavailable(jobs, workflow);
     if (error || !jobs.pool.local?.supports(request))
-      throw Error(error ?? 'This PC cannot run these settings. ' + notifyUser);
+      throw new SeedError(error ?? 'This PC cannot run these settings. ' + notifyUser);
     const directory = await saveAgentFile(jobs.media.paths, a.save_to).catch(() => {
       throw new VideoRequestError([
         {
@@ -282,7 +285,7 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
     });
     const staged = await jobs.prepareSubmission(request, key, undefined, { directory });
     const reason = unavailable(jobs, workflow);
-    if (reason) throw Error(reason);
+    if (reason) throw new SeedError(reason);
     return summary(db.transaction(staged.commit)().jobs);
   } catch (error) {
     for (const asset of imports) {
@@ -294,9 +297,8 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
 }
 
 function snapshot(jobs: Jobs, ids?: string[]) {
-  const worker = jobs.pool.local?.get();
-  const blocked =
-    worker?.issue || (worker?.current_job_id && jobs.get(worker.current_job_id)?.error);
+  const worker = jobs.pool.local?.get(),
+    blocked = worker?.issue || (worker?.current_job_id && jobs.get(worker.current_job_id)?.error);
   return jobs
     .agentJobs(ids)
     .map(({ id, seed, state, progress, error, agent, recovery_blocked }) => {
@@ -364,7 +366,7 @@ async function call(
     case 'generate_video':
       return jobs.serialize(() => submit(db, jobs, validate(generate_video, args)));
     default:
-      throw Error('Unknown tool.');
+      throw new SeedError('Unknown tool.');
   }
 }
 export function registerMcp(app: FastifyInstance, db: Database.Database, jobs: Jobs) {

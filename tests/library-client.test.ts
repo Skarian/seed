@@ -2,7 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { MutationObserver, QueryClient, type InfiniteData } from '@tanstack/react-query';
 import type { LibraryAsset, LibraryPage } from '../shared/contracts/library.js';
-import { api } from '../web/api.js';
+import { api, errorText } from '../web/api.js';
+import { inspect } from '../web/media-files.js';
 import {
   assetQuery,
   collectionMutation,
@@ -11,6 +12,12 @@ import {
 } from '../web/library-api.js';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('reports the file type without copying an upload name or a browser exception', async () => {
+  const file = new File([], 'privateUpload7462.png', { type: 'text/plain' });
+  await expect(inspect(file)).rejects.toThrow(/^Choose an image, video or audio file\.$/);
+  expect(errorText(Error(file.name))).not.toContain(file.name);
+});
 
 /** A fake server whose replies the test sends, in any order, to requests already made. */
 function server() {

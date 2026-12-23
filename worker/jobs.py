@@ -1,6 +1,7 @@
 """Authenticated spool streams and a narrow private Comfy adapter."""
 
 import asyncio
+import json
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -162,6 +163,31 @@ def install(app, workspace, comfy_url, authenticated, preparation=None):
                     if size > 1024 * 1024:
                         raise web.HTTPBadGateway()
                     chunks.append(chunk)
+                if result.status >= 400:
+                    try:
+                        reply = json.loads(b"".join(chunks))
+                    except (ValueError, RecursionError):
+                        reply = None
+                    code = reply.get("code") if isinstance(reply, dict) else None
+                    if code in (
+                        "queue_busy",
+                        "stale_session",
+                        "engine_stopping",
+                        "digest_mismatch",
+                        "terminal_error",
+                        "invalid_request",
+                    ):
+                        return web.json_response(
+                            {
+                                "code": code,
+                                "accepted": False,
+                                "error": "The engine rejected the request.",
+                            },
+                            status=result.status,
+                        )
+                    return error(
+                        result.status, "engine_request_failed", "The engine rejected the request."
+                    )
                 content_type = result.headers.get("Content-Type", "application/octet-stream")
                 return web.Response(
                     body=b"".join(chunks),

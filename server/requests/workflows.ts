@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import {
   checked,
   extraSeeds,
@@ -51,11 +52,11 @@ function textImageRequest(v: Record<string, unknown>) {
     !oneOf(output.aspect, ['16:9', '9:16']) ||
     !isResolutionSize('text-to-image', output.size, process.env.SEED_QUALIFY_RESOLUTIONS === '1')
   )
-    throw new Error('Check the image settings.');
+    throw new SeedError('Check the image settings.');
   const count = v.count ?? 1,
     seed = v.seed ?? 'random';
   if (!within(count, 1, 16) || invalidSeed(seed, extraSeeds(count)))
-    throw new Error('Check the generation count and seed.');
+    throw new SeedError('Check the generation count and seed.');
   const { aspect, size } = output;
   return checked({
     workflow: 'text-to-image',
@@ -69,18 +70,18 @@ function textImageRequest(v: Record<string, unknown>) {
 
 /** The request without the fields every workflow shares: target, note, seeds and LoRAs. */
 function baseRequest(value: unknown) {
-  if (!isRecord(value)) throw new Error('Check the image settings.');
+  if (!isRecord(value)) throw new SeedError('Check the image settings.');
   if (value.workflow === 'image-to-image') return editRequest(value);
   if (value.workflow === 'text-to-video' || value.workflow === 'reference-to-video')
     return videoRequest(value);
-  if (value.workflow !== 'text-to-image') throw new Error('Check the image settings.');
+  if (value.workflow !== 'text-to-image') throw new SeedError('Check the image settings.');
   return textImageRequest(value);
 }
 
 export function imageRequest(value: unknown): GenerationRequest {
   const { target, note, resolved_seeds, loras, ...rest } = isRecord(value) ? value : {};
   if (target !== undefined && !oneOf(target, ExecutionTarget.enum))
-    throw Error('Choose Auto, This PC, or Cloud.');
+    throw new SeedError('Choose Auto, This PC, or Cloud.');
   const request = baseRequest(isRecord(value) ? rest : value);
   checkShared(request, loras, note, resolved_seeds);
   return checked({
@@ -94,16 +95,16 @@ export function imageRequest(value: unknown): GenerationRequest {
 
 function checkShared(request: GenerationRequest, loras: unknown, note: unknown, resolved: unknown) {
   if (loras !== undefined && (!Array.isArray(loras) || loras.length > 3 || !loras.every(validLora)))
-    throw Error('Check the LoRA selection.');
+    throw new SeedError('Check the LoRA selection.');
   if (note !== undefined && (typeof note !== 'string' || note.length > 4000))
-    throw Error('Keep the note under 4000 characters.');
+    throw new SeedError('Keep the note under 4000 characters.');
   if (
     resolved !== undefined &&
     (!Array.isArray(resolved) ||
       resolved.length !== request.count ||
       resolved.some((seed) => seed === 'random' || invalidSeed(seed)))
   )
-    throw Error('Check the output seeds.');
+    throw new SeedError('Check the output seeds.');
 }
 
 export function seeds(request: GenerationRequest) {

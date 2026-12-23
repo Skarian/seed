@@ -19,7 +19,7 @@ export class LogCollectionError extends Error {
 }
 
 /** The last 100 lines of a log, at most 8 KiB. */
-export function lastLines(text: string) {
+function lastLines(text: string) {
   const tail = text.split('\n').slice(-100).join('\n').slice(-8192);
   return { text: tail, truncated: tail.length < text.length };
 }

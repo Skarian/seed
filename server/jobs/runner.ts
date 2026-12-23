@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 // Runs one job on its worker: upload, submit, follow the receipt and save the output.
 import { jobErrors } from './messages.js';
 import { saveAgentFile } from './agent-files.js';
@@ -72,7 +73,7 @@ export class JobRunner {
     if (this.retained(job, error)) return this.store.save(job);
     if (localExecutor(worker) && worker.interrupted) {
       move(job, 'needs_attention');
-      job.error = error instanceof Error ? error.message : jobErrors.localRecovery;
+      job.error = jobErrors.localRecovery;
     } else if (job.submission_pending) {
       move(job, 'needs_attention');
       job.error = jobErrors.unconfirmed;
@@ -90,7 +91,7 @@ export class JobRunner {
   }
   submission(job: Job) {
     if (!job.worker?.graph || !job.worker.submission)
-      throw Error('The original submission is unavailable.');
+      throw new SeedError('The original submission is unavailable.');
     return { prompt_id: executionId(job), prompt: job.worker.graph, ...job.worker.submission };
   }
   private async dispatch(job: Job, w: ExecutionWorker) {
@@ -109,7 +110,7 @@ export class JobRunner {
       const installed = w.installed_loras.find(
         (i) => i.id === l.id && i.revision === l.revision && i.route === loraRoute(job.request),
       );
-      if (!installed) throw Error('The assigned worker is missing a selected adapter.');
+      if (!installed) throw new SeedError('The assigned worker is missing a selected adapter.');
       return { filename: installed.filename, sha256: installed.sha256, strength_model: l.scale };
     });
     const hardware = hardwareProfile(w.gpu);
@@ -160,7 +161,10 @@ export class JobRunner {
     if (!manifest) return this.awaitManifest(job, w, driver, record, engineSession);
     if (this.engineStopped(job, w, manifest)) return;
     delete assignment(job).interruption;
-    assignment(job).receipt = record;
+    assignment(job).receipt = {
+      ...record,
+      manifest: { state: manifest.state, outputs: manifest.outputs },
+    };
     // Saved with the receipt, so that a completed output stays retained for Retry save.
     if (!manifest_digest) throw new TransferIntegrityError('Unexpected worker receipt.');
     // A cancelled job still acknowledges its receipt below, but never publishes an output.
@@ -226,7 +230,15 @@ export class JobRunner {
         operation: 'generation.failed',
         worker_id: w.id,
         level: 'error',
-        data: { job_id: job.id, error: manifest.error },
+        data: {
+          job_id: job.id,
+          error:
+            matches(OutputManifest.properties.error, manifest.error) &&
+            manifest.error &&
+            typeof manifest.error !== 'string'
+              ? manifest.error.code
+              : 'unknown',
+        },
       });
     job.error = failed ? jobErrors.generationFailed : null;
     this.store.save(job);

@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { writeFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -28,9 +29,9 @@ export function acquireCoordinator(paths: StudioPaths) {
       raw = readFileSync(file, 'utf8');
       owner = JSON.parse(raw);
     } catch (cause) {
-      throw Error('Another Seed coordinator is starting for this profile.', { cause });
+      throw new SeedError('Another Seed coordinator is starting for this profile.', { cause });
     }
-    if (!Value.Check(Owner, owner)) throw Error('Cannot verify the owner of this profile.');
+    if (!Value.Check(Owner, owner)) throw new SeedError('Cannot verify the owner of this profile.');
     let alive = true;
     try {
       process.kill(owner.pid, 0);
@@ -38,8 +39,10 @@ export function acquireCoordinator(paths: StudioPaths) {
       alive = errorCode(error) !== 'ESRCH';
     }
     if (alive)
-      throw Error('Seed is already running for this profile. Open the existing application.');
+      throw new SeedError(
+        'Seed is already running for this profile. Open the existing application.',
+      );
     if (readFileSync(file, 'utf8') === raw) unlinkSync(file);
   }
-  throw Error('Another Seed coordinator owns this profile.');
+  throw new SeedError('Another Seed coordinator owns this profile.');
 }

@@ -1,3 +1,4 @@
+import { SeedError } from './client-failure.js';
 export const VIDEO_STEPS = [10, 15, 20, 30] as const;
 export type VideoSteps = (typeof VIDEO_STEPS)[number];
 export const DEFAULT_VIDEO_STEPS: VideoSteps = 20;
@@ -7,7 +8,7 @@ export const isVideoSteps = (value: unknown): value is VideoSteps =>
 /** Requests saved before step selection used 30 steps. */
 export function videoSteps(request: { steps?: number }): VideoSteps {
   if (request.steps === undefined) return 30;
-  if (!isVideoSteps(request.steps)) throw Error('Choose 10, 15, 20, or 30 video steps.');
+  if (!isVideoSteps(request.steps)) throw new SeedError('Choose 10, 15, 20, or 30 video steps.');
   return request.steps;
 }
 

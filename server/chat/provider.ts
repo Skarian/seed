@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import {
   Agent,
   type AgentEvent,
@@ -84,7 +85,8 @@ function accountingFetch(
           const lines = pending.split('\n');
           pending = lines.pop() ?? '';
           for (const line of lines) observe(line);
-          if (pending.length > 1024 * 1024) throw new Error('Provider event exceeds size limit.');
+          if (pending.length > 1024 * 1024)
+            throw new SeedError('Provider event exceeds size limit.');
           controller.enqueue(bytes);
         },
         flush() {
@@ -103,7 +105,7 @@ const textOf = (content: Array<{ type: string; text?: string }>, separator = '\n
     .map((p) => p.text)
     .join(separator);
 /** Add the applicable schema fragment to SDK validation errors for model recovery.
- * The original transcript keeps the exact rejected call and SDK result. */
+ * SDK errors include the arguments. Keep only fields defined by the tool. */
 export function explainToolValidation(
   messages: AgentMessage[],
   tools: AgentTool[],
@@ -123,14 +125,14 @@ export function explainToolValidation(
         .split(/[./]/))
         node = /^\d+$/.test(part) ? record(node).items : record(record(node).properties)[part];
       return {
-        field,
+        field: node || field === 'size' ? field : 'request',
         ...(node ? { expected: node } : { message: 'Use only properties in the tool schema.' }),
       };
     });
     return {
       ...message,
       content: [
-        ...message.content,
+        { type: 'text' as const, text: 'Tool validation failed.' },
         {
           type: 'text' as const,
           text: JSON.stringify({
@@ -156,7 +158,8 @@ export function createChatAgent(options: {
   fetch?: typeof fetch;
   onAccounting?: (value: ChatAccounting) => void;
 }) {
-  if (!options.apiKey.trim()) throw new Error('Add your OpenRouter key in Admin → Credentials.');
+  if (!options.apiKey.trim())
+    throw new SeedError('Add your OpenRouter key in Admin → Credentials.');
   let turns = 0;
   const limit = 8;
   const tools = options.tools ?? (() => []);
@@ -177,7 +180,7 @@ export function createChatAgent(options: {
     transformContext: (messages) => Promise.resolve(explainToolValidation(messages, tools())),
     streamFn: (_model, context, streamOptions) => {
       if (++turns > limit)
-        throw new Error('Agent turn limit reached. Send another message to continue.');
+        throw new SeedError('Agent turn limit reached. Send another message to continue.');
       return streamSimple(model, context, {
         ...streamOptions,
         apiKey: options.apiKey,
@@ -213,11 +216,13 @@ function displayResult(value: unknown): unknown {
   }
   return value;
 }
+export const toolFailure = 'Tool failed. Check the tool arguments and retry.';
 export function recordTurnEvent(
   turn: TurnTranscript,
   event: AgentEvent,
   messageIndex: number,
   at = new Date().toISOString(),
+  failures?: ReadonlyMap<string, string>,
 ) {
   if (turn.state !== 'running') return;
   if (
@@ -250,9 +255,12 @@ export function recordTurnEvent(
   if (event.type === 'tool_execution_update' || event.type === 'tool_execution_end') {
     const step = turn.steps.find((s) => s.id === event.toolCallId);
     if (step) {
-      step.result = displayResult(
-        event.type === 'tool_execution_end' ? event.result : event.partialResult,
-      );
+      step.result =
+        event.type === 'tool_execution_end' && event.isError
+          ? Object.hasOwn(record(step.input), 'size')
+            ? 'Set size in the request editor. Omit size from the tool call.'
+            : (failures?.get(event.toolCallId) ?? toolFailure)
+          : displayResult(event.type === 'tool_execution_end' ? event.result : event.partialResult);
       if (event.type === 'tool_execution_end') {
         step.state = event.isError ? 'failed' : 'succeeded';
         step.ended_at = at;
@@ -276,7 +284,7 @@ export function finishTurn(
 /** The text of an agent's completed final reply. */
 export function finalText(agent: Agent, incomplete: string, separator = '\n') {
   const final = agent.state.messages.at(-1);
-  if (final?.role !== 'assistant' || final.stopReason !== 'stop') throw Error(incomplete);
+  if (final?.role !== 'assistant' || final.stopReason !== 'stop') throw new SeedError(incomplete);
   return textOf(final.content, separator);
 }
 export const stepText = (steps: TurnStep[], kind: TurnStep['kind']) =>
@@ -287,9 +295,17 @@ export const stepText = (steps: TurnStep[], kind: TurnStep['kind']) =>
 // Text following the latest tool is the currently streamed response.
 export const replyText = (steps: TurnStep[]) =>
   stepText(steps.slice(steps.map((s) => s.kind).lastIndexOf('tool') + 1), 'text');
-export const stopError = (final: { stopReason: string; errorMessage?: string }) =>
-  final.stopReason === 'length'
-    ? 'Agent output limit reached. Send feedback to continue.'
-    : final.errorMessage?.includes('timed out')
-      ? 'The model response timed out after 10 minutes. Saved request changes are preserved; send a follow-up to continue.'
-      : final.errorMessage || 'The model response was interrupted. Send a follow-up to continue.';
+export function stopError(final: { stopReason: string; errorMessage?: string }) {
+  const reason = final.errorMessage ?? '';
+  if (final.stopReason === 'length')
+    return 'Agent output limit reached. Send feedback to continue.';
+  if (/\b401\b|invalid api key/i.test(reason))
+    return 'OpenRouter rejected the API key. Update it in Admin under Credentials.';
+  if (/\b402\b|insufficient credits/i.test(reason))
+    return 'OpenRouter has insufficient credits. Add credits before continuing.';
+  if (/\b429\b|rate limit/i.test(reason))
+    return 'OpenRouter rate limit reached. Wait a moment before continuing.';
+  if (/\b(408|504)\b|timed out|timeout/i.test(reason))
+    return 'The model response timed out. Saved request changes are preserved; send a follow-up to continue.';
+  return 'The model response was interrupted. Send a follow-up to continue.';
+}

@@ -1,4 +1,5 @@
 // Recovering a job whose worker stopped answering, without generating it twice.
+import { SeedError } from '../../shared/client-failure.js';
 import { jobErrors } from './messages.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { LocalWorkerRecord } from '../local/record.js';
@@ -60,13 +61,15 @@ export class JobRecovery {
   }
   recover(id: string): Job {
     const job = this.store.open(id);
-    if (!job) throw Error('Job not found.');
+    if (!job) throw new SeedError('Job not found.');
     const previous = this.store.task(id);
     if (previous?.recovery || [...terminal, 'running', 'copying'].includes(job.state))
       return this.publicJob(job);
     const action = this.publicJob(job).recovery?.action;
     if (this.store.stopped || !action)
-      throw Error('This request cannot be retried safely. View its worker for recovery options.');
+      throw new SeedError(
+        'This request cannot be retried safely. View its worker for recovery options.',
+      );
     void this.store.track(
       id,
       async () => {
@@ -159,7 +162,7 @@ export class JobRecovery {
     let current = this.recoveryWorker(id);
     if (!current || current.job.state !== 'needs_attention') return;
     const driver = this.pool.executionDriver(current.worker);
-    if (!driver.probe) throw Error('This worker cannot be checked.');
+    if (!driver.probe) throw new SeedError('This worker cannot be checked.');
     this.recoveryEvent(id, 'checking');
     const observed = await driver.probe();
     current = this.recoveryWorker(id);
@@ -188,7 +191,7 @@ export class JobRecovery {
       .submit(body, {
         beforePost: () => {
           if (this.recoveryWorker(id)?.worker.id !== workerId)
-            throw Error('Recovery was stopped before submission.');
+            throw new SeedError('Recovery was stopped before submission.');
         },
       });
     current = this.recoveryWorker(id);

@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
@@ -56,7 +57,7 @@ const storedChat = Compile(StoredChat);
 
 export const latest = (card: ChatCard): ChatRevision => {
   const revision = card.revisions.at(-1);
-  if (!revision) throw Error('Request has no revisions.');
+  if (!revision) throw new SeedError('Request has no revisions.');
   return revision;
 };
 export const allCards = (chat: ChatView) => chat.groups.flatMap((g) => g.cards);
@@ -76,7 +77,7 @@ export function addCard(
     chat.groups.push(group);
   }
   const limit = reviewLimit(group);
-  if (limit) throw Error(limit);
+  if (limit) throw new SeedError(limit);
   const saved = { id: randomUUID(), ...card };
   group.cards.push(saved);
   return saved;
@@ -87,7 +88,7 @@ export const assetIds = (request: GenerationRequest) => [
 ];
 export function runOf(chat: StoredChat, id: string) {
   const run = chat.runs.find((r) => r.id === id);
-  if (!run) throw Error('Chat turn not found.');
+  if (!run) throw new SeedError('Chat turn not found.');
   return run;
 }
 /** Ends every running run and turn, as after a stop or a server restart. */
@@ -135,7 +136,7 @@ export function validateChatReferences(request: GenerationRequest) {
       (m) => !allowed.has(m[0]),
     )
   )
-    throw Error('Update the prompt to replace its missing reference labels.');
+    throw new SeedError('Update the prompt to replace its missing reference labels.');
 }
 /** Preserve label-to-input-instance meaning when order changes without a prompt edit. */
 export function preserveChatLabels(previous: GenerationRequest, next: GenerationRequest) {
@@ -243,9 +244,9 @@ export class ChatStore {
     const row = this.db
       .prepare<[string], { body_json: string }>('SELECT body_json FROM chats WHERE id=?')
       .get(id);
-    if (!row) throw Error('Chat not found.');
+    if (!row) throw new SeedError('Chat not found.');
     const chat = this.parse(id, row.body_json);
-    if (!chat) throw Error('This chat record is damaged.');
+    if (!chat) throw new SeedError('This chat record is damaged.');
     return chat;
   }
   /** Every chat, or those of one mode. A damaged chat is left out. */
@@ -286,22 +287,22 @@ export class ChatStore {
   }
   assertAssets(chat: StoredChat, ids: string[]) {
     if (ids.length > 24 || new Set(ids).size !== ids.length)
-      throw Error('Choose up to 24 distinct assets.');
+      throw new SeedError('Choose up to 24 distinct assets.');
     for (const id of ids) {
       const asset = this.jobs.media.get(id);
       if (!asset || (asset.metadata.state ?? 'ready') !== 'ready')
-        throw Error('An attached asset is missing or still uploading.');
+        throw new SeedError('An attached asset is missing or still uploading.');
       if ((asset.metadata.mode ?? 'sfw') !== chat.mode)
-        throw Error('Choose assets available in this chat.');
+        throw new SeedError('Choose assets available in this chat.');
     }
   }
   /** Checks a candidate request against this chat's attachments and LoRA catalog. */
   checkRequest(chat: StoredChat, request: GenerationRequest, unattached: string) {
-    if (request.mode !== chat.mode) throw Error('This request is not available here.');
+    if (request.mode !== chat.mode) throw new SeedError('This request is not available here.');
     validateChatReferences(request);
     this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
     for (const ref of request.references ?? [])
-      if (!chat.assets.includes(ref.asset_id)) throw Error(unattached);
+      if (!chat.assets.includes(ref.asset_id)) throw new SeedError(unattached);
     this.assertAssets(chat, assetIds(request));
   }
   contextAssets(chat: StoredChat, extra: string[] = [], referenced: string[] = []) {
@@ -343,7 +344,7 @@ export class ChatStore {
     const mode = 'mode' in value ? value.mode : undefined,
       note = 'note' in value ? value.note : undefined;
     if (mode !== undefined && (chat.mode === 'sfw' || mode !== chat.mode))
-      throw Error('This request cannot supply a mode field.');
+      throw new SeedError('This request cannot supply a mode field.');
     const request = preserveChatLabels(
       previous,
       imageRequest({

@@ -1,3 +1,4 @@
+import { errorText } from './api.js';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
@@ -154,7 +155,7 @@ export function Confirm(props: {
       await props.onConfirm();
       props.onClose();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Something went wrong. Try again.');
+      setError(errorText(failure));
     } finally {
       pending.current = false;
       setBusy(false);

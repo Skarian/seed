@@ -193,7 +193,7 @@ async def test_gateway_preparation_and_engine_errors(tmp_path, monkeypatch):
     from worker.preparation import MANAGER
 
     monkeypatch.setattr("worker.uploads.install", lambda *args: None)
-    body = b'{"code":"queue_busy","accepted":false}'
+    body = b'{"code":"queue_busy","accepted":false,"error":"private-engine-7462"}'
 
     async def busy(request):
         return web.Response(status=409, body=body, content_type="application/problem+json")
@@ -212,8 +212,14 @@ async def test_gateway_preparation_and_engine_errors(tmp_path, monkeypatch):
             )
             client.app[MANAGER].ready.set()
             response = await client.post("/comfy/prompt", headers=headers)
-            assert response.status == 409 and response.content_type == "application/problem+json"
-            assert await response.read() == body
+            assert response.status == 409
+            reply = await response.json()
+            assert reply["code"] == "queue_busy" and reply["accepted"] is False
+            assert b"private-engine-7462" not in await response.read()
+            body = b'{"code":"private-engine-7462","accepted":false}'
+            response = await client.post("/comfy/prompt", headers=headers)
+            assert (await response.json())["code"] == "engine_request_failed"
+            assert b"private-engine-7462" not in await response.read()
             await backend.close()
             response = await client.post("/comfy/prompt", headers=headers)
             assert (

@@ -153,7 +153,7 @@ test('decide on two requests one at a time, and retry the one that could not sta
   await expect(workers).toBeVisible();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(forest.getByText('Couldn’t start')).toBeVisible();
-  await expect(forest.getByText('The queue could not take this request.')).toBeVisible();
+  await expect(forest.getByText('Could not start this request. Try again.')).toBeVisible();
   await expect(lake.getByText('1 output')).toBeVisible();
 
   await lake.getByRole('button', { name: 'Review request' }).click();

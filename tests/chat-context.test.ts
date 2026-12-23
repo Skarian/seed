@@ -141,7 +141,7 @@ it('a mentioned request brings only its own images, not those of the latest revi
 it('a follow-up after rejected create restores real images and the failed attempt, while settings-only keeps the context without images', () => {
   const requests: ProviderBody[] = [];
   const invalid = {
-    prompt: 'The person in [[input1]] waves.',
+    prompt: 'privateChat7462 [[input1]]',
     size: '720p',
     inputs: [{ asset: 'input1' }],
   };
@@ -176,6 +176,7 @@ it('a follow-up after rejected create restores real images and the failed attemp
       expect(context.visual_evidence_in_order).toEqual([{ asset_id: 'person', type: 'image' }]);
       expect(context.last_attempt).toMatchObject(attempt);
       expect(JSON.stringify(context.last_attempt?.result)).toContain('size');
+      expect(JSON.stringify(context.last_attempt?.result)).not.toContain('privateChat7462');
       expect(chat.groups.flatMap((g) => g.cards)).toEqual([]);
       expect(turnPayload(await turn('Please try once more')).last_attempt).toMatchObject(attempt);
       const settings = await turn('Set seed to 42');

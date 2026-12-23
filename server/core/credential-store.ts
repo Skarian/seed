@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Type } from 'typebox';
@@ -48,7 +49,7 @@ export function credentialStatus(
   for (const field of fields) statuses[field] = status(field);
   const complete = (s: Partial<CredentialStatuses>): s is CredentialStatuses =>
     fields.every((field) => s[field] !== undefined);
-  if (!complete(statuses)) throw Error('Every credential field needs a status.');
+  if (!complete(statuses)) throw new SeedError('Every credential field needs a status.');
   return statuses;
 }
 export function recordCredentialCheck(
@@ -68,11 +69,11 @@ export function credentialValue(value: unknown): string | null {
     value !== null &&
     (typeof value !== 'string' || !value.trim() || value.length > 4096 || /\s/.test(value.trim()))
   )
-    throw Error('Enter a key without whitespace.');
+    throw new SeedError('Enter a key without whitespace.');
   return typeof value === 'string' ? value.trim() : null;
 }
 export function saveCredential(paths: StudioPaths, field: CredentialField, value: unknown) {
-  if (!isCredentialField(field)) throw Error('Unknown credential.');
+  if (!isCredentialField(field)) throw new SeedError('Unknown credential.');
   const next = credentialValue(value),
     saved = storedCredentials(paths);
   saved[field] = next;

@@ -4,6 +4,7 @@ import { Type, type ToolResultMessage } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { ChatAccounting, TurnTranscript } from '../shared/contracts/chat.js';
 import {
+  stopError,
   createChatAgent,
   explainToolValidation,
   CHAT_MODEL,
@@ -12,6 +13,16 @@ import {
 } from '../server/chat/provider.js';
 import { partText, providerBody, toolCalls, type ProviderBody } from './chat-fixture.js';
 
+it.each([
+  ['401', 'API key'],
+  ['402', 'credits'],
+  ['429', 'rate limit'],
+  ['504', 'timed out'],
+])('classifies OpenRouter %s without echoing the response', (status, guidance) => {
+  const reason = stopError({ stopReason: 'error', errorMessage: status + ' privateResponse7462' });
+  expect(reason).toContain(guidance);
+  expect(reason).not.toContain('privateResponse7462');
+});
 function response(chunks: object[]) {
   return new Response(
     chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n',
@@ -179,7 +190,7 @@ it('explains rejected enum choices without changing original tool evidence', () 
     content: [
       {
         type: 'text',
-        text: 'Validation failed for tool "create_request":\n  - audio_output: must be equal to one of the allowed values',
+        text: 'Validation failed for tool "create_request":\n  - audio_output: must be equal to one of the allowed values\n\nReceived arguments:\nprivateChat7462',
       },
     ],
   };
@@ -190,6 +201,7 @@ it('explains rejected enum choices without changing original tool evidence', () 
       : [];
   expect(texts[1]).toContain('"enum":["generated","silent"]');
   expect(texts[1]).toContain('"saved":false');
+  expect(JSON.stringify(explained)).not.toContain('privateChat7462');
   expect(result.content).toHaveLength(1);
   expect(explainToolValidation([{ ...result, isError: false }], [tool])[0]).toEqual({
     ...result,

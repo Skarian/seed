@@ -104,7 +104,7 @@ def install(server, workspace, workspace_id, engine_id, observe_progress):
                     if read_record(directory) and job_id not in measurements:
                         measurements[job_id] = Measurement(directory)
                 except Exception:
-                    logging.exception("seed telemetry unavailable")
+                    logging.error("seed telemetry unavailable")
             return original_send(event, data, sid)
 
         server.send_sync = send
@@ -178,7 +178,7 @@ def install(server, workspace, workspace_id, engine_id, observe_progress):
             try:
                 measurement.finish(getattr(status, "messages", []) or [])
             except Exception:
-                logging.exception("seed telemetry finalization unavailable")
+                logging.error("seed telemetry finalization unavailable")
         if not job_id:
             return original_done(item_id, history_result, status, process_item)
         try:
@@ -272,7 +272,7 @@ def install(server, workspace, workspace_id, engine_id, observe_progress):
             status = namedtuple("ExecutionStatus", "status_str completed messages")(
                 "error", False, [["seed_persistence_error", server.seed_terminal_error]]
             )
-            logging.exception("seed could not persist terminal output record")
+            logging.error("seed could not persist terminal output record")
         finally:
             # Native queue completion is observable by the coordinator. Publish it
             # only after the output manifest is durable or persistence is faulted.

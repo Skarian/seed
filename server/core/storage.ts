@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.ts';
 import envPaths from 'env-paths';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,7 +14,7 @@ export function resolvePaths(developmentRoot?: string): StudioPaths {
   // `profile:NAME` selects a named profile beside the system one; anything else is a folder.
   const profile = developmentRoot.startsWith('profile:') ? developmentRoot.slice(8) : undefined;
   if (profile !== undefined && !/^[a-z0-9-]{1,40}$/.test(profile))
-    throw Error('Use a simple profile name.');
+    throw new SeedError('Use a simple profile name.');
   const at = (kind: keyof StudioPaths) =>
     profile === undefined
       ? path.join(path.resolve(developmentRoot), kind)
@@ -50,9 +51,9 @@ export function parseJson(text: string, schema: TSchema = anything, message = 'I
   try {
     value = JSON.parse(text);
   } catch (error) {
-    throw Error(message, { cause: error });
+    throw new SeedError(message, { cause: error });
   }
-  if (!matches(schema, value)) throw Error(message);
+  if (!matches(schema, value)) throw new SeedError(message);
   return value;
 }
 
@@ -69,7 +70,7 @@ export function readJson(file: string, message: string, schema?: TSchema): unkno
     text = readFileSync(file, 'utf8');
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return undefined;
-    throw Error(message, { cause: error });
+    throw new SeedError(message, { cause: error });
   }
   return parseJson(text, schema ?? anything, message);
 }

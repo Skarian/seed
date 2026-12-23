@@ -128,7 +128,7 @@ it('a request that fails to start admits no jobs until retried, and leaves start
       preparing = 0;
     jobs.prepareSubmission = (...args) => {
       preparing = chats.view(c.id).version;
-      return ++attempts === 1 ? Promise.reject(Error('Preparation failed')) : prepare(...args);
+      return ++attempts === 1 ? Promise.reject(Error('private-start-7462')) : prepare(...args);
     };
     await chats.decide(c.id, b!.id, 1, 'approved');
     expect(jobs.all()).toHaveLength(1);
@@ -136,13 +136,14 @@ it('a request that fails to start admits no jobs until retried, and leaves start
       savedSeeds = failed.groups[0]!.cards.flatMap(
         (card) => card.revisions.at(-1)!.request.resolved_seeds!,
       );
-    expect(failed.groups[0]!.cards[1]!.revisions[0]!.start_error).toBe('Preparation failed');
+    const failure = 'Could not start this request. Try again.';
+    expect(failed.groups[0]!.cards[1]!.revisions[0]!.start_error).toBe(failure);
     // Each outcome is a new version, so a read taken while preparing cannot replace it.
     expect(failed.version).toBeGreaterThan(preparing);
     expect(failed.error).toBeNull();
     // The request that started is still generating.
     expect(failed.activity).toBe('generating');
-    expect(chats.list('sfw')[0]!.error).toBe('Preparation failed');
+    expect(chats.list('sfw')[0]!.error).toBe(failure);
     const retried = await chats.decide(c.id, b!.id, 1, 'approved');
     expect(retried.groups[0]!.cards[1]!.revisions[0]!.start_error).toBeUndefined();
     expect(retried.groups[0]!.state).toBe('released');

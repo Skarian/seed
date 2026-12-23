@@ -296,7 +296,8 @@ it('prepares one file for both video routes', () =>
     expect(inventory[0]!.routes).toEqual(['fl', 'ref']);
   }));
 it('reports download failures without leaking provider diagnostics or accepting partial inventories', () =>
-  fixture(async (options) => {
+  fixture(async (options, source) => {
+    source.name = 'private-adapter-7462';
     await expect(
       prepareLocalAdapters(
         options,
@@ -304,7 +305,7 @@ it('reports download failures without leaking provider diagnostics or accepting 
           `emit({path:body.entries[0].path,state:'needs_source',http_status:401,diagnostic_error:'fixture-private-token'});`,
         ),
       ),
-    ).rejects.toThrow('HTTP 401');
+    ).rejects.toThrow(/^((?!private-adapter-7462).)*HTTP 401/);
     await expect(
       prepareLocalAdapters(options, processFixture(`emit({complete:true,installed_loras:[]});`)),
     ).rejects.toThrow('every selected LoRA');
