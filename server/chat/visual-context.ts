@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -6,11 +7,14 @@ import { Type } from 'typebox';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { ffmpegPath as ffmpeg } from '../core/runtime.js';
+import type { ChatCard, ChatMessage } from '../../shared/contracts/chat.js';
+import { assetIds, latest, type ChatStore, type StoredChat } from './store.js';
+import { settingsOnlyMessage } from './context.js';
 import type { ToolAsset } from './tool-inputs.js';
 const exec = promisify(execFile);
 const maxImages = 12;
 type Asset = { id: string; kind: string; relative_path: string; metadata?: { duration?: number } };
-export type VisualRange = { start_seconds: number; duration_seconds: number; input_id?: string };
+type VisualRange = { start_seconds: number; duration_seconds: number; input_id?: string };
 type Evidence = {
   asset_id: string;
   input_id?: string;
@@ -81,7 +85,7 @@ async function frame(file: string, time?: number) {
       .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 80 })
       .toBuffer();
-  if (!ffmpeg) throw Error('Video sampling unavailable');
+  if (!ffmpeg) throw new SeedError('Video sampling unavailable');
   const { stdout } = await exec(
     ffmpeg,
     [
@@ -92,7 +96,7 @@ async function frame(file: string, time?: number) {
     ],
     { encoding: 'buffer', maxBuffer: 3 * 1024 * 1024, timeout: 20000, windowsHide: true },
   );
-  if (!stdout.length) throw Error('No frame');
+  if (!stdout.length) throw new SeedError('No frame');
   return stdout;
 }
 
@@ -167,13 +171,13 @@ function inspectedRange(
   duration = asset.metadata?.duration === undefined ? undefined : asset.metadata.duration - start,
 ): VisualRange {
   if (asset.kind === 'image')
-    throw Error('Clip times apply only to video. Omit both for an image.');
+    throw new SeedError('Clip times apply only to video. Omit both for an image.');
   if (duration === undefined || !clipFits(start, duration))
-    throw Error(
+    throw new SeedError(
       'Provide a nonnegative numeric start_seconds and positive numeric duration_seconds.',
     );
   if (!clipFits(start, duration, asset.metadata?.duration))
-    throw Error(
+    throw new SeedError(
       `The clip exceeds this source's ${asset.metadata?.duration} second duration. Choose a range within the source.`,
     );
   return { start_seconds: start, duration_seconds: duration };
@@ -192,11 +196,14 @@ export function createReadInputTool(options: {
         .filter((a) => a.handle === handle || a.asset_id === handle || a.aliases?.includes(handle))
         .map((a) => a.asset_id),
     );
-    if (!id || other) throw Error('Unknown or ambiguous asset. Copy a supplied asset handle.');
+    if (!id || other)
+      throw new SeedError('Unknown or ambiguous asset. Copy a supplied asset handle.');
     const asset = options.getAsset(id);
-    if (!asset) throw Error('This input is no longer available.');
+    if (!asset) throw new SeedError('This input is no longer available.');
     if (!['image', 'video'].includes(asset.kind))
-      throw Error('This tool can inspect images and video frames only. It cannot listen to audio.');
+      throw new SeedError(
+        'This tool can inspect images and video frames only. It cannot listen to audio.',
+      );
     return asset;
   };
   return {
@@ -207,7 +214,7 @@ export function createReadInputTool(options: {
     parameters: ReadInput,
     execute: async (_call, input) => {
       if (inspections >= 3 || returnedFrames >= 12)
-        throw Error(
+        throw new SeedError(
           'Inspection budget reached. Use the frames already returned; at most three inspections and twelve frames are allowed per turn.',
         );
       inspections++;
@@ -238,7 +245,7 @@ export function createReadInputTool(options: {
         remaining_frame_budget: 12 - returnedFrames,
       };
       if (!images.length)
-        throw Error(
+        throw new SeedError(
           JSON.stringify({
             ...details,
             error:
@@ -248,4 +255,48 @@ export function createReadInputTool(options: {
       return { content: [{ type: 'text', text: JSON.stringify(details) }, ...images], details };
     },
   };
+}
+
+/** The attachments a turn shows the agent: new, mentioned and request inputs, or else the
+ * latest attachments, unless the message only changes settings. */
+export function selectedAssets(
+  store: ChatStore,
+  chat: StoredChat,
+  batch: ChatMessage[],
+  requests: ChatCard[],
+  recent?: ChatCard[],
+) {
+  const assets = [...new Set(batch.flatMap((m) => m.assets))];
+  const mentioned = batch.flatMap((m) => m.mention_bindings?.map((b) => b.asset_id) ?? []);
+  const text = batch.map((m) => m.text).join('\n');
+  const settingsOnly = settingsOnlyMessage(text);
+  const cards = requests.length ? requests : (recent ?? []);
+  const inherited = settingsOnly ? [] : cards.flatMap((c) => assetIds(latest(c).request));
+  const priorInputs =
+    recent && !assets.length && !inherited.length && !settingsOnly
+      ? (chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [])
+      : [];
+  const referenced = [...assets, ...mentioned];
+  if (requests.length) referenced.push(...inherited);
+  const selected = [...new Set([...assets, ...mentioned, ...inherited, ...priorInputs])];
+  store.assertAssets(chat, selected);
+  if (selected.filter((asset) => store.jobs.media.get(asset)?.kind === 'image').length > 9)
+    throw new SeedError('Choose at most nine images for this message.');
+  return { selected, referenced, assets, text };
+}
+
+export function sampleInputs(store: ChatStore, selected: string[], contextCards: ChatCard[]) {
+  // Sample the clips the context requests chose from each video.
+  const ranges = new Map<string, VisualRange[]>();
+  for (const ref of contextCards.flatMap((c) => latest(c).request.references ?? []))
+    if (ref.range)
+      ranges.set(ref.asset_id, [
+        ...(ranges.get(ref.asset_id) ?? []),
+        { ...ref.range, input_id: ref.id },
+      ]);
+  return visualContext(
+    store.paths.data,
+    selected.map((assetId) => store.jobs.media.get(assetId)).filter((asset) => asset !== null),
+    ranges,
+  );
 }

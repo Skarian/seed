@@ -1,3 +1,5 @@
+import { SeedError } from '../../shared/client-failure.js';
+import { preparationFallback } from '../../shared/pool.js';
 import type { Provider, WorkerState } from '../../shared/contracts/pool.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import {
@@ -39,7 +41,9 @@ function applyHealth(w: RentalRecord, health: WorkerHealth, now: string) {
       ),
     );
     if (frozen(w) && JSON.stringify(installed) !== JSON.stringify(w.installed_loras))
-      throw Error('The worker adapter inventory changed. Reconnect to the original worker.');
+      throw new SeedError(
+        'The worker adapter inventory changed. Reconnect to the original worker.',
+      );
     w.installed_loras = installed;
     w.adapters_frozen = true;
   }
@@ -57,9 +61,7 @@ function applyHealth(w: RentalRecord, health: WorkerHealth, now: string) {
     : failed
       ? {
           code: 'preparation_failed',
-          message:
-            health.preparation.error ??
-            'Worker preparation needs attention. Check the file details below and choose a recovery action.',
+          message: health.preparation.error ?? preparationFallback,
           retryable: true,
         }
       : undefined;
@@ -151,7 +153,7 @@ export class RentalSupervisor {
   }
   /** Runs one operation on a worker at a time, alongside the tick's checks. */
   exclusive(id: string, run: () => Promise<void>) {
-    if (this.inFlight.has(id)) throw Error('Wait for the current worker check to finish.');
+    if (this.inFlight.has(id)) throw new SeedError('Wait for the current worker check to finish.');
     const task = run().finally(() => this.inFlight.delete(id));
     this.inFlight.set(id, task);
     return task;
@@ -159,7 +161,7 @@ export class RentalSupervisor {
   /** Freezes new purchases from `provider` while `change` runs. */
   async changingCredentials(provider: Provider, change: () => Promise<void>) {
     if (this.credentialChanges.has(provider))
-      throw Error('Wait for the current provider credential update to finish.');
+      throw new SeedError('Wait for the current provider credential update to finish.');
     this.credentialChanges.add(provider);
     try {
       await Promise.allSettled(

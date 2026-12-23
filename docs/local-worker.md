@@ -5,13 +5,12 @@ Opening Seed does not install Python, download models, start an engine, or rent
 a GPU.
 
 Local generation requires native Windows and one NVIDIA GPU. Images need at
-least 32 GB of VRAM. Video needs a GPU with a hardware profile, which on a PC
-means an RTX 5090.
+least 32 GB of VRAM. Editing and video require an RTX 5090 or RTX PRO 6000.
 
 ## Set up
 
 1. Open **GPU workers → Workers → This PC** and choose **Set up local GPU**.
-2. Allow about 104 GiB for the models and 140 GiB free for the first setup.
+2. Allow about 96 GiB for the models and 140 GiB free for the first setup.
    Seed checks free space, verifies every download by hash, and resumes partial
    downloads when you retry.
 3. Choose **Enable This PC**. The card shows the GPU and its state.

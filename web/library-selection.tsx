@@ -1,9 +1,11 @@
-import { CheckIcon, cx } from './ui.js';
+import { Button, ErrorText, CheckIcon, cx } from './ui.js';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast/headless';
 import { api } from './api.js';
 import {
+  type useLibrary,
+  useDeleteSelection,
   useLibraryCount,
   useCollections,
   useChangeCollection,
@@ -34,7 +36,7 @@ function useVisibleSelection(
   dates: string[],
   setChecked: (ids: string[]) => void,
   setDayStates: (days: SelectionResult['days']) => void,
-  scope: Pick<SelectionRequest, 'mode' | 'kind' | 'favorites' | 'collection_id'>,
+  scope: Pick<SelectionRequest, 'mode' | 'kind' | 'favorites' | 'agents' | 'collection_id'>,
 ) {
   useEffect(() => {
     if (!result) return undefined;
@@ -65,7 +67,8 @@ export function useLibrarySelection(filter: LibraryFilter) {
     collections = useCollections(),
     change = useChangeCollection();
   const collection = collections.data?.find((c) => c.id === filter.collection),
-    title = collection?.name ?? (filter.favorites ? 'Favorites' : 'Library');
+    title =
+      collection?.name ?? (filter.agents ? 'Agents' : filter.favorites ? 'Favorites' : 'Library');
   useEffect(() => {
     if (filter.collection && collections.data && !collection)
       setLibrary({ collection: { ...useStore.getState().library.collection, [mode]: '' } });
@@ -92,12 +95,16 @@ export function useLibrarySelection(filter: LibraryFilter) {
       mode,
       kind: filter.kind === 'all' ? undefined : filter.kind,
       favorites: filter.favorites,
+      agents: filter.agents,
       collection_id: filter.collection || undefined,
     }),
-    [mode, filter.kind, filter.collection, filter.favorites],
+    [mode, filter.kind, filter.collection, filter.favorites, filter.agents],
   );
-  const send = (action: SelectionRequest['action'], extra: Partial<SelectionRequest> = {}) =>
-    requestSelection({ ...base, action, visible, token: token.current, ...extra });
+  const send = useCallback(
+    (action: SelectionRequest['action'], extra: Partial<SelectionRequest> = {}) =>
+      requestSelection({ ...base, action, visible, token: token.current, ...extra }),
+    [base, visible],
+  );
   const clear = useCallback(() => {
     epoch.current++;
     const previous = token.current;
@@ -164,15 +171,7 @@ export function useLibrarySelection(filter: LibraryFilter) {
       update('toggle', { id });
     }
   };
-  const { changeItems, visit, deleted } = useSelectionActions(
-    mode,
-    send,
-    token,
-    sequence,
-    setResult,
-    setBusy,
-    clear,
-  );
+  const actions = useSelectionActions(mode, send, token, sequence, setBusy, clear);
   return {
     total,
     collections,
@@ -183,10 +182,6 @@ export function useLibrarySelection(filter: LibraryFilter) {
     title,
     dayStates,
     allFavorite: !!result?.count && result.allFavorite,
-    progress:
-      deleted === undefined
-        ? undefined
-        : `Deleting ${deleted.toLocaleString()} of ${result?.count.toLocaleString()}\u2026`,
     selected: new Set(checked),
     setVisible,
     selecting,
@@ -203,8 +198,7 @@ export function useLibrarySelection(filter: LibraryFilter) {
     toggle,
     day: (date: string) => update('day', dayBounds(date)),
     update,
-    changeItems,
-    visit,
+    ...actions,
     send,
     token: result?.token,
   };
@@ -214,21 +208,6 @@ export type SelectionProps = {
   items: LibraryAsset[];
   filter: LibraryFilter;
 };
-async function processFile(id: string, deleting: boolean) {
-  if (!deleting) {
-    const a = document.createElement('a');
-    a.href = content(id);
-    a.download = id;
-    a.click();
-    return true;
-  }
-  try {
-    await api<object>(`/assets/${encodeURIComponent(id)}`, [], { method: 'DELETE' });
-    return true;
-  } catch {
-    return false;
-  }
-}
 type Send = (
   action: SelectionRequest['action'],
   extra?: Partial<SelectionRequest>,
@@ -236,9 +215,8 @@ type Send = (
 function useSelectionActions(
   mode: SelectionRequest['mode'],
   send: Send,
-  token: React.RefObject<string | undefined>,
+  tokenRef: React.RefObject<string | undefined>,
   pending: React.RefObject<Promise<void>>,
-  setResult: (r: SelectionResult) => void,
   setBusy: (value: boolean) => void,
   clear: () => void,
 ) {
@@ -255,7 +233,7 @@ function useSelectionActions(
     label?: string,
   ) => {
     await pending.current;
-    if (!token.current) return;
+    if (!tokenRef.current) return;
     setBusy(true);
     try {
       const r = await send(action, { collection: id });
@@ -296,41 +274,43 @@ function useSelectionActions(
       setBusy(false);
     }
   };
-  const [deleted, setDeleted] = useState<number>();
-  const visit = async (deleting: boolean) => {
+  const download = async () => {
     await pending.current;
-    if (!token.current) return;
+    if (!tokenRef.current) return;
     setBusy(true);
-    if (deleting) setDeleted(0);
-    let after = '',
-      failures = 0;
+    let after = '';
     try {
       for (;;) {
         const r = await send('page', { after });
         if (!r.ids.length) break;
-        const done: string[] = [];
         for (const id of r.ids) {
-          if (await processFile(id, deleting)) done.push(id);
-          else failures++;
-          if (deleting) setDeleted((value) => (value ?? 0) + 1);
+          const a = document.createElement('a');
+          a.href = content(id);
+          a.download = id;
+          a.click();
+          after = id;
         }
-        if (deleting && done.length) await send('forget', { visible: done });
-        after = r.ids.at(-1) ?? '';
-      }
-      if (deleting) {
-        if (failures) {
-          const r = await send('read');
-          setResult(r);
-          toast.error(`${failures} items could not be deleted`);
-        } else clear();
-        await refresh();
       }
     } finally {
-      setDeleted(undefined);
       setBusy(false);
     }
   };
-  return { changeItems, visit, deleted };
+  const remove = useDeleteSelection();
+  return {
+    changeItems,
+    download,
+    previewDelete: async () => {
+      await pending.current;
+      return send('preview', { visible: [] });
+    },
+    deleteItems: async (ids: string[]) => {
+      const current = tokenRef.current;
+      if (!current) return;
+      tokenRef.current = undefined;
+      clear();
+      await remove.mutateAsync({ mode, token: current, ids: new Set(ids) });
+    },
+  };
 }
 
 export function DayCheck({
@@ -364,5 +344,32 @@ export function DayCheck({
         )}
       </span>
     </button>
+  );
+}
+
+type Library = ReturnType<typeof useLibrary>;
+/** Loads the next page when it scrolls into view; a button for keyboards and failures. */
+export function LoadMore({ query, disabled }: { query: Library; disabled?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  const idle = hasNextPage && !isFetchingNextPage && !isFetchNextPageError && !disabled;
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !idle) return undefined;
+    const observer = new IntersectionObserver(
+      (seen) => seen.some((entry) => entry.isIntersecting) && void fetchNextPage(),
+      { root: element.closest('.overflow-y-auto'), rootMargin: '1400px 0px' },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [idle, fetchNextPage]);
+  if (!hasNextPage) return null;
+  return (
+    <div ref={ref} className="mt-6 grid justify-items-center gap-2">
+      <ErrorText>{isFetchNextPageError && 'Could not load older media. Try again.'}</ErrorText>
+      <Button disabled={isFetchingNextPage || disabled} onClick={() => void fetchNextPage()}>
+        {isFetchingNextPage ? 'Loading…' : 'Load more'}
+      </Button>
+    </div>
   );
 }

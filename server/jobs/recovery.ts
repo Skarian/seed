@@ -1,4 +1,6 @@
 // Recovering a job whose worker stopped answering, without generating it twice.
+import { SeedError } from '../../shared/client-failure.js';
+import { jobErrors } from './messages.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { LocalWorkerRecord } from '../local/record.js';
 import { TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
@@ -26,10 +28,13 @@ export class JobRecovery {
     this.runner = runner;
     this.pool = store.pool;
   }
-  /** The job with its recovery state: why it needs attention and what can be retried. */
-  publicJob(job: Job): Job {
+  /** The job with its recovery state: why it needs attention and what can be retried. The
+   *  worker's graph and receipt stay on the server; they are most of a job's size. */
+  publicJob({ agent: _agent, ...job }: Job): Job {
+    if (!job.worker) return job;
+    const { graph: _graph, receipt: _receipt, ...shown } = job.worker;
     const pending = this.store.task(job.id)?.recovery ?? false;
-    if (!job.worker || (job.state !== 'needs_attention' && !pending)) return job;
+    if (job.state !== 'needs_attention' && !pending) return { ...job, worker: shown };
     const worker = job.worker.id ? this.pool.executor(job.worker.id) : null;
     const local = worker && localExecutor(worker) && (worker.issue || worker.interrupted);
     const reason = local ? localReason(worker, job) : this.remoteReason(job, worker);
@@ -42,6 +47,7 @@ export class JobRecovery {
         : undefined;
     return {
       ...job,
+      worker: shown,
       recovery: { pending, reason, worker_id: job.worker.id, ...(action ? { action } : {}) },
     };
   }
@@ -55,13 +61,15 @@ export class JobRecovery {
   }
   recover(id: string): Job {
     const job = this.store.open(id);
-    if (!job) throw Error('Job not found.');
+    if (!job) throw new SeedError('Job not found.');
     const previous = this.store.task(id);
     if (previous?.recovery || [...terminal, 'running', 'copying'].includes(job.state))
       return this.publicJob(job);
     const action = this.publicJob(job).recovery?.action;
     if (this.store.stopped || !action)
-      throw Error('This request cannot be retried safely. View its worker for recovery options.');
+      throw new SeedError(
+        'This request cannot be retried safely. View its worker for recovery options.',
+      );
     void this.store.track(
       id,
       async () => {
@@ -86,10 +94,7 @@ export class JobRecovery {
     const current = action === 'retry_local' ? this.localRetryWorker(id) : this.recoveryWorker(id);
     if (current && this.runner.retained(current.job, error)) this.store.save(current.job);
     else if (current) {
-      current.job.error =
-        action === 'retry_local'
-          ? 'Local retry could not proceed. The prior attempt and any output files are preserved; check the worker before retrying.'
-          : 'The worker could not confirm recovery. The original request is still reserved; check its worker before trying again.';
+      current.job.error = action === 'retry_local' ? jobErrors.localRetry : jobErrors.recovery;
       this.store.settle(current.job, 'needs_attention');
     }
   }
@@ -157,7 +162,7 @@ export class JobRecovery {
     let current = this.recoveryWorker(id);
     if (!current || current.job.state !== 'needs_attention') return;
     const driver = this.pool.executionDriver(current.worker);
-    if (!driver.probe) throw Error('This worker cannot be checked.');
+    if (!driver.probe) throw new SeedError('This worker cannot be checked.');
     this.recoveryEvent(id, 'checking');
     const observed = await driver.probe();
     current = this.recoveryWorker(id);
@@ -170,8 +175,7 @@ export class JobRecovery {
       return await this.runner.advance(current.job, current.worker, receipt, observed.session_id);
     }
     if (observed.state !== 'ready' || observed.active_job_id || !observed.session_id) {
-      current.job.error =
-        'The worker is not idle and ready. The original request is still reserved; view its worker before retrying.';
+      current.job.error = jobErrors.notReady;
       this.store.save(current.job);
       return this.recoveryEvent(id, 'worker_not_ready');
     }
@@ -187,7 +191,7 @@ export class JobRecovery {
       .submit(body, {
         beforePost: () => {
           if (this.recoveryWorker(id)?.worker.id !== workerId)
-            throw Error('Recovery was stopped before submission.');
+            throw new SeedError('Recovery was stopped before submission.');
         },
       });
     current = this.recoveryWorker(id);

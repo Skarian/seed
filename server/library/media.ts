@@ -1,3 +1,4 @@
+import { Previews } from './previews.js';
 import { metadataSql } from '../core/db.js';
 import { optional, type IdParams } from '../../shared/contracts/common.js';
 import { StoredMetadata } from '../../shared/contracts/library.js';
@@ -16,7 +17,8 @@ import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { conflict } from '../core/http.js';
+import { SeedError } from '../../shared/client-failure.js';
+import { conflict, errorMessage } from '../core/http.js';
 import { parseJson, type StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
@@ -39,14 +41,14 @@ export function readAsset(db: Database.Database, id: string) {
 }
 export async function verifyMediaTools(encoder = ffmpeg, inspector = ffprobePath) {
   if (!encoder || !existsSync(encoder) || !existsSync(inspector))
-    throw new Error(
+    throw new SeedError(
       'FFmpeg or FFprobe is missing. Reinstall Seed with npm install scripts enabled.',
     );
   try {
     for (const file of [encoder, inspector])
       await exec(file, ['-version'], { windowsHide: true, timeout: 10000, maxBuffer: 65536 });
   } catch {
-    throw new Error(
+    throw new SeedError(
       'Seed media tools could not run. Repair the FFmpeg/FFprobe installation before starting.',
     );
   }
@@ -63,10 +65,26 @@ const ProbeOutput = Type.Object({
   ),
   format: Type.Object({ duration: optional.string, format_name: optional.string }),
 });
-export async function probe(file: string) {
+export async function probe(file: string, localOnly = false) {
   const { stdout } = await exec(
     ffprobePath,
-    ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file],
+    [
+      '-v',
+      'error',
+      ...(localOnly
+        ? [
+            '-protocol_whitelist',
+            'file',
+            '-format_whitelist',
+            'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,mp3,flac,ogg,aac',
+          ]
+        : []),
+      '-show_streams',
+      '-show_format',
+      '-of',
+      'json',
+      file,
+    ],
     { maxBuffer: 2 * 1024 * 1024, timeout: 60000, windowsHide: true },
   );
   const data = parseJson(stdout, ProbeOutput, 'FFprobe returned an unexpected result.');
@@ -84,38 +102,6 @@ export async function probe(file: string) {
     format: data.format.format_name || '',
   };
 }
-export async function videoColor(file: string) {
-  if (!ffmpeg) return undefined;
-  try {
-    const { stdout } = await exec(
-      ffmpeg,
-      [
-        '-nostdin',
-        '-loglevel',
-        'error',
-        '-i',
-        file,
-        '-frames:v',
-        '1',
-        '-vf',
-        'scale=64:64',
-        '-f',
-        'image2pipe',
-        '-vcodec',
-        'png',
-        'pipe:1',
-      ],
-      { encoding: 'buffer', timeout: 10000, windowsHide: true },
-    );
-    const {
-      dominant: { r, g, b },
-    } = await sharp(stdout).stats();
-    return `rgb(${r},${g},${b})`;
-  } catch {
-    // Optional thumbnail metadata must not prevent a verified video from being saved.
-    return undefined;
-  }
-}
 /** The resolved path of a stored asset, or null when it points outside the data folder. */
 export const assetFile = (data: string, relative: string) => {
   const file = path.resolve(data, relative);
@@ -127,7 +113,7 @@ export async function orientedSize(file: string): Promise<[number, number]> {
   return (m.orientation ?? 0) >= 5 ? [m.height ?? 0, m.width ?? 0] : [m.width ?? 0, m.height ?? 0];
 }
 export async function transcode(args: string[]) {
-  if (!ffmpeg) throw new Error('FFmpeg is unavailable.');
+  if (!ffmpeg) throw new SeedError('FFmpeg is unavailable.');
   await exec(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args], {
     maxBuffer: 2 * 1024 * 1024,
     timeout: 300000,
@@ -136,7 +122,7 @@ export async function transcode(args: string[]) {
 }
 /** tus answers a thrown error with its `status_code` and `body`. */
 const uploadError = (status_code: number, body: string) =>
-  Object.assign(new Error(body), { status_code, body });
+  Object.assign(new SeedError(body), { status_code, body });
 const containerTypes: Record<string, (kind: string) => string> = {
   mov: (kind) => kind + '/mp4',
   webm: (kind) => kind + '/webm',
@@ -146,27 +132,30 @@ const containerTypes: Record<string, (kind: string) => string> = {
   ogg: () => 'audio/ogg',
 };
 /** Decodes an uploaded file and describes it, or throws when it is not usable media. */
-async function verify(kind: string, file: string): Promise<AssetMetadata> {
+export async function verify(
+  kind: string,
+  file: string,
+  localOnly = false,
+): Promise<AssetMetadata> {
   if (kind === 'image') {
     const info = await sharp(file, { limitInputPixels: false }).metadata();
     const format = info.format === 'heif' ? 'heic' : info.format;
     if (!info.width || !info.height || !/^(jpeg|png|webp|gif|avif|heic|tiff)$/.test(format))
-      throw Error('Undecodable image.');
+      throw new SeedError('Undecodable image.');
     const [width, height] = await orientedSize(file);
     return { width, height, mime_type: 'image/' + format };
   }
-  const probed = await probe(file);
+  const probed = await probe(file, localOnly);
   if (
     !probed.duration ||
     (kind === 'video' && !probed.has_video) ||
     (kind === 'audio' && !probed.has_audio)
   )
-    throw Error('Undecodable media.');
+    throw new SeedError('Undecodable media.');
   const formats = probed.format.split(','),
     container = Object.keys(containerTypes).find((f) => formats.includes(f));
   return {
     ...probed,
-    ...(kind === 'video' && { dominant_color: await videoColor(file) }),
     mime_type: container ? (containerTypes[container]?.(kind) ?? '') : 'application/octet-stream',
   };
 }
@@ -179,6 +168,7 @@ export class Media {
   private store?: FileStore;
   private db: Database.Database;
   private diagnostics?: Diagnostics;
+  readonly previews: Previews;
   readonly paths: StudioPaths;
   constructor(db: Database.Database, paths: StudioPaths, diagnostics?: Diagnostics) {
     this.db = db;
@@ -186,6 +176,11 @@ export class Media {
     this.diagnostics = diagnostics;
     this.directory = path.join(paths.data, 'media/originals');
     mkdirSync(this.directory, { recursive: true });
+    this.previews = new Previews(paths.data, paths.cache, (id, color) => {
+      db.prepare(
+        "UPDATE assets SET metadata_json=json_set(metadata_json,'$.dominant_color',?) WHERE id=?",
+      ).run(color, id);
+    });
   }
   /** The asset, or null. Damaged details throw, reported once by id because they can quote saved text. */
   get(id: string) {
@@ -223,7 +218,7 @@ export class Media {
   /** The path of a stored file. */
   original(relative: string) {
     const file = assetFile(this.paths.data, relative);
-    if (!file) throw new Error('Invalid input path');
+    if (!file) throw new SeedError('Invalid input path');
     return file;
   }
   register(app: FastifyInstance) {
@@ -234,7 +229,13 @@ export class Media {
       datastore: this.store,
       namingFunction: () => randomUUID(),
       disableTerminationForFinishedUploads: true,
-      onUploadCreate: (_req, upload) => {
+      onResponseError: (_req, error) => ({
+        status_code: 'status_code' in error ? error.status_code : 500,
+        body: errorMessage(error, 'Upload failed. Check the file and retry.'),
+      }),
+      onUploadCreate: (req, upload) => {
+        if ((req.headers.get('x-seed-mode') ?? 'sfw') !== (upload.metadata?.mode ?? 'sfw'))
+          throw uploadError(400, 'Invalid upload mode.');
         const kind = upload.metadata?.kind,
           size = upload.size ?? 0;
         if (
@@ -296,8 +297,9 @@ export class Media {
       }
     };
     app.all('/api/v1/uploads', handle);
-    app.all('/api/v1/uploads/*', handle);
-    app.get<{ Params: IdParams }>('/api/v1/assets/:id', (req, reply) =>
+    const assetRoute = { config: { resource: 'assets' } } as const;
+    app.all('/api/v1/uploads/*', assetRoute, handle);
+    app.get<{ Params: IdParams }>('/api/v1/assets/:id', assetRoute, (req, reply) =>
       conflict(reply, 'asset_damaged', async () => {
         const item = await this.describe(req.params.id);
         return item
@@ -353,6 +355,7 @@ export class Media {
         if (!existsSync(file) || statSync(file).size !== item.metadata.size) continue;
         try {
           const metadata = await verify(item.kind, file);
+          await this.previews.warm(item.id, item.relative_path, item.kind);
           this.mark(item.id, { ...metadata, state: 'ready', sha256: await fileDigest(file) });
         } catch {
           this.mark(item.id, {

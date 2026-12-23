@@ -1,6 +1,8 @@
 import { test, expect } from 'vitest';
 import {
   inputLabels,
+  displayPrompt,
+  compilePrompt,
   parseInputLabel,
   promptBindings,
   remapReferences,
@@ -12,6 +14,13 @@ const refs: LabelInput[] = [
   { asset_id: 'sound', kind: 'audio', role: 'reference' },
 ];
 
+test('saved prompts share image names in the editor and compile to H3 labels', () => {
+  for (const saved of ['<image12>', '<Picture 12>']) {
+    const prompt = saved + ' + <Video 1> and <Audio 2>, literal image12';
+    expect(displayPrompt(prompt)).toBe('<Image 12> + <Video 1> and <Audio 2>, literal image12');
+    expect(compilePrompt(displayPrompt(prompt))).toBe(prompt.replace('<image12>', '<Picture 12>'));
+  }
+});
 test('composer slots understand every label emitted by image editing and video inputs', () => {
   const edit: LabelInput[] = [
     { id: 'style', asset_id: 'style-file', kind: 'image', role: 'reference' },
@@ -30,8 +39,12 @@ test('composer slots understand every label emitted by image editing and video i
   for (const label of ['<image0>', '<image>', '<Picture 0>', 'Unknown label'])
     expect(parseInputLabel(label)).toBeUndefined();
   expect(
-    remapReferences('Use <image1> with <image2>.', inputLabels(edit), inputLabels(edit.slice(1))),
-  ).toBe('Use <image1> with [removed reference].');
+    remapReferences(
+      'Use <Picture 1> with <Picture 2>.',
+      inputLabels(edit),
+      inputLabels(edit.slice(1)),
+    ),
+  ).toBe('Use <Picture 1> with [removed reference].');
 });
 test('soundtracks reserve slots and changing inputs preserves mention identity', () => {
   const before = inputLabels(refs);

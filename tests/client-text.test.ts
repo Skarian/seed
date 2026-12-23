@@ -76,9 +76,7 @@ function setup(values: Partial<PoolWorker>) {
 
 describe('worker setup progress', () => {
   it('names each provider stage before model downloads start', () => {
-    expect(setup({ state: 'starting' })).toBe(
-      'Acquire Models Engine Starting your worker Waiting for the provider to start the container and connect.',
-    );
+    expect(setup({ state: 'starting' })).toBe('Acquire Models Engine Starting your worker');
     const stages = [
       ['downloading_container', 'Downloading worker container'],
       ['verifying_container', 'Verifying worker container'],
@@ -95,7 +93,7 @@ describe('worker setup progress', () => {
       'Downloading models 25%',
       '512 MB of 2 GB 50 MB/s',
       'Last transfer update just now',
-      'About 2 min of downloads left. Engine startup follows.',
+      'About 2m of downloads left. Engine startup follows.',
     ])
       expect(shown).toContain(text);
     expect(setup({ preparation: prep({ eta_seconds: 30 }) })).toContain(
@@ -110,16 +108,17 @@ describe('worker setup progress', () => {
     const stale = setup({
       preparation: prep({ stalled: true, last_transfer_update_at: '2026-01-01T00:07:30Z' }),
     });
-    expect(stale).toContain('Rate unavailable');
+    expect(stale).not.toContain('Rate unavailable');
     expect(stale).toContain('Last transfer update 2m ago');
     expect(stale).toContain('Waiting for transfer updates. The worker may still be downloading.');
     expect(stale).not.toContain('downloads left');
     const resumed = setup({ preparation: prep({ bytes_per_second: 0, eta_seconds: null }) });
     expect(resumed).toContain('Measuring rate');
-    expect(resumed).toContain('Measuring download speed. Files download directly to this worker.');
+    const noEta = setup({ preparation: prep({ eta_seconds: null }) });
+    expect(noEta).not.toContain('downloads left');
     const unreported = setup({ preparation: prep({ bytes_per_second: undefined }) });
-    expect(unreported).toContain('Rate unavailable');
-    expect(unreported).toContain('Transfer speed is not reported.');
+    expect(unreported).not.toContain('Rate unavailable');
+    expect(unreported).not.toContain('MB/s');
     const finished = setup({
       preparation: prep({ bytes_done: 2048 * MB, eta_seconds: null }),
     });
@@ -162,8 +161,7 @@ describe('worker setup progress', () => {
   it('pauses on a problem and finishes accepted requests when quitting', () => {
     const paused = setup({ state: 'needs_attention', preparation: prep() });
     expect(paused).toContain('Setup paused');
-    expect(paused).toContain('Rate unavailable');
-    expect(paused).toContain('Use the recovery options below, or quit at any time.');
+    expect(paused).not.toContain('Rate unavailable');
     expect(paused).not.toContain('downloads left');
     const quitting = setup({ quit_mode: 'finish', preparation: prep() });
     expect(quitting).toContain('Finishing accepted requests');
@@ -189,32 +187,26 @@ function recovery(values: Partial<JobRecord>, checking = false) {
   const value = job(values);
   const state = jobState(value);
   const none = () => undefined;
-  const handlers = { run: none, recover: none, viewWorker: none, openWorkers: none };
+  const handlers = { run: none, retry: none, recover: none, viewWorker: none, openWorkers: none };
   const buttons = outputButtons(value, state, checking, handlers).map((button) => button.label);
   return { text: explanation(value, state), buttons };
 }
 
 describe('job recovery', () => {
   it('offers Retry, or Retry on This PC, only for jobs the server says can be retried', () => {
-    expect(
-      recovery({ recovery: { pending: false, action: 'retry', reason: 'submission_unknown' } }),
-    ).toEqual({
-      text: 'Seed couldn’t confirm this request. Retry checks the original worker and resumes or safely resends the same request.',
-      buttons: ['Retry'],
+    const retry = { pending: false, action: 'retry', reason: 'submission_unknown' } as const;
+    expect(recovery({ recovery: retry })).toEqual({
+      text: 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.',
+      buttons: ['Retry', 'Cancel'],
     });
     const local = { pending: false, action: 'retry_local', reason: 'engine_interrupted' } as const;
     expect(recovery({ recovery: local })).toEqual({
       text: 'The local engine was interrupted. Retry on This PC checks saved output before starting a new attempt.',
-      buttons: ['Retry on This PC'],
+      buttons: ['Retry on This PC', 'Cancel'],
     });
-    const remote = { pending: false, action: 'retry', reason: 'worker_unavailable' } as const;
-    expect(recovery({ recovery: { ...remote, worker_id: 'w1' } }).buttons).toEqual([
-      'Retry',
-      'View worker',
-    ]);
-    expect(recovery({ recovery: { ...remote, worker_id: 'w1' } }, true).buttons).toEqual([
-      'View worker',
-    ]);
+    const remote = { recovery: { ...retry, worker_id: 'w1' } };
+    expect(recovery(remote).buttons).toEqual(['Retry', 'View worker', 'Cancel']);
+    expect(recovery(remote, true).buttons).toEqual(['View worker', 'Cancel']);
   });
 
   it('explains why a job cannot be retried', () => {
@@ -240,31 +232,37 @@ describe('job recovery', () => {
         'The worker accepted this request before its engine was interrupted. Seed cannot safely start it again.',
       ],
       ['cancelled', 'Cancellation has been requested for this output.'],
-      [
-        'submission_unknown',
-        'Seed still cannot confirm this request. View the original worker for its status.',
-      ],
+      ['submission_unknown', 'Seed still cannot confirm this request.'],
     ] as const;
     for (const [reason, text] of reasons)
-      expect(recovery({ recovery: { pending: false, reason } })).toEqual({ text, buttons: [] });
+      expect(recovery({ recovery: { pending: false, reason } })).toEqual({
+        text,
+        buttons: reason === 'cancelled' ? [] : ['Cancel'],
+      });
     expect(recovery({ recovery: { pending: true, reason: 'submission_unknown' } }).text).toMatch(
       /^Seed couldn’t confirm this request/,
     );
+    expect(recovery({ worker: { id: 'w1' } }).buttons).toEqual(['View worker', 'Cancel']);
     expect(recovery({})).toEqual({
-      text: 'The worker has not confirmed this output yet. Reconnect it to recover its receipt before trying again.',
-      buttons: [],
+      text: 'The worker hasn’t confirmed whether it received this request.',
+      buttons: ['Cancel'],
     });
   });
 
   it('retries failed jobs as a new request and saves generated output again without generating', () => {
-    expect(recovery({ state: 'failed', error: 'Out of memory' })).toEqual({
-      text: 'This output could not be completed. See the error below before trying again.',
+    expect(recovery({ state: 'failed', error: 'Out of memory\nRaw diagnostics' })).toEqual({
+      text: 'Out of memory',
       buttons: ['Retry'],
     });
     expect(recovery({ state: 'running', recovery_blocked: true })).toEqual({
       text: 'This output is already generated. Fix the connection or storage issue, then retry saving. This does not generate again.',
       buttons: ['Retry saving'],
     });
-    expect(recovery({ state: 'blocked' }).buttons).toEqual(['Continue request', 'Cancel']);
+    expect(
+      recovery({ state: 'blocked', waiting_reason: 'The selected model is unavailable.' }),
+    ).toEqual({
+      text: 'The selected model is unavailable.',
+      buttons: ['Continue request', 'View workers', 'Cancel'],
+    });
   });
 });

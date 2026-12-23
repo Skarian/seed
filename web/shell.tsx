@@ -2,19 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
-import { useStore } from './store.js';
-import { Menu, useLongPress } from './overlays.js';
+import { reopenDrawer, useStore } from './store.js';
+import { useLongPress } from './overlays.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
-import {
-  useMediaQuery,
-  Spinner,
-  Badge,
-  CheckIcon,
-  ChevronIcon,
-  IconButton,
-  cx,
-  icons,
-} from './ui.js';
+import { useMediaQuery, Spinner, Badge, CheckIcon, IconButton, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
 import { Admin } from './admin.js';
 
@@ -43,69 +34,49 @@ function useViewportHeight() {
 }
 
 const pages = [
-  { page: 'chat', path: '/chat', label: 'Chat', hint: 'Create with an assistant' },
-  { page: 'generate', path: '/', label: 'Generate', hint: 'Build a request directly' },
-  { page: 'library', path: '/library', label: 'Library', hint: 'Browse your media' },
+  { page: 'chat', path: '/chat', label: 'Chat' },
+  { page: 'generate', path: '/', label: 'Generate' },
+  { page: 'library', path: '/library', label: 'Library' },
 ] as const;
 
-/** Click opens the workspace menu; holding it for 800 ms toggles the alternate mode instead. */
-function Brand({ route, go }: { route: Route; go: (path: string) => void }) {
+function Brand() {
   const alternate = useStore((state) => state.alternate);
   const setAlternate = useStore((state) => state.setAlternate);
-  const [open, setOpen] = useState(false);
   const press = useLongPress(800, () => setAlternate(!useStore.getState().alternate));
-  const toggle = () => !press.held.current && setOpen((value) => !value);
   const holdKey = (event: React.KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
-  const trigger = (
+  // A key released after the switch reloads the page was not pressed on this page.
+  const keyDown = useRef(false);
+  return (
     <button
       type="button"
       aria-label="Seed"
       className="flex h-10 min-w-0 flex-1 select-none items-center gap-2.5 rounded-md px-1.5 text-left transition-colors [-webkit-touch-callout:none] hover:bg-hover"
       {...press.handlers}
       onPointerDown={(event) => {
-        event.preventDefault(); // Radix would open the menu on press; we open on release.
         if (event.isPrimary && event.button === 0) press.start(event.clientX, event.clientY);
       }}
       onContextMenu={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         if (!holdKey(event)) return;
         event.preventDefault();
-        if (!event.repeat) press.start(0, 0);
+        if (event.repeat) return;
+        keyDown.current = true;
+        press.start(0, 0);
       }}
       onKeyUp={(event) => {
-        if (!holdKey(event)) return;
+        if (!holdKey(event) || !keyDown.current) return;
         event.preventDefault();
+        keyDown.current = false;
         press.cancel();
-        toggle();
+        if (!press.held.current) navigate('/');
       }}
-      onClick={toggle}
+      onClick={() => navigate('/')}
     >
       <span className="grid size-7 place-items-center rounded-[7px] bg-accent-soft text-accent-ink">
-        {icons.seed}
+        {alternate ? '🌶️' : icons.seed}
       </span>
       <span className="flex-1 text-[15px] font-semibold tracking-[-0.02em]">seed</span>
-      <ChevronIcon className="text-subtle" />
     </button>
-  );
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
-      <Menu
-        open={open}
-        onOpenChange={setOpen}
-        trigger={trigger}
-        items={pages.map((item) => ({
-          label: item.label,
-          hint: item.hint,
-          checked: route.page === item.page,
-          onSelect: () => go(item.path),
-        }))}
-      />
-      {alternate && (
-        <IconButton label="Return to Seed" onClick={() => setAlternate(false)}>
-          🌶️
-        </IconButton>
-      )}
-    </div>
   );
 }
 
@@ -131,7 +102,7 @@ function StatusButtons({ onOpen }: { onOpen: () => void }) {
       >
         <span className="text-muted">{icons.activity}</span>
         <span className="flex-1 font-medium">Activity</span>
-        <Badge tone={count ? 'accent' : 'neutral'}>{count ?? '–'}</Badge>
+        <Badge>{count ?? '–'}</Badge>
       </button>
     </div>
   );
@@ -169,17 +140,20 @@ function NavButton(props: {
 
 type SidebarProps = {
   route: Route;
-  go: (path: string) => void;
   onOpen: () => void;
   workflow: WorkflowId;
   setWorkflow: (id: WorkflowId) => void;
   drawer: boolean;
 };
-function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarProps) {
+function Sidebar({ route, onOpen, drawer, workflow, setWorkflow }: SidebarProps) {
+  const navigateAndClose = (path: string) => {
+    navigate(path);
+    onOpen();
+  };
   return (
     <div className="flex h-full flex-col bg-panel">
       <div className="flex items-center gap-1 px-2 pb-2 pt-3">
-        <Brand route={route} go={go} />
+        <Brand />
         {drawer && (
           <Drawer.Close asChild>
             <IconButton label="Close sidebar">{icons.close}</IconButton>
@@ -193,12 +167,12 @@ function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarPr
             label={item.label}
             icon={icons[item.page]}
             current={route.page === item.page}
-            onClick={() => go(item.path)}
+            onClick={() => navigate(item.path)}
           />
         ))}
       </nav>
       {route.page === 'chat' ? (
-        <ChatList go={go} onOpen={onOpen} />
+        <ChatList go={navigateAndClose} onOpen={onOpen} />
       ) : (
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto border-t border-line p-2">
           {route.page === 'library' ? (
@@ -232,7 +206,7 @@ function Sidebar({ route, go, onOpen, drawer, workflow, setWorkflow }: SidebarPr
           label="Admin"
           icon={icons.admin}
           current={route.page === 'admin'}
-          onClick={() => go('/admin')}
+          onClick={() => navigateAndClose('/admin')}
         />
       </div>
       <StatusButtons onOpen={onOpen} />
@@ -256,11 +230,12 @@ function Toasts() {
             item.visible ? 'animate-pop' : 'opacity-0',
           )}
         >
-          {(item.icon != null || item.type === 'success') && (
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
-              {item.icon ?? <CheckIcon />}
-            </span>
-          )}
+          {item.icon ??
+            (item.type === 'success' && (
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
+                <CheckIcon />
+              </span>
+            ))}
           {item.type === 'error' && !item.icon && (
             <span className="size-2 shrink-0 rounded-full bg-danger-fill" aria-hidden="true" />
           )}
@@ -284,7 +259,7 @@ export function Shell() {
   });
   const wide = useMediaQuery('(min-width: 1100px)');
   // Remembers the layout it was opened in, so crossing the breakpoint closes it.
-  const [drawerState, setDrawerState] = useState({ open: false, wide });
+  const [drawerState, setDrawerState] = useState({ open: reopenDrawer, wide });
   const drawer = drawerState.open && drawerState.wide === wide;
   const setDrawer = (open: boolean) => setDrawerState({ open, wide });
   const toggle = useRef<HTMLButtonElement>(null);
@@ -294,10 +269,6 @@ export function Shell() {
   // The studio poll runs here, not in the sidebar, which unmounts in the closed phone drawer.
   useStudio();
   const close = () => setDrawer(false);
-  const go = (path: string) => {
-    navigate(path);
-    close();
-  };
   const drawerButton = !wide && (
     <IconButton
       ref={toggle}
@@ -314,7 +285,6 @@ export function Shell() {
       workflow={workflow}
       setWorkflow={setWorkflow}
       route={route}
-      go={go}
       onOpen={close}
       drawer={!wide}
     />
@@ -350,13 +320,18 @@ export function Shell() {
         </Drawer.Root>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        {!wide && route.page !== 'library' && (
-          <header className="sticky top-0 z-30 flex h-13 items-center gap-1.5 border-b border-line bg-canvas/85 px-2 backdrop-blur-md">
-            {drawerButton}
-            <span className="font-semibold tracking-[-0.01em]">{titles[route.page]}</span>
+        {route.page !== 'library' && (
+          <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-canvas px-3 pb-3 pt-4 sm:px-6 sm:pt-6">
+            <div className="flex items-center gap-3 max-sm:min-h-11">
+              {drawerButton}
+              <h1 className="text-2xl font-semibold">{titles[route.page]}</h1>
+              {route.page === 'generate' && (
+                <span className="text-muted">{workflowNames[workflow]}</span>
+              )}
+            </div>
           </header>
         )}
-        <main className="min-w-0 flex-1">
+        <main className="flex min-w-0 flex-1 flex-col">
           {/* Generate stays mounted, hidden, while another page shows. */}
           <Generate
             workflow={workflow}

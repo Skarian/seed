@@ -3,11 +3,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import { progressParts } from '../shared/generation-progress.js';
-import { outputRatio, jobState, jobStateLabels } from '../shared/jobs.js';
+import { outputRatio, jobActive, jobStateLabels } from '../shared/jobs.js';
 import { useQuery } from '@tanstack/react-query';
 import { readJob } from './api.js';
 import { remembered } from './chat-api.js';
-import { BranchMenu } from './jobs.js';
+import { BranchMenu, jobText, requestJobState } from './jobs.js';
 import { workflowNames } from './format.js';
 import { navigate, useRoute } from './router.js';
 import { Stage, useSwipe } from './media-stage.js';
@@ -56,7 +56,7 @@ type PreviewProps = {
   assetId?: string;
   /** Leave it out while the file loads; `error` then says why it did not. */
   media?: PreviewMedia;
-  error?: string;
+  error?: React.ReactNode;
   progressBar?: React.ReactNode;
   nav?: PreviewNav;
   onClose: () => void;
@@ -359,12 +359,15 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         id,
         job,
         kind: job.request.workflow.endsWith('video') ? 'video' : 'image',
-        status: job.progress
-          ? progressParts(job.progress, job.request.workflow).name
-          : jobStateLabels[jobState(job)],
+        status:
+          jobActive(job) && job.progress
+            ? progressParts(job.progress, job.request.workflow).name
+            : jobStateLabels[requestJobState(job)],
         since: job.progress?.since,
         percent:
-          !id && job.progress?.phase === 'generating' ? (job.progress.percent ?? 0) : undefined,
+          !id && jobActive(job) && job.progress?.phase === 'generating'
+            ? (job.progress.percent ?? 0)
+            : undefined,
       })),
     );
   const [selected, setSelected] = useState(() =>
@@ -386,11 +389,14 @@ export function OutputPreview(props: { onClose: () => void; jobs: JobRecord[]; i
         )
       }
       error={
-        !slot
-          ? 'This output is no longer available.'
-          : !id
-            ? `Output ${index + 1} · ${slot.status}${slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}`
-            : undefined
+        !slot ? (
+          'Output deleted'
+        ) : !id ? (
+          <span className={jobText[requestJobState(slot.job)]}>
+            Output {index + 1} · {slot.status}
+            {slot.percent === undefined ? '' : ' · ' + slot.percent + '%'}
+          </span>
+        ) : undefined
       }
       nav={{
         noun: 'output',

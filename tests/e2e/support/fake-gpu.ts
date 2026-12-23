@@ -1,10 +1,14 @@
-// In-memory RunPod/Vast providers, GPU workers and This PC's setup for journey tests. Nothing
+// In-memory RunPod/Vast providers, GPU workers and This PC for journey tests. Nothing
 // here can reach a real provider or run the native installer: every method answers from local
 // state and fixture media.
 import { createHash } from 'node:crypto';
 import { copyFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixtureMedia } from './fixture-media.js';
+import { vi } from 'vitest';
+import { capabilities, fakeRuntime, installation, workerStatus } from '../../local-fixture.js';
+import { Type } from 'typebox';
+import { matches, type StudioPaths } from '../../../server/core/storage.js';
 import type {
   PoolDependencies,
   ProviderDriver,
@@ -13,7 +17,6 @@ import type {
   WorkerHealth,
   WorkerReceipt,
 } from '../../../server/worker/contracts.js';
-import type { LocalSetupService } from '../../../server/local/setup.js';
 import { PoolError } from '../../../server/worker/errors.js';
 import type {
   LocalSetupStatus,
@@ -29,6 +32,7 @@ type Scenario = {
   launch: 'ok' | 'vast_capacity';
   preparation: 'ready' | 'downloading' | 'lora_failure' | 'base_failure';
   generation: 'ok' | 'hold' | 'failure';
+  finishOnCancel?: boolean;
   phase?: WorkerHealth['phase'];
   /** `lost`: a submission never reaches the worker, and Seed cannot tell. */
   submission: 'ok' | 'lost';
@@ -42,10 +46,20 @@ type Scenario = {
   start: 'ok' | 'fail_once' | 'hold';
 };
 
+const Submission = Type.Object({
+  prompt_id: Type.String(),
+  route: Type.Optional(Type.String()),
+  loras: Type.Array(Type.Unknown()),
+});
+const Cancel = Type.Object({ job_id: Type.String() });
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 /** `configured` says whether a provider has a key, as the server's own check would. */
-export async function fakeGpu(configured: (provider: Provider) => boolean = () => true) {
+export async function fakeGpu(
+  paths: StudioPaths,
+  setup: LocalSetupStatus,
+  configured: (provider: Provider) => boolean,
+) {
   const files = await fixtureMedia();
   const outputs = {
     image: { file: files.image, bytes: await readFile(files.image) },
@@ -65,7 +79,23 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
   };
   const calls: string[] = [];
   const rentals = new Map<string, RentalRecord>();
-  const jobs = new Map<string, { route: string; state: 'running' | 'cancelled' }>();
+  type Run = { kind: 'image' | 'video'; state: 'running' | 'cancelled' | 'completed' | 'failed' };
+  const jobs = new Map<string, Run>();
+  const submissions: { loras: unknown[] }[] = [];
+  const submit = (body: unknown) => {
+    if (!matches(Submission, body)) throw Error('The fake worker expected a submission.');
+    const { prompt_id: id, route = 'image' } = body;
+    submissions.push({ loras: body.loras });
+    const kind = ['image', 'edit'].includes(route) ? 'image' : 'video';
+    if (!jobs.has(id)) jobs.set(id, { kind, state: 'running' });
+    return id;
+  };
+  const cancel = (id: string) => {
+    const job = jobs.get(id);
+    if (job?.state !== 'running') return;
+    calls.push('cancel');
+    job.state = scenario.finishOnCancel ? 'completed' : 'cancelled';
+  };
   const omitted = new Set<string>();
   let offset = 0;
   const now = () => Date.now() + offset;
@@ -96,6 +126,7 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
           worker_class: role,
           gpu,
           vram_gb,
+          ram_gb: 128,
           region: name === 'vast' ? 'US · Illinois' : 'US · Virginia',
           hourly,
           compute_hourly: hourly - 0.02,
@@ -225,7 +256,7 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
     const digest = 'f'.repeat(64);
     if (job.state === 'cancelled')
       return { manifest: { state: 'cancelled', outputs: [] }, manifest_digest: digest };
-    if (scenario.generation === 'hold')
+    if (scenario.generation === 'hold' && job.state === 'running')
       return {
         submission: {
           graph_digest: digest,
@@ -234,12 +265,12 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
             : {}),
         },
       };
-    if (scenario.generation === 'failure')
+    if (job.state === 'failed' || scenario.generation === 'failure')
       return {
         manifest: { state: 'failed', outputs: [], error: 'The worker could not finish this.' },
         manifest_digest: digest,
       };
-    const kind = ['image', 'image-edit'].includes(job.route) ? 'image' : 'video';
+    const { kind } = job;
     const bytes = outputs[kind].bytes;
     return {
       submission: { graph_digest: digest },
@@ -258,6 +289,50 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
       manifest_digest: digest,
     };
   };
+
+  // Both engines produce the same fixture media. This PC goes through the real
+  // LocalTransport, including its submission gate, receipt and output checks.
+  const localAttempts: string[] = [];
+  const { runtime, json, crash, status } = fakeRuntime(paths);
+  status.mockImplementation(async () =>
+    workerStatus({ active_prompt_id: localAttempts.at(-1), execution_activity: scenario.phase }),
+  );
+  runtime.installation.mockImplementation(async () => (setup.installed ? installation : null));
+  const connection = runtime.connection();
+  vi.spyOn(connection, 'upload').mockImplementation(async (_id, file) => {
+    await readFile(file);
+  });
+  vi.spyOn(connection, 'identity', 'get').mockReturnValue({
+    workspace_id: capabilities.workspace_id,
+    worker_instance_id: 'local',
+  });
+  json.mockImplementation(async (route, options) => {
+    if (route === '/comfy/capabilities') return capabilities;
+    if (route === '/comfy/cancel' && matches(Cancel, options?.body)) {
+      cancel(options.body.job_id);
+      return {};
+    }
+    if (route === '/comfy/prompt') {
+      options?.beforePost?.();
+      options?.onPostInvoked?.();
+      localAttempts.push(submit(options?.body));
+      return {};
+    }
+    const id = route.split('/')[4];
+    if (!id || !jobs.has(id)) throw Error('Unknown local attempt');
+    if (route.endsWith('/receipt')) return { cleanup_complete: true };
+    const { workspace_id, engine_session_id } = capabilities;
+    const submission = { job_id: id, workspace_id, engine_session_id };
+    const manifest = receipt(id)?.manifest;
+    if (!manifest) return { submission };
+    const manifest_bytes = JSON.stringify({ ...submission, ...manifest });
+    return { submission, manifest_bytes, manifest_digest: sha256(Buffer.from(manifest_bytes)) };
+  });
+  vi.spyOn(connection, 'request').mockImplementation(async (route) => {
+    const job = jobs.get(route.split('/')[4] ?? '');
+    if (!job || !route.endsWith('/outputs/0')) throw Error('Unknown local output');
+    return new Response(outputs[job.kind].bytes);
+  });
 
   const worker: WorkerDriver = {
     preflight: async () => {},
@@ -284,18 +359,12 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
       await readFile(file);
     },
     submit: async (_value, body) => {
-      const id = body.prompt_id;
-      if (typeof id !== 'string') throw Error('The fake worker expected a prompt id.');
       calls.push('submit');
       if (scenario.submission === 'lost') throw Error('The connection to the worker was reset.');
-      const route = typeof body.route === 'string' ? body.route : 'image';
-      if (!jobs.has(id)) jobs.set(id, { route, state: 'running' });
+      submit(body);
     },
     receipt: async (_value, id) => receipt(id),
-    cancel: async (_value, id) => {
-      const job = jobs.get(id);
-      if (job) job.state = 'cancelled';
-    },
+    cancel: async (_value, id) => cancel(id),
     download: async (_value, _id, output, target) => {
       if (scenario.save === 'failure') throw Error('Cannot save output. Check local storage.');
       await copyFile(
@@ -335,52 +404,18 @@ export async function fakeGpu(configured: (provider: Provider) => boolean = () =
   };
   return {
     dependencies,
+    runtime,
+    localAttempts,
+    submissions,
+    finishRunning(generation: 'ok' | 'failure' = 'ok') {
+      for (const job of jobs.values())
+        if (job.state === 'running') job.state = generation === 'failure' ? 'failed' : 'completed';
+    },
+    crash,
     scenario,
     calls,
     advance: (seconds: number) => {
       offset += seconds * 1000;
     },
   };
-}
-
-const gib = 1024 ** 3;
-
-/** This PC's setup. Tests move it along by changing `status` mid-journey. */
-export function fakeLocalSetup() {
-  const status: LocalSetupStatus = {
-    supported: true,
-    installed: false,
-    state: 'idle',
-    phase: 'Not set up',
-    disk_free_bytes: 500 * gib,
-    required_additional_bytes: 120 * gib,
-    bytes_done: 0,
-    bytes_total: 84 * gib,
-    files_done: 0,
-    files_total: 6,
-  };
-  const control = { status, unreadable: false };
-  const setup: LocalSetupService = {
-    status: async () => {
-      if (control.unreadable) throw Error('The local installation directory cannot be read.');
-      return { ...status };
-    },
-    start: async () => {
-      Object.assign(status, { state: 'running', phase: 'Installing native runtime' });
-      delete status.error;
-      return { ...status };
-    },
-    cleanup: async () => {
-      Object.assign(status, {
-        installed: false,
-        state: 'idle',
-        phase: 'Local files removed',
-        bytes_done: 0,
-        files_done: 0,
-      });
-      return { ...status };
-    },
-    close: async () => {},
-  };
-  return { setup, control };
 }

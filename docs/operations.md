@@ -33,6 +33,10 @@ address. Remote access requires an authenticated reverse proxy; see below.
 To start Seed at boot without signing in, see the
 [Windows service guide](windows-service.md).
 
+## MiniMax H3 Image edit guide
+
+Seed bundles the [official English edit guide](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image-PE/resolve/35603d4b63949afa12cb098227fffefedf081afa/prompt/edit/task_prompt.txt) with four Seed instructions appended in `prompting/image-to-image.md`. Chat loads it only for edits. See the [MiniMax community license](../prompting/minimax-h3-image/LICENSE) and [notice](../prompting/minimax-h3-image/NOTICE).
+
 ## Remote access
 
 In **Admin → Access**, save a **Remote URL**, for example
@@ -68,8 +72,8 @@ launching. The app provisions each rental, connects through a private SSH
 tunnel, prepares its models and adapters, and dispatches compatible queued jobs.
 No chat agent or external provisioning script is involved.
 
-- **Image:** Krea 2 Turbo for text to image, plus Qwen Image 2.1 for image editing.
-  Generate and Chat accept one source and up to nine reference images, Quantity
+- **Image:** Krea 2 Turbo for text to image, plus MiniMax H3 Image for editing on an RTX 5090 or RTX PRO 6000.
+  Generate and Chat accept one source and up to fifteen reference images, Quantity
   and Seed. One ComfyUI engine manages both image workflows.
 - **Video:** MiniMax H3 for text and reference generation, including optional
   generated audio. Both FL and Ref tasks share one logical Video worker.
@@ -221,3 +225,7 @@ smoke checks are documented in `worker/README.md`.
 
 Live GPU inference and provider purchases require a separate test
 run; passing offline tests does not establish generation latency or quality.
+
+## Local MCP clients
+
+Add a Streamable HTTP server with URL `http://127.0.0.1:4310/mcp` (use the configured local port). No headers or token are needed locally. Through the tunnel, Cloudflare Access applies as for the rest of Seed. Enable This PC in Workers before submitting jobs. Seed creates missing folders in the absolute local path you provide for `save_to`.

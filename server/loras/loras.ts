@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type { LoraSelection } from '../../shared/contracts/generation.js';
 import {
   Lora,
@@ -11,7 +12,7 @@ import { Type } from 'typebox';
 import { existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import type { LoraSourceManifest } from '../../shared/loras.js';
+import { loraWorker, routeFamily, type LoraSourceManifest } from '../../shared/loras.js';
 import { readList, writeJson, type StudioPaths } from '../core/storage.js';
 
 /** A saved catalog entry; entries written before compatibility tracking count as untested. */
@@ -56,7 +57,7 @@ export function loraGroupId(
   entry: Pick<Lora, 'id' | 'route' | 'source_url' | 'availability' | 'group_id'>,
 ) {
   if (entry.group_id || !entry.source_url) return entry.group_id || entry.id;
-  const family = entry.route === 'image' ? 'krea2' : 'h3';
+  const family = routeFamily[entry.route];
   const key = `${entry.source_url}|${family}|${entry.availability ?? 'all'}`;
   return 'lora-' + createHash('sha256').update(key).digest('hex').slice(0, 24);
 }
@@ -125,7 +126,7 @@ export class Loras {
         name: first.name,
         version: first.version,
         description: first.description ?? '',
-        family: first.route === 'image' ? 'krea2' : 'h3',
+        family: routeFamily[first.route],
         availability: first.availability ?? 'all',
         enabled: entries.some((e) => e.enabled !== false),
         default_scale: first.default_scale ?? 1,
@@ -143,10 +144,7 @@ export class Loras {
   }
   manifestSources(role: 'image' | 'video'): LoraSourceManifest[] {
     return this.all()
-      .filter(
-        (entry) =>
-          active(entry) && (role === 'image' ? entry.route === 'image' : entry.route !== 'image'),
-      )
+      .filter((entry) => active(entry) && loraWorker(entry.route) === role)
       .flatMap((entry) => {
         const source = entry.source;
         if (!sourceReady(source)) return [];
@@ -176,7 +174,7 @@ export class Loras {
       new Set(files.map((f) => f.route)).size !== files.length ||
       files.some((f) => !sourceReady(f.source))
     )
-      throw Error('Choose pinned adapter sources and map one file per workflow.');
+      throw new SeedError('Choose pinned adapter sources and map one file per workflow.');
     const selected = files.map((file) => ({
       ...details,
       group_id: groupId,
@@ -211,7 +209,7 @@ export class Loras {
         const old = entries.find(
           (e) => e.id === file.id && loraGroupId(e) === groupId && !e.archived && !e.staged,
         );
-        if (!old) throw Error('A selected file is not part of this LoRA.');
+        if (!old) throw new SeedError('A selected file is not part of this LoRA.');
         return {
           ...old,
           ...details,
@@ -240,7 +238,7 @@ export class Loras {
   }
   setAvailability(id: string, availability: LoraEntry['availability']) {
     const entries = this.all();
-    if (!entries.some((entry) => entry.id === id)) throw Error('LoRA not found.');
+    if (!entries.some((entry) => entry.id === id)) throw new SeedError('LoRA not found.');
     this.save(entries.map((entry) => (entry.id === id ? { ...entry, availability } : entry)));
   }
   markVerified(selected: LoraSelection[], request_id: string, endpoint: string) {
@@ -259,19 +257,19 @@ export class Loras {
   }
   resolve(selected: LoraSelection[] = [], route: Lora['route'], mode: 'sfw' | 'nsfw' = 'sfw') {
     if (selected.length > 3 || new Set(selected.map((e) => e.id)).size !== selected.length)
-      throw Error('Select at most three distinct LoRAs.');
+      throw new SeedError('Select at most three distinct LoRAs.');
     return selected.map((selection) => {
       const entry = this.all().find(
         (e) => e.id === selection.id && e.revision === selection.revision,
       );
       if (!entry || entry.enabled === false || entry.route !== route)
-        throw Error(
+        throw new SeedError(
           'LoRA version or model variant does not match this request, or the adapter is disabled.',
         );
       if (mode === 'sfw' && entry.availability === 'spicy')
-        throw Error('This LoRA is unavailable for this request.');
+        throw new SeedError('This LoRA is unavailable for this request.');
       if (!Number.isFinite(selection.scale) || selection.scale < 0 || selection.scale > 4)
-        throw Error('LoRA strength must be between 0 and 4.');
+        throw new SeedError('LoRA strength must be between 0 and 4.');
       return { ...entry, scale: selection.scale };
     });
   }

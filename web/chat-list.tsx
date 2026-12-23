@@ -61,7 +61,7 @@ export function ChatDialogs() {
   return (
     <Confirm
       title="Delete chat?"
-      description="Uploaded and generated media stays in Library. Stop active generation before deleting a chat."
+      description="Running and queued generations still finish and save to Library."
       action="Delete chat"
       onClose={close}
       onConfirm={async () => {
@@ -102,9 +102,6 @@ export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: (
         </IconButton>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto">
-        {!items.length && (
-          <li className="px-2.5 py-1.5 text-sm text-subtle">Your chats will appear here.</li>
-        )}
         {items.map((item) => {
           const working = item.activity !== 'idle';
           const news = !working && unread(item);
@@ -120,7 +117,7 @@ export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: (
                   type="button"
                   aria-label={[
                     `Open chat: ${item.title}`,
-                    item.error && 'Needs attention',
+                    item.error && 'Failed',
                     working ? 'Working' : news && 'Unread',
                   ]
                     .filter(Boolean)
@@ -134,14 +131,14 @@ export function ChatList({ go, onOpen }: { go: (path: string) => void; onOpen: (
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{item.title}</span>
-                    {item.error && <span className="block text-xs text-warn">Needs attention</span>}
+                    {item.error && <span className="block text-xs text-danger">Failed</span>}
                   </span>
                   {(working || news) && (
                     <span
                       aria-hidden="true"
                       className={cx(
                         'size-2 rounded-full',
-                        working ? 'animate-pulse bg-accent' : 'bg-accent-ink',
+                        working ? 'animate-pulse bg-subtle' : 'bg-fg',
                       )}
                     />
                   )}

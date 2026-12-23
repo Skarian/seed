@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { fileDigest } from '../core/runtime.js';
 import { openAsBlob, statSync } from 'node:fs';
 import path from 'node:path';
@@ -7,13 +8,13 @@ import { Value } from 'typebox/value';
 import { transferFetch, tusUpload, WorkerHttpError, TransferIntegrityError } from './transfer.js';
 import { matches, readJson, writeJson, type StudioPaths } from '../core/storage.js';
 import { boundedText } from '../core/diagnostics.js';
-import { LoraFile, type ModelSource } from './contracts.js';
+import { LoraFile, WorkerProtocol, type ModelSource } from './contracts.js';
 import { maybe } from '../../shared/contracts/common.js';
 import { validateBaseModel } from './base-model.js';
 
 /** `/worker/v1/status`: the worker's identity and its engine's state. */
 const Status = Type.Object({
-  protocol_version: Type.Literal(2),
+  protocol_version: WorkerProtocol,
   worker_instance_id: Type.String(),
   workspace_id: Type.String(),
   state: Type.Enum(['preparing', 'ready', 'busy']),
@@ -43,7 +44,7 @@ const Credentials = Type.Object({
   worker_credential: Type.String({ pattern: '^[\\w-]{32,256}$' }),
   worker_instance_id: Type.String(),
   workspace_id: Type.String(),
-  protocol_version: Type.Literal(2),
+  protocol_version: WorkerProtocol,
 });
 const Connection = Type.Object({ ...Credentials.properties, endpoint: Type.String() });
 type Connection = Static<typeof Connection>;
@@ -69,7 +70,7 @@ const tunnel = 'http://127.0.0.1:18080';
 const workerRoutes =
   /^\/(comfy\/(session|queue|capabilities|prompt|cancel)|worker\/v1\/(jobs(?:[/?].*)?|preparation(?:\/omit)?|model-uploads\/[a-f0-9]{64}))$/;
 function validateWorkerEndpoint(value: unknown, origin?: string): string {
-  if (typeof value !== 'string') throw new Error('Invalid worker address.');
+  if (typeof value !== 'string') throw new SeedError('Invalid worker address.');
   const url = new URL(value);
   if (
     url.username ||
@@ -78,12 +79,27 @@ function validateWorkerEndpoint(value: unknown, origin?: string): string {
     url.hash ||
     (url.pathname !== '/' && url.pathname !== '')
   )
-    throw new Error('Invalid worker address.');
+    throw new SeedError('Invalid worker address.');
   // The normal app supports only the fixed, loopback-only Seed SSH tunnel.
   if (url.origin === tunnel) return url.origin;
   if (origin && url.origin === origin && url.hostname === '127.0.0.1' && url.protocol === 'http:')
     return url.origin;
-  throw new Error('Use the private Seed SSH worker address.');
+  throw new SeedError('Use the private Seed SSH worker address.');
+}
+const WorkerError = Type.Object({ code: Type.String({ pattern: '^[a-z][a-z_]{0,63}$' }) });
+async function httpError(response: Response, route?: string) {
+  if (response.status === 409 && route === '/comfy/capabilities') {
+    await response.body?.cancel();
+    return new SeedError(
+      'The local engine is stopping or its runtime revision is unsupported. If it is not stopping, run setup again.',
+    );
+  }
+  try {
+    const body: unknown = JSON.parse(await boundedText(response, 64 * 1024));
+    return new WorkerHttpError(response.status, matches(WorkerError, body) ? body.code : undefined);
+  } catch {
+    return new WorkerHttpError(response.status);
+  }
 }
 async function jsonRequest<T extends TSchema>(url: string, schema: T, init: RequestInit) {
   const response = await fetch(url, {
@@ -91,16 +107,7 @@ async function jsonRequest<T extends TSchema>(url: string, schema: T, init: Requ
     redirect: 'error',
     signal: AbortSignal.timeout(7000),
   });
-  if (!response.ok) {
-    const text = await boundedText(response, 64 * 1024);
-    let detail: unknown = text;
-    try {
-      detail = JSON.parse(text);
-    } catch {
-      /* A non-JSON error body stays text. */
-    }
-    throw new WorkerHttpError(response.status, detail);
-  }
+  if (!response.ok) throw await httpError(response);
   // Only the fields the schema names reach Seed; a worker's extra fields are dropped.
   const text = await boundedText(response, 64 * 1024, tooLarge);
   const reply = Value.Clean(schema, JSON.parse(text));
@@ -127,7 +134,7 @@ export class WorkerConnection {
       if (saved)
         this.connection = { ...saved, endpoint: validateWorkerEndpoint(saved.endpoint, origin) };
     } catch (cause) {
-      throw Error(invalid, { cause });
+      throw new SeedError(invalid, { cause });
     }
   }
   get connected() {
@@ -139,11 +146,11 @@ export class WorkerConnection {
   }
   private async requireVerified() {
     const connection = this.connection;
-    if (!connection) throw new Error('Connect a pod first.');
-    if (this.changing) throw new Error('Reconnect the recorded worker over SSH first.');
+    if (!connection) throw new SeedError('Connect a pod first.');
+    if (this.changing) throw new SeedError('Reconnect the recorded worker over SSH first.');
     if (!this.verified) await this.status();
     if (connection !== this.connection || !this.verified)
-      throw this.verificationError ?? new Error('Worker identity has not been verified.');
+      throw this.verificationError ?? new SeedError('Worker identity has not been verified.');
     return connection;
   }
   async upload(jobId: string, file: string, filename: string, signal?: AbortSignal) {
@@ -166,10 +173,7 @@ export class WorkerConnection {
       signal,
       redirect: 'error',
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new WorkerHttpError(response.status);
-    }
+    if (!response.ok) throw await httpError(response);
     const stored: unknown = await response.json();
     if (
       !matches(StoredInput, stored) ||
@@ -204,7 +208,7 @@ export class WorkerConnection {
   }
   async request(route: string, options: RequestOptions = {}) {
     const connection = await this.requireVerified();
-    if (!workerRoutes.test(route)) throw new Error('Unsupported worker operation.');
+    if (!workerRoutes.test(route)) throw new SeedError('Unsupported worker operation.');
     const send = options.range !== undefined ? transferFetch : fetch;
     const timeout = route.startsWith('/worker/v1/model-uploads/')
       ? 300000
@@ -233,20 +237,14 @@ export class WorkerConnection {
     // Recheck at the actual HTTP boundary, with no await between fence and send.
     const posting = route === '/comfy/prompt' && options.method === 'POST';
     if (posting) options.beforePost?.();
-    const response = send(connection.endpoint + route, init);
+    const pending = send(connection.endpoint + route, init);
     if (posting) options.onPostInvoked?.();
+    const response = await pending;
+    if (!response.ok) throw await httpError(response, route);
     return response;
   }
   async json(route: string, options: Omit<RequestOptions, 'range'> = {}): Promise<unknown> {
     const response = await this.request(route, options);
-    if (!response.ok) {
-      await response.body?.cancel();
-      if (response.status === 409 && route === '/comfy/capabilities')
-        throw Error(
-          'The local engine is stopping or its runtime revision is unsupported. If it is not stopping, run setup again.',
-        );
-      throw new WorkerHttpError(response.status);
-    }
     return JSON.parse(await boundedText(response, 1024 * 1024, tooLarge));
   }
   /** The JSON reply of a worker route, which must match `schema`. */
@@ -258,7 +256,7 @@ export class WorkerConnection {
   }
   /** Pairs with a connection code; `endpoint` replaces the address the code names. */
   async pair(encoded: string, endpoint?: string) {
-    if (this.changing) throw new Error('A connection change is already in progress.');
+    if (this.changing) throw new SeedError('A connection change is already in progress.');
     this.changing = true;
     try {
       if (
@@ -266,19 +264,19 @@ export class WorkerConnection {
         encoded.length > 4096 ||
         !/^[\w-]+$/.test(encoded.slice(8))
       )
-        throw new Error('Paste a complete connection code.');
+        throw new SeedError('Paste a complete connection code.');
       let payload: unknown;
       try {
         payload = JSON.parse(Buffer.from(encoded.slice(8), 'base64url').toString('utf8'));
       } catch {
-        throw new Error('Invalid connection code.');
+        throw new SeedError('Invalid connection code.');
       }
       const now = Date.now() / 1000;
       if (!matches(Pairing, payload) || payload.expires_at <= now || payload.expires_at > now + 330)
-        throw new Error('Connection code is invalid or expired. Create a fresh code.');
+        throw new SeedError('Connection code is invalid or expired. Create a fresh code.');
       const origin = validateWorkerEndpoint(endpoint ?? payload.endpoint, this.origin);
       if (origin !== tunnel && origin !== this.origin)
-        throw new Error('Initial pairing requires the private SSH bootstrap.');
+        throw new SeedError('Initial pairing requires the private SSH bootstrap.');
       let result;
       try {
         result = await jsonRequest(origin + '/worker/v1/exchange', Anything, {
@@ -287,12 +285,12 @@ export class WorkerConnection {
           body: JSON.stringify({ exchange_token: payload.exchange_token }),
         });
       } catch {
-        throw new Error(
+        throw new SeedError(
           'Could not exchange this code. Create a fresh code on the worker and try again.',
         );
       }
       if (!matches(Credentials, result))
-        throw new Error(
+        throw new SeedError(
           'Worker protocol is incompatible. Create a new code after updating the worker.',
         );
       const saved: Connection = {
@@ -300,12 +298,12 @@ export class WorkerConnection {
         worker_credential: result.worker_credential,
         worker_instance_id: result.worker_instance_id,
         workspace_id: result.workspace_id,
-        protocol_version: 2,
+        protocol_version: result.protocol_version,
       };
       try {
         writeJson(this.file, saved);
       } catch {
-        throw new Error(
+        throw new SeedError(
           'Could not save this connection. Create a fresh code after checking local storage.',
         );
       }
@@ -323,7 +321,8 @@ export class WorkerConnection {
     this.inFlight = null;
   }
   async reconnect() {
-    if (this.changing || !this.connection) throw new Error('Connect the recorded worker first.');
+    if (this.changing || !this.connection)
+      throw new SeedError('Connect the recorded worker first.');
     this.changing = true;
     this.verified = false;
     try {
@@ -336,7 +335,7 @@ export class WorkerConnection {
         status.worker_instance_id !== current.worker_instance_id ||
         status.workspace_id !== current.workspace_id
       )
-        throw new Error('The SSH tunnel does not lead to the recorded worker.');
+        throw new SeedError('The SSH tunnel does not lead to the recorded worker.');
       const saved = { ...current, endpoint };
       writeJson(this.file, saved);
       this.reset(saved, true);
@@ -370,7 +369,7 @@ export class WorkerConnection {
         const failed = result.terminal_error ? { job_id, message: terminalFailure } : null;
         value = { ...result, terminal_error: failed };
       } catch (error) {
-        failure = error instanceof Error ? error : new Error('Worker identity check failed.');
+        failure = error instanceof Error ? error : new SeedError('Worker identity check failed.');
       }
       if (revision !== this.revision) return null;
       this.verified = value !== null;

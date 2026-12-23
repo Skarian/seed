@@ -1,6 +1,6 @@
 // What a chat turn sends the provider: images, prior attempts and mention bindings.
 import Fastify from 'fastify';
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { registerChats } from '../server/chat/routes.js';
 import {
   addImage,
@@ -42,7 +42,6 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
       "UPDATE assets SET metadata_json=json_set(metadata_json,'$.prompt',?) WHERE id=?",
     ).run('Amber reeds in the foreground', 'reference');
     db.prepare('INSERT INTO asset_notes VALUES (?,?,0)').run('reference', 'Keep the crop wide');
-    stored.assets = ['reference'];
     stored.groups = [
       {
         id: 'prior',
@@ -80,13 +79,14 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     expect(images(last())).toHaveLength(1);
     expect(c.asset_manifest[0]?.metadata).not.toHaveProperty('prompt');
     expect(c.asset_manifest[0]?.note).toBe('Keep the crop wide');
-    expect(partText(last())).not.toContain('Amber reeds in the foreground');
+    expect(partText(last())).toContain('Amber reeds in the foreground');
     expect(partText(last())).toContain('Keep the crop wide');
     expect(partText(last())).toContain('Green scene');
     expect(partText(last())).toContain('first_frame');
     chats.send(c.id, { version: c.version, text: 'Make the background darker', assets: [] });
     c = await idle(chats, c.id);
     expect(images(last())).toHaveLength(1);
+    expect(partText(last())).not.toContain('Amber reeds in the foreground');
     chats.send(c.id, { version: c.version, text: 'Set seed to 42', assets: [] });
     c = await idle(chats, c.id);
     expect(images(last())).toHaveLength(0);
@@ -141,7 +141,7 @@ it('a mentioned request brings only its own images, not those of the latest revi
 it('a follow-up after rejected create restores real images and the failed attempt, while settings-only keeps the context without images', () => {
   const requests: ProviderBody[] = [];
   const invalid = {
-    prompt: 'The person in [[input1]] waves.',
+    prompt: 'privateChat7462 [[input1]]',
     size: '720p',
     inputs: [{ asset: 'input1' }],
   };
@@ -176,6 +176,7 @@ it('a follow-up after rejected create restores real images and the failed attemp
       expect(context.visual_evidence_in_order).toEqual([{ asset_id: 'person', type: 'image' }]);
       expect(context.last_attempt).toMatchObject(attempt);
       expect(JSON.stringify(context.last_attempt?.result)).toContain('size');
+      expect(JSON.stringify(context.last_attempt?.result)).not.toContain('privateChat7462');
       expect(chat.groups.flatMap((g) => g.cards)).toEqual([]);
       expect(turnPayload(await turn('Please try once more')).last_attempt).toMatchObject(attempt);
       const settings = await turn('Set seed to 42');
@@ -218,6 +219,40 @@ it('does not resurrect an old failed request after a new attachment conversation
   );
 });
 
+it('skips chat updates between response end and close and releases the subscription', () =>
+  withChats(async ({ chats }) => {
+    const chat = chats.create('sfw');
+    const app = Fastify();
+    const subscribe = chats.subscribe.bind(chats);
+    const released = vi.fn<() => void>();
+    vi.spyOn(chats, 'subscribe').mockImplementation((id, listener) =>
+      released.mockImplementation(subscribe(id, listener)),
+    );
+    registerChats(app, chats, () => true);
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const response = new Promise<import('node:http').ServerResponse>((resolve) =>
+        app.server.once('request', (_, res) => resolve(res)),
+      );
+      const client = await fetch(address + '/api/v1/chats/' + chat.id + '/events');
+      const stream = await response;
+      const error = vi.fn();
+      stream.on('error', error);
+      const write = vi.spyOn(stream, 'write');
+      const updated = chats.settings(chat.id, chat.version, { title: 'Updated' });
+      expect(write).toHaveBeenCalledOnce();
+      stream.end();
+      chats.settings(chat.id, updated.version, { title: 'Saved after end' });
+      await client.text();
+
+      expect(error).not.toHaveBeenCalled();
+      expect(write).toHaveBeenCalledOnce();
+      expect(released).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
+  }));
+
 it('accepts UI mention bindings over HTTP, retains history and resolves source tokens in the real provider context', () => {
   const requests: ProviderBody[] = [];
   return withChats(
@@ -257,6 +292,38 @@ it('accepts UI mention bindings over HTTP, retains history and resolves source t
     (body) => {
       requests.push(body);
       return sse({ content: 'References understood.' });
+    },
+  );
+});
+
+it('steers with a new attachment and its input handle before the next model call', async () => {
+  const calls: ProviderBody[] = [];
+  let follow = () => {};
+  await withChats(
+    async (studio) => {
+      const chat = await referenceChat(studio, ['lake']);
+      const { chats } = studio;
+      follow = () =>
+        chats.send(chat.id, {
+          version: chats.view(chat.id).version,
+          text: 'Use [Picture 1](asset:lake)',
+          assets: ['lake'],
+        });
+      chats.send(chat.id, { version: chat.version, text: 'Start', assets: [] });
+      const done = await idle(chats, chat.id);
+      expect(done.messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
+      const second = calls[1];
+      if (!second) throw Error('Missing second model call');
+      expect(images(second)).toHaveLength(1);
+      expect(partText(second)).toContain('Use [[input1]]');
+    },
+    (body) => {
+      calls.push(body);
+      if (calls.length > 1) return sse({ content: 'Done' });
+      follow();
+      return toolCalls([
+        { id: 'workflow', name: 'use_workflow', args: { workflow: 'image-to-image' } },
+      ]);
     },
   );
 });

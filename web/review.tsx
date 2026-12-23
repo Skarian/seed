@@ -1,10 +1,16 @@
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ChatCard, ChatDetails, ChatGroup, ChatRevision } from '../shared/contracts/chat.js';
+import {
+  isOpen,
+  type ChatCard,
+  type ChatDetails,
+  type ChatGroup,
+  type ChatRevision,
+} from '../shared/contracts/chat.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { patchGeneration } from '../shared/generation.js';
 import { useChatActions } from './chat-api.js';
-import { Stepper, isOpen, requestStatus, useRun } from './chat-cards.js';
+import { requestStatus, useRun } from './chat-cards.js';
 import type { ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
 import { RequestSummary } from './jobs.js';
@@ -21,7 +27,16 @@ import { MediaThumb, content } from './media-files.js';
 import { Dialog } from './overlays.js';
 import { PromptComposer } from './prompt-composer.js';
 import { RequestForm, requestIssues, usePreferences } from './request-form.js';
-import { Button, Field, Notice, TextArea, TextInput, icons } from './ui.js';
+import {
+  Button,
+  ChevronIcon,
+  Field,
+  IconButton,
+  Notice,
+  TextArea,
+  TextInput,
+  icons,
+} from './ui.js';
 
 // Review a prepared request: change it, step through its revisions, approve or restore one.
 
@@ -116,7 +131,6 @@ type Props = {
   revision?: number;
   onClose: () => void;
   onMention: (card: string) => void;
-  onStop?: () => void;
 };
 export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Props) {
   const actions = useChatActions();
@@ -165,7 +179,6 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
   );
   const notice =
     error || (!historical && ((status === 'refused' && revision.start_error) || issues[0]));
-  const stop = props.onStop;
   return (
     <Dialog
       title={workflowNames[card.workflow]}
@@ -177,32 +190,30 @@ export function ReviewDialog({ chat, cardId, onClose, onMention, ...props }: Pro
       onClose={onClose}
       footer={footer}
     >
-      <div className="mb-4 flex items-center gap-1 empty:hidden">
-        {total > 1 && (
-          <Stepper
-            noun="revision"
-            number={revision.number}
-            total={total}
-            onShow={draft.show}
-            className="gap-1 text-muted"
-          >
-            {historical && <span className="ml-2">Earlier revision · read-only</span>}
-          </Stepper>
-        )}
-        {stop && working && (
-          <Button
+      {total > 1 && (
+        <div className="mb-4 flex items-center gap-1 text-sm text-muted">
+          <IconButton
+            label="Previous revision"
             size="sm"
-            variant="secondary"
-            className="ml-auto"
-            onClick={() => {
-              stop();
-              onClose();
-            }}
+            disabled={revision.number <= 1}
+            onClick={() => draft.show(revision.number - 1)}
           >
-            Cancel
-          </Button>
-        )}
-      </div>
+            <ChevronIcon className="rotate-90" />
+          </IconButton>
+          <span aria-live="polite" className="tabular-nums">
+            {revision.number}/{total}
+          </span>
+          <IconButton
+            label="Next revision"
+            size="sm"
+            disabled={!historical}
+            onClick={() => draft.show(revision.number + 1)}
+          >
+            <ChevronIcon className="-rotate-90" />
+          </IconButton>
+          {historical && <span className="ml-2">Earlier revision · read-only</span>}
+        </div>
+      )}
       {historical ? (
         <RequestSummary request={request} inputs={chat.asset_manifest} notes={revision.notes} />
       ) : (
@@ -259,7 +270,6 @@ function EditForm(props: {
       <Field label="Note">
         <TextInput
           maxLength={4000}
-          placeholder="Optional note for the generated assets"
           value={request.note ?? ''}
           onChange={(event) => onChange({ note: event.target.value })}
         />
@@ -390,9 +400,7 @@ function ChatFiles({ chat, inputs }: { chat: ChatDetails; inputs: Inputs }) {
             </ul>
           ) : (
             <p className="mt-3 text-sm text-muted">
-              {files.length
-                ? 'No matching files.'
-                : 'No other files in this chat. Attach a file in the composer first.'}
+              {files.length ? 'No matching files.' : 'No other files in this chat.'}
             </p>
           )}
         </Dialog>

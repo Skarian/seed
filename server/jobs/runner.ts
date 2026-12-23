@@ -1,23 +1,25 @@
+import { SeedError } from '../../shared/client-failure.js';
 // Runs one job on its worker: upload, submit, follow the receipt and save the output.
+import { jobErrors } from './messages.js';
+import { saveAgentFile } from './agent-files.js';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import type { Static } from 'typebox';
 import {
   executionProfile,
-  executionRoute,
   isVideoWorkflow,
   loraRoute,
-  QWEN_PROFILE,
-  QWEN_SETTINGS,
+  H3_EDIT_PROFILE,
+  H3_EDIT_SETTINGS,
 } from '../../shared/workflows.js';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest as digest } from '../core/runtime.js';
-import { probe, videoColor } from '../library/media.js';
+import { probe, type Media } from '../library/media.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import { OutputManifest, type WorkerReceipt } from '../worker/contracts.js';
 import { actionableTransfer, TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
-import { matches, type StudioPaths } from '../core/storage.js';
+import { matches } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { WorkerPool } from '../pool/pool.js';
 import { graphFor } from './graphs.js';
@@ -39,12 +41,12 @@ type Driver = ReturnType<WorkerPool['executionDriver']>;
 export class JobRunner {
   private readonly store: JobStore;
   private readonly pool: WorkerPool;
-  private readonly paths: StudioPaths;
   private readonly loras: Loras;
-  constructor(store: JobStore, paths: StudioPaths, loras: Loras) {
+  private readonly media: Media;
+  constructor(store: JobStore, media: Media, loras: Loras) {
     this.store = store;
     this.pool = store.pool;
-    this.paths = paths;
+    this.media = media;
     this.loras = loras;
   }
   async execute(job: Job, worker: ExecutionWorker) {
@@ -54,8 +56,7 @@ export class JobRunner {
         if (record?.manifest) return await this.advance(job, worker, record);
         if (this.store.cancelled(job.id) || worker.quit_mode === 'now')
           return this.store.settle(job, 'cancelled', null, true);
-        job.error =
-          'The local engine was interrupted. Saved output recovery was checked. Retry on This PC when you are ready; generation will not restart automatically.';
+        job.error = jobErrors.localInterrupted;
         return this.store.settle(job, 'needs_attention');
       }
       if (job.state === 'uploading' && !assignment(job).submitted && !job.submission_pending)
@@ -72,15 +73,12 @@ export class JobRunner {
     if (this.retained(job, error)) return this.store.save(job);
     if (localExecutor(worker) && worker.interrupted) {
       move(job, 'needs_attention');
-      job.error = error instanceof Error ? error.message : 'Local recovery needs attention.';
+      job.error = jobErrors.localRecovery;
     } else if (job.submission_pending) {
       move(job, 'needs_attention');
-      job.error =
-        'The worker has not confirmed this submission. Seed will check its receipt without generating it twice.';
+      job.error = jobErrors.unconfirmed;
     } else {
-      job.error = localExecutor(worker)
-        ? 'Cannot reach This PC. Check its worker card for recovery options.'
-        : 'Cannot reach the assigned worker. Reconnect it or quit the rental; no replacement worker will be rented automatically.';
+      job.error = localExecutor(worker) ? jobErrors.localUnreachable : jobErrors.unreachable;
     }
     this.store.save(job);
   }
@@ -88,13 +86,12 @@ export class JobRunner {
   retained(job: Job, error: unknown) {
     if (job.worker?.receipt?.manifest?.state !== 'completed') return false;
     job.recovery_blocked = actionableTransfer(error);
-    job.error =
-      'The output is retained on the worker. Retry saving after checking local storage or reconnecting.';
+    job.error = jobErrors.retained;
     return true;
   }
   submission(job: Job) {
     if (!job.worker?.graph || !job.worker.submission)
-      throw Error('The original submission is unavailable.');
+      throw new SeedError('The original submission is unavailable.');
     return { prompt_id: executionId(job), prompt: job.worker.graph, ...job.worker.submission };
   }
   private async dispatch(job: Job, w: ExecutionWorker) {
@@ -113,12 +110,12 @@ export class JobRunner {
       const installed = w.installed_loras.find(
         (i) => i.id === l.id && i.revision === l.revision && i.route === loraRoute(job.request),
       );
-      if (!installed) throw Error('The assigned worker is missing a selected adapter.');
+      if (!installed) throw new SeedError('The assigned worker is missing a selected adapter.');
       return { filename: installed.filename, sha256: installed.sha256, strength_model: l.scale };
     });
     const hardware = hardwareProfile(w.gpu);
     assignment(job).graph = graphFor(job.request, attempt, job.seed, loras, job.prepared, hardware);
-    assignment(job).submission = { route: executionRoute(job.request), loras };
+    assignment(job).submission = { route: loraRoute(job.request), loras };
     job.submission_pending = true;
     if (job.metrics) job.metrics.submitted_at = new Date().toISOString();
     this.store.settle(job, 'submitting');
@@ -132,8 +129,7 @@ export class JobRunner {
         !(await driver.receipt(attempt))
       ) {
         job.submission_pending = false;
-        job.error =
-          'The worker rejected these settings before generation. Review the request and worker version.';
+        job.error = jobErrors.rejected;
         return this.store.settle(job, 'failed', undefined, true);
       }
       throw error;
@@ -156,8 +152,7 @@ export class JobRunner {
     if (this.store.cancelled(job.id) && !terminal.includes(job.state)) await driver.cancel(attempt);
     const record = found ?? assignment(job).receipt ?? (await driver.receipt(attempt));
     if (!record) {
-      job.error =
-        'The worker has no receipt for this request. Retry checks the worker and safely resubmits the original request if needed.';
+      job.error = jobErrors.missingReceipt;
       return this.store.settle(job, 'needs_attention');
     }
     assignment(job).submitted = true;
@@ -166,7 +161,10 @@ export class JobRunner {
     if (!manifest) return this.awaitManifest(job, w, driver, record, engineSession);
     if (this.engineStopped(job, w, manifest)) return;
     delete assignment(job).interruption;
-    assignment(job).receipt = record;
+    assignment(job).receipt = {
+      ...record,
+      manifest: { state: manifest.state, outputs: manifest.outputs },
+    };
     // Saved with the receipt, so that a completed output stays retained for Retry save.
     if (!manifest_digest) throw new TransferIntegrityError('Unexpected worker receipt.');
     // A cancelled job still acknowledges its receipt below, but never publishes an output.
@@ -187,8 +185,7 @@ export class JobRunner {
       return false;
     if (w.quit_mode === 'now') return false;
     assignment(job).interruption = 'engine_interrupted';
-    job.error =
-      'The local engine stopped without a cancellation request. The prior attempt and any output files are preserved. Retry on This PC after recovery.';
+    job.error = jobErrors.localStopped;
     this.store.settle(job, 'needs_attention');
     return true;
   }
@@ -208,14 +205,12 @@ export class JobRunner {
         ? (await driver.probe()).session_id
         : engineSession;
     if (accepted && session === null && !assignment(job).interruption) {
-      job.error =
-        'The worker has a receipt, but its engine is not ready. View the worker while Seed continues checking for a result.';
+      job.error = jobErrors.engineNotReady;
       return this.store.settle(job, 'needs_attention');
     }
     if (assignment(job).interruption || (session && accepted && session !== accepted)) {
       assignment(job).interruption = 'engine_interrupted';
-      job.error =
-        'The worker restarted after accepting this request, before saving a result. Automatic replay is unsafe; view the worker to reconnect or quit.';
+      job.error = jobErrors.restarted;
       return this.store.settle(job, 'needs_attention');
     }
     move(job, this.store.cancelled(job.id) ? 'cancel_requested' : 'running');
@@ -235,16 +230,22 @@ export class JobRunner {
         operation: 'generation.failed',
         worker_id: w.id,
         level: 'error',
-        data: { job_id: job.id, error: manifest.error },
+        data: {
+          job_id: job.id,
+          error:
+            matches(OutputManifest.properties.error, manifest.error) &&
+            manifest.error &&
+            typeof manifest.error !== 'string'
+              ? manifest.error.code
+              : 'unknown',
+        },
       });
-    job.error = failed
-      ? 'The worker could not generate this output. Review the request or reconnect the worker.'
-      : null;
+    job.error = failed ? jobErrors.generationFailed : null;
     this.store.save(job);
   }
   private outputFile(job: Job) {
     const extension = isVideoWorkflow(job.request.workflow) ? '.mp4' : '.png';
-    return path.join(this.paths.data, 'media/outputs', job.id + '-0' + extension);
+    return path.join(this.media.paths.data, 'media/outputs', job.id + '-0' + extension);
   }
   private finishCancellation(job: Job) {
     if (!this.store.cancelled(job.id) || job.outputs.length) return false;
@@ -284,7 +285,17 @@ export class JobRunner {
     if (!(await intact())) throw new TransferIntegrityError('Saved output checksum failed.');
     const media = image ? await verifyImage(file) : await verifyVideo(file);
     if (this.store.get(job.id)?.worker?.quit_now || this.finishCancellation(job)) return;
-    this.publish(job, w, file, { ...media, ...outputMetadata(job, w, output) });
+    const relative = path.relative(this.media.paths.data, file).split(path.sep).join('/');
+    // A missing or unwritable save_to must not lose the result; status reports the failed copy.
+    if (job.agent && !job.agent.file)
+      job.agent.file = await saveAgentFile(this.media.paths, job.agent.directory, {
+        file,
+        id: job.id,
+      }).catch((error: unknown) => {
+        this.pool.diagnostics?.error('job.agent_save', error, { job_id: job.id });
+        return undefined;
+      });
+    this.publish(job, w, relative, { ...media, ...outputMetadata(job, w, output) });
     try {
       this.loras.markVerified(assignment(job).loras, job.id, 'worker:' + w.worker_class);
     } catch {
@@ -292,11 +303,10 @@ export class JobRunner {
     }
   }
   /** Adds the saved output to the Library and completes the job, in one transaction. */
-  private publish(job: Job, w: ExecutionWorker, file: string, metadata: object) {
+  private publish(job: Job, w: ExecutionWorker, relative: string, metadata: object) {
     const id = job.id + '-0';
+    const kind = isVideoWorkflow(job.request.workflow) ? 'video' : 'image';
     this.store.db.transaction(() => {
-      const kind = isVideoWorkflow(job.request.workflow) ? 'video' : 'image',
-        relative = path.relative(this.paths.data, file).split(path.sep).join('/');
       this.store.db
         .prepare('INSERT OR IGNORE INTO assets VALUES (?,?,?,?,?,?)')
         .run(id, kind, 'Generated ' + kind, relative, JSON.stringify(metadata), job.created_at);
@@ -311,6 +321,8 @@ export class JobRunner {
       }
       this.store.settle(job, 'completed', null);
     })();
+    // Cache work must not delay acknowledgement of the saved output.
+    void this.media.previews.warm(id, relative, kind);
   }
 }
 
@@ -326,15 +338,15 @@ async function verifyImage(file: string) {
 async function verifyVideo(file: string) {
   const m = await probe(file);
   if (!m.has_video || !m.duration) throw new TransferIntegrityError('Invalid video output.');
-  return { ...m, dominant_color: await videoColor(file) };
+  return m;
 }
 /** How an output was made, saved with it in the Library. */
 function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof WorkerOutput>) {
   const edit =
     job.request.workflow === 'image-to-image'
       ? {
-          runtime_profile: QWEN_PROFILE,
-          runtime_settings: QWEN_SETTINGS,
+          runtime_profile: H3_EDIT_PROFILE,
+          runtime_settings: H3_EDIT_SETTINGS,
           source_asset_id: job.request.references?.find((r) => r.role === 'source')?.asset_id,
           input_asset_ids: job.request.references?.map((r) => r.asset_id),
           resolved_width: job.prepared?.[0]?.width,
@@ -343,6 +355,7 @@ function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof Work
       : {};
   return {
     ...edit,
+    agent: job.agent ? 'output' : undefined,
     prompt: job.request.prompt,
     job_id: job.id,
     mode: job.request.mode,

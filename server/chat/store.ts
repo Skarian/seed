@@ -1,15 +1,20 @@
-import { metadataSql } from '../core/db.js';
+import { SeedError } from '../../shared/client-failure.js';
+import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
 import { Compile } from 'typebox/compile';
 import { transition, type Transitions } from '../core/states.js';
 import { loraRoute } from '../../shared/workflows.js';
-import { ChatAccounting, ChatView, Workflow } from '../../shared/contracts/chat.js';
-import type {
-  ChatCard,
-  ChatGroup,
-  ChatMessage,
-  ChatRevision,
+import {
+  isOpen,
+  reviewLimit,
+  ChatAccounting,
+  ChatView,
+  Workflow,
+  type ChatCard,
+  type ChatGroup,
+  type ChatMessage,
+  type ChatRevision,
 } from '../../shared/contracts/chat.js';
 import { Nullable, optional, type Mode } from '../../shared/contracts/common.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
@@ -52,19 +57,38 @@ const storedChat = Compile(StoredChat);
 
 export const latest = (card: ChatCard): ChatRevision => {
   const revision = card.revisions.at(-1);
-  if (!revision) throw Error('Request has no revisions.');
+  if (!revision) throw new SeedError('Request has no revisions.');
   return revision;
 };
 export const allCards = (chat: ChatView) => chat.groups.flatMap((g) => g.cards);
-export const openGroup = (chat: ChatView) =>
-  chat.groups.find((g) => !['released', 'stopped'].includes(g.state));
+export const openGroup = (chat: ChatView) => chat.groups.find(isOpen);
+export function addCard(
+  chat: StoredChat,
+  state: 'assembling' | 'reviewing',
+  card: Omit<ChatCard, 'id'>,
+) {
+  let group = openGroup(chat);
+  if (!group) {
+    const anchor =
+      state === 'assembling'
+        ? chat.messages.filter((m) => m.role === 'user').at(-1)
+        : chat.messages.at(-1);
+    group = { id: randomUUID(), after_message_id: anchor?.id ?? null, state, cards: [] };
+    chat.groups.push(group);
+  }
+  const limit = reviewLimit(group);
+  if (limit) throw new SeedError(limit);
+  const saved = { id: randomUUID(), ...card };
+  group.cards.push(saved);
+  return saved;
+}
 export const now = () => new Date().toISOString();
 export const assetIds = (request: GenerationRequest) => [
   ...new Set((request.references ?? []).map((r) => r.asset_id)),
 ];
 export function runOf(chat: StoredChat, id: string) {
   const run = chat.runs.find((r) => r.id === id);
-  if (!run) throw Error('Chat turn not found.');
+  if (!run) throw new SeedError('Chat turn not found.');
   return run;
 }
 /** Ends every running run and turn, as after a stop or a server restart. */
@@ -112,7 +136,7 @@ export function validateChatReferences(request: GenerationRequest) {
       (m) => !allowed.has(m[0]),
     )
   )
-    throw Error('Update the prompt to replace its missing reference labels.');
+    throw new SeedError('Update the prompt to replace its missing reference labels.');
 }
 /** Preserve label-to-input-instance meaning when order changes without a prompt edit. */
 export function preserveChatLabels(previous: GenerationRequest, next: GenerationRequest) {
@@ -220,9 +244,9 @@ export class ChatStore {
     const row = this.db
       .prepare<[string], { body_json: string }>('SELECT body_json FROM chats WHERE id=?')
       .get(id);
-    if (!row) throw Error('Chat not found.');
+    if (!row) throw new SeedError('Chat not found.');
     const chat = this.parse(id, row.body_json);
-    if (!chat) throw Error('This chat record is damaged.');
+    if (!chat) throw new SeedError('This chat record is damaged.');
     return chat;
   }
   /** Every chat, or those of one mode. A damaged chat is left out. */
@@ -254,53 +278,48 @@ export class ChatStore {
     this.damaged.add(id);
     return null;
   }
-  jobIds(chat: ChatView) {
-    return [...new Set(allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids)))];
-  }
   chatJobs(chat: ChatView) {
-    return this.jobs.all(this.jobIds(chat));
+    const ids = allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids));
+    return this.jobs.all([...new Set(ids)]).filter((job) => job.request.mode === chat.mode);
   }
   collectOutputs(chat: StoredChat, jobs = this.chatJobs(chat)) {
     chat.assets = [...new Set([...chat.assets, ...jobs.flatMap((job) => job.outputs)])];
   }
   assertAssets(chat: StoredChat, ids: string[]) {
     if (ids.length > 24 || new Set(ids).size !== ids.length)
-      throw Error('Choose up to 24 distinct assets.');
+      throw new SeedError('Choose up to 24 distinct assets.');
     for (const id of ids) {
       const asset = this.jobs.media.get(id);
       if (!asset || (asset.metadata.state ?? 'ready') !== 'ready')
-        throw Error('An attached asset is missing or still uploading.');
-      const row = this.db
-        .prepare<[string], { mode: string }>(
-          `SELECT COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw') mode FROM assets WHERE id=?`,
-        )
-        .get(id);
-      if (!chat.assets.includes(id) && row?.mode !== chat.mode)
-        throw Error('Choose assets available in this chat.');
+        throw new SeedError('An attached asset is missing or still uploading.');
+      if ((asset.metadata.mode ?? 'sfw') !== chat.mode)
+        throw new SeedError('Choose assets available in this chat.');
     }
   }
   /** Checks a candidate request against this chat's attachments and LoRA catalog. */
   checkRequest(chat: StoredChat, request: GenerationRequest, unattached: string) {
+    if (request.mode !== chat.mode) throw new SeedError('This request is not available here.');
     validateChatReferences(request);
-    if (request.workflow !== 'image-to-image')
-      this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
+    this.jobs.loras.resolve(request.loras, loraRoute(request), request.mode);
     for (const ref of request.references ?? [])
-      if (!chat.assets.includes(ref.asset_id)) throw Error(unattached);
+      if (!chat.assets.includes(ref.asset_id)) throw new SeedError(unattached);
     this.assertAssets(chat, assetIds(request));
   }
-  contextAssets(chat: StoredChat) {
+  contextAssets(chat: StoredChat, extra: string[] = [], referenced: string[] = []) {
     const note = this.db.prepare<[string], { note: string }>(
       'SELECT note FROM asset_notes WHERE id=?',
     );
-    return chat.assets.map((id) => {
-      const asset = this.jobs.media.get(id);
-      const { prompt: _prompt, ...metadata } = asset?.metadata ?? {};
+    return [...new Set([...chat.assets, ...extra])].map((id) => {
+      const found = this.jobs.media.get(id);
+      const asset = (found?.metadata.mode ?? 'sfw') === chat.mode ? found : undefined;
+      const metadata = asset && { ...asset.metadata };
+      if (metadata && !referenced.includes(id)) delete metadata.prompt;
       return {
         id,
         name: asset?.name ?? 'Missing media',
         kind: asset?.kind,
-        metadata: asset ? metadata : undefined,
-        note: note.get(id)?.note ?? '',
+        metadata,
+        note: asset ? (note.get(id)?.note ?? '') : '',
       };
     });
   }
@@ -310,11 +329,9 @@ export class ChatStore {
       .filter(
         (l) =>
           l.source_status === 'ready' &&
-          (workflow === 'text-to-image'
-            ? l.route === 'image'
-            : workflow === 'text-to-video'
-              ? l.route === 'fl'
-              : workflow === 'reference-to-video' && l.route !== 'image'),
+          workflow &&
+          (l.route === loraRoute({ workflow }) ||
+            (workflow === 'reference-to-video' && l.route === 'fl')),
       );
   }
   /** A request edited in the review card. The route schema requires an object. */
@@ -326,14 +343,14 @@ export class ChatStore {
   ): GenerationRequest {
     const mode = 'mode' in value ? value.mode : undefined,
       note = 'note' in value ? value.note : undefined;
-    if (chat.mode === 'sfw' && mode !== undefined)
-      throw Error('This request cannot supply a mode field.');
+    if (mode !== undefined && (chat.mode === 'sfw' || mode !== chat.mode))
+      throw new SeedError('This request cannot supply a mode field.');
     const request = preserveChatLabels(
       previous,
       imageRequest({
         ...value,
         workflow,
-        mode: chat.mode === 'sfw' ? 'sfw' : (mode ?? 'nsfw'),
+        mode: chat.mode,
       }),
     );
     if (note === undefined && previous.note) request.note = previous.note;

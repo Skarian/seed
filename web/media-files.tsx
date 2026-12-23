@@ -1,6 +1,8 @@
-import { Upload } from 'tus-js-client';
+import { SeedError } from '../shared/client-failure.js';
+import { modeUrl } from './store.js';
+import { DetailedError, Upload } from 'tus-js-client';
 import type { Mode } from '../shared/contracts/common.js';
-import { errorText, readAsset } from './api.js';
+import { readAsset } from './api.js';
 import type { InputItem, InputSource } from './inputs.js';
 import { icons } from './ui.js';
 
@@ -10,11 +12,11 @@ import { icons } from './ui.js';
 const images = ['jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif', 'tiff'].map(
   (type) => `image/${type}`,
 );
-export const content = (id: string) => `/api/v1/assets/${encodeURIComponent(id)}/content`;
+export const content = (id: string) => modeUrl(`/api/v1/assets/${encodeURIComponent(id)}/content`);
 /** A cached WebP of a saved image, 384 px for grids and tiles or 1280 px for larger views.
- *  The full file is for the viewer and downloads only. Videos and audio have none. */
+ *  The full file is for the viewer and downloads only. Videos have a 384 px still. Audio has no preview. */
 export const thumbnail = (id: string, size: 384 | 1280 = 384) =>
-  `/api/v1/assets/${encodeURIComponent(id)}/preview${size === 1280 ? '?size=1280' : ''}`;
+  modeUrl(`/api/v1/assets/${encodeURIComponent(id)}/preview${size === 1280 ? '?size=1280' : ''}`);
 /** A chosen file shows itself; a saved one its preview. */
 export const inputThumbnail = (item: Pick<InputItem, 'url' | 'asset_id'>) =>
   item.asset_id && !item.url.startsWith('blob:') ? thumbnail(item.asset_id) : item.url;
@@ -22,7 +24,7 @@ export const inputThumbnail = (item: Pick<InputItem, 'url' | 'asset_id'>) =>
 /** The inside of a square tile: an image, a video's first frame when `video` is its address
  *  (otherwise the play mark), or the audio mark. */
 export function MediaThumb(props: { kind: string; image: string; video?: string }) {
-  const cover = 'size-full object-cover';
+  const cover = 'size-full min-h-0 object-cover';
   if (props.kind === 'image')
     return <img src={props.image} alt="" loading="lazy" decoding="async" className={cover} />;
   if (props.kind !== 'video') return icons.audio;
@@ -40,19 +42,19 @@ export async function inspect(source: InputSource): Promise<InputItem> {
     source instanceof File
       ? undefined
       : await readAsset(source.id).catch(() => {
-          throw new Error(`${source.name}: this file is no longer available.`);
+          throw new SeedError('This file is no longer available.');
         });
   const type = source instanceof File ? source.type : (saved?.mime_type ?? `${saved?.kind}/*`);
   const kind = type.split('/')[0];
   if (kind !== 'image' && kind !== 'video' && kind !== 'audio')
-    throw new Error(`${source.name}: choose an image, video or audio file.`);
+    throw new SeedError('Choose an image, video or audio file.');
   if (!saved && kind === 'image' && !images.includes(type))
-    throw new Error(`${source.name}: choose a supported raster image, such as JPEG, PNG or WebP.`);
+    throw new SeedError('Choose a supported raster image, such as JPEG, PNG or WebP.');
   const url = source instanceof File ? URL.createObjectURL(source) : content(source.id);
   const element = kind === 'image' ? new Image() : document.createElement(kind);
   try {
     const metadata = await new Promise<Metadata>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Preview could not be read.')), 15000);
+      const timer = setTimeout(() => reject(new SeedError('Preview could not be read.')), 15000);
       const done = (value: Metadata | Error) => {
         clearTimeout(timer);
         if (value instanceof Error) reject(value);
@@ -60,7 +62,7 @@ export async function inspect(source: InputSource): Promise<InputItem> {
       };
       element.onerror = () =>
         done(
-          new Error(
+          new SeedError(
             kind === 'image'
               ? 'This browser cannot preview this file. Try a valid JPEG, PNG or WebP image.'
               : 'This browser cannot preview this file. Try MP4 or WAV/MP3.',
@@ -72,7 +74,7 @@ export async function inspect(source: InputSource): Promise<InputItem> {
         element.preload = 'metadata';
         element.onloadedmetadata = () => {
           if (!Number.isFinite(element.duration) || element.duration <= 0)
-            return done(new Error('No readable duration.'));
+            return done(new SeedError('No readable duration.'));
           const size =
             element instanceof HTMLVideoElement
               ? { width: element.videoWidth, height: element.videoHeight }
@@ -98,9 +100,8 @@ export async function inspect(source: InputSource): Promise<InputItem> {
     };
   } catch (error) {
     URL.revokeObjectURL(url);
-    throw new Error(`${source.name}: ${errorText(error, 'Preview could not be read.')}`, {
-      cause: error,
-    });
+    if (error instanceof SeedError) throw error;
+    throw new SeedError('Preview could not be read.');
   } finally {
     element.onerror = null;
     if (!(element instanceof HTMLImageElement)) element.removeAttribute('src');
@@ -110,10 +111,11 @@ export async function inspect(source: InputSource): Promise<InputItem> {
 /** tus upload, resumable across reloads by fingerprint, then waits for the server's checks. */
 export async function upload(item: InputItem, mode: Mode, progress: (value: number) => void) {
   const file = item.file;
-  if (!file) throw new Error(`${item.name}: choose the file again.`);
+  if (!file) throw new SeedError('Choose the file again.');
   const id = await new Promise<string>((resolve, reject) => {
     const tus: Upload = new Upload(file, {
       endpoint: '/api/v1/uploads',
+      headers: { 'x-seed-mode': mode },
       fingerprint: () =>
         Promise.resolve(
           JSON.stringify(['seed', mode, file.name, file.size, file.lastModified, item.type]),
@@ -123,7 +125,16 @@ export async function upload(item: InputItem, mode: Mode, progress: (value: numb
       removeFingerprintOnSuccess: true,
       metadata: { filename: item.name, filetype: item.type, kind: item.kind, mode },
       onProgress: (sent, total) => progress(total ? sent / total : 0),
-      onError: reject,
+      onError: (error) => {
+        const body =
+          error instanceof DetailedError ? error.originalResponse?.getBody().trim() : undefined;
+        const reason = [
+          'Invalid upload mode.',
+          'Choose a supported media file.',
+          'Not enough free disk space for this upload.',
+        ].find((message) => message === body);
+        reject(new SeedError(reason ?? 'Upload failed. Check the connection and retry.'));
+      },
       onSuccess: () => resolve(tus.url?.split('/').pop() ?? ''),
     });
     tus.findPreviousUploads().then((previous) => {
@@ -134,9 +145,9 @@ export async function upload(item: InputItem, mode: Mode, progress: (value: numb
   for (let tries = 0; ; tries++) {
     const asset = await readAsset(id);
     if (!asset.state || asset.state === 'ready') return id;
-    if (asset.state === 'error') throw new Error(asset.error ?? `${item.name}: the upload failed.`);
+    if (asset.state === 'error') throw new SeedError(asset.error ?? 'The upload failed.');
     if (tries > 180)
-      throw new Error('File verification is taking longer than expected. Try again shortly.');
+      throw new SeedError('File verification is taking longer than expected. Try again shortly.');
     await sleep(1000);
   }
 }

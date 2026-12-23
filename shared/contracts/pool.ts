@@ -1,4 +1,5 @@
 import { Type, type Static } from 'typebox';
+import { LoraRoute } from './loras.js';
 import { Closed, maybe, Nullable, optional } from './common.js';
 
 export const WorkerClass = Type.Enum(['image', 'video']);
@@ -83,7 +84,7 @@ export type LaunchRequest = Static<typeof LaunchRequest>;
 export const InstalledLora = Type.Object({
   id: Type.String(),
   revision: Type.String(),
-  route: Type.Enum(['image', 'fl', 'ref']),
+  route: LoraRoute,
   name: Type.String(),
   filename: Type.String(),
   sha256: Type.String(),
@@ -183,9 +184,7 @@ export const LocalWorkerView = Type.Object({
     Type.Object({ phase: Type.String(), bytes_done: Type.Number(), bytes_total: Type.Number() }),
   ),
   ready: Type.Boolean(),
-  issue: Type.Optional(
-    Type.Object({ code: Type.String(), message: Type.String(), retryable: Type.Boolean() }),
-  ),
+  issue: Type.Optional(Type.Pick(PoolIssue, ['code', 'message', 'retryable'])),
   idle_deadline: optional.string,
   runtime_revision: Type.String(),
 });
@@ -214,6 +213,7 @@ export type PoolSnapshot = Static<typeof PoolSnapshot>;
 export const LocalSetupStatus = Type.Object({
   supported: Type.Boolean(),
   installed: Type.Boolean(),
+  gpu: optional.string,
   state: Type.Enum(['idle', 'running', 'failed', 'complete']),
   phase: Type.String(),
   error: optional.string,

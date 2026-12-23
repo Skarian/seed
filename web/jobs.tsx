@@ -5,7 +5,7 @@ import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { AssetDetails } from '../shared/contracts/library.js';
 import { progressLabel, progressParts } from '../shared/generation-progress.js';
 import { outputRatio, jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
-import { inputLabels } from '../shared/reference-labels.js';
+import { displayLabels, displayPrompt } from '../shared/reference-labels.js';
 import { dimensionLabel, resolveDimensions, type Dimensions } from '../shared/resolution.js';
 import { VIDEO_DETAIL_LABELS, videoDetail, videoSteps } from '../shared/video-settings.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
@@ -23,7 +23,7 @@ import { Button, Disclosure, Spinner, cx, icons, useNow } from './ui.js';
 
 const useProgressClock = (job: JobRecord) =>
   useNow(1000, !!job.progress && job.progress.phase !== 'generating');
-/** "Generating · 42%" or "Loading models · 18 s". */
+/** "Generating · 42%" or "Loading models · 18s". */
 export function ProgressText({ job }: { job: JobRecord }) {
   const now = useProgressClock(job);
   return job.progress ? <>{progressLabel(job.progress, job.request.workflow, now)}</> : null;
@@ -77,14 +77,13 @@ export function BranchMenu(
   );
 }
 
-const dots: Record<string, string> = {
-  completed: 'bg-success',
-  failed: 'bg-danger-fill',
-  unknown: 'bg-warn',
-  blocked: 'bg-warn',
-  cancelled: 'bg-line-strong',
+export const jobText: Record<string, string> = {
+  failed: 'text-danger',
+  unknown: 'text-warn',
+  blocked: 'text-warn',
+  completed: 'text-success',
 };
-function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: string }) {
+function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: boolean }) {
   const asset = job.outputs[0];
   const [missing, setMissing] = useState('');
   const failed = () => setMissing(asset ?? '');
@@ -124,36 +123,24 @@ function TileBody({ job, state, card }: { job: JobRecord; state: string; card?: 
       </span>
     );
   }
-  if (card)
-    return (
-      <span
-        className={cx(
-          'grid justify-items-center gap-1 px-1 text-center text-xs',
-          state === 'failed' ? 'text-danger' : 'text-muted',
-        )}
-      >
-        {icons.info}
-        {state === 'completed' || state === 'missing'
-          ? 'Missing'
-          : state !== card && jobStateLabels[state]}
-      </span>
-    );
-  return <TilePlaceholder job={job} state={state} />;
+  return <TilePlaceholder job={job} state={state === 'completed' ? 'unavailable' : state} />;
 }
+const tileLabel = (state: string) => (state === 'missing' ? 'Deleted' : jobStateLabels[state]);
 function TilePlaceholder({ job, state }: { job: JobRecord; state: string }) {
-  const label = state === 'completed' ? 'No longer available' : jobStateLabels[state];
+  const label = state === 'unavailable' ? 'Unavailable' : tileLabel(state);
   const now = useProgressClock(job);
   const stage =
     jobActive(job) && job.progress
       ? progressParts(job.progress, job.request.workflow, now)
       : undefined;
   return (
-    <span className="grid justify-items-center gap-1 px-1 text-center text-xs text-muted">
-      {jobActive(job) && state !== 'queued' ? (
-        <Spinner />
-      ) : (
-        <span aria-hidden="true">{state === 'queued' ? '◷' : 'ⓘ'}</span>
+    <span
+      className={cx(
+        'grid justify-items-center gap-1 px-1 text-center text-xs [@container(height<74px)]:grid-flow-col [@container(height<74px)]:items-center @max-[82px]:text-[11px]/3 @max-[82px]:tracking-tight',
+        jobText[state] ?? 'text-muted',
       )}
+    >
+      {state === 'queued' ? icons.clock : jobActive(job) ? <Spinner /> : icons.info}
       <span role={stage ? 'status' : undefined}>{stage?.name ?? label}</span>
       {stage?.detail && <span className="tabular-nums">{stage.detail}</span>}
     </span>
@@ -167,13 +154,15 @@ export function requestJobState(job: JobRecord) {
 export function OutputTile(props: {
   job: JobRecord;
   onSelect: () => void;
-  requestCard?: string;
+  rowHeight?: number;
   selected?: boolean;
   label?: string;
   className?: string;
 }) {
-  const state = props.requestCard ? requestJobState(props.job) : jobState(props.job);
-  const label = state === 'missing' ? 'Missing' : (jobStateLabels[state] ?? state);
+  const { rowHeight } = props;
+  const ratio = outputRatio(props.job);
+  const state = requestJobState(props.job);
+  const label = tileLabel(state);
   const name =
     props.selected !== undefined
       ? `Select output: ${label}`
@@ -183,23 +172,25 @@ export function OutputTile(props: {
   return (
     <button
       type="button"
-      style={props.requestCard ? { aspectRatio: outputRatio(props.job) } : undefined}
+      style={rowHeight ? { height: rowHeight, width: ratio * rowHeight } : undefined}
       aria-pressed={props.selected}
       aria-label={props.label ?? name}
       onClick={props.onSelect}
       className={cx(
         'relative grid shrink-0 place-items-center overflow-hidden rounded-md border bg-sunken transition-colors hover:border-subtle',
-        props.requestCard ? '@container w-full rounded-lg' : (props.className ?? 'size-20'),
+        rowHeight
+          ? 'min-w-0 rounded-lg wrap-anywhere [container-type:size]'
+          : (props.className ?? 'size-20 grid-rows-1'),
         props.selected ? 'border-accent ring-2 ring-accent/20' : 'border-line',
       )}
     >
-      <TileBody job={props.job} state={state} card={props.requestCard} />
-      {!props.requestCard && (
+      <TileBody job={props.job} state={state} card={!!rowHeight} />
+      {!rowHeight && (
         <span
           title={label}
           className={cx(
-            'absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-surface',
-            dots[state] ?? 'bg-accent',
+            'absolute right-1.5 top-1.5 size-2 rounded-full bg-current ring-2 ring-surface',
+            jobText[state] ?? 'text-muted',
           )}
         />
       )}
@@ -264,7 +255,7 @@ function settings(summary: Summary, loras: string[], size: string) {
       'Orientation',
       { source: 'Source image', '9:16': 'Portrait', '16:9': 'Landscape' }[output.aspect],
     ],
-    ['Length', output.duration_seconds ? `${output.duration_seconds} seconds` : undefined],
+    ['Length', output.duration_seconds ? `${output.duration_seconds}s` : undefined],
     ['Steps', video ? videoSteps(request) : undefined],
     ['Detail', video ? VIDEO_DETAIL_LABELS[videoDetail(request)] : undefined],
     ['LoRAs', loras.join(', ') || undefined],
@@ -285,7 +276,7 @@ function SummaryInputs(props: Summary & { assets: ReturnType<typeof useAssets> }
   const references = props.request.references ?? [];
   const { assets } = props;
   const [open, setOpen] = useState<number>();
-  const labels = inputLabels(references);
+  const labels = displayLabels(references);
   const gone = (index: number) => {
     const error = assets[index]?.error;
     return error instanceof ApiError && error.status === 404;
@@ -326,7 +317,7 @@ function SummaryInputs(props: Summary & { assets: ReturnType<typeof useAssets> }
                 <span className="text-muted">
                   {input.role.replaceAll('_', ' ')}
                   {input.framing && ` · ${input.framing}`}
-                  {input.range && ` · ${range(input)} s`}
+                  {input.range && ` · ${range(input)}s`}
                   {input.include_audio && ' · Audio on'}
                 </span>
                 {note && <span className="block text-muted">{note}</span>}
@@ -345,7 +336,7 @@ function SummaryInputs(props: Summary & { assets: ReturnType<typeof useAssets> }
           controls={
             shown.range && (
               <p className="text-sm text-muted">
-                Selected clip: {range(shown)} seconds · Preview plays the full source
+                Selected clip: {range(shown)}s · Preview plays the full source
               </p>
             )
           }
@@ -381,7 +372,7 @@ export function RequestSummary(props: Summary) {
   );
   return (
     <div className="grid content-start gap-4">
-      {section('Prompt', <Clamped text={request.prompt} label="prompt" />)}
+      {section('Prompt', <Clamped text={displayPrompt(request.prompt)} label="prompt" />)}
       {!!request.references?.length &&
         section('Inputs', <SummaryInputs {...props} assets={assets} />)}
       {request.note && section('Note', <Clamped text={request.note} label="note" />)}

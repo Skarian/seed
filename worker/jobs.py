@@ -1,10 +1,12 @@
 """Authenticated spool streams and a narrow private Comfy adapter."""
 
 import asyncio
+import json
 from pathlib import Path
 
-from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
+from worker.app import error
 from worker.inputs import save_input
 from worker.spool import atomic, job_directory, read_record
 
@@ -25,7 +27,7 @@ def install(app, workspace, comfy_url, authenticated, preparation=None):
     async def job(request):
         record = read_record(directory(request))
         if record is None:
-            raise web.HTTPNotFound()
+            return error(404, "unknown_attempt", "No submission was recorded.")
         return web.json_response(record)
 
     async def inventory(request):
@@ -80,13 +82,14 @@ def install(app, workspace, comfy_url, authenticated, preparation=None):
         body = await request.json()
         async with locks.setdefault(folder.name, asyncio.Lock()):
             record = read_record(folder)
+            if not record:
+                return error(409, "unknown_attempt", "No submission was recorded.")
             if (
-                not record
-                or "manifest" not in record
+                "manifest" not in record
                 or not isinstance(record.get("manifest_digest"), str)
                 or body != {"manifest_digest": record["manifest_digest"]}
             ):
-                raise web.HTTPConflict()
+                return error(409, "digest_mismatch", "Manifest does not match the receipt.")
             if record["manifest"].get("state") not in ("completed", "failed", "cancelled"):
                 raise web.HTTPConflict()
             # Validate all named artifacts before any cleanup or acknowledgment.
@@ -137,30 +140,62 @@ def install(app, workspace, comfy_url, authenticated, preparation=None):
         # Ready is terminal for a preparation manifest: cancellation or mutation
         # cannot race a admitted generation; changing models needs worker restart.
         if route == "prompt" and preparation and not preparation.ready.is_set():
-            raise web.HTTPConflict()
+            return error(409, "preparation_not_ready", "Preparation is not ready.")
         headers = {
             "Content-Type": "application/json",
             "X-Studio-Engine-Session": request.headers.get("X-Studio-Engine-Session", ""),
         }
-        async with (
-            ClientSession(timeout=ClientTimeout(total=60)) as client,
-            client.request(
-                request.method,
-                comfy_url + allowed[route][1],
-                data=payload,
-                headers=headers,
-                allow_redirects=False,
-            ) as result,
-        ):
-            chunks = []
-            size = 0
-            async for chunk in result.content.iter_chunked(65536):
-                size += len(chunk)
-                if size > 1024 * 1024:
-                    raise web.HTTPBadGateway()
-                chunks.append(chunk)
-            raw = b"".join(chunks)
-            return web.Response(body=raw, status=result.status, content_type="application/json")
+        try:
+            async with (
+                ClientSession(timeout=ClientTimeout(total=60)) as client,
+                client.request(
+                    request.method,
+                    comfy_url + allowed[route][1],
+                    data=payload,
+                    headers=headers,
+                    allow_redirects=False,
+                ) as result,
+            ):
+                chunks = []
+                size = 0
+                async for chunk in result.content.iter_chunked(65536):
+                    size += len(chunk)
+                    if size > 1024 * 1024:
+                        raise web.HTTPBadGateway()
+                    chunks.append(chunk)
+                if result.status >= 400:
+                    try:
+                        reply = json.loads(b"".join(chunks))
+                    except (ValueError, RecursionError):
+                        reply = None
+                    code = reply.get("code") if isinstance(reply, dict) else None
+                    if code in (
+                        "queue_busy",
+                        "stale_session",
+                        "engine_stopping",
+                        "digest_mismatch",
+                        "terminal_error",
+                        "invalid_request",
+                    ):
+                        return web.json_response(
+                            {
+                                "code": code,
+                                "accepted": False,
+                                "error": "The engine rejected the request.",
+                            },
+                            status=result.status,
+                        )
+                    return error(
+                        result.status, "engine_request_failed", "The engine rejected the request."
+                    )
+                content_type = result.headers.get("Content-Type", "application/octet-stream")
+                return web.Response(
+                    body=b"".join(chunks),
+                    status=result.status,
+                    headers={"Content-Type": content_type},
+                )
+        except (ClientError, TimeoutError):
+            return error(502, "engine_unavailable", "The engine did not respond.")
 
     app.router.add_post("/comfy/upload", upload)
     app.router.add_get("/worker/v1/jobs", inventory)

@@ -60,7 +60,7 @@ export const ChatGroup = Type.Object({
 export type ChatGroup = Static<typeof ChatGroup>;
 export const TurnStep = Type.Object({
   id: Type.String(),
-  kind: Type.Enum(['reasoning', 'text', 'tool']),
+  kind: Type.Enum(['reasoning', 'text', 'tool', 'user']),
   text: optional.string,
   name: optional.string,
   input: Type.Optional(Type.Unknown()),
@@ -80,6 +80,7 @@ export const TurnTranscript = Type.Object({
 export type TurnTranscript = Static<typeof TurnTranscript>;
 export const ChatMessage = Type.Object({
   id: Type.String(),
+  workflow: Type.Optional(Workflow),
   role: Type.Enum(['user', 'assistant', 'event']),
   text: Type.String(),
   mention_bindings: Type.Optional(Type.Array(MentionBinding)),
@@ -98,6 +99,7 @@ export const ChatView = Type.Object({
   epoch: Type.Number(),
   reasoning: Type.Boolean(),
   messages: Type.Array(ChatMessage),
+  queued: Type.Optional(Type.Array(ChatMessage)),
   groups: Type.Array(ChatGroup),
   assets: strings,
   partial: optional.string,
@@ -109,6 +111,29 @@ export const ChatView = Type.Object({
 });
 /** A chat as stored. Routes answer with `ChatDetails`. */
 export type ChatView = Static<typeof ChatView>;
+export const isOpen = (group: ChatGroup) => group.state !== 'released' && group.state !== 'stopped';
+export function reviewLimit(group?: ChatGroup) {
+  if (group && group.cards.length >= 16)
+    return 'Review full. Finish reviewing the 16 requests before adding another.';
+  return undefined;
+}
+// A turn's user messages precede its assistant message. Steers wait in the queue
+// until they are inserted there. Only actual edits own the turn's timeline anchor.
+export function revising(chat: ChatView, card: ChatCard, revision: ChatRevision) {
+  if (chat.activity !== 'thinking') return false;
+  if (revision.run_id && revision.run_id === chat.messages.at(-1)?.id) return true;
+  if (revision.decision !== 'undecided') return false;
+  const mentions = (message: ChatMessage) =>
+    [...message.text.matchAll(new RegExp(requestMentionPattern, 'g'))].some(
+      (match) => match[2] === card.id,
+    );
+  for (let i = chat.messages.length - 2; i >= 0; i--) {
+    const message = chat.messages[i];
+    if (message?.role !== 'user') break;
+    if (mentions(message)) return true;
+  }
+  return chat.queued?.some(mentions) ?? false;
+}
 const nullableNumber = Nullable(Type.Number());
 export const ChatAccounting = Type.Object({
   id: Nullable(Type.String()),
@@ -165,8 +190,14 @@ export type ChatSettings = Static<typeof ChatSettings>;
 const mentionInput = Type.Pick(MentionBinding, ['token', 'asset_id', 'input_id', 'channel'], {
   additionalProperties: false,
 });
+export const QueueEdit = Closed({
+  id: Type.String(),
+  token: Type.String({ minLength: 1, maxLength: 64 }),
+});
+export type QueueEdit = Static<typeof QueueEdit>;
 export const ChatMessageBody = Closed({
   version,
+  edit: Type.Optional(QueueEdit),
   text: Type.String({ minLength: 1, maxLength: 16000 }),
   assets: Type.Array(Type.String(), { maxItems: 24 }),
   mention_bindings: Type.Optional(Type.Array(mentionInput, { maxItems: 100 })),

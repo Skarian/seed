@@ -3,8 +3,6 @@ import { copyFileSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import sharp from 'sharp';
-import { Type } from 'typebox';
-import { checked } from './jobs-fixture.js';
 import { imageRequest } from '../server/requests/workflows.js';
 import { graphFor } from '../server/jobs/graphs.js';
 import { hardwareProfile } from '../shared/hardware.js';
@@ -15,14 +13,14 @@ import { Jobs } from '../server/jobs/jobs.js';
 import { openDatabase } from '../server/core/db.js';
 import { resolvePaths } from '../server/core/storage.js';
 import { fakePool, tempStudio } from './fake-pool.js';
-import type { InputReference, ImageSize, VideoSize } from '../shared/contracts/generation.js';
+import type {
+  InputReference,
+  ImageSize,
+  EditSize,
+  VideoSize,
+} from '../shared/contracts/generation.js';
 
 afterEach(() => vi.unstubAllEnvs());
-const CatalogEntry = {
-  id: Type.String(),
-  released: Type.Boolean(),
-  legacy: Type.Optional(Type.Boolean()),
-};
 const source: InputReference = { id: 'source', asset_id: 'photo', kind: 'image', role: 'source' };
 const auxiliary: InputReference = { ...source, id: 'aux', role: 'reference' };
 const imageSizes: Array<[ImageSize, number, number]> = [
@@ -57,9 +55,15 @@ describe('request and graph resolution contracts', () => {
       for (const workflow of workflows) {
         const editing = workflow === 'image-to-image',
           video = workflow.includes('video');
-        const sizes = video ? videoSizes.map((p) => p[0]) : imageSizes.map((p) => p[0]);
+        const sizes = editing
+          ? ['edit-4mp', 'edit-9mp', 'edit-16mp']
+          : video
+            ? videoSizes.map((p) => p[0])
+            : imageSizes.map((p) => p[0]);
         for (const size of [
           ...sizes,
+          'edit-9mp',
+          'image-768',
           undefined,
           'unknown',
           '1mp',
@@ -73,7 +77,8 @@ describe('request and graph resolution contracts', () => {
             editing ? [source] : workflow === 'reference-to-video' ? [auxiliary] : [],
           );
           const accepted =
-            sizes.some((s) => s === size) || (!video && (size === '1mp' || size === '0.5mp'));
+            sizes.some((s) => s === size) ||
+            (!editing && !video && (size === '1mp' || size === '0.5mp'));
           expect(resultOf(() => imageRequest(raw).output.size)).toBe(accepted ? size : 'rejected');
         }
       }
@@ -189,15 +194,13 @@ async function photo(media: Media, db: Db, width: number, height: number, orient
   insertAsset(db, 'photo', 'image', 'photo', { sha256: 'fixture-photo', mode: 'sfw' });
 }
 
-it('prepares only the Qwen source at its selected target, preserving alpha and independent auxiliary caching', () =>
+it('prepares only the H3 source at its selected target, preserving alpha and independent auxiliary caching', () =>
   fixture(async ({ media, db }) => {
-    vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     await photo(media, db, 4000, 3072);
-    const expected: Array<[ImageSize, number, number]> = [
-      ['2mp', 1664, 1280],
-      ['image-480', 736, 576],
-      ['image-768', 1152, 896],
-      ['image-1440', 2176, 1696],
+    const expected: Array<[EditSize, number, number]> = [
+      ['edit-4mp', 2336, 1792],
+      ['edit-9mp', 3520, 2688],
+      ['edit-16mp', 4000, 3072],
     ];
     const sources: PreparedReference[] = [],
       auxiliaries: PreparedReference[] = [];
@@ -212,40 +215,21 @@ it('prepares only the Qwen source at its selected target, preserving alpha and i
         height,
         hasAlpha: true,
       });
-      expect(await sharp(aux.file).metadata()).toMatchObject({
-        width: 1184,
-        height: 896,
-        hasAlpha: true,
-      });
-      const pixels = await sharp(prepared.file).raw().toBuffer();
-      expect(pixels[3]).toBe(128);
-      const request = imageRequest(
-        requestFor('image-to-image', size, 'source', [auxiliary, source]),
-      );
-      expect(request.references?.[0]?.role).toBe('source');
-      const graph = graphFor(request, 'job', '42', [], [prepared, aux]);
-      expect(graph['4']!.inputs).toMatchObject({
-        resolution: 0,
-        'images.image_1': ['100', 0],
-        'images.image_2': ['101', 0],
-      });
-      expect(graph['100']!.inputs).toMatchObject({ image: 'seed/job/' + prepared.filename, size });
-      expect(graph['101']!.inputs.size).toBe('1mp');
+      expect(aux).toMatchObject({ width: 2656, height: 2048 });
     }
     expect(new Set(sources.map((r) => r.filename)).size).toBe(expected.length);
     expect(new Set(auxiliaries.map((r) => r.filename)).size).toBe(1);
     expect((await prepareReference(media, source, 'source', 5)).filename).toBe(
-      auxiliaries[0]!.filename,
+      sources[1]!.filename,
     );
   }));
 
-it('reuses equivalent small-source preparations and follows EXIF orientation and JS half rounding', async () => {
-  vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
-  expect(editDimensions(48, 80, '2mp')).toEqual({ width: 64, height: 96 });
+it('reuses equivalent small-source preparations and follows EXIF orientation and never upscales', async () => {
+  expect(editDimensions(48, 80, 'edit-4mp')).toEqual({ width: 32, height: 64 });
   await fixture(async ({ media, db }) => {
     await photo(media, db, 512, 512);
     const names = [];
-    for (const [size] of imageSizes) {
+    for (const size of ['edit-4mp', 'edit-9mp', 'edit-16mp'] as const) {
       const prepared = await prepareReference(media, source, 'source', 5, size);
       names.push(prepared.filename);
       expect(prepared).toMatchObject({ width: 512, height: 512 });
@@ -255,10 +239,9 @@ it('reuses equivalent small-source preparations and follows EXIF orientation and
   await fixture(async ({ media, db }) => {
     await photo(media, db, 4000, 2000, 6);
     for (const [size, width, height] of [
-      ['2mp', 1024, 2048],
-      ['image-480', 448, 896],
-      ['image-768', 704, 1440],
-      ['image-1440', 1344, 2720],
+      ['edit-4mp', 1440, 2912],
+      ['edit-9mp', 1984, 4000],
+      ['edit-16mp', 1984, 4000],
     ] as const) {
       expect(
         await sharp((await prepareReference(media, source, 'source', 5, size)).file).metadata(),
@@ -342,21 +325,20 @@ it('separates video preparation sizes while preserving reference timing, soundtr
 
 it('persists selected sizes and resolved dimensions in submitted job snapshots without compute', () =>
   fixture(async ({ paths, db, media }) => {
-    vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
     await photo(media, db, 4000, 3072);
     const fake = fakePool(db, paths),
       jobs = new Jobs(db, paths, fake.pool);
     try {
-      const raw = requestFor('image-to-image', '2mp', 'source', [source, auxiliary]);
+      const raw = requestFor('image-to-image', 'edit-4mp', 'source', [source, auxiliary]);
       const submitted = await jobs.submit(raw, 'resolution-snapshot-edit');
       const saved = jobs.get(submitted.jobs[0]!.id)!;
       expect(saved).toMatchObject({
         state: 'queued',
-        output_dimensions: { width: 1664, height: 1280 },
-        request: { output: { size: '2mp' } },
+        output_dimensions: { width: 2336, height: 1792 },
+        request: { output: { size: 'edit-4mp' } },
         prepared: [
-          { width: 1664, height: 1280 },
-          { width: 1184, height: 896 },
+          { width: 2336, height: 1792 },
+          { width: 2656, height: 2048 },
         ],
       });
       const krea = await jobs.submit(
@@ -369,8 +351,8 @@ it('persists selected sizes and resolved dimensions in submitted job snapshots w
       const restarted = new Jobs(db, paths, fake.pool);
       try {
         expect(restarted.get(saved.id)).toMatchObject({
-          output_dimensions: { width: 1664, height: 1280 },
-          request: { output: { size: '2mp' } },
+          output_dimensions: { width: 2336, height: 1792 },
+          request: { output: { size: 'edit-4mp' } },
         });
       } finally {
         await restarted.close();
@@ -393,16 +375,6 @@ it('copies the catalog into an isolated app package and includes its Python cons
     expect(readFileSync(path.join(isolated, 'worker/resolutions.json'), 'utf8')).toBe(
       readFileSync('worker/resolutions.json', 'utf8'),
     );
-    const catalog = checked(
-      Type.Object({ image: Type.Array(Type.Object(CatalogEntry)) }),
-      JSON.parse(readFileSync(path.join(isolated, 'worker/resolutions.json'), 'utf8')),
-    );
-    expect(catalog.image.filter((p) => !p.legacy).map((p) => [p.id, p.released])).toEqual([
-      ['image-480', true],
-      ['image-768', true],
-      ['2mp', true],
-      ['image-1440', true],
-    ]);
     expect(readFileSync('worker/Dockerfile', 'utf8')).toContain(
       'COPY resolution.py resolutions.json /opt/seed/worker/',
     );

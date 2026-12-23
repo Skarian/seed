@@ -1,20 +1,28 @@
-import type { MentionBinding, TurnStep } from '../../shared/contracts/chat.js';
+import { SeedError } from '../../shared/client-failure.js';
+import {
+  requestMentionPattern,
+  type ChatCard,
+  type ChatMessage,
+  type MentionBinding,
+  type TurnStep,
+} from '../../shared/contracts/chat.js';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { chatMentions } from '../../shared/chat-mentions.js';
 import { optional } from '../../shared/contracts/common.js';
 import {
+  displayLabels,
+  displayPrompt,
   inputLabels,
   promptBindings,
   promptReferencePattern,
 } from '../../shared/reference-labels.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
-import type { InputReference } from '../../shared/contracts/generation.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { referenceMode } from './prompts.js';
 import type { ToolAsset } from './tool-inputs.js';
-import { latest, openGroup, runOf, type ChatStore, type StoredChat } from './store.js';
+import { allCards, latest, openGroup, runOf, type ChatStore, type StoredChat } from './store.js';
 import type { visualContext } from './visual-context.js';
 
 /** Summarizes all but the latest messages once the recent conversation outgrows its budget. */
@@ -24,7 +32,8 @@ export async function compactConversation(
   summarize: (input: string) => Promise<string>,
 ) {
   const start = previous?.through ?? 0;
-  if (start > history.length) throw Error('Conversation summary is inconsistent with its history.');
+  if (start > history.length)
+    throw new SeedError('Conversation summary is inconsistent with its history.');
   if (JSON.stringify(history.slice(start)).length <= 60000)
     return { summary: previous, recent: history.slice(start) };
   const through = Math.max(start, history.length - 8);
@@ -34,12 +43,14 @@ export async function compactConversation(
     earlier_messages: history.slice(start, through),
   });
   if (input.length > 200000)
-    throw Error(
+    throw new SeedError(
       'The earlier conversation exceeds the summarization budget. Start a new chat with the relevant assets.',
     );
   const text = (await summarize(input)).trim();
   if (!text || text.length > 16000)
-    throw Error('Conversation summary did not complete within its budget. Try sending again.');
+    throw new SeedError(
+      'Conversation summary did not complete within its budget. Try sending again.',
+    );
   return { summary: { through, text }, recent: history.slice(through) };
 }
 
@@ -61,14 +72,40 @@ export function settingsOnlyMessage(text: string): boolean {
 
 type Mention = ReturnType<typeof chatMentions>[number];
 /** A request revision whose inputs a message can mention. */
-export type Scope = { card_id: string; revision: number; references: InputReference[] };
+export const requestScope = (card: ChatCard) => ({
+  card_id: card.id,
+  revision: latest(card).number,
+  references: latest(card).request.references ?? [],
+});
+export function mentionedRequests(chat: StoredChat, text: string) {
+  const cards = allCards(chat);
+  return [...text.matchAll(new RegExp(requestMentionPattern, 'g'))].map(([, , id]) => {
+    const card = cards.find((c) => c.id === id);
+    if (!card) throw new SeedError('A mentioned request is not in this chat.');
+    return card;
+  });
+}
+export function conversationMessages(
+  messages: ChatMessage[],
+  assets: ToolAsset[],
+  cards: ChatCard[],
+) {
+  const scopes = cards.map(requestScope);
+  return messages
+    .filter((m) => m.role !== 'event')
+    .map((m) => ({
+      role: m.role,
+      ...agentMentionContext(m.text, m.mention_bindings, assets, scopes),
+    }));
+}
+type Scope = ReturnType<typeof requestScope>;
 /** The request input a mention names: its explicit id, or the one input with its numbered label. */
 function scopedInput(mention: Mention, assetId: string, scope?: Scope, explicit?: MentionBinding) {
-  const labelled = [...inputLabels(scope?.references ?? [])]
+  const labelled = [...displayLabels(scope?.references ?? [])]
     .map(([id, label]) => [id.replace(/:audio$/, ''), label])
     .filter(
       ([id, label]) =>
-        label === `<${mention.label}>` &&
+        label === displayPrompt(`<${mention.label}>`) &&
         scope?.references.some((r) => r.id === id && r.asset_id === assetId),
     );
   const inputId = explicit
@@ -79,7 +116,7 @@ function scopedInput(mention: Mention, assetId: string, scope?: Scope, explicit?
   if (inputId === undefined) return {};
   const ref = scope?.references.find((r) => r.id === inputId && r.asset_id === assetId);
   if (!ref || !scope)
-    throw Error(
+    throw new SeedError(
       'Mentioned input instance changed. Reinsert the reference from the current request.',
     );
   const { role, range, include_audio, framing } = ref;
@@ -97,19 +134,19 @@ function bindMention(
   scope: Scope | undefined,
 ): MentionBinding {
   const asset = assets.find((a) => a.id === mention.asset_id);
-  if (!asset?.kind) throw Error('A mentioned input is no longer available in this chat.');
+  if (!asset?.kind) throw new SeedError('A mentioned input is no longer available in this chat.');
   const [explicit, conflicting] = provided.filter((b) => b.token === mention.token);
-  if (conflicting) throw Error('This input mention has conflicting bindings.');
+  if (conflicting) throw new SeedError('This input mention has conflicting bindings.');
   if (
     explicit?.card_id !== undefined ||
     explicit?.revision !== undefined ||
     explicit?.input_settings !== undefined
   )
-    throw Error('Mention revision scope is assigned by the server.');
+    throw new SeedError('Mention revision scope is assigned by the server.');
   const audio =
     explicit?.channel === 'audio' || (/^Audio \d+$/.test(mention.label) && asset.kind === 'video');
   if (audio && asset.kind !== 'video')
-    throw Error(
+    throw new SeedError(
       'Soundtrack mentions require a video input. Audio files use their own input token.',
     );
   return {
@@ -131,7 +168,7 @@ export function bindChatMentions(
     bindings: MentionBinding[] = [];
   for (const value of provided)
     if (!mentions.some((m) => m.token === value.token && m.asset_id === value.asset_id))
-      throw Error('Input mention binding does not match the message.');
+      throw new SeedError('Input mention binding does not match the message.');
   for (const mention of mentions)
     if (!bindings.some((b) => b.token === mention.token))
       bindings.push(bindMention(mention, provided, assets, scope));
@@ -295,18 +332,19 @@ export function turnContext(
   parts: {
     manifest: Manifest;
     toolAssets: ToolAsset[];
-    loras: ReturnType<ChatStore['eligibleLoras']>;
+    loras?: ReturnType<ChatStore['eligibleLoras']>;
     visual: Awaited<ReturnType<typeof visualContext>>;
     compact: Awaited<ReturnType<typeof compactConversation>>;
     contextCardIds: string[];
+    jobs: ReturnType<ChatStore['chatJobs']>;
   },
 ) {
   const { manifest, toolAssets, visual } = parts;
   const defaultLabels = inputLabels(
     toolAssets.map((a) => ({ ...a, id: a.handle, role: 'reference' })),
   );
-  return {
-    available_loras: loraCatalog(parts.loras),
+  const text = JSON.stringify({
+    available_loras: parts.loras && loraCatalog(parts.loras),
     worker_policy:
       'Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.',
     last_attempt: lastAttempt(chat, runId),
@@ -356,8 +394,16 @@ export function turnContext(
         workflow: c.workflow,
         state: g.state,
         decision: latest(c).decision,
+        jobs: parts.jobs
+          .filter((j) => latest(c).job_ids.includes(j.id))
+          .map(({ id, state, outputs }) => ({ id, state, outputs })),
         ...(c.based_on ? { based_on: c.based_on.card_id } : {}),
         prompt_start: latest(c).request.prompt.slice(0, 120),
       })),
-  };
+  });
+  if (text.length > 400000)
+    throw new SeedError(
+      'Current requests and attachments exceed the context budget. Start another chat with fewer assets.',
+    );
+  return text;
 }

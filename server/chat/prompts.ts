@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { Type } from 'typebox';
 import { defaultPreferences } from '../../shared/resolution.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import type { Mode } from '../../shared/contracts/common.js';
-import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
+import { MAX_EDIT_IMAGES, isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import { VIDEO_DETAILS, VIDEO_STEPS } from '../../shared/video-settings.js';
 
 /** The editable guide file for each Chat workflow. */
@@ -27,7 +28,7 @@ const names = [
 ];
 const bundled = fileURLToPath(new URL('../../../prompting/', import.meta.url));
 // Source and compiled modules have different depths from the package root.
-const bundleRoot = () =>
+export const bundleRoot = () =>
   existsSync(path.join(bundled, 'chat/standard.md'))
     ? bundled
     : fileURLToPath(new URL('../../prompting/', import.meta.url));
@@ -121,13 +122,13 @@ export const chatTitlePrompt = (paths: StudioPaths) => readPrompt(paths, 'chat/t
 function promptFile(paths: StudioPaths, name: string) {
   const content = readPrompt(paths, name);
   if (!content.trim() || content.includes('\0') || content.length > 64000)
-    throw Error(`Repair prompting/${name} before sending another message.`);
+    throw new SeedError(`Repair prompting/${name} before sending another message.`);
   return { name, content };
 }
 /** How the agent picks a workflow. Only the active workflow's guide is loaded. */
 const workflowChoice = `Workflows. Choose one for each request from what the user asks for and what is attached:
 - text-to-image (Text to image, Krea 2 Turbo): a still image from a description. No inputs.
-- image-to-image (Image to image, Qwen Image 2.1): an instruction-based edit of an existing image. One source image and up to nine reference images. No LoRAs.
+- image-to-image (Image to image, MiniMax H3 Image): an instruction-based edit of an existing image. One source image and up to ${MAX_EDIT_IMAGES - 1} reference images.
 - text-to-video (Text to video, MiniMax H3): a 5–15 second video from a description, with generated sound or silence. No inputs.
 - reference-to-video (Reference to video, MiniMax H3): a 5–15 second video guided by inputs: reference images, opening and ending frame images, video clips (optionally with their soundtrack) and audio.
 Whether the user wants a still or motion, and whether an attached file is to be edited, animated or used as a reference, decides the workflow. When a message fits more than one workflow, ask one short question naming the choices before preparing anything. A slash command such as /text-to-video in the user's message names the workflow for that message.
@@ -161,9 +162,8 @@ const optionalText = (description: string) => Type.Optional(Type.String({ descri
 /** Flat schemas intentionally avoid requiring unchanged settings during edits. */
 export function requestToolSchemas(workflow: WorkflowId, mode: Mode, hasLoras = true) {
   const video = isVideoWorkflow(workflow),
-    editingImage = workflow === 'image-to-image',
-    loras = hasLoras && !editingImage;
-  const inputLimits = { minItems: 1, maxItems: editingImage ? 10 : 12 };
+    editingImage = workflow === 'image-to-image';
+  const inputLimits = { minItems: 1, maxItems: editingImage ? MAX_EDIT_IMAGES : 12 };
   const input = Type.Object(
     {
       asset: optionalText(
@@ -219,7 +219,7 @@ export function requestToolSchemas(workflow: WorkflowId, mode: Mode, hasLoras = 
           ? 'Complete prompt. Keep every user requirement, including exclusions. If ANY input has role reference, use subject_definitions, summary, retention_analysis, detailed_description, overall_soundscape, non_diegetic_music. Only frame guides use integrated_multimodal_description, overall_soundscape, non_diegetic_music. An edit replaces the whole prompt.'
           : 'Complete generation prompt. Keep every user requirement, including exclusions. An edit replaces the whole prompt.',
     }),
-    ...(loras
+    ...(hasLoras
       ? {
           loras: Type.Array(
             Type.Object(
@@ -310,9 +310,9 @@ export function requestToolSchemas(workflow: WorkflowId, mode: Mode, hasLoras = 
 }
 export function requestToolRules(mode: ReferenceMode = 'direct', workflow?: string) {
   return (
-    `Resolution is controlled in the request editor. Never send size in a tool call. New Chat requests use fixed image size ${defaultPreferences.image} or video size ${defaultPreferences.video}, independently of remembered Generate selections. Editing a request preserves its manual resolution. If asked to change resolution, direct the user to the request editor. For a new request, omit batch_size unless the user explicitly requests an output count. A previous card's quantity is specific to that card. ` +
+    `Resolution is controlled in the request editor. Never send size in a tool call. New Chat requests use fixed image size ${defaultPreferences.image}, edit size ${defaultPreferences.edit} or video size ${defaultPreferences.video}, independently of remembered Generate selections. Editing a request preserves its manual resolution. If asked to change resolution, direct the user to the request editor. For a new request, omit batch_size unless the user explicitly requests an output count. A previous card's quantity is specific to that card. ` +
     (workflow === 'image-to-image'
-      ? `Create an editing review card with create_request; modify one with edit_request and its request_id. Tools do not generate images. Use a complete editing instruction. Exactly one supplied image must have role source, the rest role reference (up to 10 images total). New inputs use asset handles; existing inputs use id. Replace a source using its id and replace_asset. A supplied inputs array replaces the list: include all inputs to keep. Use stable [[input_handle]] tokens in the instruction. Omitted fields remain unchanged during edits. Defaults: batch_size 5, seed random, aspect_ratio source, size ${defaultPreferences.image}. No LoRA, video, audio, framing or strength settings.`
+      ? `Create an editing review card with create_request; modify one with edit_request and its request_id. Tools do not generate images. Use a complete editing instruction. Exactly one supplied image must have role source, the rest role reference (up to ${MAX_EDIT_IMAGES} images total). New inputs use asset handles; existing inputs use id. Replace a source using its id and replace_asset. A supplied inputs array replaces the list: include all inputs to keep. ${mode === 'stable' ? 'Use stable [[input_handle]] tokens in the instruction.' : 'Use the supplied <Picture N> labels in the instruction.'} Omitted fields remain unchanged during edits. Defaults: batch_size 5, seed random, aspect_ratio source, size ${defaultPreferences.edit}. Use only available H3 Image LoRAs. No video, audio, framing or denoising strength settings.`
       : `Use create_request for a new review card. Use edit_request with the supplied request_id to change a card. Neither tool generates media. Send only changed settings when editing; omitted settings and inputs stay unchanged. Use a complete prompt, not a text replacement operation. For a new input, use asset, not id. Example when the supplied asset handle is input1: {"asset":"input1","role":"first_frame"}. For an existing input, copy its current id: {"id":"input1"}. Reorder by listing ids in the new order. To replace an input source deliberately, use {"id":"input1","replace_asset":"input2"}; do not use asset with a different existing id. To use one source twice, give each new input a distinct instance name, e.g. clipA and clipB; its prompt token uses that instance name. A supplied inputs array replaces the list: include each input to keep, using its existing id. Defaults for a new request: batch_size 5 for images, 3 for video, seed random, aspect_ratio 16:9; video size 768p, duration_seconds 5, generated audio, video output. For a silent result, set audio_output to silent explicitly. audio_output accepts only generated or silent; it is not the output file format. Do not omit a setting to bypass a rejection if the user asked for it. Video/audio inputs use role reference and need start_seconds plus duration_seconds (2–15). Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit. Keep image framing fit unless the user asks to crop. If asked to use a video soundtrack, set include_audio true even when final audio_output is silent. A standalone audio input is already audio: omit include_audio. Its token is [[input1]], not [[input1:audio]]; :audio is for a video soundtrack. To exclude standalone audio, remove that input from the list. ${mode === 'stable' ? 'Use input tokens in the prompt, for example [[input1]] or [[clipA]]. Use [[clipA]] and [[clipB]] for their specific clips. If both clips come from input2, [[input2]] means the source video shared by both selected clips; it never selects one clip or adds the whole video. Shared source tokens are general context only; timed actions must name the specific clip tokens. For a soundtrack, use a specific clip token, never a shared source token. A video soundtrack uses [[clipA:audio]]. Frame guides use the same token form; the app translates it to the correct label or guide description. Do not write numbered Picture/Video/Audio labels.' : 'In the prompt, copy labels from the current input mapping. Do not use a prompt label as an input id.'}`)
   );
 }

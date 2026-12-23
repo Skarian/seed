@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -87,7 +88,7 @@ export async function pairThrough(session: Session, pairing_secret: string) {
     });
     if (!answer.ok) {
       await answer.body?.cancel();
-      throw Error(failure);
+      throw new SeedError(failure);
     }
     return answer;
   };
@@ -133,7 +134,7 @@ export function startSession(
       operation: 'ssh.stderr',
       ...rental(w),
       level: firstHostNotice ? 'info' : 'warn',
-      data: { message: text },
+      data: { bytes: chunk.length },
     });
     if (/HOST IDENTIFICATION HAS CHANGED|Host key verification failed/.test(text))
       started.error =

@@ -5,8 +5,8 @@ import os
 import re
 from pathlib import Path
 
-PROTOCOL_VERSION = 2
-RUNTIME_REVISION = "seed-pool-v1"
+PROTOCOL_VERSION = 3
+RUNTIME_REVISION = "seed-pool-v2"
 
 
 def read_json(name):
@@ -83,7 +83,8 @@ def hardware_capabilities(role=None, cuda=None):
 
 def role_manifests(role):
     if role == "image":
-        return [read_json("models-image.json")]
+        image = read_json("models-image.json")
+        return [image, image + read_json("models-edit.json")]
     if role != "video":
         raise ValueError("A worker class is required")
     names = dict.fromkeys(item["manifest"] for item in read_json("hardware.json"))
@@ -105,7 +106,7 @@ def validate_role_manifest(entries):
         raise ValueError(
             "Manifest must contain exactly the pinned base assets for this worker class"
         )
-    allowed = {"image"} if role == "image" else {"fl", "ref"}
+    allowed = {"image", "edit"} if role == "image" else {"fl", "ref"}
     if any(not set(item.get("routes", [])).issubset(allowed) for item in entries):
         raise ValueError("Adapter mapping does not match this worker class")
 

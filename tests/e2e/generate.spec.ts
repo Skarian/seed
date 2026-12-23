@@ -1,5 +1,11 @@
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, openPreview, prompt, resizePrompt } from './support/ui.js';
+import {
+  clickInSidebar,
+  expectWorkerStatus,
+  openPreview,
+  prompt,
+  resizePrompt,
+} from './support/ui.js';
 
 test('create images: the request waits for a worker, then lands in the Library', async ({
   page,
@@ -15,7 +21,7 @@ test('create images: the request waits for a worker, then lands in the Library',
   const workers = page.getByRole('dialog');
   await expect(workers.getByText('Image worker', { exact: false }).first()).toBeVisible();
   await workers.getByRole('checkbox', { name: /RTX PRO 6000/ }).check();
-  await workers.getByRole('button', { name: /Start 1 worker/ }).click();
+  await workers.getByRole('button', { name: 'Start', exact: true }).click();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
 
   await expect(page.getByText('2 images saved to Library').first()).toBeVisible();
@@ -30,14 +36,14 @@ test('drafts survive a reload and the remembered resolution applies everywhere',
   await prompt(page).fill('Fog over a pine forest');
   await page.getByLabel('Resolution').selectOption({ label: '1920 × 1080' });
   await expect(page.getByText('Saved.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Text to video' }).click();
+  await clickInSidebar(page, 'Text to video');
   await expect(prompt(page)).toHaveValue('');
   await prompt(page).fill('Rain on a window');
 
   await page.reload();
   await expect(prompt(page)).toHaveValue('Fog over a pine forest');
   await expect(page.getByLabel('Resolution')).toHaveValue('2mp');
-  await page.getByRole('button', { name: 'Text to video' }).click();
+  await clickInSidebar(page, 'Text to video');
   await expect(prompt(page)).toHaveValue('Rain on a window');
 
   await page.getByRole('button', { name: 'Reset form' }).click();
@@ -67,12 +73,19 @@ test('a failed generation explains itself', async ({ page, seed }) => {
   seed.gpu.scenario.generation = 'failure';
   await prompt(page).fill('A red kite in the wind');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(page.getByText('Generation needs attention').first()).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Latest generation' }).getByRole('status').first(),
+  ).toHaveText('Failed');
   await page.getByRole('button', { name: 'View issue' }).click();
   const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
   await expect(details.getByRole('heading', { name: 'Failed' })).toBeVisible();
   seed.gpu.scenario.generation = 'ok';
-  await details.getByRole('button', { name: 'Retry' }).click();
+  const retry = details.getByRole('button', { name: 'Retry' });
+  if (test.info().project.name === 'phone') {
+    await expect(retry).toHaveCSS('height', '44px');
+    await expect(retry.locator('span')).toHaveCSS('height', '36px');
+  }
+  await retry.click();
   // Retry reloads the form with the same request and seed.
   await expect(prompt(page)).toHaveValue('A red kite in the wind');
   await expect(page.getByRole('combobox', { name: 'Seed mode' })).toHaveValue('fixed');
@@ -81,22 +94,24 @@ test('a failed generation explains itself', async ({ page, seed }) => {
 });
 
 test('edit a saved image from its Library preview', async ({ page, seed }) => {
-  await seed.create();
+  await seed.create('text-to-image', 3);
   await page.goto('/library');
   await openPreview(page, 'Generated image');
   await page.getByRole('button', { name: /^Edit/ }).last().click();
   await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
 
+  // One output's request keeps the whole request's quantity.
   await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
+  await expect(page.getByLabel('Quantity')).toHaveValue('3');
   await prompt(page).fill('Make the sky pink');
-  await page.getByRole('button', { name: 'Create image ↗' }).click();
-  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Create 3 images ↗' }).click();
+  await expect(page.getByText('3 images saved to Library').first()).toBeVisible();
 });
 
 test('create a video with sound, then pick a frame from it', async ({ page, seed }) => {
   await seed.rent('video');
   await expectWorkerStatus(page, '1 ready');
-  await page.getByRole('button', { name: 'Text to video' }).click();
+  await clickInSidebar(page, 'Text to video');
   await prompt(page).fill('Waves rolling onto a beach');
   await page.getByLabel('Length').selectOption('8');
   await page.getByLabel('Soundtrack').selectOption({ label: 'Generated' });
@@ -117,28 +132,41 @@ test('create a video with sound, then pick a frame from it', async ({ page, seed
   ).toBeVisible();
 });
 
-test('use an imported LoRA at a chosen strength', async ({ page, seed }) => {
-  await seed.importLora();
-  await seed.rent('image');
-  await expectWorkerStatus(page, '1 ready');
-  await page.reload();
-  const loras = page.getByRole('group', { name: /LoRAs/ });
-  await loras.getByRole('checkbox', { name: /Watercolor study/ }).check();
-  await expect(loras.getByRole('spinbutton')).toHaveValue('0.8');
-  await loras.getByRole('spinbutton').fill('1.2');
-  await prompt(page).fill('A watercolor harbour');
+for (const route of ['image', 'edit'] as const)
+  test(`use an imported ${route} LoRA at a chosen strength`, async ({ page, seed }) => {
+    await seed.importLora(route);
+    await seed.rent('image');
+    await expectWorkerStatus(page, '1 ready');
+    await page.reload();
+    if (route === 'edit') await clickInSidebar(page, 'Image to image');
+    const loras = page.getByRole('group', { name: /LoRAs/ });
+    await loras.getByRole('checkbox', { name: /Watercolor study/ }).check();
+    await expect(loras.getByRole('spinbutton')).toHaveValue('0.8');
+    await loras.getByRole('spinbutton').fill('1.2');
+    await prompt(page).fill('A watercolor harbour');
 
-  // The chosen strength is part of the draft, so a reload keeps it.
-  await page.reload();
-  await expect(loras.getByRole('checkbox', { name: /Watercolor study/ })).toBeChecked();
-  await expect(loras.getByRole('spinbutton')).toHaveValue('1.2');
-  const sent = page.waitForRequest(
-    (request) => request.method() === 'POST' && request.url().endsWith('/api/v1/jobs'),
-  );
-  await page.getByRole('button', { name: 'Create image ↗' }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ loras: [{ scale: 1.2 }] });
-  await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
-});
+    // The chosen strength is part of the draft, so a reload keeps it.
+    await page.reload();
+    if (route === 'edit') {
+      await clickInSidebar(page, 'Image to image');
+      await seed.saveImages(1);
+      await page.getByRole('button', { name: 'Gallery' }).click();
+      await page.getByRole('button', { name: 'Select Saved 1' }).click();
+      await page.getByRole('button', { name: 'Select (1)' }).click();
+      await page
+        .getByRole('dialog', { name: 'Describe assets' })
+        .getByRole('button', { name: 'Save', exact: true })
+        .click();
+    }
+    await expect(loras.getByRole('checkbox', { name: /Watercolor study/ })).toBeChecked();
+    await expect(loras.getByRole('spinbutton')).toHaveValue('1.2');
+    const sent = page.waitForRequest(
+      (request) => request.method() === 'POST' && request.url().endsWith('/api/v1/jobs'),
+    );
+    await page.getByRole('button', { name: 'Create image ↗' }).click();
+    expect((await sent).postDataJSON()).toMatchObject({ loras: [{ scale: 1.2 }] });
+    await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
+  });
 
 test('a lost reply is checked as the same submission, so it makes one job', async ({
   page,
@@ -189,6 +217,6 @@ test('a resolution that could not be remembered can be saved again', async ({ pa
 test('the prompt field grows with its resize grip', async ({ page }) => {
   const field = page.getByRole('textbox', { name: 'Prompt' });
   await resizePrompt(field);
-  await page.getByRole('button', { name: 'Image to image' }).click();
+  await clickInSidebar(page, 'Image to image');
   await resizePrompt(page.getByRole('combobox', { name: 'Prompt' }));
 });

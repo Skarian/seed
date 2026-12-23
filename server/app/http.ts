@@ -1,3 +1,4 @@
+import { registerMcp } from './mcp.js';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -11,16 +12,16 @@ import { registerAdmin } from '../admin/routes.js';
 import { chatCredential } from '../chat/credentials.js';
 import { registerChats } from '../chat/routes.js';
 import { Chats } from '../chat/service.js';
-import { openDatabase } from '../core/db.js';
+import { Mode } from '../../shared/contracts/common.js';
+import { metadataSql, openDatabase } from '../core/db.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { fail } from '../core/http.js';
 import { packageRoot } from '../core/runtime.js';
-import { isRecord, parseJson, prepareStorage, type StudioPaths } from '../core/storage.js';
+import { matches, isRecord, prepareStorage, type StudioPaths } from '../core/storage.js';
 import { Activity } from '../jobs/activity.js';
 import { Jobs } from '../jobs/jobs.js';
 import { registerJobs } from '../jobs/routes.js';
 import { sweepMediaCaches } from '../library/cache.js';
-import { Previews } from '../library/previews.js';
 import { registerLibrary } from '../library/routes.js';
 import { LocalSetup, type LocalSetupService } from '../local/setup.js';
 import { LocalWorker } from '../local/worker.js';
@@ -36,6 +37,12 @@ import { upgradeConfig } from './config-upgrade.js';
 import { acquireCoordinator } from './coordinator-lock.js';
 
 declare module 'fastify' {
+  interface FastifyContextConfig {
+    resource?: 'assets' | 'chats' | 'jobs' | 'collections';
+  }
+  interface FastifyRequest {
+    mode: Mode;
+  }
   interface FastifyInstance {
     /** Lets the entry point record failures that happen after the app is built. */
     seedDiagnostics: Diagnostics;
@@ -53,6 +60,13 @@ function untrusted(access: HttpAccess, request: FastifyRequest): [string, string
   const origin = access.originFor(request.headers.host);
   if (!origin)
     return ['untrusted_host', 'Open Seed using its local address or configured remote URL.'];
+  // MCP clients are not browsers: they send no Origin, so browser-only checks do not apply.
+  if (
+    request.routeOptions.url === '/mcp' &&
+    request.headers.origin === undefined &&
+    !request.headers['sec-fetch-site']
+  )
+    return undefined;
   const site = request.headers['sec-fetch-site'];
   const read = ['GET', 'HEAD'].includes(request.method);
   // Identity-provider redirects retain cross-site metadata on the return navigation.
@@ -103,6 +117,48 @@ async function serveWebApp(app: FastifyInstance, webRoot: string) {
     });
 }
 
+function registerScope(app: FastifyInstance, db: ReturnType<typeof openDatabase>, jobs: Jobs) {
+  app.decorateRequest('mode', 'sfw');
+  const owner = {
+    assets: db.prepare<[string], { mode: string }>(
+      `SELECT COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw') mode FROM assets WHERE id=?`,
+    ),
+    collections: db.prepare<[string], { mode: string }>('SELECT mode FROM collections WHERE id=?'),
+    chats: db.prepare<[string], { mode: string }>('SELECT mode FROM chats WHERE id=?'),
+  };
+  app.addHook('preValidation', (request, reply, done) => {
+    const { query, body, headers } = request;
+    const requested = isRecord(query) ? query.mode : undefined;
+    const supplied = isRecord(body) ? body.mode : undefined;
+    const mode = headers['x-seed-mode'] ?? requested ?? supplied ?? 'sfw';
+    if (
+      !matches(Mode, mode) ||
+      (requested !== undefined && requested !== mode) ||
+      (supplied !== undefined && supplied !== mode)
+    ) {
+      void fail(reply, 400, 'invalid_request', 'Check the request mode.');
+      return;
+    }
+    request.mode = mode;
+    done();
+  });
+  app.addHook('preValidation', (request, reply, done) => {
+    const { params, mode } = request;
+    const { resource } = request.routeOptions.config;
+    if (!resource || !isRecord(params)) return done();
+    const id = params.id ?? params['*'];
+    if (typeof id !== 'string') return done();
+    const stored = resource === 'jobs' ? jobs.get(id)?.request.mode : owner[resource].get(id)?.mode;
+    if (
+      (stored !== undefined && stored !== mode) ||
+      (params['*'] !== undefined && stored === undefined) ||
+      (typeof params.collectionId === 'string' &&
+        owner.collections.get(params.collectionId)?.mode !== mode)
+    )
+      void fail(reply, 404, 'not_found', 'Not found.');
+    else done();
+  });
+}
 export async function createApp(options: {
   paths: StudioPaths;
   port: number;
@@ -112,6 +168,7 @@ export async function createApp(options: {
   providerFetch?: typeof fetch;
   chatFetch?: typeof fetch;
   localSetup?: LocalSetupService;
+  localRuntime?: LocalWorker['runtime'];
 }) {
   const { paths } = options;
   const access = new HttpAccess(paths, options.host ?? '127.0.0.1', options.port);
@@ -135,16 +192,12 @@ export async function createApp(options: {
     };
     const pool = new WorkerPool(db, new Loras(paths), dependencies, diagnostics);
     const localSetup = options.localSetup ?? new LocalSetup(paths);
-    if (!options.poolDependencies) pool.local = new LocalWorker(db, paths, { diagnostics });
+    if (!options.poolDependencies || options.localRuntime)
+      pool.local = new LocalWorker(db, paths, { diagnostics, runtime: options.localRuntime });
     const jobs = new Jobs(db, paths, pool);
     const imports = new LoraImports(paths, jobs.loras, options.providerFetch);
     const activity = new Activity(paths);
     const chats = new Chats(db, paths, jobs, options.chatFetch);
-    const previews = new Previews(paths.data, paths.cache, (id, color) => {
-      db.prepare(
-        "UPDATE assets SET metadata_json=json_set(metadata_json,'$.dominant_color',?) WHERE id=?",
-      ).run(color, id);
-    });
     const sweepCaches = () =>
       sweepMediaCaches(db, paths, jobs, (failure) =>
         record('media.cache_cleanup', failure, 'warn'),
@@ -170,13 +223,6 @@ export async function createApp(options: {
     });
     app.addHook('onSend', (request, reply, payload, done) => {
       if (reply.statusCode >= 400 && request.routeOptions.url !== clientFailurePath) {
-        let detail: unknown;
-        try {
-          const body = typeof payload === 'string' ? parseJson(payload) : undefined;
-          if (isRecord(body)) detail = body.error;
-        } catch {
-          /* Not a JSON error body. */
-        }
         const { method, routeOptions, id } = request,
           status = reply.statusCode;
         diagnostics.event({
@@ -184,7 +230,7 @@ export async function createApp(options: {
           operation: 'http.response',
           level: status >= 500 ? 'error' : 'warn',
           request_id: id,
-          data: { method, path: routeOptions.url, status, error: detail },
+          data: { method, path: routeOptions.url, status },
         });
       }
       reply.header('X-Content-Type-Options', 'nosniff');
@@ -203,7 +249,11 @@ export async function createApp(options: {
         ? fail(reply, statusCode, 'invalid_request', 'Check the request and try again.')
         : fail(reply, 500, 'internal_error', 'seed could not complete this request.');
     });
-    registerLibrary(app, db, paths, jobs.media, previews, jobs, sweepCaches);
+    registerScope(app, db, jobs);
+    registerMcp(app, db, jobs);
+    registerLibrary(app, db, paths, jobs.media, jobs, sweepCaches, (code) =>
+      record('media.delete_cleanup', { code }, 'warn'),
+    );
     registerDiagnostics(app, diagnostics);
     registerJobs(app, db, paths, jobs, { activity, imports, pool });
     registerLoras(app, jobs.loras, imports);

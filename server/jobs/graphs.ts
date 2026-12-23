@@ -1,7 +1,8 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { PreparedReference } from '../library/prepare.js';
 import { loraRoute } from '../../shared/workflows.js';
-import { editAuxiliarySize, resolveDimensions } from '../../shared/resolution.js';
+import { resolveDimensions } from '../../shared/resolution.js';
 import { videoDetail, videoSteps } from '../../shared/video-settings.js';
 import type { HardwareProfile } from '../../shared/hardware.js';
 export type GraphLora = { filename: string; sha256: string; strength_model: number };
@@ -69,7 +70,8 @@ export function graphFor(
   references: PreparedReference[] = [],
   hardware?: HardwareProfile,
 ): Graph {
-  if (request.workflow === 'image-to-image') return editGraph(request, id, seed, references);
+  if (request.workflow === 'image-to-image')
+    return editGraph(request, id, seed, loras, references, hardware);
   if (request.workflow !== 'text-to-image')
     return videoGraph(request, id, seed, loras, references, hardware);
   const { size, aspect } = request.output;
@@ -94,38 +96,39 @@ function editGraph(
   request: GenerationRequest,
   id: string,
   seed: string,
+  loras: GraphLora[],
   refs: PreparedReference[],
+  hardware?: HardwareProfile,
 ): Graph {
-  if (!refs.length || refs[0]?.role !== 'source')
-    throw Error('A prepared source image is required.');
+  if (!hardware) throw new SeedError('Editing needs a hardware profile.');
+  const { models } = hardware;
+  const source = refs[0],
+    chain = loraChain(loras, '1');
+  if (source?.role !== 'source' || !source.width || !source.height)
+    throw new SeedError('A prepared source image is required.');
   // Nodes 100 onward load the source and then each reference image.
   const images: Graph = {},
     imageInputs: Inputs = {};
   refs.forEach((r, index) => {
     const key = String(100 + index);
-    images[key] = node('SeedLoadEditImage', {
+    images[key] = node('LoadImage', {
       image: 'seed/' + id + '/' + r.filename,
-      size: index === 0 ? request.output.size : editAuxiliarySize,
     });
     imageInputs['images.image_' + (index + 1)] = [key, 0];
   });
   return {
-    ...loaders(
-      'qwen_image_2.1_int8_convrot.safetensors',
-      'qwen3vl_8b_int8_convrot.safetensors',
-      'qwen_image',
-      'qwen_image_2.1_vae_bf16.safetensors',
-    ),
-    '4': node('TextEncodeQwenImage21', {
+    ...loaders(models.image_edit, models.text_encoder, 'minimax', models.image_vae),
+    '4': node('MiniMaxH3ImageConditioning', {
       clip: ['2', 0],
       vae: ['3', 0],
       prompt: request.prompt,
-      negative_prompt: '',
-      resolution: 0,
+      width: source.width,
+      height: source.height,
       ...imageInputs,
     }),
-    '6': node('QwenImage21Cache', { model: ['1', 0], device: 'auto', dtype: 'default' }),
-    ...sampleImage(id, seed, 25, ['6', 0], ['4', 1], ['4', 2]),
+    '5': node('ConditioningZeroOut', { conditioning: ['4', 0] }),
+    ...chain.nodes,
+    ...sampleImage(id, seed, 6, chain.model, ['5', 0], ['4', 1]),
     ...images,
   };
 }
@@ -206,9 +209,9 @@ function videoGraph(
   refs: PreparedReference[] = [],
   hardware?: HardwareProfile,
 ): Graph {
-  if (!hardware) throw Error('Video needs a hardware profile.');
+  if (!hardware) throw new SeedError('Video needs a hardware profile.');
   const { size, aspect, duration_seconds: seconds } = request.output;
-  if (seconds === undefined) throw Error('Video needs a duration.');
+  if (seconds === undefined) throw new SeedError('Video needs a duration.');
   const route = loraRoute(request),
     { width, height } = resolveDimensions(request.workflow, size, aspect),
     { models } = hardware,

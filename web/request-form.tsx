@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  isVideoSize,
+  isEditSize,
   type GeneratePreferences,
   type GenerationRequest,
   type ResolutionSize,
@@ -82,7 +82,7 @@ export function outputPatch(
   change: OutputChange,
 ): Partial<GenerationRequest> {
   if (request.workflow !== 'image-to-image') return { output: { ...request.output, ...change } };
-  const size = change.size && !isVideoSize(change.size) ? change.size : request.output.size;
+  const size = isEditSize(change.size) ? change.size : request.output.size;
   return { output: { ...request.output, size } };
 }
 
@@ -161,16 +161,13 @@ function Seed(props: { request: GenerationRequest; onChange: (seed: string) => v
   const { request, onChange } = props;
   const random = request.seed === 'random';
   const [last, setLast] = useState(random ? '0' : request.seed);
-  const hint = random
-    ? 'A different seed for each output.'
-    : 'Seeds increase by 1 for each output.';
   return (
     <>
       <Choice
         label="Seed"
         className={random ? 'col-span-2' : undefined}
         name="Seed mode"
-        hint={hint}
+        hint={!random && 'Seeds increase by 1 for each output.'}
         value={random ? 'random' : 'fixed'}
         options={[
           ['random', 'Random'],
@@ -202,7 +199,7 @@ function VideoFields(props: Pick<FormProps, 'request' | 'onChange'>) {
       <Choice
         label="Length"
         value={request.output.duration_seconds ?? 5}
-        options={numbers(5, 15, ' seconds')}
+        options={numbers(5, 15, 's')}
         onChange={(duration_seconds) => onChange(outputPatch(request, { duration_seconds }))}
       />
       <Choice
@@ -223,7 +220,7 @@ function VideoFields(props: Pick<FormProps, 'request' | 'onChange'>) {
       />
       <Choice
         label="Detail"
-        hint="Fast is quicker. Full takes a little longer for the finest detail."
+        hint="Full takes longer for finer detail."
         value={videoDetail(request)}
         options={VIDEO_DETAILS.map((detail) => [detail, VIDEO_DETAIL_LABELS[detail]] as const)}
         onChange={(detail) => onChange({ detail })}
@@ -252,10 +249,12 @@ function Resolution(props: FormProps) {
       label="Resolution"
       className="col-span-2"
       hint={
-        <>
-          {request.workflow === 'image-to-image' && 'Output follows your source image’s shape. '}
-          {props.resolution?.note}
-        </>
+        (request.workflow === 'image-to-image' || props.resolution?.note) && (
+          <>
+            {request.workflow === 'image-to-image' && 'Output follows your source image’s shape. '}
+            {props.resolution?.note}
+          </>
+        )
       }
       value={placeholder ? '' : size}
       disabled={!!sizes.error || (ready && sizes.supported && sizes.options.length < 2)}
@@ -286,7 +285,7 @@ export function RequestForm(props: FormProps) {
   const { request, onChange, inputs } = props;
   const editing = request.workflow === 'image-to-image';
   const references = inputs?.map(({ role }) => ({ role }));
-  const route = !editing && loraRoute({ workflow: request.workflow, references });
+  const route = loraRoute({ workflow: request.workflow, references });
   return (
     <div className="grid grid-cols-2 items-start gap-x-3 gap-y-4">
       {!editing && (
@@ -314,14 +313,12 @@ export function RequestForm(props: FormProps) {
       />
       {isVideoWorkflow(request.workflow) && <VideoFields request={request} onChange={onChange} />}
       <Seed request={request} onChange={(seed) => onChange({ seed })} />
-      {route && (
-        <LoraPicker
-          mode={request.mode}
-          route={route}
-          value={request.loras ?? []}
-          onChange={(loras) => onChange({ loras })}
-        />
-      )}
+      <LoraPicker
+        mode={request.mode}
+        route={route}
+        value={request.loras ?? []}
+        onChange={(loras) => onChange({ loras })}
+      />
     </div>
   );
 }

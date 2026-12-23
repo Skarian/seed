@@ -7,6 +7,7 @@ worker through a launch file it writes; nothing comes from an HTTP request.
 import argparse
 import asyncio
 import json
+import logging
 import os
 from contextlib import suppress
 from pathlib import Path
@@ -51,8 +52,6 @@ def launch_config(config):
         "seed": {"base_path": str(config["models"]), **folders, "loras": "loras"},
         "seed_adapters": {"base_path": str(workspace / "ComfyUI/models"), "loras": "loras"},
     }
-    if config.get("qwen_models"):
-        paths["qwen"] = {"base_path": config["qwen_models"], **folders}
     file = runtime / "extra-model-paths.yaml"
     atomic(file, paths)
     return [
@@ -106,7 +105,6 @@ def cloud_config(env):
         "port": 8080,
         "prepare_models": True,
         "administration": True,
-        "qwen_models": "/opt/models/qwen-image-2.1" if worker_class() == "image" else None,
     }
 
 
@@ -160,13 +158,20 @@ def services(config):
                 identity = json.loads(identity_file.read_text())
                 identity["engine_ever_started"] = True
                 atomic(identity_file, identity)
+            await launch()
+            if config.get("prepare_models"):
+                await launch()
+            else:
+                raise web.GracefulExit()
+
+        async def launch():
             token = config.get("engine_token")
             try:
                 process = await spawn_owned(
                     *launch_config(config),
                     cwd=config["source"],
                     env={**child_environment(), **({"SEED_ENGINE_TOKEN": token} if token else {})},
-                    stdout=log("engine.log"),
+                    stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.STDOUT,
                 )
                 children.append(process)
@@ -174,17 +179,17 @@ def services(config):
                 code = await process.wait()
                 app[PREPARATION].update(
                     phase="engine stopped",
-                    error={"message": "ComfyUI stopped. Inspect the private engine log."},
+                    error={"message": "ComfyUI stopped. Check the worker setup and retry."},
                 )
-                atomic(runtime / "engine-exit.json", {"exit_code": code})
+                atomic(
+                    runtime / "engine-exit.json",
+                    {"exit_code": code, "signal": -code if code < 0 else None},
+                )
             except OSError as exc:
                 app[PREPARATION].update(
                     phase="engine stopped",
                     error={"message": "Engine startup failed (" + type(exc).__name__ + ")."},
                 )
-            # A local gateway serves one engine; Seed starts a new pair for the next job.
-            if not config.get("prepare_models"):
-                raise web.GracefulExit()
 
         tasks = []
         if config.get("administration"):
@@ -207,6 +212,9 @@ def services(config):
 
 
 def main():
+    # aiohttp and asyncio can include request bytes and tracebacks in their own logs.
+    for name in ("aiohttp", "asyncio"):
+        logging.getLogger(name).setLevel(logging.CRITICAL + 1)
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path)
@@ -233,4 +241,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        raise SystemExit("Gateway stopped (" + type(exc).__name__ + ").") from None

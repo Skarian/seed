@@ -1,9 +1,58 @@
-﻿import { copyFileSync, mkdirSync } from 'node:fs';
+import { openPreview } from './support/ui.js';
+import { copyFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import sharp from 'sharp';
 import { test, expect } from './support/seed.js';
-import { fixtureMedia } from './support/fixture-media.js';
+import { fixtureMedia, encodeFixture } from './support/fixture-media.js';
+
+test('mixed tiles use stills and stored duration, and retry a failed preview', async ({
+  page,
+  seed,
+}) => {
+  await seed.create('text-to-image');
+  await seed.create('text-to-video');
+  const audio = 'media/originals/tone.wav';
+  await encodeFixture(['-f', 'lavfi', '-i', 'sine=duration=3', path.join(seed.paths.data, audio)]);
+  const db = new Database(path.join(seed.paths.data, 'studio.sqlite'));
+  db.prepare("INSERT INTO assets VALUES ('tone','audio','Tone',?,?,?)").run(
+    audio,
+    JSON.stringify({ duration: 3, mime_type: 'audio/wav' }),
+    new Date().toISOString(),
+  );
+  const rows = db
+    .prepare<[], { id: string; kind: string }>("SELECT id,kind FROM assets WHERE kind!='audio'")
+    .all();
+  db.close();
+  expect(rows).toHaveLength(2);
+  for (const { id, kind } of rows) {
+    const file = path.join(seed.paths.cache, 'previews', id + '-384.webp');
+    await expect.poll(() => existsSync(file)).toBe(true);
+    if (kind === 'video') {
+      unlinkSync(file);
+      const response = await page.request.get('/api/v1/assets/' + id + '/preview?size=384');
+      expect(response.headers()['content-type']).toBe('image/webp');
+      expect(existsSync(file)).toBe(true);
+    }
+  }
+  let loads = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('/content')) loads++;
+  });
+  let attempts = 0;
+  await page.route('**/assets/*/preview', (route) =>
+    ++attempts === 1 ? route.abort() : route.continue(),
+  );
+  await page.goto('/library');
+  await expect(page.locator('main img[data-decoded="true"]')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Tone', exact: true })).toHaveText('0:03');
+  await expect(page.locator('main video, main audio')).toHaveCount(0);
+  expect(loads).toBe(0);
+  expect(attempts).toBe(3);
+  const dialog = await openPreview(page, 'Generated video');
+  await expect(dialog.locator('video').first()).toBeVisible();
+  await expect.poll(() => loads).toBeGreaterThan(0);
+});
 
 for (const [device, width, height] of [
   ['phone', 390, 844],

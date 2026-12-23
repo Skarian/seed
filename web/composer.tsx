@@ -26,7 +26,7 @@ export const missingChip: Chip = {
   missing: true,
   title: 'Remove or replace this missing input',
 };
-export type ComposerHandle = { focus: () => void; insert: (text: string) => void };
+export type ComposerHandle = { focus: (position?: number) => void; insert: (text: string) => void };
 type Props = {
   label: string;
   id?: string;
@@ -72,7 +72,7 @@ function locate(root: HTMLElement, position: number): [Node, number] {
   for (const [index, child] of Array.from(root.childNodes).entries()) {
     const size = serialize(child).length;
     if (child.nodeType === Node.TEXT_NODE && left <= size) return [child, left];
-    if (tokenOf(child) !== undefined && left < size) return [root, index + (left ? 1 : 0)];
+    if (left < size) return [root, index + (left ? 1 : 0)];
     left -= size;
   }
   return [root, root.childNodes.length];
@@ -85,7 +85,7 @@ function chipNode(token: string, chip: Chip) {
   node.dataset.token = token;
   node.title = chip.title ?? '';
   node.className = cx(
-    badgeClass(chip.missing ? 'danger' : command ? 'accent' : 'neutral'),
+    badgeClass(chip.missing ? 'danger' : 'neutral'),
     !command && 'cursor-pointer',
   );
   node.append(chip.label);
@@ -147,11 +147,7 @@ function Picker(props: {
           role={unmatched ? 'alert' : undefined}
           className={cx('px-2.5 py-1.5 text-sm', unmatched ? 'text-danger' : 'text-muted')}
         >
-          {label !== 'Commands'
-            ? 'No matching inputs'
-            : unmatched
-              ? 'No matching command. Edit the command or press Escape to dismiss it.'
-              : 'No matching command'}
+          {label === 'Commands' ? 'No matching command' : 'No matching inputs'}
         </li>
       )}
     </ul>
@@ -229,7 +225,7 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
     onChange(next);
   };
   useImperativeHandle(props.ref, () => ({
-    focus: () => place(caret.current),
+    focus: (position = caret.current) => place(position),
     insert: (text: string) => {
       const { start, end } = selection();
       root.current?.focus();

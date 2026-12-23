@@ -1,3 +1,4 @@
+import { errorText } from './api.js';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import * as Primitive from '@radix-ui/react-dialog';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
@@ -13,6 +14,7 @@ type DialogProps = {
   onClose: () => void;
   afterClose?: () => void;
   children: React.ReactNode;
+  headerAction?: React.ReactNode;
   footer?: React.ReactNode;
   /** Full-screen sheet on phones (default), or a small centred card everywhere. */
   sheet?: boolean | 'bottom';
@@ -87,13 +89,13 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
             sizes[size],
             'sm:left-1/2 sm:top-1/2 sm:max-h-[min(88dvh,880px)] sm:w-[calc(100vw-48px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg sm:border sm:border-line sm:shadow-float',
             sheet === 'bottom'
-              ? 'inset-x-0 bottom-0 max-h-[85dvh] rounded-t-lg border-t border-line'
+              ? 'inset-x-0 bottom-0 sm:bottom-auto max-h-[85dvh] rounded-t-lg border-t border-line'
               : sheet
                 ? 'inset-0 h-[var(--viewport-height,100dvh)] sm:inset-auto sm:h-auto'
                 : 'left-1/2 top-1/2 w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line shadow-float',
           )}
         >
-          <header className="flex items-start gap-3 px-5 pb-3 pt-4">
+          <header className="flex items-baseline gap-3 px-5 pb-3 pt-4">
             <div className="min-w-0 flex-1">
               <Primitive.Title className="text-lg font-semibold tracking-[-0.01em]">
                 {title}
@@ -104,8 +106,13 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
                 </Primitive.Description>
               )}
             </div>
+            {options.headerAction}
             {sheet && (
-              <IconButton label={closeLabel} className="-mr-2 -mt-1" onClick={onClose}>
+              <IconButton
+                label={closeLabel}
+                className={options.headerAction ? '-mr-2 self-center' : '-mr-2 -mt-1 self-start'}
+                onClick={onClose}
+              >
                 <CloseIcon />
               </IconButton>
             )}
@@ -148,7 +155,7 @@ export function Confirm(props: {
       await props.onConfirm();
       props.onClose();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Something went wrong. Try again.');
+      setError(errorText(failure));
     } finally {
       pending.current = false;
       setBusy(false);

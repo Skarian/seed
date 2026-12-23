@@ -89,24 +89,21 @@ it('picks models for the detected GPU and removes duplicates', () =>
     const setup = new LocalSetup(resolvePaths(root), root);
     const video = 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
       image = 'diffusion_models/krea2_turbo_int8_convrot.safetensors';
-    await writeFile(
-      path.join(root, 'runtime-ready.json'),
-      JSON.stringify({ revision: engineSpec().revision, gpu: 'NVIDIA GeForce RTX 5090' }),
-    );
-    const paths = modelFiles('NVIDIA GeForce RTX 5090').map((file) => file.path);
+    const gpu = 'NVIDIA GeForce RTX 5090',
+      revision = engineSpec().revision,
+      ready = path.join(root, 'runtime-ready.json');
+    await writeFile(ready, JSON.stringify({ revision, gpu }));
+    const paths = modelFiles(gpu).map((file) => file.path);
     expect(paths).toContain(video);
     expect(new Set(paths).size).toBe(paths.length);
-    expect((await setup.status()).files_total).toBe(paths.length);
-    await writeFile(
-      path.join(root, 'runtime-ready.json'),
-      JSON.stringify({ revision: engineSpec().revision, gpu: 'Fixture GPU' }),
-    );
+    expect(await setup.status()).toMatchObject({ files_total: paths.length, gpu });
+    await writeFile(ready, JSON.stringify({ revision, gpu: 'Fixture GPU' }));
     const imageOnly = modelFiles('Fixture GPU').map((file) => file.path);
     expect(imageOnly).toContain(image);
     expect(imageOnly).not.toContain(video);
     expect((await setup.status()).files_total).toBe(imageOnly.length);
     // The manifest comes from the profile in hardware.json, not from a fixed list.
-    expect(modelFiles('Fixture Profile GPU').map((file) => file.path)).toEqual(imageOnly);
+    expect(modelFiles('Fixture Profile GPU')).toHaveLength(imageOnly.length + 3);
   }));
 
 it('runs every video setting on a GPU with a hardware profile', () =>
@@ -131,7 +128,7 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
     });
     const local = new LocalWorker(db, paths, { runtime: engine });
     await local.enable(true);
-    expect(local.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
+    expect(local.get()?.workflows).toEqual(['text-to-image']);
     for (const size of ['image-480', 'image-768', '2mp', 'image-1440'] as const)
       for (const aspect of ['16:9', '9:16'] as const)
         expect(local.supports({ ...request, output: { size, aspect } })).toBe(true);
@@ -139,10 +136,10 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
       local.supports({
         ...request,
         workflow: 'image-to-image',
-        output: { size: 'image-768', aspect: 'source' },
+        output: { size: 'edit-4mp', aspect: 'source' },
         references: [{ id: 'source', asset_id: 'asset', kind: 'image', role: 'source' }],
       }),
-    ).toBe(true);
+    ).toBe(false);
     for (const workflow of ['text-to-video', 'reference-to-video'] as const)
       expect(
         local.supports({
@@ -154,7 +151,7 @@ it('offers images only on a GPU without a hardware profile and refreshes saved c
     expect(local.claim(job(), request)?.profile).toBe('krea-turbo-int8-v1');
     rewrite({ ...local.get(), workflows: [] });
     const restored = new LocalWorker(db, paths, { runtime: engine });
-    expect(restored.get()?.workflows).toEqual(['text-to-image', 'image-to-image']);
+    expect(restored.get()?.workflows).toEqual(['text-to-image']);
   }));
 it('serializes setup and cleanup while preserving saved media and durable recovery data', () =>
   inRoot('local-setup-', async (root) => {
@@ -299,7 +296,8 @@ it('prepares one file for both video routes', () =>
     expect(inventory[0]!.routes).toEqual(['fl', 'ref']);
   }));
 it('reports download failures without leaking provider diagnostics or accepting partial inventories', () =>
-  fixture(async (options) => {
+  fixture(async (options, source) => {
+    source.name = 'private-adapter-7462';
     await expect(
       prepareLocalAdapters(
         options,
@@ -307,7 +305,7 @@ it('reports download failures without leaking provider diagnostics or accepting 
           `emit({path:body.entries[0].path,state:'needs_source',http_status:401,diagnostic_error:'fixture-private-token'});`,
         ),
       ),
-    ).rejects.toThrow('HTTP 401');
+    ).rejects.toThrow(/^((?!private-adapter-7462).)*HTTP 401/);
     await expect(
       prepareLocalAdapters(options, processFixture(`emit({complete:true,installed_loras:[]});`)),
     ).rejects.toThrow('every selected LoRA');

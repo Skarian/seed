@@ -1,3 +1,5 @@
+import { SeedError } from '../../shared/client-failure.js';
+import { jobErrors } from './messages.js';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -14,6 +16,7 @@ import type { WorkerPool } from '../pool/pool.js';
 import { imageRequest, seeds } from '../requests/workflows.js';
 import { JobRecovery } from './recovery.js';
 import { JobRunner } from './runner.js';
+import { busyAssets } from '../library/cache.js';
 import { assignment, JobStore, move, terminal, unavailable, type Job } from './store.js';
 
 /**
@@ -36,7 +39,7 @@ export class Jobs {
     this.media = new Media(db, paths, pool.diagnostics);
     this.loras = new Loras(paths);
     this.store = new JobStore(db, pool);
-    this.runner = new JobRunner(this.store, paths, this.loras);
+    this.runner = new JobRunner(this.store, this.media, this.loras);
     this.recovery = new JobRecovery(this.store, this.runner);
     pool.bindJobs({
       pending: (w) =>
@@ -63,8 +66,10 @@ export class Jobs {
   }
   get = (id: string) => this.store.get(id);
   all = (ids?: string[]) => this.store.all(ids);
+  agentJobs = (ids?: string[]) => this.store.agentJobs(ids);
   open = (id: string) => this.store.open(id);
-  page = (limit: number, cursor?: string) => this.store.page(limit, cursor);
+  page = (limit: number, cursor?: string, mode?: GenerationRequest['mode']) =>
+    this.store.page(limit, cursor, mode);
   save = (job: Job) => this.store.save(job);
   isInFlight = (id: string) => this.store.isInFlight(id);
   publicJob = (job: Job) => this.recovery.publicJob(job);
@@ -75,13 +80,7 @@ export class Jobs {
     return next;
   }
   usesAsset(id: string) {
-    return this.all().some(
-      (job) =>
-        (!terminal.includes(job.state) || this.isInFlight(job.id)) &&
-        [...(job.request.references ?? []), ...(job.prepared ?? [])].some(
-          (ref) => ref.asset_id === id,
-        ),
-    );
+    return busyAssets(this, this.all()).has(id);
   }
   start() {
     this.timer = setInterval(() => void this.tick(), 1500);
@@ -92,11 +91,12 @@ export class Jobs {
     clearInterval(this.timer);
     await this.chain;
     await this.store.tasks();
+    await this.media.previews.drain();
   }
   retrySave(id: string) {
     const job = this.open(id);
     if (!job?.recovery_blocked || !job.worker?.receipt)
-      throw Error('This output does not need saving again.');
+      throw new SeedError('This output does not need saving again.');
     job.recovery_blocked = false;
     job.error = null;
     this.save(job);
@@ -104,7 +104,8 @@ export class Jobs {
   }
   continueRequest(id: string) {
     const job = this.open(id);
-    if (!job || job.state !== 'blocked') throw Error('This request is not waiting for action.');
+    if (!job || job.state !== 'blocked')
+      throw new SeedError('This request is not waiting for action.');
     const batch = () => this.all().filter((j) => j.submission_id === job.submission_id);
     for (const item of batch())
       if (item.state === 'blocked') this.store.settle(item, 'queued', null);
@@ -113,9 +114,10 @@ export class Jobs {
   async submit(raw: unknown, key: string) {
     return this.db.transaction((await this.prepareSubmission(raw, key)).commit)();
   }
-  async prepareSubmission(raw: unknown, key: string, source?: Job['source']) {
+  async prepareSubmission(raw: unknown, key: string, source?: Job['source'], agent?: Job['agent']) {
     const request = imageRequest(raw);
-    if (!/^[\w-]{16,128}$/.test(key)) throw new Error('A submission key is required.');
+    if (!agent && !/^[\w-]{16,128}$/.test(key))
+      throw new SeedError('A submission key is required.');
     const body = JSON.stringify(request);
     const previous = this.db
       .prepare<[string], { id: string; body_json: string }>(
@@ -124,21 +126,21 @@ export class Jobs {
       .get(key);
     if (previous) {
       if (previous.body_json !== body)
-        throw new Error('This submission key belongs to different settings.');
+        throw new SeedError('This submission key belongs to different settings.');
       const jobs = () => this.all().filter((j) => j.submission_id === previous.id);
       return { commit: () => ({ submission_id: previous.id, jobs: jobs() }) };
     }
-    const selected =
-      request.workflow === 'image-to-image'
-        ? []
-        : this.loras.resolve(request.loras, loraRoute(request), request.mode);
+    const selected = this.loras.resolve(request.loras, loraRoute(request), request.mode);
     if (selected.some((l) => !sourceReady(l.source)))
-      throw Error('Reimport this LoRA in Admin so new workers can download its pinned source.');
+      throw new SeedError(
+        'Reimport this LoRA in Admin so new workers can download its pinned source.',
+      );
     const { prepared, inputs } = await this.prepareInputs(request);
     const submission_id = randomUUID(),
       now = new Date().toISOString();
     const jobs = seeds(request).map((seed, index): Job => ({
       source,
+      agent,
       input_snapshot: inputs,
       metrics: { inputs: inputMetrics(prepared) },
       id: randomUUID(),
@@ -183,8 +185,8 @@ export class Jobs {
     const { aspect, duration_seconds, size } = request.output;
     for (const ref of request.references ?? []) {
       const asset = this.media.get(ref.asset_id);
-      if (!asset || (request.mode === 'sfw' && asset.metadata.mode === 'nsfw'))
-        throw Error('This input is unavailable. Choose another image.');
+      if (!asset || (asset.metadata.mode ?? 'sfw') !== request.mode)
+        throw new SeedError('This input is unavailable. Choose another image.');
       prepared.push(await prepareReference(this.media, ref, aspect, duration_seconds, size));
       const note = this.db
         .prepare<[string], { note: string }>('SELECT note FROM asset_notes WHERE id=?')
@@ -208,11 +210,11 @@ export class Jobs {
     })();
   }
   cancel(id: string) {
-    if (!this.open(id)) throw Error('Job not found.');
+    if (!this.open(id)) throw new SeedError('Job not found.');
     this.stopJobs([id]);
     void this.tick();
     const job = this.get(id);
-    if (!job) throw Error('Job not found.');
+    if (!job) throw new SeedError('Job not found.');
     return job;
   }
   private quitJobs(workerId?: string) {
@@ -224,7 +226,7 @@ export class Jobs {
         : j.request.target !== 'local' && (!j.worker?.id || local !== j.worker.id);
     for (const job of this.all().filter((j) => !terminal.includes(j.state) && quits(j))) {
       if (job.worker) job.worker.quit_now = true;
-      job.error = 'Cancelled when the worker was terminated. Unsaved output may be unavailable.';
+      job.error = jobErrors.terminated;
       this.store.settle(job, 'cancelled', undefined, true);
     }
   }
@@ -249,8 +251,7 @@ export class Jobs {
     if (job.state === 'queued' && !this.assign(job)) return;
     const worker = assigned.id ? this.pool.executor(assigned.id) : null;
     if (!worker) {
-      job.error =
-        'The assigned worker record is missing. This request will not be submitted again automatically.';
+      job.error = jobErrors.missingWorker;
       this.store.settle(job, 'needs_attention');
       return;
     }
@@ -278,8 +279,7 @@ export class Jobs {
     if (worker.state === 'released') {
       if (terminal.includes(job.state)) this.pool.complete(job.id);
       else {
-        job.error =
-          'The worker rental ended before this output was saved. Submit a new request to try again.';
+        job.error = jobErrors.rentalEnded;
         this.store.settle(job, 'failed', undefined, true);
       }
       return;
@@ -328,7 +328,7 @@ export class Jobs {
     if (loras)
       return 'Waiting for a ready worker with the selected LoRAs. Start a new worker to include recently added adapters.';
     return workflow === 'image-to-image'
-      ? 'Waiting for an Image worker with image editing support. Start a new Image worker if your current worker uses an older image.'
+      ? 'Waiting for an Image worker that can edit. Editing needs an RTX 5090 or RTX PRO 6000.'
       : `Waiting for a ready ${workerClassFor(workflow)} worker.`;
   }
 }
@@ -352,6 +352,6 @@ function outputDimensions(request: GenerationRequest, prepared: PreparedReferenc
   if (request.workflow !== 'image-to-image')
     return resolveDimensions(request.workflow, request.output.size, request.output.aspect);
   const [source] = prepared;
-  if (!source?.width || !source.height) throw Error('A prepared source image is required.');
+  if (!source?.width || !source.height) throw new SeedError('A prepared source image is required.');
   return { width: source.width, height: source.height };
 }

@@ -1,7 +1,43 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { it, expect } from 'vitest';
-import { drafted, idle, request, scripted } from './chat-fixture.js';
+import { requestTools } from '../server/chat/request-tools.js';
+import { addImage, drafted, idle, request, scripted } from './chat-fixture.js';
+
+it('Edit request on one output keeps the request quantity; a new edit request uses the default', () =>
+  scripted(async (studio) => {
+    const { chats, jobs, store } = studio;
+    const chat = await drafted(studio, 'Four images', [
+      { operation: 'create', request: { ...request, count: 4 } },
+    ]);
+    const card = chat.groups[0]?.cards[0];
+    expect.assert(card);
+    await chats.decide(chat.id, card.id, 1, 'approved');
+    const job = jobs.all()[1];
+    expect.assert(job);
+    await addImage(studio, 'scene');
+    jobs.save({ ...job, state: 'completed', outputs: ['scene'] });
+    const draft = chats.branch([job.id], false, true);
+    const branched = draft.groups.at(-1)?.cards[0]?.revisions[0]?.request;
+    expect(branched).toMatchObject({ count: 4, seed: job.seed });
+    expect(branched?.resolved_seeds).toBeUndefined();
+    const current = store.get(chat.id);
+    store.collectOutputs(current);
+    store.save(current);
+    const tools = requestTools(store, { id: chat.id, epoch: chat.epoch, runId: 'edit' }, [
+      { handle: 'input1', kind: 'image', asset_id: 'scene' },
+    ]);
+    const [blank] = tools('text-to-image');
+    expect.assert(blank);
+    expect((await blank.execute('new', { prompt: 'A lake' })).details.request.batch_size).toBe(5);
+    const args = { prompt: 'Add mist', inputs: [{ asset: 'input1' }] };
+    const [create] = tools('image-to-image');
+    expect.assert(create);
+    expect((await create.execute('edit', args)).details.request.batch_size).toBe(5);
+    expect(
+      (await create.execute('override', { ...args, batch_size: 1 })).details.request.batch_size,
+    ).toBe(1);
+  }));
 
 it('restoring an old revision keeps prior copies and requires new approval', () =>
   scripted(async (studio) => {
@@ -9,7 +45,7 @@ it('restoring an old revision keeps prior copies and requires new approval', () 
     let c = await drafted(studio);
     const card = c.groups[0]!.cards[0]!;
     chats.revise(c.id, card.id, 1, { ...request, prompt: 'Second revision' });
-    chats.stop(c.id);
+    await chats.decide(c.id, card.id, 2, 'denied');
     c = chats.restore(c.id, card.id, 1, request);
     const restored = c.groups.at(-1)!.cards[0]!;
     expect(c.groups.at(-1)!.after_message_id).toBe(c.messages.at(-1)!.id);
@@ -41,12 +77,10 @@ it('retries only the selected output as an unsubmitted chat review', () =>
     expect(revision.decision).toBe('undecided');
     expect(revision.job_ids).toEqual([]);
     expect(jobs.all()).toHaveLength(2);
-    expect(() =>
-      chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id }),
-    ).toThrow('Resolve or stop');
-    c = chats.stop(c.id);
+    // A retry while a review is open joins that review.
     c = chats.repeat(c.id, card.id, { revision: 1, fresh: true, job_id: original.id });
-    expect(c.groups.at(-1)!.cards[0]!.revisions[0]!.request.seed).toBe('random');
+    expect(c.groups).toHaveLength(2);
+    expect(c.groups.at(-1)!.cards[1]!.revisions[0]!.request.seed).toBe('random');
     expect(jobs.all()).toHaveLength(2);
   }));
 
@@ -71,7 +105,18 @@ it('branches Generate into a new chat and Chat back into its original conversati
     const branched = chats.branch([fromChat.id], true);
     expect(branched.id).toBe(c.id);
     expect(branched.groups.at(-1)!.cards[0]!.revisions[0]!.request.seed).toBe('random');
-    expect(() => chats.branch([fromChat.id], true)).toThrow('Resolve or stop');
+    chats.send(c.id, { version: branched.version, text: 'Hold on', assets: [] });
+    const branch = () => chats.branch([fromChat.id], false);
+    expect(branch).toThrow('Wait for the current turn');
+    await idle(chats, c.id);
+    const group = branched.groups.at(-1);
+    const appended = branch().groups.at(-1);
+    expect(appended?.id).toBe(group?.id);
+    expect(appended?.cards[0]).toEqual(group?.cards[0]);
+    expect(appended?.cards[1]?.revisions[0]?.request.seed).toBe(fromChat.seed);
+    for (let i = 2; i < 16; i++) branch();
+    expect(branch).toThrow('Review full');
+    expect(chats.view(c.id).groups.at(-1)?.cards).toHaveLength(16);
     expect(jobs.all()).toHaveLength(2);
   }));
 
@@ -138,7 +183,7 @@ it('explains reference labels and ids instead of leaving the model to guess', ()
         },
         previous,
       ),
-    ).toThrow('input mapping');
+    ).toThrow('Valid prompt labels are <Video 1>');
   }));
 
 it('edits prompts with a full replacement while preserving other settings', () =>

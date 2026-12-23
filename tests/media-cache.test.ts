@@ -13,7 +13,7 @@ import {
 import path from 'node:path';
 import sharp from 'sharp';
 import { Type } from 'typebox';
-import { checked } from './jobs-fixture.js';
+import { checked, gate } from './jobs-fixture.js';
 import { openDatabase } from '../server/core/db.js';
 import { Media } from '../server/library/media.js';
 import { prepareReference, type PreparedReference } from '../server/library/prepare.js';
@@ -61,13 +61,6 @@ afterEach(() => {
   faults.entered = () => {};
 });
 
-function deferred() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-}
 function fixture() {
   const { root, paths } = tempStudio('cache-');
   const db = openDatabase(paths.data),
@@ -111,7 +104,7 @@ function fixture() {
           kind: r.kind,
           role: r.role,
         })),
-        output: { aspect: 'source', size: 'image-768' },
+        output: { aspect: 'source', size: 'edit-4mp' },
       },
       prepared,
       outputs: [],
@@ -182,7 +175,7 @@ it('deletes ordinary Library originals, both thumbnail sizes and their prepared 
   }
 });
 
-it('retains a shared Qwen copy until its last live source is deleted', async () => {
+it('retains a shared H3 copy until its last live source is deleted', async () => {
   const f = fixture();
   try {
     await f.image('one');
@@ -205,8 +198,8 @@ it('retains a shared Qwen copy until its last live source is deleted', async () 
 
 it('fences a second thumbnail size while a real preview write drains, then leaves no recreated derivative', async () => {
   const f = fixture(),
-    held = deferred(),
-    entered = deferred();
+    held = gate(),
+    entered = gate();
   try {
     const original = await f.image('photo'),
       previews = new Previews(f.paths.data, f.paths.cache);
@@ -242,7 +235,7 @@ it('lets failed deletion be retried', async () => {
   try {
     await f.image('photo');
     const previews = new Previews(f.paths.data, f.paths.cache),
-      held = deferred();
+      held = gate();
     const deleting = previews.withDeletion(['photo'], async () => {
       await held.promise;
       throw Error('Fixture deletion failed');
@@ -303,10 +296,10 @@ it.each(['queued', 'running', 'blocked', 'needs_attention', 'cancel_requested'] 
 
 it('protects a cancelled job until its real upload task unwinds', async () => {
   const f = fixture(),
-    fake = fakePool(f.db, f.paths),
+    fake = fakePool(f.db, f.paths, 'RTX 5090'),
     jobs = new Jobs(f.db, f.paths, fake.pool),
-    held = deferred(),
-    entered = deferred();
+    held = gate(),
+    entered = gate();
   try {
     const previous = fake.worker.prepare.getMockImplementation()!;
     fake.worker.prepare.mockImplementation(async (w) => ({
@@ -323,7 +316,7 @@ it('protects a cancelled job until its real upload task unwinds', async () => {
         seed: '42',
         count: 1,
         references: [f.ref('photo')],
-        output: { aspect: 'source', size: 'image-768' },
+        output: { aspect: 'source', size: 'edit-4mp' },
       },
       'cache-inflight-fixture',
     );
@@ -370,13 +363,17 @@ it('sweeps abandoned preparations and deleted previews, retaining live cache fil
     writeFileSync(unknown, 'preserve unknown file');
     faults.locked.add(abandoned);
     const report = vi.fn();
-    expect(sweepMediaCaches(f.db, f.paths, f.jobs, report)).toEqual({ removed: 2, failed: 1 });
+    const sweep = () => sweepMediaCaches(f.db, f.paths, f.jobs, report);
+    expect(await sweep()).toEqual({ removed: 2, failed: 1 });
     expect(report).toHaveBeenCalledWith({ area: 'prepared', code: 'EBUSY' });
     expect(existsSync(ref.file)).toBe(true);
     expect(existsSync(path.join(previews, 'live-384.webp.part'))).toBe(true);
     expect(existsSync(unknown)).toBe(true);
     faults.locked.clear();
-    expect(sweepMediaCaches(f.db, f.paths, f.jobs, report)).toEqual({ removed: 1, failed: 0 });
+    expect(await sweep()).toEqual({
+      removed: 1,
+      failed: 0,
+    });
   } finally {
     await f.close();
   }
@@ -398,8 +395,9 @@ it('never follows forged job paths or cache-directory links outside the intended
     const prepared = path.join(f.paths.data, 'media/prepared');
     rmdirSync(prepared);
     symlinkSync(outside, prepared, 'junction');
-    const report = vi.fn();
-    expect(sweepMediaCaches(f.db, f.paths, f.jobs, report).failed).toBe(1);
+    const report = vi.fn(),
+      result = await sweepMediaCaches(f.db, f.paths, f.jobs, report);
+    expect(result.failed).toBe(1);
     expect(report).toHaveBeenCalledWith({ area: 'prepared', code: 'UNSAFE_CACHE_PATH' });
     expect(readFileSync(file, 'utf8')).toBe('keep');
   } finally {

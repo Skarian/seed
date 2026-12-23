@@ -40,6 +40,10 @@ export const icons = {
   menu: svg(<path d="M3.5 6h13M3.5 10h13M3.5 14h13" />),
   close: svg(<path d="m5.5 5.5 9 9m0-9-9 9" />),
   plus: svg(<path d="M10 4.5v11M4.5 10h11" />),
+  send: svg(<path d="M10 16V4m-5.5 5.5L10 4l5.5 5.5" strokeWidth="1.8" />),
+  steer: svg(<path d="M3.5 16v-4a5 5 0 0 1 5-5H17m-5-5 5 5-5 5" strokeWidth="1.8" />),
+  check: svg(<path d="m3.5 10 4.5 4.5L16.5 6" strokeWidth="1.8" />),
+  stop: svg(<rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />),
   star: svg(<path d={star} />),
   starred: svg(<path d={star} />, { fill: 'currentColor' }),
   folder: svg(
@@ -51,6 +55,10 @@ export const icons = {
   trash: svg(
     <path d="M3.5 5.5h13m-9-2h5m-7 2 .7 10.5a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10.5M8.5 8.5v5.5m3-5.5v5.5" />,
   ),
+  clock: svg(<path d="M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM8 4v4h4" />, {
+    viewBox: '0 0 16 16',
+    className: 'size-4',
+  }),
   info: svg(<path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9v5m0-7.5v.01" />),
   note: svg(
     <path d="m12.5 4 3.5 3.5M3.5 16.5l1-4L13.8 3.2a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2L7.5 15.5z" />,
@@ -110,5 +118,18 @@ export const ChevronIcon = ({ className }: { className?: string }) => (
     aria-hidden="true"
   >
     <path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke="currentColor" strokeWidth="1.5" />
+  </svg>
+);
+
+export const Spinner = ({ label }: { label?: string }) => (
+  <svg
+    viewBox="0 0 16 16"
+    className="size-4 animate-spin"
+    role={label ? 'status' : undefined}
+    aria-label={label}
+    aria-hidden={label ? undefined : true}
+  >
+    <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeOpacity="0.2" />
+    <path d="M14.5 8A6.5 6.5 0 0 0 8 1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
   </svg>
 );

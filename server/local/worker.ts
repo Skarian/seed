@@ -3,11 +3,13 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { StudioPaths } from '../core/storage.js';
 import type { Diagnostics } from '../core/diagnostics.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
 import { cancelIntent } from '../core/db.js';
 import { LocalRuntime, type StopOutcome } from './runtime.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { Capabilities } from '../worker/contracts.js';
+import { workerClassFor } from '../../shared/pool.js';
 import { executionProfile, loraRoute } from '../../shared/workflows.js';
 import { Loras } from '../loras/loras.js';
 import * as local from './record.js';
@@ -74,7 +76,7 @@ export class LocalWorker {
   private requireStopped(outcome: StopOutcome) {
     if (outcome.outcome === 'stop_pending') {
       this.update((record) => local.attention(record, 'local_stop_pending', STOP_PENDING));
-      throw Error(STOP_PENDING);
+      throw new SeedError(STOP_PENDING);
     }
   }
   private stopped() {
@@ -89,29 +91,28 @@ export class LocalWorker {
   private selectedSources(request: GenerationRequest) {
     if (!request.loras?.length) return [];
     const route = loraRoute(request),
-      available = this.loras.manifestSources(route === 'image' ? 'image' : 'video');
+      available = this.loras.manifestSources(workerClassFor(request.workflow));
     return request.loras.map((s) =>
       available.find((a) => a.route === route && a.id === s.id && a.revision === s.revision),
     );
   }
   supports(request: GenerationRequest) {
-    if (request.loras?.length && request.workflow === 'image-to-image') return false;
     if (this.selectedSources(request).some((source) => !source)) return false;
     return Boolean(this.get()?.workflows.includes(request.workflow));
   }
   async enable(enabled: boolean) {
-    if (this.changing) throw Error('Wait for the local worker operation to finish.');
+    if (this.changing) throw new SeedError('Wait for the local worker operation to finish.');
     let record = this.get();
     // Never replace a damaged record: it may name a job and attempt the GPU still holds.
     if (enabled && !record && local.read(this.db))
-      throw Error(
+      throw new SeedError(
         'The saved local worker record is damaged. Seed keeps it for review, so This PC cannot be enabled until it is repaired.',
       );
     if (enabled) {
       if (record?.issue?.code === 'local_stop_pending')
-        throw Error('Wait for local shutdown to finish before enabling it.');
+        throw new SeedError('Wait for local shutdown to finish before enabling it.');
       const installed = await this.runtime.installation();
-      if (!installed) throw Error('Finish local worker setup before enabling it.');
+      if (!installed) throw new SeedError('Finish local worker setup before enabling it.');
       record ??= local.create(installed, this.now());
       local.enable(record, installed, this.runtime.alive);
       local.save(this.db, record);
@@ -131,11 +132,11 @@ export class LocalWorker {
       if (!['sleeping', 'ready'].includes(record.state)) return null;
       const sources = this.selectedSources(request);
       if (sources.some((source) => !source))
-        throw Error('A selected LoRA source changed. Review the request before retrying.');
+        throw new SeedError('A selected LoRA source changed. Review the request before retrying.');
       record.adapter_sources = sources.filter((source) => source !== undefined);
       record.adapters_ready = !record.adapter_sources.length;
       delete record.adapter_download;
-      record.worker_class = request.workflow.endsWith('image') ? 'image' : 'video';
+      record.worker_class = workerClassFor(request.workflow);
       record.profile = executionProfile(request);
       record.attempt_id = local.recordAttempt(this.db, job, record, this.now());
       record.current_job_id = job;
@@ -182,7 +183,8 @@ export class LocalWorker {
       .catch((error: unknown) => {
         assignment.update((value) => {
           const kept = value.issue?.code === 'local_stop_pending' ? value.issue : undefined;
-          const message = kept?.message ?? errorMessage(error);
+          const message =
+            kept?.message ?? errorMessage(error, 'The local worker stopped. Retry recovery.');
           local.attention(value, kept?.code ?? 'local_runtime_failed', message);
         });
       })
@@ -225,20 +227,20 @@ export class LocalWorker {
     if (!status) {
       this.unreachableSince ??= this.now();
       if (this.now() - this.unreachableSince < 30000) return;
-      throw Error(
+      throw new SeedError(
         'The local gateway could not be reached for 30 seconds. Its assignment is preserved; retry recovery.',
       );
     }
     this.unreachableSince = undefined;
-    if (status.terminal_error) throw Error(status.terminal_error.message);
+    if (status.terminal_error) throw new SeedError(status.terminal_error.message);
     const loading = status.state === 'preparing',
       interrupted = this.get()?.interrupted;
     const since = loading ? (this.preparingSince ?? this.now()) : undefined;
     this.preparingSince = since;
     if (since !== undefined && !interrupted && this.now() - since > 180000) {
       this.requireStopped(await this.runtime.stop());
-      throw Error(
-        'The local engine did not become ready within three minutes. Inspect its engine log, then retry recovery.',
+      throw new SeedError(
+        'The local engine did not become ready within three minutes. Retry recovery.',
       );
     }
     if (!loading && !interrupted) {
@@ -246,10 +248,7 @@ export class LocalWorker {
       if (!assignment.held()) return;
       const { engine_session_id: session, workspace_id: workspace, ready } = capability;
       if (session !== status.engine_session_id || workspace !== status.workspace_id || !ready)
-        throw Error(
-          capability.hardware?.error ||
-            'Local models or native kernels are not ready. Run setup again.',
-        );
+        throw new SeedError('Local models or native kernels are not ready. Run setup again.');
     }
     assignment.update((value) => local.mirror(value, status, this.now()));
   }
@@ -272,7 +271,7 @@ export class LocalWorker {
       );
       const installed = sources.map(({ id, revision, route, name, sha256 }) => {
         const file = inventory.find((i) => i.sha256 === sha256 && i.routes.includes(route));
-        if (!file) throw Error('The downloader did not verify every selected LoRA.');
+        if (!file) throw new SeedError('The downloader did not verify every selected LoRA.');
         return { id, revision, route, name, filename: file.filename, sha256 };
       });
       assignment.update((value) => {
@@ -284,7 +283,10 @@ export class LocalWorker {
       });
     } catch (error) {
       if (abandoned()) return false;
-      const message = errorMessage(error);
+      const message = errorMessage(
+        error,
+        'Could not prepare the selected LoRAs. Check their sources in Admin and retry.',
+      );
       assignment.update((value) => local.attention(value, 'local_adapter_failed', message));
       return false;
     }
@@ -302,11 +304,13 @@ export class LocalWorker {
       !record.attempt_id ||
       !this.runtime.recovering
     )
-      throw Error('The prior local executor has not stopped.');
+      throw new SeedError('The prior local executor has not stopped.');
     const spool = path.join(this.runtime.workspace, '.seed/spool/outputs/seed', record.attempt_id);
     const files = existsSync(spool) ? readdirSync(spool) : [];
     if (files.some((file) => !file.endsWith('.part') && !file.endsWith('.tmp')))
-      throw Error('An output file exists without its terminal receipt. Review it before retrying.');
+      throw new SeedError(
+        'An output file exists without its terminal receipt. Review it before retrying.',
+      );
     this.db.transaction(() => {
       const attempt = local.retryAttempt(this.db, job, record, this.now());
       local.save(this.db, record);
@@ -333,11 +337,11 @@ export class LocalWorker {
     return this.get();
   }
   async recover() {
-    if (this.changing) throw Error('Wait for the local worker operation to finish.');
+    if (this.changing) throw new SeedError('Wait for the local worker operation to finish.');
     const record = this.get();
     if (!record) return null;
     if (!record.issue && !record.interrupted)
-      throw Error('This local worker does not need recovery.');
+      throw new SeedError('This local worker does not need recovery.');
     // A failed LoRA download only needs preparing again; anything else restarts the engine.
     const adapters = record.issue?.code === 'local_adapter_failed';
     if (!adapters) this.requireStopped(await this.runtime.stop());
@@ -372,13 +376,13 @@ export class LocalWorker {
     return this.get();
   }
   async unload() {
-    if (this.changing) throw Error('Wait for the local worker operation to finish.');
+    if (this.changing) throw new SeedError('Wait for the local worker operation to finish.');
     await this.sleep();
     return this.get();
   }
   async sleep() {
     if (this.get()?.current_job_id)
-      throw Error('The GPU is reserved until its output is saved and acknowledged.');
+      throw new SeedError('The GPU is reserved until its output is saved and acknowledged.');
     this.update((record) => {
       record.ready = false;
       local.move(record, 'releasing');

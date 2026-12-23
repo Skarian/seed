@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { ChatCard, ChatGroup } from '../../shared/contracts/chat.js';
+import type { ChatCard } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow, loraRoute, usesInputs } from '../../shared/workflows.js';
@@ -11,8 +10,9 @@ import {
   promptReferencePattern,
   type LabelInput,
 } from '../../shared/reference-labels.js';
-import { defaultPreferences } from '../../shared/resolution.js';
+import { defaultPreferences, resolutionFamily } from '../../shared/resolution.js';
 import { DEFAULT_VIDEO_DETAIL, DEFAULT_VIDEO_STEPS } from '../../shared/video-settings.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
 import { imageRequest } from '../requests/workflows.js';
@@ -21,7 +21,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { TSchema } from 'typebox';
 import { agentRequest, loraCatalog } from './context.js';
 import { referenceMode, requestToolSchemas, workflowGuide, workflowSection } from './prompts.js';
-import { allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
+import { addCard, allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
 import {
   compileStablePrompt,
   normalizeSourceIds,
@@ -35,7 +35,7 @@ import {
 } from './tool-inputs.js';
 
 /** The field issues an error carries, or one request-level issue. */
-const issuesOf = (error: unknown): RequestIssue[] =>
+export const issuesOf = (error: unknown): RequestIssue[] =>
   error instanceof VideoRequestError
     ? error.issues
     : [{ field: 'request', message: errorMessage(error) }];
@@ -83,7 +83,7 @@ function promptFor(context: RequestToolContext, args: ToolArguments, refs: Candi
       throw new ToolRequestError([
         {
           field: 'prompt',
-          message: `${label} no longer has the same input.`,
+          message: 'A prompt label no longer has the same input.',
           fix: 'Update the prompt together with the changed inputs.',
         },
       ]);
@@ -95,7 +95,7 @@ function newRequest({ workflow, mode }: RequestToolContext) {
   const video = isVideoWorkflow(workflow);
   const output = {
     aspect: workflow === 'image-to-image' ? 'source' : '16:9',
-    size: video ? defaultPreferences.video : defaultPreferences.image,
+    size: defaultPreferences[resolutionFamily(workflow)],
     ...(video ? { duration_seconds: 5, format: 'video' } : {}),
   };
   const settings = { mode, count: video ? 3 : 5, seed: 'random', output };
@@ -169,7 +169,7 @@ function checkArguments(
   for (const key of Object.keys(args))
     if (!allowed.includes(key))
       add(
-        key,
+        key === 'size' ? 'size' : 'request',
         'Unknown setting.',
         'Remove this field. Use flat setting names from the tool schema.',
       );
@@ -240,7 +240,7 @@ export function requestToolResultError(error: unknown, operation: 'create' | 'ed
  *  A saved card is recorded at once. */
 export function requestTools(
   store: ChatStore,
-  turn: { id: string; epoch: number; runId: string },
+  turn: { id: string; epoch: number; runId: string; failures?: Map<string, string> },
   assets: ToolAsset[],
 ) {
   const initial = store.get(turn.id),
@@ -252,29 +252,29 @@ export function requestTools(
       initial.mode,
       store.eligibleLoras(initial.mode, workflow).length > 0,
     );
-    /** The open review and the card an edit names. A started card, or one outside the open
+    /** The card an edit names. A started card, or one outside the open
      *  review, is the base of a new one, so it is not returned as the card to amend. */
     const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
-      if (current.epoch !== turn.epoch) throw Error('This run is no longer active.');
-      const group = openGroup(current);
-      if (operation === 'create') return { group };
+      if (current.epoch !== turn.epoch) throw new SeedError('This run is no longer active.');
+      if (operation === 'create') return {};
       const cards = allCards(current),
         named = cards.find((c) => c.id === requestId);
       if (!named)
-        throw Error(
+        throw new SeedError(
           `Request not found. Use one of these request_id values: ${cards.map((c) => c.id).join(', ') || 'none'}. A failed create has no request_id.`,
         );
       if (named.workflow !== workflow)
-        throw Error(
-          `This request is ${named.workflow}. Call use_workflow with ${named.workflow} to edit it, or create a new request in ${workflow}.`,
+        throw new SeedError(
+          `This request is ${named.workflow}. It can only be edited in that workflow.`,
         );
-      if (!group?.cards.includes(named) || latest(named).job_ids.length)
-        return { group, base: named };
-      if (snapshots.get(named.id) !== latest(named).number)
-        throw Error(
+      const revision = latest(named);
+      const starting = revision.decision === 'approved' && !revision.start_error;
+      if (!openGroup(current)?.cards.includes(named) || starting) return { base: named };
+      if (snapshots.get(named.id) !== revision.number)
+        throw new SeedError(
           'Request changed after this agent started. Read the current request before editing; no changes were saved.',
         );
-      return { group, card: named };
+      return { card: named };
     };
     /** The request a change starts from. One made from another request gets a new seed, unless
      *  the change sets one. */
@@ -288,7 +288,7 @@ export function requestTools(
     const save = (operation: 'create' | 'edit', raw: unknown) => {
       const current = store.get(turn.id),
         args = toolArguments(raw),
-        { group, card, base } = edited(current, operation, args.request_id);
+        { card, base } = edited(current, operation, args.request_id);
       const request = prepareRequest(
         {
           workflow,
@@ -300,7 +300,7 @@ export function requestTools(
         args,
       );
       const prior = operation === 'create' && allCards(current).at(-1);
-      if (prior && !Object.hasOwn(args, 'loras') && workflow !== 'image-to-image') {
+      if (prior && !Object.hasOwn(args, 'loras')) {
         const route = loraRoute(request),
           catalog = store.eligibleLoras(request.mode, workflow);
         request.loras = latest(prior).request.loras?.filter(({ id, revision }) =>
@@ -310,22 +310,14 @@ export function requestTools(
         );
       }
       store.checkRequest(current, request, 'Input is not attached to this chat.');
-      const open: ChatGroup = group ?? {
-        id: randomUUID(),
-        after_message_id: current.messages.filter((m) => m.role === 'user').at(-1)?.id ?? null,
-        state: 'assembling',
-        cards: [],
-      };
-      if (!group) current.groups.push(open);
       if (card) store.amend(current, card, request);
-      else if (open.cards.length >= 16) throw Error('A review supports at most 16 requests.');
-      const saved = card ?? {
-        id: randomUUID(),
-        workflow,
-        ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
-        revisions: [store.revision(current, request, 1)],
-      };
-      if (!card) open.cards.push(saved);
+      const saved =
+        card ??
+        addCard(current, 'assembling', {
+          workflow,
+          ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
+          revisions: [store.revision(current, request, 1)],
+        });
       latest(saved).run_id = turn.runId;
       snapshots.set(saved.id, latest(saved).number);
       store.save(current);
@@ -346,7 +338,7 @@ export function requestTools(
           ? 'Prepare one new request for user review. Does not generate media.'
           : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
       parameters: schemas[operation],
-      execute: (_call: string, raw: unknown) => {
+      execute: (call: string, raw: unknown) => {
         try {
           const result = save(operation, raw);
           return Promise.resolve({
@@ -355,7 +347,8 @@ export function requestTools(
           });
         } catch (error) {
           const message = JSON.stringify(requestToolResultError(error, operation));
-          return Promise.reject(new Error(message, { cause: error }));
+          turn.failures?.set(call, message);
+          return Promise.reject(new SeedError(message, { cause: error }));
         }
       },
     }));
@@ -378,17 +371,21 @@ const UseWorkflow = Type.Object(
  *  inputs belongs to Reference to video. */
 export function turnTools(
   store: ChatStore,
-  turn: { id: string; epoch: number; runId: string },
+  turn: {
+    id: string;
+    epoch: number;
+    runId: string;
+    failures?: Map<string, string>;
+    feedback: boolean;
+  },
   assets: ToolAsset[],
-  options: { workflow?: WorkflowId; readInput?: AgentTool<TSchema, object> },
+  options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object> },
 ) {
   let active = options.workflow;
+  const video = (a: ToolAsset) => a.kind === 'video';
   const forWorkflow = requestTools(store, turn, assets);
   const { mode } = store.get(turn.id);
-  // use_workflow makes a workflow active: its guide and LoRAs go to the agent. A model often
-  // calls it together with create_request, and a reply's calls run with the tools it was sent,
-  // so the request tools are always offered and save in the workflow active when they run. Their
-  // schema is the active workflow's; before one is active, any arguments reach that check.
+  // Calls can share a reply with use_workflow. Offer both tools and check the active workflow at execution.
   const use = {
     name: 'use_workflow',
     label: 'Use workflow',
@@ -396,7 +393,8 @@ export function turnTools(
       "Load a workflow's guide and make it active, so create_request and edit_request work in it. Call it alone, before preparing or editing a request in a workflow that is not active, and read its result first: it lists that workflow's request settings.",
     parameters: UseWorkflow,
     execute: (_call: string, raw: unknown) => {
-      if (!Value.Check(UseWorkflow, raw)) return Promise.reject(new Error('Choose a workflow.'));
+      if (!Value.Check(UseWorkflow, raw))
+        return Promise.reject(new SeedError('Choose a workflow.'));
       const { workflow } = raw;
       active = workflow;
       const loras = JSON.stringify(loraCatalog(store.eligibleLoras(mode, workflow)));
@@ -406,20 +404,20 @@ export function turnTools(
     },
   };
   const request = (name: string): AgentTool<TSchema, object> => {
-    const of = (workflow?: WorkflowId) =>
-      workflow && forWorkflow(workflow).find((t) => t.name === name);
+    const tool = () => active && forWorkflow(active).find((t) => t.name === name);
     const idle = { name, label: name, description: 'Call use_workflow first.' };
     return {
-      ...(of(active) || { ...idle, parameters: Type.Object({}) }),
+      ...(tool() || { ...idle, parameters: Type.Object({}) }),
       execute: (call: string, raw: unknown) =>
-        of(active)?.execute(call, raw) ??
-        Promise.reject(new Error('No workflow is active. Call use_workflow first.')),
+        tool()?.execute(call, raw) ??
+        Promise.reject(new SeedError('No workflow is active. Call use_workflow first.')),
     };
   };
+
   return (): AgentTool<TSchema, object>[] => [
-    use,
+    ...(turn.feedback ? [] : [use]),
     request('create_request'),
     request('edit_request'),
-    ...(active === 'reference-to-video' && options.readInput ? [options.readInput] : []),
+    ...(active === 'reference-to-video' && assets.some(video) ? [options.readInput] : []),
   ];
 }

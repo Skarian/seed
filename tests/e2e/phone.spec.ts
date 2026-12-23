@@ -36,7 +36,7 @@ test('every page and dialog fits a phone and has 44 px touch targets @phone', as
   await expectPhoneLayout(page, 'sidebar drawer');
   await closeSidebar(page);
   const workers = await openWorkers(page);
-  await expect(workers.getByText('Ready for your next request')).toBeVisible();
+  await expect(workers.getByText('Ready', { exact: true })).toBeVisible();
   await expectPhoneLayout(page, 'GPU workers');
   await tab(workers, 'Add workers').click();
   await expect(workers.getByRole('checkbox', { name: /RTX PRO 6000/ })).toBeVisible();
@@ -65,7 +65,7 @@ test('every page and dialog fits a phone and has 44 px touch targets @phone', as
 
 test('the LoRA import form fits a phone @phone', async ({ page }) => {
   await page.goto('/admin?section=loras');
-  await page.getByRole('button', { name: 'Add your first LoRA' }).click();
+  await page.getByRole('button', { name: 'Add LoRA' }).click();
   await expect(page.getByLabel('Civitai URL')).toBeVisible();
   await expectPhoneLayout(page, 'LoRA import');
   // A two-file video LoRA shows a workflow choice for each file and the guidance fields.

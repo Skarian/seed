@@ -139,8 +139,9 @@ it('runs video LoRAs for their own route and never for image editing', () =>
   fixture(async ({ local, paths, request, job }) => {
     await local.enable(true);
     const fl = loraEntry('fl', 'fl', 'a'),
-      ref = loraEntry('ref', 'ref', 'b');
-    writeFileSync(path.join(paths.config, 'loras.json'), JSON.stringify([fl, ref]));
+      ref = loraEntry('ref', 'ref', 'b'),
+      edit = loraEntry('edit', 'edit', 'c');
+    writeFileSync(path.join(paths.config, 'loras.json'), JSON.stringify([fl, ref, edit]));
     const select = (entry: { id: string; revision: string }) => [
       { id: entry.id, revision: entry.revision, scale: 0.8 },
     ];
@@ -158,14 +159,13 @@ it('runs video LoRAs for their own route and never for image editing', () =>
     expect(local.supports({ ...reference, loras: select(ref) })).toBe(true);
     expect(local.supports({ ...video, loras: select(ref) })).toBe(false);
     expect(local.supports({ ...reference, loras: select(fl) })).toBe(false);
-    expect(
-      local.supports({
-        ...request,
-        workflow: 'image-to-image',
-        output: { size: 'image-768', aspect: 'source' },
-        loras: select(fl),
-      }),
-    ).toBe(false);
+    const editing: GenerationRequest = {
+      ...request,
+      workflow: 'image-to-image',
+      output: { size: 'edit-4mp', aspect: 'source' },
+    };
+    expect(local.supports({ ...editing, loras: select(fl) })).toBe(false);
+    expect(local.supports({ ...editing, loras: select(edit) })).toBe(true);
     const claimed = local.claim(job(), { ...video, loras: select(fl) });
     expect(claimed?.state).toBe('preparing');
     expect(claimed?.worker_class).toBe('video');

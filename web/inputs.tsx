@@ -1,8 +1,10 @@
+import { SeedError } from '../shared/client-failure.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Mode } from '../shared/contracts/common.js';
 import type { InputReference } from '../shared/contracts/generation.js';
-import { inputLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
-import { api } from './api.js';
+import { MAX_EDIT_IMAGES } from '../shared/workflows.js';
+import { displayLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
+import { api, errorText } from './api.js';
 import type { AssetNote } from '../shared/contracts/library.js';
 import { MediaThumb, content, inputThumbnail, inspect, upload } from './media-files.js';
 import { useMode } from './store.js';
@@ -42,8 +44,8 @@ export type InputItem = {
 export type InputSource = File | { id: string; name: string };
 
 function limitReason(list: InputItem[], item: InputItem, editing: boolean) {
-  if (editing && (item.kind !== 'image' || list.length >= 10))
-    return 'Choose a source image and up to 9 reference images.';
+  if (editing && (item.kind !== 'image' || list.length >= MAX_EDIT_IMAGES))
+    return `Choose a source image and up to ${MAX_EDIT_IMAGES - 1} reference images.`;
   if (
     !editing &&
     (list.length >= 12 ||
@@ -124,7 +126,8 @@ function restore(workflow: InputWorkflow, mode: Mode): InputItem[] {
     return [];
   }
 }
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const message = (error: unknown) =>
+  errorText(error, 'Could not process this input. Choose the file again.');
 const forget = (item: InputItem) => item.url.startsWith('blob:') && URL.revokeObjectURL(item.url);
 
 /** Messages and note requests belong to the mode they were made in. */
@@ -195,8 +198,9 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       step({ type: 'ready', asset_id });
       return asset_id;
     } catch (error) {
-      step({ type: 'failed', error: `${item.name}: ${message(error)}` });
-      throw new Error(`${item.name}: ${message(error)}`, { cause: error });
+      const text = item.name + ': ' + message(error);
+      step({ type: 'failed', error: text });
+      throw new SeedError(text);
     }
   }
   /** Adds files one at a time within the limits, and asks for notes on files without one. */
@@ -206,9 +210,11 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
     const started = ++epoch;
     const errors: string[] = [];
     const notes: string[] = [];
-    const fail = (error: unknown) => void errors.push(message(error));
+
     for (const source of sources) {
-      const item = await inspect(source).catch(fail);
+      const item = await inspect(source).catch((error: unknown) => {
+        errors.push(source.name + ': ' + message(error));
+      });
       if (!item) continue;
       const reason = epoch === started ? limitReason(items(mode), item, editing) : 'stale';
       if (reason) forget(item);
@@ -218,7 +224,9 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       write(mode, [...items(mode), item]);
       if (defer && item.file) notes.push(item.id);
       if (defer && item.file) continue;
-      const asset = item.asset_id ?? (await send(mode, item).catch(fail));
+      const asset =
+        item.asset_id ??
+        (await send(mode, item).catch((error: unknown) => void errors.push(message(error))));
       const note =
         asset &&
         (await api<AssetNote>(`/notes/${encodeURIComponent(asset)}`, ['note']).catch(
@@ -307,7 +315,7 @@ export function useInputs(workflow: InputWorkflow, options: { defer?: boolean } 
     errors: [...unsaved, ...scoped(state.errors), ...issues],
     /** False while an input is invalid or failed to upload. */
     valid: !issues.length,
-    labels: inputLabels(labelInputs),
+    labels: displayLabels(labelInputs),
     bindings: promptBindings(labelInputs),
     /** Input ids waiting for a note; NotesDialog asks for them. */
     notes: scoped(state.notes),
@@ -339,7 +347,7 @@ export function usePromptLabels(
     prior.current = { bindings, prompt: next };
     if (next !== prompt) onChange(next);
   }, [bindings, prompt, onChange]);
-  const labels = new Set(inputs.labels.values());
+  const labels = new Set(bindings.values());
   const named = prompt.matchAll(/<(?:Picture|Video|Audio) [1-9][0-9]*>|<image[1-9][0-9]*>/g);
   const dangling = [...named].some((match) => !labels.has(match[0]));
   return prompt.includes('[removed reference]') || dangling
@@ -347,9 +355,9 @@ export function usePromptLabels(
     : '';
 }
 
-/** A small square of an input: its media, its upload state and an optional badge. */
-export function Thumb(props: { item: InputItem; badge?: string; className?: string }) {
-  const { item, badge } = props;
+/** A small square of an input: its media and upload state. */
+export function Thumb(props: { item: InputItem; className?: string }) {
+  const { item } = props;
   const overlay = 'absolute inset-0 grid place-items-center text-xs font-medium text-white';
   return (
     <span
@@ -362,11 +370,6 @@ export function Thumb(props: { item: InputItem; badge?: string; className?: stri
       {item.kind === 'video' && (
         <span className="absolute bottom-1 left-1 grid size-5 place-items-center rounded-full bg-black/55 text-white [&_svg]:size-2.5">
           {icons.play}
-        </span>
-      )}
-      {badge && (
-        <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
-          {badge}
         </span>
       )}
       {item.upload === 'uploading' && (

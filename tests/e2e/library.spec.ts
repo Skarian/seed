@@ -1,4 +1,4 @@
-import { unlinkSync } from 'node:fs';
+import { existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect } from './support/seed.js';
 import { clickInSidebar, openPreview, stepPreview } from './support/ui.js';
@@ -62,6 +62,84 @@ test('favorite, collect and delete saved media', async ({ page, seed }) => {
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 2 items' }).click();
   await expect(cards).toHaveCount(0);
+});
+
+test('delete a large selection before the server replies', async ({ page, seed }) => {
+  const ids = await seed.saveImages(230);
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: /^Select all/ }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requests = 0;
+  await page.route('**/assets/selection', async (route) => {
+    if (route.request().postData()?.includes('"delete"')) {
+      requests++;
+      await hold;
+    }
+    await route.continue();
+  });
+  const empty = page.getByRole('heading', { name: 'No media yet' });
+  try {
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 230 items' }).click();
+    await expect(empty).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText('Deleted 230 items')).toBeVisible();
+  expect(requests).toBe(1);
+  await page.reload();
+  await expect(empty).toBeVisible();
+  await expect
+    .poll(() =>
+      ids.some((id) => existsSync(path.join(seed.paths.data, 'media/originals', id + '.png'))),
+    )
+    .toBe(false);
+});
+
+for (const [busy, other, message] of [
+  [2, 0, 'Deleted 2 items. 2 are in use and were kept.'],
+  [1, 0, 'Deleted 3 items. 1 is in use and was kept.'],
+  [0, 1, "Deleted 3 items. 1 couldn't be deleted."],
+  [1, 1, "Deleted 2 items. 2 couldn't be deleted."],
+  [4, 0, '4 are in use and were kept.'],
+] as const)
+  test(`partial delete reports ${message} @desktop`, async ({ page, seed }) => {
+    const ids = await seed.saveImages(4);
+    await page.goto('/library');
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: /^Select all/ }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    const count = 4 - busy - other;
+    await page.route('**/assets/selection', (route) =>
+      route.request().postData()?.includes('"delete"')
+        ? route.fulfill({
+            json: { count, inUse: ids.slice(0, busy), failed: ids.slice(busy, busy + other) },
+          })
+        : route.continue(),
+    );
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 4 items' }).click();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+  });
+
+test('a failed delete restores the selected tile', async ({ page, seed }) => {
+  await seed.saveImages(2);
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  const tile = page.getByRole('button', { name: 'Saved 1', exact: true });
+  await tile.click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.route('**/assets/selection', (route) =>
+    route.request().postData()?.includes('"delete"') ? route.abort() : route.continue(),
+  );
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 1 item' }).click();
+  await expect(page.getByText("Couldn't delete these items.")).toBeVisible();
+  await expect(tile).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Saved 2', exact: true })).toBeVisible();
 });
 
 test('browse previews with the keyboard and keep a note @desktop', async ({ page, seed }) => {
@@ -133,7 +211,7 @@ test('filter by media type', async ({ page, seed }) => {
   await expect(page.getByRole('button', { name: 'Generated video', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Generated image', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Audio', exact: true }).click();
-  await expect(page.getByText('No audio in Library')).toBeVisible();
+  await expect(page.getByText('No audio yet')).toBeVisible();
 });
 
 test('the preview steps onto older pages, and Load more recovers from a failed page', async ({
@@ -168,6 +246,7 @@ test('the preview steps onto older pages, and Load more recovers from a failed p
   const more = page.getByRole('button', { name: 'Load more' });
   await more.click();
   await expect(page.getByText('Could not load older media. Try again.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeEnabled();
   await page.unroute(olderPages);
   await more.click();
   await expect(cards).toHaveCount(52);
@@ -203,7 +282,7 @@ test('scrolling a large Library reaches the oldest file and returns to the newes
   page,
   seed,
 }) => {
-  await seed.saveImages(151);
+  await seed.saveImages(151, { warmPreviews: true });
   await page.goto('/library');
   const oldest = page.getByRole('button', { name: 'Saved 1', exact: true });
   await expect(async () => {
@@ -222,7 +301,7 @@ test('scrolling a large Library reaches the oldest file and returns to the newes
 });
 
 test('range selection crosses unmounted rows @desktop', async ({ page, seed }) => {
-  await seed.saveImages(230);
+  await seed.saveImages(230, { warmPreviews: true });
   await page.goto('/library');
   await page.getByRole('button', { name: 'Select Saved 230', exact: true }).click();
   const oldest = page.getByRole('button', { name: 'Saved 1', exact: true });
@@ -307,4 +386,29 @@ test('a checked collection removes the selection and Undo restores it @phone', a
   await page.getByRole('button', { name: 'Undo' }).tap();
   await expect(page.getByText('2 items', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Saved 2', exact: true })).toBeVisible();
+});
+
+test('agent jobs appear in Activity and their outputs only in Agents', async ({ page, seed }) => {
+  seed.local.status.installed = true;
+  await seed.api('POST', '/api/v1/pool/local/actions', { action: 'enable' });
+  const client = await seed.mcp();
+  const result = await client.callTool({
+    name: 'generate_image',
+    arguments: { request_id: 'one', prompt: 'fixture', aspect: '16:9', save_to: seed.root },
+  });
+  expect(result.isError).toBeFalsy();
+  await clickInSidebar(page, /^Activity/);
+  await expect(
+    page.getByRole('dialog', { name: 'Activity' }).getByRole('button', { name: /^Text to image/ }),
+  ).toBeVisible();
+  await expect
+    .poll(() => seed.api('GET', '/api/v1/assets/count?agents=true'), { timeout: 15000 })
+    .toEqual({ count: 1 });
+  await page.goto('/library');
+  const cards = page.getByRole('button', { name: 'Generated image', exact: true });
+  await expect(cards).toHaveCount(0);
+  await clickInSidebar(page, /^Agents/);
+  await expect(cards).toHaveCount(1);
+  await clickInSidebar(page, /^All media/);
+  await expect(cards).toHaveCount(0);
 });

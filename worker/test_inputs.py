@@ -67,6 +67,7 @@ async def test_input_publication_retries_do_not_replace_or_corrupt(tmp_path):
             "/comfy/upload", data=upload(changed, job), headers={**auth, **proof(changed)}
         )
         assert response.status == 409
+        assert (await response.json())["code"] == "input_conflict"
         assert target.read_bytes() == payload
         assert not list((volume / ".seed/spool/inputs").glob(".upload-*"))
         atomic(volume / ".seed/spool/jobs" / job / "receipt.json", {"saved": True})

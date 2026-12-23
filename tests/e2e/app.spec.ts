@@ -1,3 +1,4 @@
+import type { JobRecord } from '../../shared/contracts/jobs.js';
 import type { Route } from '@playwright/test';
 import { test, expect } from './support/seed.js';
 import {
@@ -5,6 +6,7 @@ import {
   expectPhoneLayout,
   expectWorkerStatus,
   prompt,
+  send,
   sidebar,
 } from './support/ui.js';
 
@@ -18,7 +20,7 @@ test('a screen that crashes offers Reload and Generate, and reports the failure'
   const reported = page.waitForRequest('**/api/v1/diagnostics/client-failure');
   await page.reload();
   const recovery = page.getByRole('alert').filter({ hasText: 'This screen couldn’t load' });
-  await expect(recovery).toContainText('Your saved work is safe');
+  await expect(recovery).toContainText('Jobs continue in the background.');
   expect((await reported).postDataJSON()).toMatchObject({ kind: 'render' });
   if (test.info().project.name === 'phone') await expectPhoneLayout(page, 'recovery screen');
 
@@ -39,11 +41,10 @@ test('Activity lists generations and workers, and clears finished ones', async (
   await seed.create();
   await clickInSidebar(page, /^Activity/);
   const activity = page.getByRole('dialog', { name: 'Activity' });
-  await expect(activity.getByText('Text to image').first()).toBeVisible();
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
 
   // The details offer the request again from a menu, which opens inside their dialog.
-  await activity.getByRole('button', { name: 'View details' }).click();
+  await activity.getByRole('button', { name: /^Text to image/ }).click();
   await page.getByRole('button', { name: 'Edit request' }).click();
   await page.getByRole('menuitem', { name: 'Same seed in Generate' }).click();
   await expect(prompt(page)).toHaveValue('A quiet mountain lake at dawn');
@@ -51,7 +52,6 @@ test('Activity lists generations and workers, and clears finished ones', async (
 
   await clickInSidebar(page, /^Activity/);
   await activity.getByRole('button', { name: 'Clear activity' }).click();
-  await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
   await expect(activity.getByText('Text to image')).toBeHidden();
   await expect(activity.getByText('Image worker · RunPod')).toBeVisible();
 });
@@ -62,7 +62,11 @@ test('Activity lists LoRA imports and keeps them when clearing fails', async ({ 
   const activity = page.getByRole('dialog', { name: 'Activity' });
   const lora = activity.getByRole('article').filter({ hasText: 'Watercolor study' });
   await expect(lora).toContainText('LoRA import');
-  await expect(lora.getByRole('listitem')).toHaveText('watercolor.safetensors · ImagesReady');
+  await expect(lora.getByText('Ready', { exact: true })).toHaveCount(1);
+  await lora.getByRole('button').click();
+  const details = page.getByRole('dialog', { name: 'Watercolor study' });
+  await expect(details.getByRole('listitem')).toContainText('watercolor.safetensors · Images');
+  await details.getByRole('button', { name: 'Close Watercolor study' }).click();
 
   await page.route(
     '**/api/v1/activity/clear',
@@ -74,7 +78,6 @@ test('Activity lists LoRA imports and keeps them when clearing fails', async ({ 
   await expect(activity.getByRole('alert')).toHaveText('Activity could not be saved.');
   await expect(lora).toBeVisible();
   await activity.getByRole('button', { name: 'Clear activity' }).click();
-  await expect(activity.getByText('Finished activity cleared.')).toBeVisible();
   await expect(activity.getByRole('alert')).toBeHidden();
   await expect(lora).toBeHidden();
 });
@@ -83,10 +86,15 @@ test('a request in progress survives a restart of Seed', async ({ page, seed }) 
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
   seed.gpu.scenario.generation = 'hold';
+  seed.gpu.scenario.phase = { phase: 'generating', percent: 42 };
   await prompt(page).fill('A paper boat on a pond');
   await page.getByRole('button', { name: 'Create image ↗' }).click();
   await expect(page.getByText('1 image in progress', { exact: false })).toBeVisible();
 
+  await clickInSidebar(page, /^Activity/);
+  const row = page.getByRole('article').filter({ hasText: 'Text to image' });
+  await expect(row).toContainText('Generating · 42%');
+  await expect(row).not.toContainText('in progress');
   await seed.restart();
   seed.gpu.scenario.generation = 'ok';
   await page.goto('/library');
@@ -98,13 +106,15 @@ test('a request in progress survives a restart of Seed', async ({ page, seed }) 
 test('pages have their own addresses and history', async ({ page }) => {
   await clickInSidebar(page, 'Admin');
   await expect(page).toHaveURL(/\/admin/);
+  await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
   await page.goto('/library');
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
-  await (await sidebar(page)).getByRole('button', { name: 'Seed' }).click();
-  await page.getByRole('menuitem', { name: /Chat/ }).click();
-  await expect(page).toHaveURL(/\/chat/);
+  const side = await sidebar(page);
+  await side.getByRole('button', { name: 'Seed' }).click();
+  await expect(page).toHaveURL('/');
+  await expect(side.getByRole('button', { name: 'Text to image' })).toBeVisible();
 });
 
 test('a reload keeps the page and section', async ({ page }) => {
@@ -138,17 +148,54 @@ test('opening dialogs logs no console errors', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('on a phone the sidebar is a drawer @phone', async ({ page, seed }) => {
+test('the drawer keeps section lists open until a choice is made @phone', async ({
+  page,
+  seed,
+}) => {
   await seed.rent('image');
-  const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
-  await toggle.click();
-  await expect(page.getByRole('button', { name: /^GPU workers/ })).toContainText('1 ready');
-  // Workflows are picked on the page, so the drawer closes first.
-  await page.getByRole('button', { name: 'Close sidebar' }).click();
+  await page.goto('/chat');
+  await send(page, 'A mountain lake at dawn please');
+  await expect(page).toHaveURL(/chat\?chat=/);
+  const chat = page.url();
+  const drawer = await sidebar(page);
+  const button = (name: string) => drawer.getByRole('button', { name, exact: true });
+  await expect(drawer.getByRole('button', { name: /^GPU workers/ })).toContainText('1 ready');
+  await button('Generate').tap();
+  await button('Text to video').tap();
+  await expect(drawer).toBeHidden();
   await page.waitForRequest(/\/api\/v1\/studio$/); // Polled while the drawer is closed.
-  await page.getByRole('button', { name: 'Text to video' }).click();
-  await expect(toggle).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Text to video' })).toBeVisible();
   await prompt(page).fill('Waves rolling onto a beach');
+  await clickInSidebar(page, 'Library');
+  await expect(drawer.getByRole('button', { name: /^All media/ })).toBeVisible();
+  await button('Chat').tap();
+  await expect(page).toHaveURL(chat);
+  await expect(button('Open chat: Mountain lake')).toBeVisible();
+  await button('Generate').tap();
+  await expect(button('Text to video')).toHaveAttribute('aria-current', 'page');
+  await button('Close sidebar').tap();
+  await expect(prompt(page)).toHaveValue('Waves rolling onto a beach');
   await expect(page.getByRole('button', { name: 'Create video ↗' })).toBeEnabled();
+});
+
+test('Activity keeps both outcomes when one output fails', async ({ page, seed }) => {
+  await seed.create();
+  const { items } = await seed.api<{ items: JobRecord[] }>('GET', '/api/v1/jobs');
+  const [saved] = items;
+  if (!saved) throw Error('Missing saved fixture');
+  const failed = {
+    ...saved,
+    id: 'failed-output',
+    submission_index: 2,
+    state: 'failed',
+    outputs: [],
+    error: 'Out of memory',
+  };
+  await page.route('**/api/v1/jobs?mode=*', (r) =>
+    r.fulfill({ json: { items: [saved, failed], next_cursor: null } }),
+  );
+  await clickInSidebar(page, /^Activity/);
+  await page.getByRole('button', { name: /1 saved · 1 failed/ }).click();
+  await expect(
+    page.getByText('Out of memory', { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
 });

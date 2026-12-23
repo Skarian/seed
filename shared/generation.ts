@@ -1,4 +1,4 @@
-import { isImageSize, type GenerationRequest } from './contracts/generation.js';
+import { isEditSize, type GenerationRequest } from './contracts/generation.js';
 
 /** Form edits stay in their workflow; workflow changes create/restore a separate draft. */
 export function patchGeneration(
@@ -11,8 +11,7 @@ export function patchGeneration(
     return {
       ...fields,
       workflow: 'image-to-image',
-      output: { aspect: 'source', size: isImageSize(size) ? size : request.output.size },
-      loras: undefined,
+      output: { aspect: 'source', size: isEditSize(size) ? size : request.output.size },
       audio: undefined,
       steps: undefined,
       detail: undefined,

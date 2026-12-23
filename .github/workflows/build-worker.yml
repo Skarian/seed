@@ -39,14 +39,13 @@ jobs:
       - name: Build role candidate
         env:
           ROLE: ${{ matrix.role }}
-        run: docker build --platform linux/amd64 --target "$ROLE" --build-arg "SOURCE_REVISION=$GITHUB_SHA" --tag "ghcr.io/skarian/seed-worker-$ROLE:pool-$GITHUB_SHA" --file worker/Dockerfile worker
+        run: docker --config "$(mktemp -d)" build --platform linux/amd64 --target "$ROLE" --build-arg "SOURCE_REVISION=$GITHUB_SHA" --tag "ghcr.io/skarian/seed-worker-$ROLE:pool-$GITHUB_SHA" --file worker/Dockerfile worker
       - name: Verify CPU identity and pinned assets
         env:
           ROLE: ${{ matrix.role }}
         run: |
           image="ghcr.io/skarian/seed-worker-$ROLE:pool-$GITHUB_SHA"
-          docker run --rm --network none --entrypoint /opt/venv/bin/python "$image" -c "from worker.profile import engine_spec,identity,role_models; value=identity(); assert value['protocol_version']==2; assert value['worker_class']=='$ROLE'; assert role_models(); assert engine_spec()['flags']==['--disable-comfy-compiler']; import torch,torchvision,comfy_kitchen; assert torch.__version__==engine_spec()['packages']['torch']; print(value)"
-          if [ "$ROLE" = image ]; then docker run --rm --network none --entrypoint /opt/venv/bin/python "$image" -m worker.bake_qwen --verify-only; fi
+          docker run --rm --network none --entrypoint /opt/venv/bin/python "$image" -c "from worker.profile import engine_spec,identity,role_models; value=identity(); assert value['protocol_version']==3; assert value['worker_class']=='$ROLE'; assert role_models(); assert engine_spec()['flags']==['--disable-comfy-compiler']; import torch,torchvision,comfy_kitchen; assert torch.__version__==engine_spec()['packages']['torch']; print(value)"
       - name: Check registry layer sizes
         env:
           ROLE: ${{ matrix.role }}

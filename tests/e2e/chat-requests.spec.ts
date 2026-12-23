@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
+import type { ChatDetails } from '../../shared/contracts/chat.js';
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, send } from './support/ui.js';
+import { expectWorkerStatus, gate, send, stopReply } from './support/ui.js';
 
 // Deciding on the requests the assistant prepares: several at once, starting them with or
 // without GPU workers, a start that fails, and reads that arrive after a newer decision.
@@ -47,6 +48,87 @@ async function expectSteady(shown: Locator, gone: Locator) {
   }
 }
 
+test('scroll to bottom resumes following the reply', async ({ page, seed, isMobile }) => {
+  const { wait, release } = gate();
+  seed.chat.say(
+    { text: 'A long conversation.\n\n'.repeat(60) },
+    { ...request('Lake'), wait },
+    { text: 'The latest reply.' },
+  );
+  await page.goto('/chat');
+  await send(page, 'Tell me a story');
+  await expect(page.getByText('A long conversation.', { exact: true }).last()).toBeVisible();
+  await send(page, 'Make a lake scene');
+  const jump = page.getByRole('button', { name: 'Scroll to bottom' });
+  const atBottom = () =>
+    page.evaluate(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 5);
+  try {
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await expect(jump).toBeHidden();
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect(jump).toBeVisible();
+    if (isMobile) await jump.tap();
+    else await jump.click();
+    await expect.poll(atBottom).toBe(true);
+    await expect(jump).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(cards(page)).toBeInViewport();
+  await expect(page.getByText('The latest reply.')).toBeInViewport();
+  await expect.poll(atBottom).toBe(true);
+  await expect(jump).toBeHidden();
+});
+
+test('Cancel keeps the reply running until it finishes', async ({ page, seed }) => {
+  const turn = gate();
+  seed.chat.say({ text: 'Finished reply', wait: turn.wait });
+  await page.goto('/chat');
+  await send(page, 'Think about a lake');
+  const stop = page.getByRole('button', { name: 'Stop', exact: true });
+  const dialog = page.getByRole('alertdialog', { name: 'Stop this reply?' });
+  try {
+    await stop.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await stop.click();
+    await expect(dialog).toBeVisible();
+  } finally {
+    turn.release();
+  }
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Finished reply')).toBeVisible();
+});
+
+test('feedback holds only that request until the reply ends', async ({ page, seed }) => {
+  seed.chat.say(request('Lake'), request('Forest'), { text: 'Two scenes.' }, 'until stopped');
+  await page.goto('/chat');
+  await send(page, 'Two scenes');
+  const lake = cards(page).first(),
+    forest = cards(page).last();
+  await expect(forest.getByRole('button', { name: 'Approve all 2' })).toBeVisible();
+  await lake.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Provide feedback' }).click();
+  await send(page, 'More mist');
+  await expect(lake.getByText('Revising')).toBeVisible();
+  await expect(lake.getByRole('button', { name: /Approve|Deny/ })).toHaveCount(0);
+  await expect(forest.getByRole('button', { name: /Approve all/ })).toHaveCount(0);
+  const url = '/api/v1/chats/' + new URL(page.url()).searchParams.get('chat');
+  const chat = await seed.api<ChatDetails>('GET', url);
+  const card = chat.groups[0]?.cards[0];
+  if (!card) throw Error('Missing request');
+  for (const decision of ['approved', 'denied'])
+    await expect(
+      seed.api('POST', url + '/cards/' + card.id + '/decision', { revision: 1, decision }),
+    ).rejects.toThrow('409');
+  await forest.getByRole('button', { name: 'Approve', exact: true }).click();
+  await page.getByRole('button', { name: 'Close GPU workers' }).click();
+  await expect(lake.getByText('Revising')).toBeVisible();
+  await stopReply(page);
+  await lake.getByRole('button', { name: 'Deny' }).click();
+  await expect(lake.getByText('Denied')).toBeVisible();
+});
+
 test('decide on two requests one at a time, and retry the one that could not start', async ({
   page,
   seed,
@@ -71,7 +153,7 @@ test('decide on two requests one at a time, and retry the one that could not sta
   await expect(workers).toBeVisible();
   await workers.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(forest.getByText('Couldn’t start')).toBeVisible();
-  await expect(forest.getByText('The queue could not take this request.')).toBeVisible();
+  await expect(forest.getByText('Could not start this request. Try again.')).toBeVisible();
   await expect(lake.getByText('1 output')).toBeVisible();
 
   await lake.getByRole('button', { name: 'Review request' }).click();
@@ -139,8 +221,7 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await held.read;
   // Cancellation remains available while approval waits for the start.
   await card.getByRole('button', { name: 'Cancel' }).click();
-  await page.getByRole('button', { name: 'Stop chat and jobs' }).click();
-  const stopped = card.getByText('Stopped');
+  const stopped = card.getByText('Denied');
   await expect(stopped).toBeVisible();
   seed.gpu.scenario.start = 'ok';
   held.release();
@@ -153,11 +234,7 @@ test('stop a request while it prepares, and a slower read does not undo the stop
   await expect(page.getByRole('dialog', { name: 'GPU workers' })).toBeHidden();
 });
 
-test('shows worker phases in the badge and four-column portrait output tiles', async ({
-  page,
-  seed,
-  isMobile,
-}) => {
+test('shows each phase once in portrait tiles', async ({ page, seed, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
   await seed.rent('image');
   await expectWorkerStatus(page, '1 ready');
@@ -170,54 +247,29 @@ test('shows worker phases in the badge and four-column portrait output tiles', a
   await send(page, 'A portrait of a quiet lake');
   const card = cards(page);
   await card.getByRole('button', { name: 'Approve' }).click();
-  const initialBadge = card.locator('header').getByText('Running', { exact: true });
-  await expect(initialBadge).toBeVisible();
-  const observed = await initialBadge.evaluateHandle((element) => {
-    const labels = [element.textContent];
-    const observer = new MutationObserver(() => {
-      if (labels.at(-1) !== element.textContent) labels.push(element.textContent);
-    });
-    observer.observe(element, { subtree: true, childList: true, characterData: true });
-    return labels;
-  });
+  const tile = card.getByRole('button', { name: 'Running', exact: true });
+  await expect(tile).toHaveText('Running');
+  const clock = card.getByRole('button', { name: 'Queued' }).first().locator('svg');
+  const size = (svg: SVGElement) => [svg.clientWidth, svg.clientHeight];
+  expect(await clock.evaluate(size)).toEqual(await tile.locator('svg').evaluate(size));
   scenario.phase = { phase: 'loading' };
   const status = card.getByRole('status');
   await expect(status).toHaveText('Loading models');
-  await expect(card.getByText('Loading models', { exact: true })).toHaveCount(2);
+  await expect(card.getByText('Loading models', { exact: true })).toHaveCount(1);
   const fits = () =>
-    status.evaluate((label) => {
-      const tile = label.closest('button')?.getBoundingClientRect();
-      if (!tile) return false;
-      const text = document.createRange();
-      text.selectNodeContents(label);
-      return (
-        tile.height > tile.width &&
-        [...text.getClientRects()].every(
-          (r) =>
-            r.left >= tile.left &&
-            r.right <= tile.right &&
-            r.top >= tile.top &&
-            r.bottom <= tile.bottom,
-        )
-      );
-    });
+    tile.evaluate(
+      (button) =>
+        button.clientHeight > button.clientWidth &&
+        button.scrollHeight <= button.clientHeight &&
+        (button.querySelector('[role="status"]')?.scrollWidth ?? Infinity) <= button.clientWidth,
+    );
   expect(await fits()).toBe(true);
   scenario.phase = { phase: 'generating' };
-  const badge = card.getByText(/Generating ·/);
-  await expect(badge).toHaveText('Generating · 0%');
-  const bounds = await badge.boundingBox();
+  await expect(tile).toHaveText('Generating0%');
   scenario.phase = { phase: 'generating', percent: 42 };
-  await expect(badge).toHaveText('Generating · 42%');
-  expect(await badge.boundingBox()).toEqual(bounds);
-  await expect(status).toHaveText('Generating');
+  await expect(tile).toHaveText('Generating42%');
+  await expect(card.locator('header')).not.toContainText(/Running|Generating|%/);
   expect(await fits()).toBe(true);
   scenario.phase = { phase: 'finishing' };
-  await expect(card.getByText('Finishing', { exact: true })).toHaveCount(2);
-  expect(await observed.jsonValue()).toEqual([
-    'Running',
-    'Loading models',
-    'Generating · 0%',
-    'Generating · 42%',
-    'Finishing',
-  ]);
+  await expect(card.getByText('Finishing', { exact: true })).toHaveCount(1);
 });

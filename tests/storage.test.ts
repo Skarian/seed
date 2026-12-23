@@ -216,6 +216,6 @@ describe('records saved by older versions', () => {
       { ...old, created_at: 'c', updated_at: 'u', version_id: 10, family: 'krea2' },
       { ...old, id: 'i2', mode: undefined },
     ]);
-    expect(new LoraImports(paths, loras).list('nsfw').map((job) => job.id)).toEqual(['i1']);
+    expect(new LoraImports(paths, loras).list('sfw').map((job) => job.id)).toEqual(['i1']);
   });
 });

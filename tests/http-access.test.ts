@@ -350,10 +350,7 @@ describe('local and proxy HTTP boundary', () => {
     mkdirSync(path.join(paths.config, 'settings.json.tmp'));
     const result = await update(null);
     expect(result.statusCode).toBe(409);
-    expect(result.json()).toHaveProperty(
-      'error.message',
-      'Could not save access settings. Try again.',
-    );
+    expect(result.json()).toHaveProperty('error.message', 'Could not save access settings.');
     expect(
       (await app!.inject({ url: '/api/v1/admin/access', headers: remoteHeaders })).json(),
     ).toEqual({ localUrl, publicOrigin });

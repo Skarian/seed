@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../server/app/http.js';
 import { Jobs } from '../server/jobs/jobs.js';
@@ -108,7 +108,7 @@ it('serves recovery immediately, projects its state, and accepts no replacement 
     await jobs.media.close();
     await fake.pool.close();
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -185,6 +185,6 @@ it('keeps paging, polls and the pool working around a damaged job', async () => 
     await jobs.media.close();
     await fake.pool.close();
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
   }
 });

@@ -17,7 +17,7 @@ async function request(route, body) {
     el('connection').hidden = true;
     el('code').value = '';
   }
-  if (!response.ok) throw new Error(result.error?.message ?? 'Connection failed.');
+  if (!response.ok) throw new Error('Connection failed.');
   return result;
 }
 let timer;
@@ -34,8 +34,8 @@ async function refresh() {
           ? 'Generating'
           : 'Ready';
     el('error').textContent = prep.error?.message ?? '';
-  } catch (error) {
-    el('error').textContent = error.message;
+  } catch {
+    el('error').textContent = 'Could not read worker status. Check the connection.';
   }
 }
 el('unlock').onsubmit = async (event) => {
@@ -46,9 +46,9 @@ el('unlock').onsubmit = async (event) => {
     await refresh();
     clearInterval(timer);
     timer = setInterval(refresh, 3000);
-  } catch (error) {
+  } catch {
     el('secret').value = '';
-    el('error').textContent = error.message;
+    el('error').textContent = 'Check the pairing secret and retry in a minute.';
   }
 };
 el('mint').onclick = async () => {
@@ -58,8 +58,8 @@ el('mint').onclick = async () => {
     el('code-label').hidden = false;
     el('copy').hidden = false;
     el('expiry').textContent = 'Single use · expires in five minutes';
-  } catch (error) {
-    el('error').textContent = error.message;
+  } catch {
+    el('error').textContent = 'Unlock the worker and try creating a code again.';
   }
 };
 el('copy').onclick = async () => {

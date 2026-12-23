@@ -1,9 +1,9 @@
 import { Type, type Static } from 'typebox';
 import { Closed, Mode, optional } from './common.js';
 
-export const LoraFamily = Type.Enum(['krea2', 'h3']);
+export const LoraFamily = Type.Enum(['krea2', 'h3image', 'h3']);
 export type LoraFamily = Static<typeof LoraFamily>;
-export const LoraRoute = Type.Enum(['image', 'fl', 'ref']);
+export const LoraRoute = Type.Enum(['image', 'edit', 'fl', 'ref']);
 export type LoraRoute = Static<typeof LoraRoute>;
 const Availability = Type.Enum(['all', 'spicy']);
 const Compatibility = Type.Enum(['untested', 'verified']);

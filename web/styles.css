@@ -27,7 +27,7 @@
   --color-on-accent: light-dark(#fbfcf9, #f4f8f3);
   --color-accent-soft: light-dark(#e4ece4, #1e2c23);
   --color-accent-ink: light-dark(#285639, #94c6a4);
-  --color-success: light-dark(#2f7a4d, #74bf8d);
+  --color-success: light-dark(#2d754a, #74bf8d);
   --color-success-soft: light-dark(#e3efe5, #1b2a20);
   --color-warn: light-dark(#946012, #ddb064);
   --color-warn-soft: light-dark(#f5ecda, #2f2716);
@@ -161,7 +161,7 @@
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(110deg, transparent 35%, var(--color-accent-soft), transparent 65%);
+    background: linear-gradient(110deg, transparent 35%, var(--color-selected), transparent 65%);
     opacity: 0.4;
     animation: request-sweep 3.5s ease-in-out infinite;
   }
@@ -182,6 +182,9 @@ body:has(.media-preview) #root {
 }
 .media-preview,
 .viewer-menu {
+  color-scheme: dark;
+  --color-danger: #ee8a7c;
+  --color-warn: #ddb064;
   --color-canvas: #0d0e0d;
   --color-panel: #121412;
   --color-accent: #3f8a5c;

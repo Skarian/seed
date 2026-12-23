@@ -4,6 +4,7 @@ import path from 'node:path';
 import { it, expect } from 'vitest';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { listAssets } from '../server/library/routes.js';
+import { isRecord } from '../server/core/storage.js';
 import { requestTools } from '../server/chat/request-tools.js';
 import {
   preserveChatLabels,
@@ -40,7 +41,7 @@ it('shipped prompt copies are editable, preserved and loaded next run', () =>
   }));
 
 it('filters exact modes before pagination and preserves media when deleting chat', () =>
-  withChats(({ db, chats }) => {
+  withChats(async ({ db, chats }) => {
     for (let i = 0; i < 70; i++)
       db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)').run(
         'asset-' + String(i),
@@ -52,7 +53,7 @@ it('filters exact modes before pagination and preserves media when deleting chat
       );
     expect(listAssets(db, '', 50, 'sfw')).toHaveLength(10);
     expect(listAssets(db, '', 50, 'nsfw')).toHaveLength(50);
-    chats.delete(chats.create('sfw').id);
+    await chats.delete(chats.create('sfw').id);
     expect(listAssets(db, '', 100)).toHaveLength(70);
   }));
 
@@ -147,6 +148,7 @@ it('only skips images for unambiguous settings changes', () => {
 it('generates a title in a separate tool-free call from only the first message', () =>
   scripted(async ({ chats, titleRequests }) => {
     let chat = chats.create('sfw');
+    expect(chat.reasoning).toBe(false);
     chats.send(chat.id, {
       version: chat.version,
       text: 'Create a quiet mountain landscape',
@@ -217,6 +219,23 @@ it('publishes incremental assistant text before the completed chat snapshot', ()
     expect(updates.at(-1)).toMatchObject({ activity: 'idle', partial: '' });
   }));
 
+it('keeps Seed field guidance in tool results without reflecting the submitted id', () =>
+  scripted(async (studio) => {
+    const marker = 'privateTool7462';
+    const chat = await drafted(studio, 'Check the request', [
+      { operation: 'revise', request_id: marker, changes: { prompt: marker } },
+    ]);
+    const step = chat.messages.at(-1)?.transcript?.steps.find((s) => s.kind === 'tool');
+    const result = studio.store
+      .get(chat.id)
+      .runs.at(-1)
+      ?.messages.filter(isRecord)
+      .find((m) => m.role === 'toolResult');
+    for (const value of [step?.result, result?.content]) {
+      expect(JSON.stringify(value)).toContain('Request not found');
+      expect(JSON.stringify(value)).not.toContain(marker);
+    }
+  }));
 it('surfaces rejected tool calls even when the model falsely claims success', () =>
   scripted(async (studio) => {
     const c = await drafted(studio, 'A candid puppy photo', [
@@ -268,9 +287,12 @@ it('records rejected and successful attempts separately with exact arguments and
   }));
 
 it('keeps a saved proposal reviewable when the model response times out', () =>
-  scripted(async ({ chats, queue }) => {
+  scripted(async ({ chats, queue, store }) => {
     let c = chats.create('sfw');
-    queue.push([{ operation: 'create', request }], new Error('Request timed out.'));
+    queue.push(
+      [{ operation: 'create', request }],
+      new Error('Request timed out. private-provider-7462'),
+    );
     chats.send(c.id, {
       version: c.version,
       text: 'Create a scene',
@@ -280,6 +302,7 @@ it('keeps a saved proposal reviewable when the model response times out', () =>
     c = await idle(chats, c.id);
     expect(c.error).toContain('timed out');
     expect(c.error).not.toContain('configuration');
+    expect(JSON.stringify(store.get(c.id))).not.toContain('private-provider-7462');
     expect(c.groups[0]!.state).toBe('reviewing');
     expect(c.groups[0]!.cards[0]!.revisions).toHaveLength(1);
   }));

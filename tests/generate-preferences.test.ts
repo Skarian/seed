@@ -35,7 +35,7 @@ vi.mock('node:fs', async (original) => {
 const roots: string[] = [],
   apps: FastifyInstance[] = [];
 const endpoint = '/api/v1/generate-preferences';
-const defaults = { image: 'image-768', video: '768p' };
+const defaults = { image: 'image-768', edit: 'edit-9mp', video: '768p' };
 const Body = Type.Object({ preferences: GeneratePreferences, candidates: Type.Boolean() });
 const Failure = Type.Object({ error: Type.Object({ code: Type.String() }) });
 const current = async (app: FastifyInstance) => checked(Body, (await app.inject(endpoint)).json());
@@ -65,18 +65,23 @@ describe('installation Generate preferences', () => {
   it('accepts every approved choice without a flag and replaces a retired saved size', async () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '');
     const { app, file } = fixture();
-    writeFileSync(file, JSON.stringify({ image: '1mp', video: '768p' }));
+    writeFileSync(file, JSON.stringify({ image: '1mp', edit: 'edit-4mp', video: '768p' }));
     expect((await current(app)).preferences).toEqual({
       image: 'image-768',
+      edit: 'edit-4mp',
       video: '768p',
     });
     for (const image of ['image-480', 'image-768', '2mp', 'image-1440']) {
       const response = await app.inject({ method: 'PATCH', url: endpoint, payload: { image } });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ preferences: { image, video: '768p' }, candidates: false });
+      expect(response.json()).toEqual({
+        preferences: { image, edit: 'edit-4mp', video: '768p' },
+        candidates: false,
+      });
     }
     expect((await update(app, { video: '480p' })).preferences).toEqual({
       image: 'image-1440',
+      edit: 'edit-4mp',
       video: '480p',
     });
   });
@@ -100,6 +105,7 @@ describe('installation Generate preferences', () => {
     for (const payload of [
       {},
       [],
+      { edit: 'image-768' },
       { image: 'unknown' },
       { image: '768p' },
       { video: '1mp' },
@@ -127,26 +133,35 @@ describe('installation Generate preferences', () => {
     );
     expect(results.map((r) => r.statusCode)).toEqual([200, 200, 200]);
     expect(results.map((r) => r.json<unknown>())).toEqual([
-      { preferences: { image: 'image-480', video: '768p' }, candidates: true },
-      { preferences: { image: 'image-480', video: '480p' }, candidates: true },
-      { preferences: { image: '2mp', video: '480p' }, candidates: true },
+      { preferences: { image: 'image-480', edit: 'edit-9mp', video: '768p' }, candidates: true },
+      { preferences: { image: 'image-480', edit: 'edit-9mp', video: '480p' }, candidates: true },
+      { preferences: { image: '2mp', edit: 'edit-9mp', video: '480p' }, candidates: true },
     ]);
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ image: '2mp', video: '480p' });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      image: '2mp',
+      edit: 'edit-9mp',
+      video: '480p',
+    });
     await app.close();
     const restarted = start();
     expect((await restarted.inject(endpoint)).json()).toEqual({
-      preferences: { image: '2mp', video: '480p' },
+      preferences: { image: '2mp', edit: 'edit-9mp', video: '480p' },
       candidates: true,
     });
     expect((await update(restarted, { video: '768p' })).preferences).toEqual({
       image: '2mp',
+      edit: 'edit-9mp',
       video: '768p',
     });
     expect((await update(restarted, { image: 'image-768' })).preferences).toEqual(defaults);
+    expect((await update(restarted, { edit: 'edit-16mp' })).preferences).toEqual({
+      ...defaults,
+      edit: 'edit-16mp',
+    });
     await restarted.close();
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '');
     expect((await start().inject(endpoint)).json()).toEqual({
-      preferences: defaults,
+      preferences: { ...defaults, edit: 'edit-16mp' },
       candidates: false,
     });
   });
@@ -215,6 +230,7 @@ describe('installation Generate preferences', () => {
       ).toBe(200);
       expect((await update(restarted, { image: '2mp' })).preferences).toEqual({
         image: '2mp',
+        edit: 'edit-9mp',
         video: '480p',
       });
     },

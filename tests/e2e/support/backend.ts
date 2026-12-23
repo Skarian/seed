@@ -1,5 +1,7 @@
 // A real Seed server on a fresh profile with fake GPUs and services. Journey tests
 // start one per test; `npm run demo` starts one to click through by hand.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -8,10 +10,12 @@ import path from 'node:path';
 import { createApp } from '../../../server/app/http.js';
 import { credential } from '../../../server/core/credential-store.js';
 import { prepareStorage, resolvePaths, type StudioPaths } from '../../../server/core/storage.js';
-import type { OffersResponse } from '../../../shared/contracts/pool.js';
+import type { LocalSetupService } from '../../../server/local/setup.js';
+import type { LocalSetupStatus, OffersResponse } from '../../../shared/contracts/pool.js';
 import { Jobs } from '../../../server/jobs/jobs.js';
+import { Previews } from '../../../server/library/previews.js';
 import { fixtureMedia } from './fixture-media.js';
-import { fakeGpu, fakeLocalSetup } from './fake-gpu.js';
+import { fakeGpu } from './fake-gpu.js';
 import { fakeChat, providerFetch } from './fake-services.js';
 
 /** The fake cloud's scenario per profile, for steps that never reach a fake service. */
@@ -77,10 +81,10 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
   if (options.liveChat) allowed.add('openrouter.ai');
   writeFileSync(path.join(paths.config, 'credentials.json'), JSON.stringify(keys));
   // A provider without a saved key offers nothing, as the real ones do.
-  const gpu = await fakeGpu((provider) =>
+  const local = fakeLocalSetup();
+  const gpu = await fakeGpu(paths, local.control.status, (provider) =>
     Boolean(credential(paths, provider === 'vast' ? 'vastApiKey' : 'runpodApiKey', {})),
   );
-  const local = fakeLocalSetup();
   scenarios.set(paths.data, gpu.scenario);
   const chat = fakeChat();
   const port = options.port ?? (await freePort());
@@ -94,12 +98,15 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       poolDependencies: gpu.dependencies,
       providerFetch,
       localSetup: local.setup,
+      localRuntime: gpu.runtime,
       ...(options.liveChat ? {} : { chatFetch: chat.fetch }),
     });
     await app.listen({ host: '127.0.0.1', port });
     return app;
   };
   let app = await start();
+  const client = new Client({ name: 'fixture', version: '1' });
+
   const stop = () => {
     // A journey may end before it releases a fake that an in-flight request is awaiting.
     gpu.scenario.probe = 'ready';
@@ -108,6 +115,10 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
   };
   return {
     url,
+    async mcp() {
+      await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url)));
+      return client;
+    },
     root,
     paths,
     gpu,
@@ -119,12 +130,13 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       route: string,
       body?: unknown,
+      key: string = randomUUID(),
     ) {
       const response = await realFetch(url + route, {
         method,
         headers: {
           origin: url,
-          'idempotency-key': randomUUID(),
+          'idempotency-key': key,
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -146,16 +158,16 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
         max_hourly: offer.hourly,
       });
     },
-    /** Imports the fake Civitai Krea 2 LoRA "Watercolor study" and waits until it is usable. */
-    async importLora() {
+    /** Imports the fake Civitai LoRA "Watercolor study" and waits until it is usable. */
+    async importLora(route: 'image' | 'edit' = 'image') {
       await this.api('POST', '/api/v1/admin/loras/import', {
         name: 'Watercolor study',
         description: 'Soft washes and paper texture. Use 0.8 for landscapes.',
         default_scale: 0.8,
         trigger_words: ['watercolor'],
         mode: 'sfw',
-        version_id: 10,
-        files: [{ file_id: 20, route: 'image' }],
+        version_id: route === 'edit' ? 12 : 10,
+        files: [{ file_id: 20, route }],
       });
       for (let tries = 0; tries < 100; tries++) {
         const { items } = await this.api<{ items: Array<{ name: string }> }>(
@@ -167,31 +179,30 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       }
       throw Error('The LoRA import did not finish.');
     },
-    /** Saves `count` copies of the fixture image straight into the Library, named "Saved 1"
-     *  (oldest) to "Saved <count>", and returns their ids in that order. Generating that many
-     *  would take minutes of worker ticks. */
-    async saveImages(count: number) {
+    /** Inserts identical images named "Saved 1" through "Saved <count>" and returns ids oldest first. */
+    async saveImages(count: number, { warmPreviews = false } = {}) {
       const { image } = await fixtureMedia();
+      const metadata = JSON.stringify({ mime_type: 'image/png', size: statSync(image).size });
       const db = new Database(path.join(paths.data, 'studio.sqlite'));
       db.pragma('busy_timeout = 5000');
-      const insert = db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)');
+      const insert = db.prepare("INSERT INTO assets VALUES (?,'image',?,?,?,?)");
       const ids: string[] = [];
       for (let index = 1; index <= count; index++) {
         const id = randomUUID();
         ids.push(id);
         const file = `media/originals/${id}.png`;
         copyFileSync(image, path.join(paths.data, file));
-        const metadata = JSON.stringify({ mime_type: 'image/png', size: statSync(image).size });
-        insert.run(
-          id,
-          'image',
-          `Saved ${index}`,
-          file,
-          metadata,
-          new Date(index * 1000).toISOString(),
-        );
+        insert.run(id, `Saved ${index}`, file, metadata, new Date(index * 1000).toISOString());
       }
       db.close();
+      // Keep serial thumbnail encoding out of paging tests.
+      const first = ids[0];
+      if (warmPreviews && first) {
+        const cache = new Previews(paths.data, paths.cache);
+        const preview = await cache.get(first, `media/originals/${first}.png`, 384);
+        for (const id of ids.slice(1))
+          copyFileSync(preview, path.join(paths.cache, 'previews', id + '-384.webp'));
+      }
       return ids;
     },
     /** Generates outputs on a fresh worker through the API and waits until they are saved. */
@@ -223,10 +234,53 @@ export async function launch(options: { keys?: Keys; liveChat?: boolean; port?: 
       app = await start();
     },
     async close() {
+      await client.close();
       await stop();
       scenarios.delete(paths.data);
       // Windows can hold a closed file a moment longer; retrying is what rmSync offers for it.
       rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     },
   };
+}
+
+const gib = 1024 ** 3;
+
+/** This PC's setup. Tests move it along by changing `status` mid-journey. */
+function fakeLocalSetup() {
+  const status: LocalSetupStatus = {
+    supported: true,
+    installed: false,
+    state: 'idle',
+    phase: 'Not set up',
+    disk_free_bytes: 500 * gib,
+    required_additional_bytes: 120 * gib,
+    bytes_done: 0,
+    bytes_total: 84 * gib,
+    files_done: 0,
+    files_total: 6,
+  };
+  const control = { status, unreadable: false };
+  const setup: LocalSetupService = {
+    status: async () => {
+      if (control.unreadable) throw Error('The local installation directory cannot be read.');
+      return { ...status };
+    },
+    start: async () => {
+      Object.assign(status, { state: 'running', phase: 'Installing native runtime' });
+      delete status.error;
+      return { ...status };
+    },
+    cleanup: async () => {
+      Object.assign(status, {
+        installed: false,
+        state: 'idle',
+        phase: 'Local files removed',
+        bytes_done: 0,
+        files_done: 0,
+      });
+      return { ...status };
+    },
+    close: async () => {},
+  };
+  return { setup, control };
 }

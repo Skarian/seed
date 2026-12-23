@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PoolWorker, StartupLogSnapshot } from '../shared/contracts/pool.js';
-import { workerClassLabels, workerStateLabels } from '../shared/pool.js';
+import { workerClassLabels, preparationFallback } from '../shared/pool.js';
 import { workerStatusLabel } from '../shared/worker-outcome.js';
 import { usePoolAction, usePoolBusy, useStartupLogs } from './api.js';
 import { elapsed, money, providerName, spend } from './format.js';
+import { Menu } from './overlays.js';
 import { useStore } from './store.js';
-import { Badge, Button, Disclosure, ErrorText, Notice, cx } from './ui.js';
+import { Badge, Button, ChevronIcon, ErrorText, cx } from './ui.js';
 import { Preparation } from './worker-setup.js';
 
 export type Shutdown = { action: 'finish' | 'quit'; worker?: PoolWorker };
@@ -23,11 +24,9 @@ export function CredentialsButton(props: { code?: string; size?: 'sm' }) {
   );
 }
 
-const card = 'grid gap-3 rounded-lg border bg-surface p-4';
+const card = 'grid min-w-0 gap-3 rounded-lg border bg-surface p-4 [overflow-wrap:anywhere]';
 const RoleBadge = ({ worker }: { worker: Pick<PoolWorker, 'worker_class'> }) => (
-  <Badge tone={worker.worker_class === 'image' ? 'accent' : 'neutral'}>
-    {workerClassLabels[worker.worker_class]}
-  </Badge>
+  <Badge>{workerClassLabels[worker.worker_class]}</Badge>
 );
 
 export function LaunchFailure({ worker }: { worker: PoolWorker }) {
@@ -36,11 +35,11 @@ export function LaunchFailure({ worker }: { worker: PoolWorker }) {
   return (
     <article
       aria-label={`${workerClassLabels[worker.worker_class]} worker launch failed`}
-      className={cx(card, 'border-warn/40')}
+      className={cx(card, 'border-danger/40')}
     >
       <div className="flex items-center gap-2">
         <RoleBadge worker={worker} />
-        <span className="text-sm font-medium text-warn">Launch failed</span>
+        <span className="text-sm font-medium text-danger">Launch failed</span>
       </div>
       <div>
         <h3 className="font-semibold">{worker.gpu}</h3>
@@ -49,9 +48,7 @@ export function LaunchFailure({ worker }: { worker: PoolWorker }) {
         </p>
       </div>
       <p role="alert">{worker.issue?.message ?? 'The provider rejected this launch.'}</p>
-      <p className="text-sm text-muted">
-        No rental was created. Estimated rental spend: {spend(worker.estimated_spend)}.
-      </p>
+      <p className="text-sm text-muted">No rental was created.</p>
       <StartupLogs worker={worker} />
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" onClick={() => findAnother(worker.worker_class)}>
@@ -70,21 +67,60 @@ export function LaunchFailure({ worker }: { worker: PoolWorker }) {
   );
 }
 
-function stateDot(worker: PoolWorker) {
-  if (worker.issue || ['needs_attention', 'reconnecting'].includes(worker.state)) return 'bg-warn';
-  if (worker.quit_mode || ['releasing', 'finishing'].includes(worker.state))
-    return 'bg-line-strong';
-  if (worker.state === 'ready') return 'bg-success';
-  return ['generating', 'saving'].includes(worker.state) ? 'bg-accent' : 'bg-accent animate-pulse';
+function preparationProblems(worker: PoolWorker) {
+  const adapters = worker.preparation?.files.filter((file) => file.optional) ?? [];
+  const failed = adapters.filter((file) => file.error && !file.omitted);
+  const problem =
+    worker.issue?.message === preparationFallback
+      ? worker.preparation?.files.find((file) => file.error && !file.optional)?.error
+      : worker.issue?.message;
+  return { adapters, failed, problem };
 }
-
-/** What the worker is doing, also while it prepares. */
-function statusLine(worker: PoolWorker) {
-  if (worker.current_activity) return worker.current_activity;
-  if (worker.state === 'ready') return 'Ready for your next request';
-  return workerStateLabels[worker.state];
+function workerTone(worker: PoolWorker) {
+  if (worker.issue || ['needs_attention', 'reconnecting'].includes(worker.state)) return 'warn';
+  return worker.state === 'ready' ? 'success' : 'neutral';
 }
-
+export function QuitMenu(props: {
+  all?: boolean;
+  busy: boolean;
+  finish: boolean;
+  quit: boolean;
+  onShutdown: (action: Shutdown['action']) => void;
+}) {
+  if (!props.finish && !props.quit) return null;
+  return (
+    <Menu
+      align="end"
+      trigger={
+        <Button size="sm" disabled={props.busy}>
+          {props.all ? 'Quit all' : 'Quit'}
+        </Button>
+      }
+      items={[
+        {
+          label: 'Finish jobs, then quit',
+          disabled: !props.finish,
+          onSelect: () => props.onShutdown('finish'),
+        },
+        {
+          label: 'Cancel jobs and quit now',
+          danger: true,
+          disabled: !props.quit,
+          onSelect: () => props.onShutdown('quit'),
+        },
+      ]}
+    />
+  );
+}
+function activity(worker: PoolWorker) {
+  const text = worker.current_activity?.trim();
+  if (!text) return null;
+  const label = workerStatusLabel(worker).toLowerCase();
+  const plain = text.toLowerCase().replace(/[.…]+$/, '');
+  return [label, label + ' ' + worker.worker_class].includes(plain) ? null : (
+    <p className="text-sm">{text}</p>
+  );
+}
 export function WorkerCard(props: {
   worker: PoolWorker;
   serverTime?: string;
@@ -94,8 +130,7 @@ export function WorkerCard(props: {
   const { worker } = props;
   const action = usePoolAction(worker.id);
   const busy = usePoolBusy(worker.id);
-  const failed =
-    worker.preparation?.files.filter((file) => file.optional && file.error && !file.omitted) ?? [];
+  const { adapters, failed, problem } = preparationProblems(worker);
   const retrying = action.isPending && action.variables.action === 'retry_preparation';
   const run = (name: 'reconnect' | 'retry_preparation' | 'local_fallback') =>
     action.mutate({ action: name });
@@ -104,70 +139,51 @@ export function WorkerCard(props: {
       aria-label={`${workerClassLabels[worker.worker_class]} worker ${worker.gpu}`}
       className={cx(card, props.selected ? 'border-accent ring-2 ring-accent/15' : 'border-line')}
     >
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+      <div className="grid gap-1">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 sm:grid-cols-[minmax(0,auto)_1fr_auto]">
+          <h3 className="col-start-1 row-start-1 truncate font-semibold" title={worker.gpu}>
+            {worker.gpu}
+          </h3>
+          <div className="col-span-2 row-start-2 flex gap-2 sm:col-span-1 sm:row-start-1">
             <RoleBadge worker={worker} />
-            <span className="inline-flex items-center gap-1.5 text-sm font-medium">
-              <span aria-hidden="true" className={cx('size-2 rounded-full', stateDot(worker))} />
-              {workerStatusLabel(worker)}
-            </span>
+            <Badge tone={workerTone(worker)}>{workerStatusLabel(worker)}</Badge>
           </div>
-          <h3 className="mt-2 font-semibold">{worker.gpu}</h3>
-          <p className="text-sm text-muted">
-            {providerName(worker.provider)} · {worker.vram_gb} GB · {worker.region}
+          <strong className="col-start-2 row-start-1 whitespace-nowrap text-sm font-semibold tabular-nums sm:col-start-3">
+            {money(worker.hourly)}/hr
+          </strong>
+        </div>
+        <p className="text-sm text-pretty text-muted">
+          {providerName(worker.provider)} · {worker.region} ·{' '}
+          <span className="whitespace-nowrap">{worker.vram_gb} GB VRAM</span> ·{' '}
+          <span className="whitespace-nowrap">{elapsed(worker.elapsed_seconds)} rented</span> ·{' '}
+          <span className="whitespace-nowrap">{spend(worker.estimated_spend)} spent</span>
+        </p>
+      </div>
+      {activity(worker)}
+      <Preparation
+        worker={worker}
+        serverTime={props.serverTime}
+        latest={<Acquisition worker={worker} />}
+      >
+        {problem && <p className="text-sm">{problem}</p>}
+        {failed.map((file) => (
+          <p className="text-sm" key={file.path}>
+            Adapter {adapters.indexOf(file) + 1} · {file.error}
           </p>
-        </div>
-        <div className="text-right tabular-nums">
-          <div className="font-semibold">{money(worker.hourly)}/hr</div>
-          <div className="text-sm text-muted">{elapsed(worker.elapsed_seconds)} rented</div>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-line pt-3 text-sm">
-        <span className="font-medium">{statusLine(worker)}</span>
-        <span className="tabular-nums text-muted">
-          Estimated spend <strong className="text-fg">{spend(worker.estimated_spend)}</strong>
-        </span>
-      </div>
-      <Preparation worker={worker} serverTime={props.serverTime} />
-      {worker.issue && (
-        <Notice action={<CredentialsButton size="sm" code={worker.issue.code} />}>
-          {worker.issue.message}
-        </Notice>
-      )}
-      {worker.actions.includes('local_fallback') && (
-        <Notice
-          tone="neutral"
-          role="status"
-          action={
-            <Button size="sm" disabled={busy} onClick={() => run('local_fallback')}>
-              Download through this PC
+        ))}
+        <div className="flex flex-wrap gap-2 empty:hidden">
+          <CredentialsButton size="sm" code={worker.issue?.code} />
+          {worker.actions.includes('reconnect') && (
+            <Button size="sm" disabled={busy} onClick={() => run('reconnect')}>
+              Reconnect
             </Button>
-          }
-        >
-          Use this PC to download missing base models and transfer them to this worker. Adapters
-          still download directly.
-        </Notice>
-      )}
-      {failed.length > 0 && (
-        <div
-          role="group"
-          aria-label="LoRA failures"
-          className="rounded-md border border-warn/25 bg-warn-soft p-3"
-        >
-          <p className="font-medium">Some LoRAs could not be prepared</p>
-          <ul className="mt-1.5 grid gap-1 text-sm">
-            {failed.map((file, index) => (
-              <li key={file.path}>
-                <span className="font-medium">Adapter {index + 1}</span>{' '}
-                <span className="text-muted">{file.error}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-3 flex flex-wrap gap-2">
+          )}
+          {(worker.actions.includes('retry_preparation') || failed.length > 0) && (
             <Button size="sm" disabled={busy} onClick={() => run('retry_preparation')}>
               {retrying ? 'Retrying…' : 'Retry preparation'}
             </Button>
+          )}
+          {failed.length > 0 && (
             <Button
               size="sm"
               disabled={busy}
@@ -177,44 +193,35 @@ export function WorkerCard(props: {
             >
               Continue without {failed.length === 1 ? 'this LoRA' : 'these LoRAs'}
             </Button>
-          </div>
+          )}
+          {worker.actions.includes('local_fallback') && (
+            <Button size="sm" disabled={busy} onClick={() => run('local_fallback')}>
+              Download through this PC
+            </Button>
+          )}
         </div>
-      )}
-      <ErrorText>{action.error?.message}</ErrorText>
-      <div className="flex flex-wrap gap-x-6 gap-y-2">
-        <StartupLogs worker={worker} selected={props.selected} />
-        <WorkerDetails worker={worker} />
-      </div>
-      <div className="flex flex-wrap justify-end gap-2">
-        {worker.actions.includes('reconnect') && (
-          <Button disabled={busy} onClick={() => run('reconnect')}>
-            Reconnect
-          </Button>
-        )}
-        {worker.actions.includes('retry_preparation') && !failed.length && (
-          <Button disabled={busy} onClick={() => run('retry_preparation')}>
-            {retrying ? 'Retrying…' : 'Retry preparation'}
-          </Button>
-        )}
-        {worker.actions.includes('finish') && (
-          <Button disabled={busy} onClick={() => props.onShutdown('finish')}>
-            Finish jobs and quit
-          </Button>
-        )}
-        {worker.actions.includes('quit') && (
-          <Button variant="danger-outline" disabled={busy} onClick={() => props.onShutdown('quit')}>
-            Cancel jobs and quit now
-          </Button>
-        )}
-      </div>
+        <ErrorText>{action.error?.message}</ErrorText>
+      </Preparation>
+      <StartupLogs
+        key={String(props.selected)}
+        worker={worker}
+        selected={props.selected}
+        action={
+          <QuitMenu
+            busy={busy}
+            finish={worker.actions.includes('finish')}
+            quit={worker.actions.includes('quit')}
+            onShutdown={props.onShutdown}
+          />
+        }
+      />
     </article>
   );
 }
-
 function WorkerDetails({ worker }: { worker: PoolWorker }) {
   const count = worker.installed_loras.length;
   return (
-    <Disclosure summary={`Worker details · ${count} ${count === 1 ? 'LoRA' : 'LoRAs'} prepared`}>
+    <div className="mb-3">
       <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:w-fit">
         <dt className="text-muted">Compute</dt>
         <dd className="tabular-nums">{money(worker.compute_hourly)}/hr</dd>
@@ -222,11 +229,9 @@ function WorkerDetails({ worker }: { worker: PoolWorker }) {
         <dd className="tabular-nums">{money(worker.storage_hourly)}/hr</dd>
       </dl>
       <p className="mt-2 text-sm">
-        {count ? 'Choose prepared adapters in Generate or Chat.' : 'No custom LoRAs prepared.'}
-      </p>
-      <p className="mt-1 text-sm text-muted">
-        The prepared LoRA set is fixed for this worker. New imports are included when you start
-        another worker.
+        {count
+          ? `${count} LoRA${count === 1 ? '' : 's'} prepared. Start another worker to include new imports.`
+          : 'No custom LoRAs prepared.'}
       </p>
       {worker.console_url && (
         <a
@@ -238,78 +243,65 @@ function WorkerDetails({ worker }: { worker: PoolWorker }) {
           Open {providerName(worker.provider)} ↗
         </a>
       )}
-    </Disclosure>
+    </div>
   );
 }
 
-const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' } as const;
-const time = (value?: string) => (value ? new Date(value).toLocaleTimeString([], clock) : '');
-function logStatus(record: StartupLogSnapshot | undefined, error: boolean) {
-  if (!record) return error ? 'Could not refresh startup logs.' : 'Loading startup logs…';
-  if (record.sealed_reason === 'not_captured') return 'Startup logs unavailable';
-  if (record.collection === 'sealed')
-    return record.sealed_reason === 'ready'
-      ? 'Startup complete · saved logs'
-      : 'Saved startup logs';
-  if (record.availability === 'unavailable') return 'Log updates delayed';
-  if (record.phase !== 'acquire') return 'Recording setup progress';
-  return record.sections.some((section) => section.source !== 'Worker setup' && section.text)
-    ? 'Receiving provider startup logs'
-    : 'Waiting for provider output';
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium', hourCycle: 'h23' });
+function localTimes(text: string) {
+  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, (stamp) => {
+    const ms = Date.parse(stamp);
+    return Number.isNaN(ms) ? stamp : clock.format(ms);
+  });
 }
-function logTime(record: StartupLogSnapshot) {
-  if (record.sealed_at) return `Saved at ${time(record.sealed_at)}`;
-  if (record.checked_at) return `Last checked ${time(record.checked_at)}`;
-  return record.attempted_at
-    ? `Last attempt ${time(record.attempted_at)}`
-    : 'Waiting for the first check';
+function Acquisition({ worker }: { worker: PoolWorker }) {
+  const { data } = useStartupLogs(worker.id, true, worker.state);
+  if (data?.worker_id !== worker.id) return null;
+  const line = data.sections
+    .find((section) => section.source !== 'Worker setup' && section.text.trim())
+    ?.text.trim()
+    .split(/\r?\n/)
+    .at(-1);
+  return line ? <p className="line-clamp-2 text-sm text-muted">{localTimes(line)}</p> : null;
 }
-
-/** Read while open, or while still acquiring so the summary can show the provider's latest line.
- *  A selected worker (a deep link from Activity or a job) opens its logs and scrolls to them. */
 export function StartupLogs({
   worker,
   selected = false,
+  action,
 }: {
   worker: PoolWorker;
   selected?: boolean;
+  action?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(selected);
-  const [wasSelected, setWasSelected] = useState(selected);
-  if (selected !== wasSelected) {
-    setWasSelected(selected);
-    if (selected) setOpen(true);
-  }
-  const root = useRef<HTMLDetailsElement>(null);
+  const root = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (selected) root.current?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
-  const preview =
-    !worker.preparation &&
-    !worker.ready_at &&
-    !worker.quit_mode &&
-    !['released', 'releasing', 'generating', 'saving'].includes(worker.state);
-  const logs = useStartupLogs(worker.id, open || preview, worker.state);
+  const logs = useStartupLogs(worker.id, open, worker.state);
   const record = logs.data?.worker_id === worker.id ? logs.data : undefined;
-  const provider = record?.sections.find((section) => section.source !== 'Worker setup');
-  const latest = !open && preview && provider?.text.split(/\r?\n/).filter(Boolean).at(-1);
-  const summary = (
-    <span className="flex min-w-0 items-center gap-2">
-      {open ? 'Startup logs' : 'View startup logs'}
-      {record?.collection === 'sealed' && <Badge>Saved</Badge>}
-      {latest && <span className="truncate font-normal text-subtle">{latest}</span>}
-    </span>
-  );
   return (
-    <Disclosure
-      ref={root}
-      open={open}
-      onToggle={setOpen}
-      summary={summary}
-      className="min-w-0 basis-full"
-    >
-      {open && <LogRecord logs={logs} record={record} />}
-    </Disclosure>
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <button
+          ref={root}
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex min-h-7 items-center gap-1 text-sm font-medium text-muted hover:text-fg pointer-coarse:min-h-11"
+        >
+          <ChevronIcon className={cx('-ml-0.5 transition-transform', !open && '-rotate-90')} />
+          Details
+        </button>
+        {action}
+      </div>
+      {open && (
+        <div className="min-w-0">
+          {worker.state !== 'released' && <WorkerDetails worker={worker} />}
+          <LogRecord logs={logs} record={record} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -318,17 +310,10 @@ function LogRecord(props: {
   record?: StartupLogSnapshot;
 }) {
   const { logs, record } = props;
-  const notes = record && [
-    record.truncated && 'Showing the latest captured lines. Older lines were trimmed.',
-    record.sealed_reason !== 'not_captured' &&
-      'Startup and setup only. Generation logs are not included.',
-  ];
   return (
     <div className="grid gap-2 text-sm">
       <div className="flex items-center justify-between gap-3">
-        <span role="status" className="font-medium">
-          {logStatus(record, logs.isError)}
-        </span>
+        <strong className="font-medium">Startup logs</strong>
         <Button
           size="sm"
           variant="ghost"
@@ -339,33 +324,34 @@ function LogRecord(props: {
           {logs.isFetching ? 'Refreshing…' : 'Refresh'}
         </Button>
       </div>
-      {record && <p className="text-xs text-subtle">{logTime(record)}</p>}
-      {record?.reason && <p className="text-muted">{record.reason}</p>}
-      {logs.isError && record && (
-        <p role="alert" className="text-warn">
-          Could not refresh startup logs. Previous logs are still shown.
+      {logs.isError && (
+        <p role="alert" className="text-danger">
+          {record
+            ? 'Could not refresh startup logs. Previous logs are still shown.'
+            : 'Could not load startup logs.'}
         </p>
       )}
-      {record?.sections.map((section) => (
-        <section key={section.source} aria-label={section.source} className="grid gap-1">
-          <div className="flex justify-between text-xs text-muted">
-            <strong className="font-medium">{section.source}</strong>
-            <span>{time(section.captured_at)}</span>
-          </div>
-          <pre
-            tabIndex={0}
-            aria-label={`${section.source} log text`}
-            className="max-h-[210px] overflow-auto whitespace-pre-wrap rounded-md bg-sunken p-2.5 font-mono text-xs leading-relaxed sm:max-h-72"
-          >
-            {section.text}
-          </pre>
-        </section>
-      ))}
-      {notes?.filter(Boolean).map((note) => (
-        <p key={String(note)} className="text-xs text-subtle">
-          {note}
+      {record?.reason && <p className="text-muted">{record.reason}</p>}
+      {!logs.isError && !record?.reason && !record?.sections.some((section) => section.text) && (
+        <p role="status" className="text-muted">
+          {logs.isFetching ? 'Loading…' : 'No startup logs available.'}
         </p>
-      ))}
+      )}
+      {record?.sections
+        .filter((section) => section.text)
+        .map((section) => (
+          <section key={section.source} aria-label={section.source} className="grid gap-1">
+            <strong className="text-xs font-medium text-muted">{section.source}</strong>
+            <pre
+              tabIndex={0}
+              aria-label={`${section.source} log text`}
+              className="max-h-[210px] overflow-auto whitespace-pre-wrap rounded-md bg-sunken p-2.5 font-mono text-xs leading-relaxed sm:max-h-72"
+            >
+              {localTimes(section.text)}
+            </pre>
+          </section>
+        ))}
+      {record?.truncated && <p className="text-xs text-subtle">Older lines were trimmed.</p>}
     </div>
   );
 }

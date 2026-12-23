@@ -18,14 +18,14 @@ import { Button, Field, Notice, Select, TextArea, TextInput, cx, toast } from '.
 /** A settings section's title, what it is for, and an optional action. */
 export function SectionHeading(props: {
   title: string;
-  description: string;
+  description?: string;
   action?: React.ReactNode;
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div>
         <h2 className="text-lg font-semibold tracking-[-0.01em]">{props.title}</h2>
-        <p className="mt-0.5 text-sm text-muted">{props.description}</p>
+        {props.description && <p className="mt-0.5 text-sm text-muted">{props.description}</p>}
       </div>
       {props.action}
     </div>
@@ -36,8 +36,8 @@ export const link =
   'inline-flex items-center font-medium text-accent-ink hover:underline pointer-coarse:min-h-11';
 
 /** The import runs in the background: Activity tracks it and the catalogue follows. */
-export function submitted(client: QueryClient) {
-  toast.success('LoRA request submitted · Track it in Activity', { duration: 4500 });
+export function submitted(client: QueryClient, message: string) {
+  toast(message, { duration: 4500 });
   void client.invalidateQueries({ queryKey: keys.loras });
   void client.invalidateQueries({ queryKey: keys.activity });
   void client.invalidateQueries({ queryKey: keys.studio });
@@ -196,8 +196,7 @@ export function ImportPanel(props: { mode: Mode; url?: string; onDone: () => voi
       <div>
         <h3 className="font-semibold">Add from Civitai</h3>
         <p className="mt-0.5 text-sm text-muted">
-          Choose a version, then map its files to the workflows you want to use. New workers
-          download enabled LoRAs directly from Civitai when they start.
+          New workers download enabled LoRAs directly from Civitai when they start.
         </p>
       </div>
       <form
@@ -263,7 +262,7 @@ function VersionForm(props: { preview: LoraPreview; mode: Mode; onDone: () => vo
         },
       }),
     onSuccess: () => {
-      submitted(client);
+      submitted(client, 'LoRA import started');
       props.onDone();
     },
   });
@@ -326,8 +325,8 @@ function VersionForm(props: { preview: LoraPreview; mode: Mode; onDone: () => vo
         </fieldset>
       ) : (
         <Notice tone="danger">
-          {version?.base_model ?? 'This model'} is not supported. Choose a Krea 2 or MiniMax H3
-          LoRA.
+          {version?.base_model ?? 'This model'} is not supported. Choose a Krea 2, MiniMax H3 Image
+          or MiniMax H3 LoRA.
         </Notice>
       )}
     </form>

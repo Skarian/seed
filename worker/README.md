@@ -23,19 +23,12 @@ and its VRAM and RAM needs. `5090` covers local and rented RTX 5090s;
 `RTX PRO 6000` covers rented 96 GB cards. Both use the same weights today, and
 they can diverge by editing that file. Only these two GPUs are offered for video.
 
-The Image image bakes in 17.28 GB of verified Qwen Image 2.1 INT8 ConvRot model,
-encoder, and BF16 VAE files, with the model license. Krea and Qwen share one
-process, and Qwen loads on the first editing job. Local workers download the same
-files during setup.
+Image workers download Krea 2 Turbo (19 GB). On an RTX 5090 or RTX PRO 6000
+with the RAM required by its hardware profile, they also download MiniMax H3 Image and its encoder (38 GB). Local setup
+shares the encoder with video. Editing follows the [ComfyUI template](https://github.com/Comfy-Org/workflow_templates/blob/1e877c8e3544b1e499fcaeb6c03bcc7778ee4d4a/templates/image_minimax_h3_image_edit.json)
+with the shared NVFP4 encoder and no prompt expander.
 
 Build locally (no cloud allocation or publishing):
-
-The Image build needs a builder with at least 100 GB free for dependencies,
-weights and temporary image export. Downloads use bounded HTTP to avoid large
-Xet reconstruction buffers on builders with limited memory.
-The final Image stage copies Qwen's pinned weight shards into separate layers;
-it does not inherit the full download layer. Each layer stays below GHCR's
-10 GB limit. The publishing workflow checks this before uploading.
 
 ```sh
 docker build --platform linux/amd64 --target video -t seed-worker-video:pool-local -f worker/Dockerfile worker
@@ -54,7 +47,7 @@ point a new role at an old single-worker release as a fallback.
 ## Protocol
 
 Worker URLs retain `/worker/v1` and `/comfy` for transport routing; the payload
-protocol version is 2. Identity includes `worker_class`, `runtime_revision`,
+protocol version is 3. Identity includes `worker_class`, `runtime_revision`,
 `image_revision`, workspace ID, worker-instance ID and engine-session ID.
 Pairing connection-code envelope version 1 is unchanged.
 
@@ -69,7 +62,7 @@ in memory, and are never journaled. The app resolves them from Admin.
 Each base entry is exactly a role manifest record. Each optional adapter entry
 is `{path, url, sha256, size, routes}`, with path
 `loras/seed-<sha256>.safetensors`, a pinned Civitai version/file URL, and routes
-from `image`, `fl`, `ref`. Merge identical files' routes before submission.
+from `image`, `edit`, `fl`, `ref`. Merge identical files' routes before submission.
 
 The first manifest is immutable. Failed adapters can be omitted only before
 readiness with POST `/worker/v1/preparation/omit` `{paths, revision}`. The worker

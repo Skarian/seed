@@ -9,11 +9,11 @@ from pathlib import Path
 from aiohttp import web
 
 from server import PromptServer
+from worker.profile import PROTOCOL_VERSION
 
-from .image import NODE_CLASS_MAPPINGS as IMAGE_NODES
 from .jobs import install
 from .stop import install as install_stop
-from .video import NODE_CLASS_MAPPINGS
+from .video import NODE_CLASS_MAPPINGS as NODE_CLASS_MAPPINGS
 
 ENGINE_SESSION_ID = str(uuid.uuid4())
 WORKSPACE_ID = json.loads(
@@ -114,7 +114,7 @@ def observe_progress(event, data):
 async def studio_session(request):
     return web.json_response(
         {
-            "protocol_version": 2,
+            "protocol_version": PROTOCOL_VERSION,
             "workspace_id": WORKSPACE_ID,
             "engine_session_id": ENGINE_SESSION_ID,
             "sampling_progress": SAMPLING_PROGRESS,
@@ -125,7 +125,6 @@ async def studio_session(request):
     )
 
 
-NODE_CLASS_MAPPINGS.update(IMAGE_NODES)
 NODE_DISPLAY_NAME_MAPPINGS = {}
 
 install(

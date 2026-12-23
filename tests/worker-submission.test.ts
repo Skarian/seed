@@ -81,7 +81,7 @@ async function setup() {
         res.end(
           JSON.stringify({
             protocol_version: 2,
-            runtime_revision: 'seed-pool-v1',
+            runtime_revision: 'seed-pool-v2',
             worker_class: 'image',
             worker_instance_id: 'instance-fixture',
             workspace_id: 'workspace-fixture',
@@ -267,14 +267,24 @@ it('records an invoked POST rejection without retaining its private response bod
   fixture(async (f) => {
     const marker = 'synthetic-private-response';
     f.state.postStatus = 409;
-    f.state.postBody = JSON.stringify({ error: marker, prompt: marker, credential: marker });
-    await expect(f.driver.submit(worker, envelope)).rejects.toMatchObject({ status: 409 });
+    f.state.identity.protocol_version = 3;
+    f.state.postBody = JSON.stringify({
+      code: 'queue_busy',
+      error: marker,
+      prompt: marker,
+      credential: marker,
+    });
+    await expect(f.driver.submit(worker, envelope)).rejects.toMatchObject({
+      status: 409,
+      code: 'queue_busy',
+    });
     expect(f.posts).toEqual([envelope]);
     expect(f.events().at(-1)).toMatchObject({
       stage: 'submission_post',
       outcome: 'failed',
       post_invoked: true,
       error_class: 'WorkerHttpError',
+      code: 'queue_busy',
       status: 409,
     });
     const saved = JSON.stringify(f.events());

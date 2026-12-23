@@ -40,7 +40,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
       }),
     onSuccess: () => {
       setEditing(false);
-      submitted(client);
+      submitted(client, 'LoRA update started');
     },
   });
   const toggle = () => {
@@ -119,7 +119,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
           <ul aria-label="Supported workflows" className="flex flex-wrap gap-1.5">
             {group.files.map((file) => (
               <li key={file.id}>
-                <Badge tone="accent">{loraWorkflowLabels[file.route]}</Badge>
+                <Badge>{loraWorkflowLabels[file.route]}</Badge>
               </li>
             ))}
           </ul>
@@ -148,7 +148,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
               </a>
             )}
             <span className="basis-full text-xs text-subtle">
-              Changes apply to newly started workers. Existing workers keep their prepared LoRAs.
+              Applies to newly started workers.
             </span>
           </footer>
         </>
@@ -156,7 +156,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
       {deleting && (
         <Confirm
           title={`Delete ${group.name}?`}
-          description="Remove this LoRA and all its workflow mappings from Admin, Generate, and Chat. Saved media and copies on existing workers stay. Queued requests may need this LoRA reimported."
+          description="Saved media stays. Queued requests that use it may fail."
           action="Delete LoRA"
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
@@ -187,7 +187,6 @@ export function AdminLoras() {
     <>
       <SectionHeading
         title="Your LoRAs"
-        description="Manage the adapters available to Generate and Chat."
         action={
           <Button
             variant={importing ? 'secondary' : 'primary'}
@@ -231,17 +230,7 @@ export function AdminLoras() {
       ) : (
         !importing && (
           <div className={card}>
-            <Empty
-              icon={icons.generate}
-              title="No LoRAs yet"
-              action={
-                <Button variant="primary" onClick={() => setImporting({})}>
-                  Add your first LoRA
-                </Button>
-              }
-            >
-              Add a Civitai adapter to give Generate and Chat a new subject or style.
-            </Empty>
+            <Empty icon={icons.generate} title="No LoRAs yet" />
           </div>
         )
       )}

@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from aiohttp import web
 
 from worker.app import PREPARATION, atomic_json
-from worker.diagnostics import capture_stderr, error_details, write_event
+from worker.diagnostics import error_details, write_event
 from worker.model_files import locations
 from worker.prepare import source
 from worker.processes import child_environment, spawn_owned, stop_process
@@ -52,7 +52,7 @@ def manifest(workspace, entries):
                 not isinstance(routes, list)
                 or not routes
                 or len(routes) != len(set(routes))
-                or any(route not in ("image", "fl", "ref") for route in routes)
+                or any(route not in ("image", "edit", "fl", "ref") for route in routes)
             ):
                 raise ValueError("Invalid adapter mappings")
             if (
@@ -190,7 +190,6 @@ class Preparation:
 
     async def run(self, credentials):
         secrets = list(credentials.values())
-        stderr_task = None
         try:
             self.process = await self.spawn(
                 sys.executable,
@@ -198,11 +197,8 @@ class Preparation:
                 "worker.download_process",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
                 env=child_environment(),
-            )
-            stderr_task = asyncio.create_task(
-                capture_stderr(self.process.stderr, self.runtime, secrets)
             )
             payload = (
                 json.dumps(
@@ -231,7 +227,11 @@ class Preparation:
                 complete = complete or value.get("complete") is True
                 if "error" in value and "path" not in value:
                     self.status["error"] = {
-                        "message": "Model preparation failed (" + str(value["error"]) + ")."
+                        "message": "Model preparation failed. Check credentials and storage.",
+                        "type": value["error"]
+                        if isinstance(value["error"], str)
+                        and re.fullmatch(r"[A-Za-z]{1,60}Error", value["error"])
+                        else "Unknown",
                     }
                 self.refresh()
             code = await self.process.wait()
@@ -241,7 +241,7 @@ class Preparation:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            write_event(self.runtime, "preparation.failed", error_details(exc, secrets), secrets)
+            write_event(self.runtime, "preparation.failed", error_details(exc), secrets)
             self.state = "needs_source"
             self.status["error"] = {
                 "message": "Model preparation stopped (" + type(exc).__name__ + ")."
@@ -249,16 +249,6 @@ class Preparation:
         finally:
             credentials.clear()
             await stop_process(self.process)
-            if stderr_task:
-                results = await asyncio.gather(stderr_task, return_exceptions=True)
-                for result in results:
-                    if isinstance(result, Exception):
-                        write_event(
-                            self.runtime,
-                            "download.stderr.capture_failed",
-                            error_details(result, secrets),
-                            secrets,
-                        )
             secrets.clear()
             self.process = None
             self.refresh()

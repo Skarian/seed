@@ -1,9 +1,11 @@
+import { isRecord } from '../core/storage.js';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { visibleActivityImport, visibleActivityJob } from '../../shared/activity.js';
 import { jobNeedsAttention } from '../../shared/jobs.js';
 import { EmptyBody, ModeBody, type IdParams } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/jobs.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { conflict, fail } from '../core/http.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { LoraImports } from '../loras/imports.js';
@@ -14,7 +16,8 @@ import type { Job } from './store.js';
 import { registerGeneratePreferences } from './preferences.js';
 
 const busy = ['uploading', 'submitting', 'running', 'copying', 'cancel_requested'];
-const emptyBody = { schema: { body: EmptyBody } };
+const config = { resource: 'jobs' } as const;
+const emptyBody = { config, schema: { body: EmptyBody } };
 type Id = { Params: IdParams };
 const key = (headers: Partial<Record<string, string | string[]>>) =>
   String(headers['idempotency-key'] ?? '');
@@ -32,10 +35,10 @@ export function registerJobs(
   app.get(
     '/api/v1/studio',
     { schema: { response: { 200: api.StudioSnapshot } } },
-    (): api.StudioSnapshot => {
-      const cleared = activity.snapshot();
-      const importJobs = imports.list('nsfw').filter((job) => visibleActivityImport(job, cleared));
-      const all = jobs.all(),
+    ({ mode }): api.StudioSnapshot => {
+      const cleared = activity.snapshot(mode);
+      const importJobs = imports.list(mode).filter((job) => visibleActivityImport(job, cleared));
+      const all = jobs.all().filter((j) => j.request.mode === mode),
         activityJobs = all.filter((job) => visibleActivityJob(job, cleared));
       return {
         loras_revision: jobs.loras.revision(),
@@ -51,7 +54,7 @@ export function registerJobs(
       };
     },
   );
-  app.get('/api/v1/activity/cleared', () => activity.snapshot());
+  app.get('/api/v1/activity/cleared', ({ mode }) => activity.snapshot(mode));
   app.post<{ Body: ModeBody }>(
     '/api/v1/activity/clear',
     { schema: { body: ModeBody } },
@@ -81,11 +84,11 @@ export function registerJobs(
         const own = jobs.all().filter((j) => j.request.mode === mode);
         return { items: show(own.reverse()), next_cursor: null };
       }
-      const { items, next_cursor } = jobs.page(50, cursor);
+      const { items, next_cursor } = jobs.page(50, cursor, request.mode);
       return { items: show(items), next_cursor };
     },
   );
-  app.get<Id>('/api/v1/jobs/:id', (request, reply) =>
+  app.get<Id>('/api/v1/jobs/:id', { config }, (request, reply) =>
     conflict(reply, 'job_damaged', () => {
       const job = jobs.open(request.params.id);
       return job ? jobs.publicJob(job) : fail(reply, 404, 'not_found', 'Job not found.');
@@ -93,7 +96,7 @@ export function registerJobs(
   );
   app.get<Id>(
     '/api/v1/jobs/:id/status',
-    { schema: { response: { 200: api.JobStatus } } },
+    { config, schema: { response: { 200: api.JobStatus } } },
     (request, reply) =>
       conflict(reply, 'job_damaged', () => {
         const job = jobs.open(request.params.id);
@@ -119,12 +122,17 @@ export function registerJobs(
   );
   app.post<Id & { Body: api.RepeatBody }>(
     '/api/v1/jobs/:id/repeat',
-    { schema: { body: api.RepeatBody } },
+    { config, schema: { body: api.RepeatBody } },
     (request, reply) =>
       conflict(reply, 'repeat_failed', () =>
         jobs.serialize(async (): Promise<api.Submission> => {
           const original = jobs.open(request.params.id);
-          if (!original) throw Error('Job not found.');
+          if (
+            !original ||
+            !isRecord(request.body.request) ||
+            request.body.request.mode !== request.mode
+          )
+            throw new SeedError('Job not found.');
           const staged = await jobs.prepareSubmission(request.body.request, key(request.headers), {
             ...original.source,
             job_id: original.id,
@@ -133,7 +141,7 @@ export function registerJobs(
         }),
       ),
   );
-  app.post<Id>('/api/v1/jobs/:id/cancel', (request, reply) => {
+  app.post<Id>('/api/v1/jobs/:id/cancel', { config }, (request, reply) => {
     const id = request.params.id;
     jobs.stopJobs([id]);
     return conflict(reply, 'cancel_failed', () => jobs.serialize(() => jobs.cancel(id)));

@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { WorkerTransport } from '../worker/transport.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,6 +11,7 @@ import { Type, type Static } from 'typebox';
 import { matches, parseJson, type StudioPaths } from '../core/storage.js';
 import {
   Capabilities,
+  WorkerProtocol,
   Preparation,
   type RentalRecord,
   type WorkerDriver,
@@ -35,7 +37,7 @@ import {
 
 const exec = promisify(execFile);
 const Identity = Type.Object({
-  protocol_version: Type.Literal(2),
+  protocol_version: WorkerProtocol,
   workspace_id: Type.String({ minLength: 1 }),
   worker_instance_id: Type.String({ minLength: 1 }),
 });
@@ -44,7 +46,7 @@ const sameWorker = (a: Partial<Identity> | null | undefined, b: Identity) =>
   a?.workspace_id === b.workspace_id && a?.worker_instance_id === b.worker_instance_id;
 /** The worker runs the pool runtime in this rental's role. */
 const runtimeMatches = (status: WorkerStatus, w: RentalRecord) =>
-  status.runtime_revision === 'seed-pool-v1' && status.worker_class === w.worker_class;
+  status.runtime_revision === 'seed-pool-v2' && status.worker_class === w.worker_class;
 /** A tunnel target that cannot be read as an ssh option: root on a plain host and port. */
 const Ssh = Type.Object({
   host: Type.String({ pattern: '^[.a-zA-Z0-9:][-.a-zA-Z0-9:]*$' }),
@@ -95,7 +97,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       const address = server.address(),
         pairing_secret = randomBytes(32).toString('base64url');
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      if (!address || typeof address === 'string') throw Error('Cannot reserve a tunnel port.');
+      if (!address || typeof address === 'string')
+        throw new SeedError('Cannot reserve a tunnel port.');
       writeFileSync(file, JSON.stringify({ port: address.port, pairing_secret }), {
         mode: 0o600,
         flag: 'wx',
@@ -109,7 +112,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     };
   }
   protected connection(w: RentalRecord): Promise<WorkerConnection> {
-    if (this.closing || this.retired.has(w.id)) throw Error('Worker connection is stopping.');
+    if (this.closing || this.retired.has(w.id))
+      throw new SeedError('Worker connection is stopping.');
     const pending = this.connecting.get(w.id);
     if (pending) return pending;
     const task = this.connect(w).finally(() => this.connecting.delete(w.id));
@@ -131,7 +135,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   }
   private async connect(w: RentalRecord) {
     const ssh = w.resource?.ssh;
-    if (!matches(Ssh, ssh)) throw Error('Worker SSH is not ready.');
+    if (!matches(Ssh, ssh)) throw new SeedError('Worker SSH is not ready.');
     const session = this.session(w, ssh);
     if (session.error) throw poolError('ssh_failed', session.error, false);
     if (!session.ready) {
@@ -145,9 +149,10 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       } catch (cause) {
         if (Date.now() - session.startedAt < 30000)
           throw new WorkerStarting('SSH tunnel is connecting.', { cause });
-        throw Error('SSH tunnel did not become reachable.', { cause });
+        throw new SeedError('SSH tunnel did not become reachable.', { cause });
       }
-      if (response.status !== 401 && response.status !== 200) throw Error('Worker is starting.');
+      if (response.status !== 401 && response.status !== 200)
+        throw new SeedError('Worker is starting.');
       if (session.connection.connected) await session.connection.reconnect();
       else await pairThrough(session, bootstrap(this.paths, w.id).pairing_secret);
       session.ready = true;
@@ -156,7 +161,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
     if (this.closing || this.retired.has(w.id)) {
       session.child.kill();
       this.sessions.delete(w.id);
-      throw Error('Worker connection is stopping.');
+      throw new SeedError('Worker connection is stopping.');
     }
     return session.connection;
   }
@@ -190,7 +195,11 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
         operation: 'preparation.failed',
         ...rental(w),
         level: 'error',
-        data: { error: prep.error, files: prep.files?.filter((f) => f.error), capabilities },
+        data: {
+          error: health.preparation.error,
+          failed_files: health.preparation.files.filter((f) => f.error).length,
+          ready: capabilities?.ready,
+        },
       });
     return health;
   }
@@ -259,8 +268,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   }
   async fallbackBaseModels(w: RentalRecord) {
     if (w.adapters_frozen || w.ready || w.current_job_id || w.quit_mode === 'now')
-      throw Error('Base models can only be transferred before this worker becomes ready.');
-    if (this.transfers.has(w.id)) throw Error('A base model transfer is already running.');
+      throw new SeedError('Base models can only be transferred before this worker becomes ready.');
+    if (this.transfers.has(w.id)) throw new SeedError('A base model transfer is already running.');
     const controller = new AbortController();
     this.transfers.set(w.id, controller);
     try {
@@ -287,7 +296,8 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
   }
   async reconnect(w: RentalRecord) {
     this.connectionStarted.delete(w.id);
-    if (this.closing || this.retired.has(w.id)) throw Error('Worker connection is stopping.');
+    if (this.closing || this.retired.has(w.id))
+      throw new SeedError('Worker connection is stopping.');
     const session = this.sessions.get(w.id);
     if (session) {
       // An SSH process can stay alive with a stalled forwarding channel.

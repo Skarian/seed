@@ -102,3 +102,18 @@ it('loads the shared base guide before the mode guide', () => {
   expect(system.indexOf('Current application rules')).toBeGreaterThan(mode);
   expect(system).toContain('Feedback is direction, not prompt text.');
 });
+
+it('keeps the pinned MiniMax guide intact and scoped to edits', () => {
+  const paths = fixture();
+  initializeChatPrompts(paths);
+  const guide = readFileSync('prompting/image-to-image.md', 'utf8');
+  expect(hash(guide.split('\n# Seed application rules')[0] ?? '')).toBe(
+    'c5695dbfc07a9e65555cef67d92467c613371cc2039b96f057022246a30a57b2',
+  );
+  const edit = chatPromptSnapshot(paths, 'sfw', 'image-to-image');
+  expect(edit.system).toContain('Put only the finished description');
+  expect(edit.system).toContain('[[input_handle]]');
+  expect(chatPromptSnapshot(paths, 'sfw', 'text-to-image').system).not.toContain(
+    'expanded_caption',
+  );
+});

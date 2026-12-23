@@ -1,6 +1,8 @@
+import { SeedError } from '../../shared/client-failure.ts';
 import Database from 'better-sqlite3';
 import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const damaged = '{"state":"damaged"}';
 /**
@@ -153,8 +155,17 @@ function retireLegacyRecords(db: Database.Database, dataDirectory: string) {
 export const cancelIntent = (db: Database.Database, id: string) =>
   Boolean(db.prepare('SELECT id FROM job_cancel_intents WHERE id=?').get(id));
 
-export function openDatabase(dataDirectory: string) {
-  const db = new Database(path.join(dataDirectory, 'studio.sqlite'));
+export function openDatabase(dataDirectory: string, { readonly = false } = {}) {
+  const file = path.join(dataDirectory, 'studio.sqlite');
+  if (readonly) {
+    // A stopped WAL database would create sidecars even on a read-only connection.
+    // Never ignore an existing WAL or rebuild a missing shared index in the profile.
+    if (!existsSync(file + '-wal'))
+      return new Database(pathToFileURL(file).href + '?immutable=1', { readonly });
+    if (!existsSync(file + '-shm')) throw new SeedError('Missing WAL index.');
+    return new Database(file, { readonly });
+  }
+  const db = new Database(file);
   try {
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = FULL');
@@ -179,7 +190,9 @@ export function openDatabase(dataDirectory: string) {
         db.exec(schema);
         record(11);
       } else if (current < 10 || current > 11)
-        throw Error('This database belongs to another Seed schema. Use a fresh data directory.');
+        throw new SeedError(
+          'This database belongs to another Seed schema. Use a fresh data directory.',
+        );
       return current || 11;
     })();
     if (version === 10) {

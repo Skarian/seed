@@ -1,4 +1,5 @@
-import { LoadMore } from './library.js';
+import { MAX_EDIT_IMAGES } from '../shared/workflows.js';
+import { LoadMore } from './library-selection.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import type { LibraryAsset } from '../shared/contracts/library.js';
@@ -210,7 +211,6 @@ function NotesDialog({ inputs }: { inputs: Inputs }) {
   return (
     <Dialog
       title="Describe assets"
-      description="Add an optional note to help Seed understand each file."
       onClose={() => !busy && inputs.dismissNotes()}
       footer={
         <Button variant="primary" disabled={busy || !ready} onClick={() => void submit()}>
@@ -283,13 +283,13 @@ function GalleryPicker(props: {
   useEffect(() => {
     if (mode !== opened) onClose();
   }, [mode, opened, onClose]);
-  const max = images ? 10 : 12;
+  const max = images ? MAX_EDIT_IMAGES : 12;
   const chosen = [...existing, ...selected];
   const full = (asset: LibraryAsset) =>
     existing.some((item) => item.asset_id === asset.id) ||
     chosen.length >= max ||
     chosen.filter((item) => item.kind === asset.kind).length >=
-      (images ? 10 : asset.kind === 'image' ? 9 : 3);
+      (images ? MAX_EDIT_IMAGES : asset.kind === 'image' ? 9 : 3);
   const select = () => {
     setSaving(true);
     setError('');
@@ -302,7 +302,7 @@ function GalleryPicker(props: {
     <Dialog
       title="Choose from gallery"
       size="lg"
-      description={`${selected.length} selected${existing.length ? ` · ${existing.length} already added` : ''}, up to ${max}. ${images ? 'One source image and up to 9 optional reference images.' : 'Up to 9 images, 3 videos and 3 audio files; 12 combined, including video soundtracks.'}`}
+      description={`${selected.length} selected${existing.length ? ` · ${existing.length} already added` : ''}, up to ${max}. ${images ? `One source image and up to ${MAX_EDIT_IMAGES - 1} optional reference images.` : 'Up to 9 images, 3 videos and 3 audio files; 12 combined, including video soundtracks.'}`}
       onClose={() => !saving && onClose()}
       footer={
         <>

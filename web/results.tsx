@@ -7,7 +7,7 @@ import { isVideoWorkflow } from '../shared/workflows.js';
 import { useJobs } from './api.js';
 import { plural } from './format.js';
 import { JobDetails } from './job-details.js';
-import { OutputTile } from './jobs.js';
+import { OutputTile, requestJobState } from './jobs.js';
 import { OutputPreview } from './preview.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
@@ -21,59 +21,87 @@ const media = (workflow: WorkflowId, count: number) =>
 const saved = (job: JobRecord) => job.state === 'completed' && job.outputs.length > 0;
 
 /** Toasts shown for generations: they belong to the mode they were made in. */
-const shown = new Set<string>();
 const notified = new Map<string, string>();
-useStore.subscribe((state, previous) => {
-  if (state.alternate === previous.alternate) return;
-  shown.forEach((id) => toast.dismiss(id));
-  shown.clear();
-});
-function notify(records: JobRecord[], workflow: WorkflowId, id: string) {
+export function jobIssues(records: JobRecord[]) {
+  const issues = records.filter(jobNeedsAttention);
+  const failed = issues.filter((job) => requestJobState(job) === 'failed');
+  return {
+    first: failed[0] ?? issues[0],
+    failed: failed.length,
+    waiting: issues.length - failed.length,
+  };
+}
+function notify(
+  records: JobRecord[],
+  workflow: WorkflowId,
+  id: string,
+  view: (id: string) => void,
+) {
+  const { first, failed, waiting } = jobIssues(records);
   const done = records.filter(saved).length;
-  const failed = records.filter(jobNeedsAttention).length;
-  const options = { id, duration: 5000 };
-  shown.add(id);
-  if (done === records.length) toast.success(`${media(workflow, done)} saved to Library`, options);
-  else if (done)
-    toast(
-      `${done} of ${records.length} saved to Library${failed ? ` · ${failed} need attention` : ''}`,
-      options,
-    );
-  else if (failed)
-    toast.error('Generation needs attention. Check the request for details.', options);
-  else toast('Generation cancelled', options);
+  if (first) {
+    const count = failed || waiting;
+    const subject =
+      count === 1 ? (isVideoWorkflow(workflow) ? 'Video' : 'Image') : media(workflow, count);
+    const message = failed ? 'failed' : count === 1 ? 'needs attention' : 'need attention';
+    const summary = [
+      done && `${done} of ${records.length} saved`,
+      failed && `${failed} failed`,
+      waiting && `${waiting} need${waiting === 1 ? 's' : ''} attention`,
+    ].filter(Boolean);
+    const text = summary.length > 1 ? summary.join(' · ') : subject + ' ' + message;
+    return notifyIssue(id, text, () => view(first.id), !failed);
+  }
+  if (done) toast.success(media(workflow, done) + ' saved to Library', { id, duration: 5000 });
+  else toast('Generation cancelled', { id });
 }
 
 /** Follows only submissions made in this page session, so loading history never replays a
  *  toast. Each finished state toasts once, in the mode the request was made in; Generate stays
  *  mounted, so these appear on every page. */
 export function useFeedback(mode: Mode, visibleWorkflow: WorkflowId, active: boolean) {
+  const [details, setDetails] = useState<string>();
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const latest = submissions
     .filter((item) => item.workflow === visibleWorkflow && item.mode === mode)
     .at(-1);
-  const jobs = useJobs(active ? (latest?.ids ?? []) : []).data;
+  const { data: jobs = [] } = useJobs(active ? (latest?.ids ?? []) : []);
+  const selected = jobs.find((job) => job.id === details && job.request.mode === mode);
   useEffect(() => {
     for (const { ids, workflow, mode: made } of submissions) {
-      const records = (jobs ?? []).filter((job) => ids.includes(job.id));
+      const records = jobs.filter((job) => ids.includes(job.id));
       if (records.length < ids.length || records.some(jobActive)) continue;
       const id = `generation-${ids[0]}`;
-      const signature = records.map((job) => `${jobState(job)}:${job.outputs.length}`).join();
+      const signature = records.map(jobState).join();
       if (notified.get(id) === signature) continue;
       notified.set(id, signature);
-      if (made === mode) notify(records, workflow, id);
+      if (made !== mode) continue;
+      if (
+        (active && latest?.ids === ids) ||
+        useStore.getState().activityOpen ||
+        (selected && ids.includes(selected.id))
+      )
+        toast.dismiss(id);
+      else notify(records, workflow, id, setDetails);
     }
-  }, [jobs, submissions, mode]);
+  }, [jobs, submissions, mode, active, latest, selected]);
   return {
-    jobs: jobs ?? [],
+    setDetails,
+    dialog: selected && (
+      <JobDetails
+        initial={selected.id}
+        jobs={jobs.filter((job) => job.submission_id === selected.submission_id)}
+        onClose={() => setDetails(undefined)}
+      />
+    ),
     submitted: (records: JobRecord[], workflow: WorkflowId, made: Mode) => {
       const ids = records.map((job) => job.id);
       setSubmissions((list) => [...list, { ids, workflow, mode: made }]);
       const id = `generation-${ids[0]}`;
-      shown.add(id);
-      toast.success(`Request submitted · ${media(workflow, ids.length)}`, { id, duration: 3500 });
+      notified.set(id, '');
+      toast(`Request submitted · ${media(workflow, ids.length)}`, { id, duration: 3500 });
     },
-    latest: latest?.ids.flatMap((id) => jobs?.find((job) => job.id === id) ?? []) ?? [],
+    latest: latest?.ids.flatMap((id) => jobs.find((job) => job.id === id) ?? []) ?? [],
   };
 }
 
@@ -89,27 +117,30 @@ function status(jobs: JobRecord[], workflow: WorkflowId) {
     ]
       .filter(Boolean)
       .join(' · ');
+  const { first, failed } = jobIssues(jobs);
+  if (first)
+    return failed ? (
+      <span className="text-danger">Failed</span>
+    ) : (
+      <span className="text-warn">Needs attention</span>
+    );
   if (done) return `${media(workflow, done)} saved to Library`;
-  return jobs.some(jobNeedsAttention) ? 'Generation needs attention' : 'Generation cancelled';
+  return jobs.some((job) => job.state === 'completed') ? 'Output deleted' : 'Generation cancelled';
 }
 
 const shapes = { '16:9': 'aspect-video', '9:16': 'aspect-[9/16]', source: 'aspect-square' };
 /** The latest submission for this workflow and mode, one tile per output. */
-export function Results(props: { latest: JobRecord[]; all: JobRecord[]; workflow: WorkflowId }) {
-  const { latest, workflow } = props;
+export function Results(props: {
+  latest: JobRecord[];
+  setDetails: (id: string) => void;
+  workflow: WorkflowId;
+}) {
+  const { latest, workflow, setDetails } = props;
   const [preview, setPreview] = useState<string>();
-  const [details, setDetails] = useState<string>();
   const video = isVideoWorkflow(workflow);
-  if (!latest.length)
-    return (
-      <Empty icon={icons.generate} title="Nothing created yet">
-        Your next {video ? 'videos' : 'images'} appear here as they finish. Every one is also saved
-        to your Library.
-      </Empty>
-    );
+  if (!latest.length) return <Empty icon={icons.generate} title="Nothing created yet" />;
   const active = latest.some(jobActive);
-  const issue = latest.find(jobNeedsAttention) ?? latest.find(jobActive);
-  const selected = props.all.find((job) => job.id === details);
+  const issue = jobIssues(latest).first ?? latest.find(jobActive);
   const aspect = latest[0]?.request.output.aspect ?? '16:9';
   return (
     <section aria-label="Latest generation" className="grid gap-4">
@@ -151,13 +182,28 @@ export function Results(props: { latest: JobRecord[]; all: JobRecord[]; workflow
       {preview && (
         <OutputPreview jobs={latest} initial={preview} onClose={() => setPreview(undefined)} />
       )}
-      {selected && (
-        <JobDetails
-          initial={selected.id}
-          jobs={props.all.filter((job) => job.submission_id === selected.submission_id)}
-          onClose={() => setDetails(undefined)}
-        />
-      )}
     </section>
+  );
+}
+export function notifyIssue(id: string, message: string, view: () => void, attention = false) {
+  const report = attention ? toast : toast.error;
+  const open = () => {
+    toast.dismiss(id);
+    view();
+  };
+  report(
+    <span className="flex items-center gap-4">
+      <span>{message}</span>
+      <Button size="sm" onClick={open}>
+        View
+      </Button>
+    </span>,
+    {
+      id,
+      duration: 6000,
+      icon: attention ? (
+        <span className="rounded-full bg-warn-soft p-1 text-warn">{icons.info}</span>
+      ) : undefined,
+    },
   );
 }

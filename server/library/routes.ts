@@ -9,7 +9,7 @@ import { IdParams, Mode, ModeQuery } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/library.js';
 import { conflict, errorMessage, fail } from '../core/http.js';
 import { errorCode, type StudioPaths } from '../core/storage.js';
-import { removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
+import { bulkDeletion, removeAssetCaches, type CacheJobs, type CachedJob } from './cache.js';
 import { pickFrame } from './frames.js';
 import { assetFile, orientedSize, probe, type Media } from './media.js';
 import {
@@ -30,6 +30,7 @@ export type LibraryJobs = CacheJobs & {
   save(job: CachedJob): void;
 };
 type Id = { Params: IdParams };
+const assetRoute = { config: { resource: 'assets' } } as const;
 
 export function listAssets(
   db: Database.Database,
@@ -37,11 +38,11 @@ export function listAssets(
   limit = 50,
   mode?: Mode,
   kind?: string,
-  filters: { favorites?: boolean; collection_id?: string } = {},
+  filters: { agents?: boolean; favorites?: boolean; collection_id?: string } = {},
 ): api.LibraryAsset[] {
   const rows = db
     .prepare<[Record<string, unknown>], Omit<api.LibraryAsset, 'favorite'> & { favorite: number }>(
-      librarySql('*', mode, filters.favorites, cursor),
+      librarySql('*', mode, filters.favorites, filters.agents, cursor),
     )
     .all({
       mode: mode ?? null,
@@ -78,7 +79,7 @@ function registerAssetLists(
     async (request): Promise<api.LibraryPage> => {
       const query = request.query;
       const limit = query.limit ?? 50;
-      const items = listAssets(db, query.cursor ?? '', limit + 1, query.mode, query.kind, query);
+      const items = listAssets(db, query.cursor ?? '', limit + 1, request.mode, query.kind, query);
       const page = items.slice(0, limit);
       for (const asset of page) {
         if (asset.kind === 'audio' || (asset.width && asset.height)) continue;
@@ -113,9 +114,9 @@ function registerAssetLists(
   app.get<{ Querystring: api.LibraryQuery }>(
     '/api/v1/assets/count',
     { schema: { querystring: api.LibraryQuery } },
-    ({ query }) =>
-      db.prepare(librarySql('count(*) AS count', query.mode, query.favorites)).get({
-        mode: query.mode ?? null,
+    ({ query, mode }) =>
+      db.prepare(librarySql('count(*) AS count', mode, query.favorites, query.agents)).get({
+        mode,
         kind: query.kind ?? null,
         favorites: Number(!!query.favorites),
         collection: query.collection_id ?? null,
@@ -127,12 +128,12 @@ function registerPreviews(app: FastifyInstance, db: Database.Database, previews:
   app.post<{ Body: api.PreviewBatch }>(
     '/api/v1/assets/previews',
     { schema: { body: api.PreviewBatch } },
-    async ({ body }) => {
+    async ({ body, mode }) => {
       const rows = db
-        .prepare<[string], { id: string; relative_path: string }>(
-          `SELECT id,relative_path FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND kind='image' AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
+        .prepare<[string, string], { id: string; relative_path: string }>(
+          `SELECT id,relative_path FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(${metadataSql()},'$.mode'),'sfw')=? AND kind IN ('image','video') AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
         )
-        .all(JSON.stringify(body.ids));
+        .all(JSON.stringify(body.ids), mode);
       const images: Record<string, string> = {};
       await Promise.all(
         rows.map(async (row) => {
@@ -149,22 +150,22 @@ function registerPreviews(app: FastifyInstance, db: Database.Database, previews:
   );
   app.get<Id & { Querystring: api.PreviewQuery }>(
     '/api/v1/assets/:id/preview',
-    { schema: { params: IdParams, querystring: api.PreviewQuery } },
+    { ...assetRoute, schema: { params: IdParams, querystring: api.PreviewQuery } },
     async (request, reply) => {
       const id = request.params.id;
       const row = db
-        .prepare<[string], { relative_path: string; sha256: unknown }>(
-          `SELECT relative_path, json_extract(${metadataSql()},'$.sha256') AS sha256 FROM assets WHERE id=? AND kind='image' AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
+        .prepare<[string], { relative_path: string; kind: 'image' | 'video'; sha256: unknown }>(
+          `SELECT relative_path,kind, json_extract(${metadataSql()},'$.sha256') AS sha256 FROM assets WHERE id=? AND kind IN ('image','video') AND COALESCE(json_extract(${metadataSql()},'$.state'),'ready')='ready'`,
         )
         .get(id);
-      if (!row) return fail(reply, 404, 'not_found', 'Image not found.');
+      if (!row) return fail(reply, 404, 'not_found', 'Preview not found.');
       // A ready original is never rewritten and ids are never reused, so a preview URL is content-stable.
-      const size = request.query.size === '1280' ? 1280 : 384,
+      const size = row.kind === 'image' && request.query.size === '1280' ? 1280 : 384,
         etag = `"${typeof row.sha256 === 'string' ? row.sha256 : id}-${size}"`;
       reply.header('Cache-Control', 'private, max-age=31536000, immutable').header('ETag', etag);
       if (request.headers['if-none-match'] === etag) return reply.code(304).send();
       try {
-        const file = await previews.get(id, row.relative_path, size);
+        const file = await previews.get(id, row.relative_path, size, row.kind);
         return reply.type('image/webp').send(createReadStream(file));
       } catch {
         reply.header('Cache-Control', 'no-store').removeHeader('ETag');
@@ -178,25 +179,30 @@ export function registerLibrary(
   db: Database.Database,
   paths: StudioPaths,
   media: Media,
-  previews: Previews,
   jobs: LibraryJobs,
-  sweepCaches: () => void,
+  sweepCaches: () => Promise<unknown>,
+  cleanupFailed: (code: string) => void,
 ) {
+  const { previews } = media;
   media.register(app);
   registerAssetLists(app, db, media, paths.data);
-  registerSelections(app, db);
+  registerSelections(
+    app,
+    db,
+    bulkDeletion(app, db, paths, jobs, previews, sweepCaches, cleanupFailed),
+  );
   registerPreviews(app, db, previews);
   app.post<Id & { Body: api.FrameBody }>(
     '/api/v1/assets/:id/frames',
-    { schema: { params: IdParams, body: api.FrameBody } },
+    { ...assetRoute, schema: { params: IdParams, body: api.FrameBody } },
     (request, reply) =>
       jobs.serialize(() =>
         conflict(reply, 'frame_save_failed', () =>
-          pickFrame(db, paths, request.params.id, request.body.time_seconds),
+          pickFrame(db, media, request.params.id, request.body.time_seconds),
         ),
       ),
   );
-  app.delete<Id>('/api/v1/assets/:id', (request, reply) =>
+  app.delete<Id>('/api/v1/assets/:id', assetRoute, (request, reply) =>
     jobs.serialize(() => deleteAsset(request.params.id, reply)),
   );
   function deleteAsset(id: string, reply: FastifyReply) {
@@ -217,7 +223,7 @@ export function registerLibrary(
     )
       return fail(reply, 409, 'invalid_asset', 'Cannot delete this file location.');
     const failed = (message: string) => fail(reply, 409, 'delete_failed', message);
-    return previews.withDeletion([id], () => {
+    return previews.withDeletion([id], async () => {
       try {
         removeAssetCaches(db, paths, jobs, [id]);
       } catch {
@@ -232,17 +238,18 @@ export function registerLibrary(
       }
       db.transaction(() => {
         db.prepare('DELETE FROM assets WHERE id=?').run(id);
+        db.prepare('DELETE FROM asset_notes WHERE id=?').run(id);
         for (const job of owners) {
           job.deleted_outputs = [...(job.deleted_outputs ?? []), id];
           job.outputs = job.outputs.filter((output) => output !== id);
           jobs.save(job);
         }
       })();
-      sweepCaches();
+      await sweepCaches();
       return reply.code(204).send();
     });
   }
-  app.get<Id>('/api/v1/assets/:id/content', (request, reply) => {
+  app.get<Id>('/api/v1/assets/:id/content', assetRoute, (request, reply) => {
     let row;
     try {
       row = media.get(request.params.id);
@@ -290,14 +297,14 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
     db.prepare<[string], api.AssetNote>('SELECT note,revision FROM asset_notes WHERE id=?').get(id);
   const missing = (reply: FastifyReply) =>
     reply.code(404).send({ error: { message: 'Media not found.' } });
-  app.get<Id>('/api/v1/notes/:id', (request, reply) =>
+  app.get<Id>('/api/v1/notes/:id', assetRoute, (request, reply) =>
     assetExists(request.params.id)
       ? (readNote(request.params.id) ?? { note: '', revision: 0 })
       : missing(reply),
   );
   app.put<Id & { Body: api.NoteBody }>(
     '/api/v1/notes/:id',
-    { schema: { params: IdParams, body: api.NoteBody } },
+    { ...assetRoute, schema: { params: IdParams, body: api.NoteBody } },
     (request, reply) => {
       const { id } = request.params,
         body = request.body;
@@ -329,7 +336,7 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
   app.get<{ Querystring: ModeQuery }>(
     '/api/v1/collections',
     { schema: { querystring: ModeQuery } },
-    organized((request) => ({ items: collections(db, request.query.mode ?? 'sfw') })),
+    organized((request) => ({ items: collections(db, request.mode) })),
   );
   app.post<{ Body: api.NewCollection }>(
     '/api/v1/collections',
@@ -348,7 +355,10 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
   );
   app.patch<Id & { Body: api.CollectionRename }>(
     '/api/v1/collections/:id',
-    { schema: { params: IdParams, body: api.CollectionRename } },
+    {
+      config: { resource: 'collections' },
+      schema: { params: IdParams, body: api.CollectionRename },
+    },
     organized((request) => {
       const id = request.params.id,
         current = collection(db, id);
@@ -359,17 +369,22 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
       return collection(db, id);
     }),
   );
-  app.delete<Id>('/api/v1/collections/:id', (request, reply) => {
-    db.prepare('DELETE FROM collections WHERE id=?').run(request.params.id);
-    return reply.code(204).send();
-  });
+  app.delete<Id>(
+    '/api/v1/collections/:id',
+    { config: { resource: 'collections' } },
+    (request, reply) => {
+      db.prepare('DELETE FROM collections WHERE id=?').run(request.params.id);
+      return reply.code(204).send();
+    },
+  );
   app.get<Id>(
     '/api/v1/assets/:id/organization',
+    assetRoute,
     organized((request) => assetOrganization(db, request.params.id)),
   );
   app.put<Id & { Body: api.FavoriteBody }>(
     '/api/v1/assets/:id/favorite',
-    { schema: { params: IdParams, body: api.FavoriteBody } },
+    { ...assetRoute, schema: { params: IdParams, body: api.FavoriteBody } },
     organized((request) => {
       const { id } = request.params,
         { favorite } = request.body;
@@ -381,17 +396,10 @@ function registerNotes(app: FastifyInstance, db: Database.Database) {
   );
   app.put<{ Params: api.MembershipParams; Body: api.MembershipBody }>(
     '/api/v1/assets/:id/collections/:collectionId',
-    { schema: { params: api.MembershipParams, body: api.MembershipBody } },
+    { ...assetRoute, schema: { params: api.MembershipParams, body: api.MembershipBody } },
     organized((request) => {
-      const { id, collectionId } = request.params,
-        item = assetOrganization(db, id),
-        target = collection(db, collectionId);
-      if (item.mode !== target.mode)
-        throw new OrganizationError(
-          409,
-          'collection_mode_mismatch',
-          'This file cannot be added to this collection.',
-        );
+      const { id, collectionId } = request.params;
+      assetOrganization(db, id);
       db.prepare(
         request.body.included
           ? 'INSERT OR IGNORE INTO collection_assets VALUES (?,?)'

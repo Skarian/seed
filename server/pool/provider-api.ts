@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
 import { Type, type Static, type TSchema } from 'typebox';
 import { hardwareProfile } from '../../shared/hardware.js';
@@ -23,6 +24,25 @@ export const Rejected = Type.Object({ success: Type.Literal(false) });
 export const Numeric = Type.Union([Type.Number(), Type.String()]);
 /** A field Seed reads only when it has the expected type, so an odd value never drops an entry. */
 export const Loose = Type.Optional(Type.Unknown());
+export function startupStage(message?: string | null): RentalResource['startup_stage'] {
+  const text = message?.slice(0, 4096) ?? '';
+  if (/retrying|retry in \d/i.test(text)) return 'retrying_container';
+  if (/verifying checksum|extracting|unpacking/i.test(text)) return 'verifying_container';
+  if (/downloading|pulling (?:fs layer|image|container)/i.test(text))
+    return 'downloading_container';
+  return undefined;
+}
+export function startupWarning(message: string) {
+  const text = message.replace(/\b(?:0|no)\s+(?:failed|failures?|errors?)\b/gi, '');
+  if (/denied|unauthorized/i.test(text))
+    return 'Container access denied. Check registry credentials.';
+  if (/no space left|disk full/i.test(text)) return 'Container storage is full.';
+  if (/timeout|timed out/i.test(text)) return 'Container startup timed out.';
+  if (/retrying|retry in \d/i.test(text)) return 'Retrying container startup.';
+  if (/\b(?:error|failed|failure)\b/i.test(text))
+    return 'The provider reported a container startup problem.';
+  return undefined;
+}
 const StartupMessage = Type.Object({ instances: Type.Object({ status_msg: Type.String() }) });
 
 /** Entries that match the schema. A malformed entry is skipped like an unavailable one. */
@@ -33,10 +53,12 @@ function decode(text: string): { payload: unknown; malformed: boolean } {
   try {
     return { payload: text ? JSON.parse(text) : {}, malformed: false };
   } catch {
-    return { payload: { unparsed_text: text }, malformed: true };
+    return { payload: null, malformed: true };
   }
 }
-function failure(provider: Provider, status: number, payload: unknown, retry: string | null) {
+function failure(provider: Provider, response: Response, payload: unknown, retry: string | null) {
+  if (response.ok && !matches(Rejected, payload)) return undefined;
+  const { status } = response;
   const error = providerFailure(status, provider, payload);
   const delay = retryAfter(retry);
   if (status === 429)
@@ -57,7 +79,7 @@ export function providerApi(
     diagnostics?.registerSecret(key);
     const exchange_id = diagnosticId(),
       started = Date.now(),
-      [routePath, query] = route.split('?'),
+      [routePath] = route.split('?'),
       operation = method + ' ' + routePath;
     let status: number | undefined;
     try {
@@ -72,38 +94,35 @@ export function providerApi(
       const text = await boundedText(response, response.ok ? 4 * 1024 * 1024 : 64 * 1024),
         retry = response.headers.get('retry-after');
       const { payload, malformed } = decode(text);
-      if (
-        matches(StartupMessage, payload) &&
-        /retrying|error|failed|denied|timeout|timed out/i.test(payload.instances.status_msg)
-      )
+      const warning =
+        matches(StartupMessage, payload) && startupWarning(payload.instances.status_msg);
+      if (warning)
         diagnostics?.event({
           category: 'provider',
           provider,
           operation: 'container.startup_warning',
           level: 'warn',
-          data: { message: payload.instances.status_msg, exchange_id },
+          data: { message: warning, exchange_id },
         });
+      const rejection = failure(provider, response, payload, retry);
       diagnostics?.event({
         category: 'provider',
         provider,
         operation,
-        level: response.ok && !matches(Rejected, payload) ? 'info' : 'warn',
+        level: rejection ? 'warn' : 'info',
         data: {
           exchange_id,
           status,
           duration_ms: Date.now() - started,
-          query,
-          request: body,
-          response: payload,
+          provider_request_id: response.headers.get('x-request-id')?.slice(0, 128),
+          message: rejection?.issue.message,
           response_bytes: Buffer.byteLength(text),
-          provider_request_id:
-            response.headers.get('x-request-id') ?? response.headers.get('request-id'),
-          retry_after: retry,
+          retry_after_ms: retryAfter(retry),
         },
       });
       if (status === 404 && method === 'GET') return null;
-      if (!response.ok) throw failure(provider, status, payload, retry);
-      if (malformed) throw Error('Provider returned malformed JSON.');
+      if (!response.ok && rejection) throw rejection;
+      if (malformed) throw new SeedError('Provider returned malformed JSON.');
       return payload;
     } catch (error) {
       diagnostics?.event({
@@ -111,7 +130,12 @@ export function providerApi(
         provider,
         operation,
         level: 'error',
-        data: { exchange_id, status, duration_ms: Date.now() - started, error },
+        data: {
+          exchange_id,
+          status,
+          duration_ms: Date.now() - started,
+          error: error instanceof Error ? error : 'Unknown',
+        },
       });
       throw error;
     }
@@ -119,7 +143,7 @@ export function providerApi(
   return async (route, schema, { method = 'GET', body, key = stored(), invalid } = {}) => {
     const reply = await exchange(route, method, body, key);
     if (!matches(schema, reply))
-      throw Error(invalid ?? 'The provider returned an unexpected response.');
+      throw new SeedError(invalid ?? 'The provider returned an unexpected response.');
     return reply;
   };
 }
@@ -216,19 +240,19 @@ export const fits = (role: WorkerClass, gpu: string, vram: number, ram = Infinit
   ram >= requiredRam(role, gpu);
 export function verifiedResource(w: RentalRecord, resource: RentalResource) {
   if (w.resource && resource.id !== w.resource.id)
-    throw Error('The provider returned a different resource than the recorded rental.');
+    throw new SeedError('The provider returned a different resource than the recorded rental.');
   return resource;
 }
 /** Finds the one rental a launch created, by the label Seed gave it. */
 export function launched<T>(found: T[], noun: string, resource: (p: T) => RentalResource) {
   const [only, ...others] = found;
-  if (others.length) throw Error(`More than one ${noun} matches this launch.`);
+  if (others.length) throw new SeedError(`More than one ${noun} matches this launch.`);
   return only === undefined ? null : resource(only);
 }
 /** A replacement key must still see every active or uncertain rental. */
 export function ownsAll(workers: RentalRecord[], listed: (id: string) => boolean) {
   if (workers.some((w) => !w.resource || !listed(w.resource.id)))
-    throw Error(
+    throw new SeedError(
       'The replacement key cannot verify every active or uncertain rental. Keep the current key until those workers are resolved.',
     );
 }

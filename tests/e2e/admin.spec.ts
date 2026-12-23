@@ -29,7 +29,7 @@ test.describe('without keys', () => {
 test('import a Civitai LoRA, edit it and delete it', async ({ page }) => {
   await page.goto('/admin?section=loras');
   await expect(page.getByText('No LoRAs yet')).toBeVisible();
-  await page.getByRole('button', { name: 'Add your first LoRA' }).click();
+  await page.getByRole('button', { name: 'Add LoRA' }).click();
 
   await page.getByLabel('Civitai URL').fill('https://civitai.com/models/7');
   await page.getByRole('button', { name: 'Look up' }).click();
@@ -49,7 +49,7 @@ test('import a Civitai LoRA, edit it and delete it', async ({ page }) => {
   await page.getByLabel(/Description/).fill('Muted tones for quiet scenes. Use 0.6.');
   await page.getByLabel('Default strength').fill('0.6');
   await page.getByRole('button', { name: 'Apply' }).click();
-  await expect(page.getByText('LoRA request submitted')).toBeVisible();
+  await expect(page.getByText('LoRA import started')).toBeVisible();
 
   const card = page.locator('article').filter({ hasText: 'Tonal study' });
   await expect(card).toBeVisible({ timeout: 15_000 });
@@ -57,6 +57,7 @@ test('import a Civitai LoRA, edit it and delete it', async ({ page }) => {
   await card.getByRole('button', { name: 'Edit' }).click();
   await card.getByLabel('Enabled for Generate and Chat').uncheck();
   await card.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByText('LoRA update started')).toBeVisible();
   await expect(card.getByText('Disabled', { exact: true })).toBeVisible({ timeout: 15_000 });
 
   await card.getByRole('button', { name: 'Delete' }).click();
@@ -75,11 +76,11 @@ test('set and remove a remote address', async ({ page }) => {
 
   await address.fill('https://seed.example.com');
   await page.getByRole('button', { name: 'Save address' }).click();
-  await expect(page.getByText('Address saved. No restart needed.')).toBeVisible();
+  await expect(page.getByText('Address saved.')).toBeVisible();
   await page.reload();
   await expect(page.getByLabel('Remote URL')).toHaveValue('https://seed.example.com');
   await page.getByRole('button', { name: 'Remove address' }).click();
-  await expect(page.getByText('Address removed.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Address removed.')).toBeVisible();
 });
 
 test('Access recovers from a failed read and keeps a typed address when a save fails', async ({
@@ -142,7 +143,7 @@ test('Access recovers from a failed read and keeps a typed address when a save f
   await address.fill('https://seed.example.com');
   await expect(page.getByRole('alert')).toBeHidden();
   await page.getByRole('button', { name: 'Save address' }).click();
-  await expect(page.getByText('Address saved. No restart needed.')).toBeVisible();
+  await expect(page.getByText('Address saved.')).toBeVisible();
 });
 
 test('a failed LoRA delete says so, and an open Generate picker drops the deleted LoRA', async ({

@@ -308,3 +308,17 @@ it('removes catalog entries without deleting local binaries or unrelated entries
   expect(f.loras.all().map((l) => l.id)).toEqual(['other']);
   expect(readFileSync(binary, 'utf8')).toBe('keep');
 });
+
+it('keeps H3 Image adapters on the edit route even when video uses the same tensor layout', async () => {
+  const f = fixture();
+  f.version.baseModel = 'MiniMax H3 Image';
+  const input = { ...f.input, files: [{ file_id: 20, route: 'edit' }] };
+  await f.imports.add(input);
+  expect(f.loras.groups('sfw')).toMatchObject([{ family: 'h3image' }]);
+  expect(f.loras.manifestSources('image')).toMatchObject([{ route: 'edit' }]);
+  expect(f.loras.manifestSources('video')).toEqual([]);
+  await expect(f.imports.add(f.input)).rejects.toThrow('one file');
+  f.version.baseModel = 'MiniMax H3';
+  await expect(f.imports.add(input)).rejects.toThrow('one file');
+  await f.imports.close();
+});

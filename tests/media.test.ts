@@ -1,5 +1,7 @@
+import { tempStudio } from './fake-pool.js';
+import { Mode } from '../shared/contracts/common.js';
 import { it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, statSync, copyFileSync, readFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { Media, transcode, verifyMediaTools } from '../server/library/media.js';
 import { prepareReference } from '../server/library/prepare.js';
@@ -23,10 +25,9 @@ it('resumes a real tus upload and makes a verified original available', async ()
   const origin = 'http://127.0.0.1:4317';
   const headers = { Origin: origin, 'Tus-Resumable': '1.0.0' };
   try {
-    const image = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=',
-      'base64',
-    );
+    const image = await sharp({ create: { width: 1, height: 1, channels: 3, background: 'green' } })
+      .png()
+      .toBuffer();
     const metadata = Object.entries({
       kind: 'image',
       filename: 'test.png',
@@ -43,6 +44,12 @@ it('resumes a real tus upload and makes a verified original available', async ()
     const location = new URL(start.headers.get('location')!, origin).href;
     const content = origin + '/api/v1/assets/' + location.split('/').pop() + '/content';
     expect((await fetch(content)).status).toBe(409);
+    for (const mode of Mode.enum.filter((value) => value !== 'sfw')) {
+      for (const method of ['HEAD', 'DELETE'])
+        expect(
+          (await fetch(location, { method, headers: { ...headers, 'x-seed-mode': mode } })).status,
+        ).toBe(404);
+    }
     for (const [offset, chunk] of [
       [0, image.subarray(0, 32)],
       [32, image.subarray(32)],
@@ -67,6 +74,12 @@ it('resumes a real tus upload and makes a verified original available', async ()
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(asset).toMatchObject({ state: 'ready', kind: 'image', width: 1, height: 1 });
+    const preview = path.join(
+      resolvePaths(root).cache,
+      'previews',
+      location.split('/').pop() + '-384.webp',
+    );
+    expect((await sharp(readFileSync(preview)).metadata()).format).toBe('webp');
     expect(isRecord(asset) ? asset.sha256 : undefined).toMatch(/^[a-f0-9]{64}$/);
     expect((await fetch(content)).headers.get('content-type')).toBe('image/png');
     const cancelled = await fetch(origin + '/api/v1/uploads', {
@@ -173,19 +186,27 @@ it('routes anchors through FL and mixed conditioning through Ref', () => {
     references: [{ id: 'first', asset_id: 'asset', kind: 'image', role: 'last_frame' }],
   });
   expect(loraRoute(request)).toBe('fl');
-  request.references!.push({ id: 'ref', asset_id: 'second', kind: 'image', role: 'reference' });
-  expect(loraRoute(request)).toBe('ref');
-  expect(() => imageRequest({ ...request, prompt: 'Use <Picture 2>' })).toThrow(
-    'reference mention',
+  request.references?.unshift(
+    { id: 'start', asset_id: 'asset', kind: 'image', role: 'first_frame' },
+    { id: 'ref', asset_id: 'second', kind: 'image', role: 'reference' },
   );
+  expect(loraRoute(request)).toBe('ref');
+  expect(() =>
+    imageRequest({ ...request, prompt: 'From <Picture 1> through <Picture 2> to <Picture 3>' }),
+  ).toThrow('only the midpoint is <Picture 1>');
   expect(() => imageRequest({ ...request, prompt: 'Use [removed reference]' })).toThrow(
     'reference mention',
   );
-  expect(imageRequest({ ...request, prompt: 'Use <Picture 1>' }).references).toHaveLength(2);
   expect(
     imageRequest({
       ...request,
-      references: request.references!.slice(1),
+      prompt: 'From the first frame through <Picture 1> to the last frame',
+    }).references,
+  ).toHaveLength(3);
+  expect(
+    imageRequest({
+      ...request,
+      references: request.references?.slice(1, 2),
       prompt: 'Use <Picture 1>',
     }).prompt,
   ).toBe('Use <Picture 1>');
@@ -279,6 +300,26 @@ it('restores saved video metadata and prepares its soundtrack from the Library',
     );
     expect(prepared.audio_file).toBeTruthy();
     expect(media.get('video')?.metadata.has_audio).toBe(true);
+    for (const id of ['clip', 'blocked']) {
+      copyFileSync(file, path.join(media.directory, id));
+      db.prepare("INSERT INTO assets VALUES (?,'video',?,?,?,?)").run(
+        id,
+        id,
+        'media/originals/' + id,
+        JSON.stringify({ state: 'verifying', size: statSync(file).size }),
+        new Date().toISOString(),
+      );
+      const target = path.join(paths.cache, 'previews', id + '-384.webp');
+      if (id === 'blocked') mkdirSync(target + '.part', { recursive: true });
+      await media.scan();
+      expect(media.get(id)?.metadata.state).toBe('ready');
+    }
+    const preview = path.join(paths.cache, 'previews', 'clip-384.webp');
+    expect((await sharp(readFileSync(preview)).metadata()).format).toBe('webp');
+    expect(media.get('clip')?.metadata).toHaveProperty(
+      'dominant_color',
+      expect.stringMatching(/^rgb/),
+    );
   } finally {
     await media.close();
     db.close();
@@ -290,4 +331,62 @@ it('reports missing media executables before startup', async () => {
     'install scripts enabled',
   );
   await verifyMediaTools();
+});
+
+it('identifies invalid fields without echoing submitted text or file names', async () => {
+  const { root, paths } = tempStudio('private-http-');
+  const host = '127.0.0.1:4311';
+  const app = await createApp({ paths, port: 4311, webRoot: path.resolve('dist/web') });
+  try {
+    const marker = 'privateHttp7462';
+    const headers = { host, origin: 'http://' + host, 'idempotency-key': 'private-field-fixture' };
+    for (const [extra, field] of [
+      [{ note: marker.repeat(300) }, 'note'],
+      [{ loras: [{ name: marker }] }, 'LoRA'],
+    ] as const) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/jobs',
+        headers,
+        payload: {
+          workflow: 'text-to-image',
+          prompt: marker,
+          mode: 'sfw',
+          output: { aspect: '16:9', size: 'image-768' },
+          ...extra,
+        },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.body).toContain(field);
+      expect(response.body).not.toContain(marker);
+    }
+    const create = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/collections',
+        headers,
+        payload: { mode: 'sfw', name: marker },
+      });
+    expect((await create()).statusCode).toBe(201);
+    const duplicate = await create();
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.body).not.toContain(marker);
+    const upload = await app.inject({
+      method: 'POST',
+      url: '/api/v1/uploads',
+      headers: {
+        ...headers,
+        'tus-resumable': '1.0.0',
+        'upload-length': '1',
+        'upload-metadata': 'filename ' + Buffer.from(marker).toString('base64'),
+      },
+    });
+    expect(upload.statusCode).toBe(400);
+    expect(upload.body).not.toContain(marker);
+    expect(upload.body).toContain('Choose a supported media file.');
+    expect(JSON.stringify(app.seedDiagnostics.events())).not.toContain(marker);
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

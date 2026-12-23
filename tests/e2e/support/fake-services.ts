@@ -8,9 +8,9 @@ type ChatBody = {
 /** One assistant step: plain text, a create_request tool call with these arguments, a
  *  use_workflow call, or a reply that never comes, so the chat thinks until it is stopped. */
 export type ChatReply =
-  | { text: string; reasoning?: string }
-  | { request: Record<string, unknown> }
-  | { workflow: string }
+  | { text: string; reasoning?: string; wait?: Promise<void> }
+  | { request: Record<string, unknown>; wait?: Promise<void> }
+  | { workflow: string; wait?: Promise<void> }
   | 'until stopped';
 
 /** A one-tensor LoRA file in the given family's key layout. */
@@ -43,7 +43,7 @@ const file = (id: number, name: string, bytes: Buffer, url: string) => ({
   hashes: { SHA256: createHash('sha256').update(bytes).digest('hex') },
   downloadUrl: url,
 });
-/** Civitai versions: a Krea 2 LoRA, a two-file MiniMax H3 LoRA and an unsupported family. */
+/** Civitai versions: a Krea 2 LoRA, H3 video and image LoRAs and an unsupported family. */
 const versions = [
   {
     id: 10,
@@ -68,6 +68,15 @@ const versions = [
     ],
   },
   {
+    id: 12,
+    modelId: 8,
+    name: 'v1',
+    baseModel: 'MiniMax H3 Image',
+    model: { name: 'Watercolor study', type: 'LORA' },
+    trainedWords: ['watercolor'],
+    files: [file(20, 'edit.safetensors', h3[0]!, 'https://civitai.com/api/download/models/12')],
+  },
+  {
     id: 13,
     modelId: 7,
     name: 'v1',
@@ -83,7 +92,9 @@ export const providerFetch: typeof fetch = async (input) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.pathname.startsWith('/api/download/models/')) {
     const id = Number(url.pathname.split('/').at(-1));
-    return new Response(id === 11 ? h3[url.searchParams.get('fp') === 'fp32' ? 1 : 0] : krea);
+    return new Response(
+      id === 12 ? h3[0] : id === 11 ? h3[url.searchParams.get('fp') === 'fp32' ? 1 : 0] : krea,
+    );
   }
   if (url.hostname === 'civitai.com' && url.pathname.includes('/model-versions/')) {
     const id = Number(url.pathname.split('/').at(-1));
@@ -170,11 +181,12 @@ export function fakeChat() {
         if (!signal) throw Error('The fake chat expected an abort signal.');
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
+    if ('wait' in next) await next.wait;
     if ('text' in next) return sse({ reasoning: next.reasoning, content: next.text });
     const [name, args] =
       'workflow' in next
         ? ['use_workflow', { workflow: next.workflow }]
-        : ['create_request', next.request];
+        : [next.request.request_id ? 'edit_request' : 'create_request', next.request];
     return sse({
       tool_calls: [
         {

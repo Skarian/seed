@@ -1,27 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import {
-  requestMentionPattern,
-  type CardRepeatBody,
-  type ChatCard,
-  type ChatMessageBody,
-  type ChatSettings,
-  type ChatView,
+import type {
+  CardRepeatBody,
+  ChatCard,
+  ChatMessageBody,
+  ChatSettings,
+  ChatView,
 } from '../../shared/contracts/chat.js';
+import { revising } from '../../shared/contracts/chat.js';
 import type { Mode } from '../../shared/contracts/common.js';
 import type { StudioPaths } from '../core/storage.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
 import { cancelIntent } from '../core/db.js';
 import { seeds } from '../requests/workflows.js';
 import type { Jobs } from '../jobs/jobs.js';
 import { chatCredential } from './credentials.js';
 import {
+  addCard,
   allCards,
   assetIds,
   ChatStore,
   endRunning,
   latest,
-  moveGroup,
+  review,
   settle,
   now,
   openGroup,
@@ -32,13 +34,14 @@ import { ChatTurns } from './turn.js';
 
 const terminal = ['completed', 'failed', 'cancelled'];
 
+const waitForTurn = 'Wait for the current turn or request preparation to finish, then send again.';
 /** Chats: their messages, agent turns and the review of the requests the agent prepares. */
 export class Chats {
   private store: ChatStore;
   private db: Database.Database;
   private paths: StudioPaths;
   private jobs: Jobs;
-  private preparing = new Set<string>();
+  private preparing = new Map<string, Promise<void>>();
   private turns: ChatTurns;
   constructor(db: Database.Database, paths: StudioPaths, jobs: Jobs, transport?: typeof fetch) {
     this.store = new ChatStore(db, paths, jobs);
@@ -51,9 +54,6 @@ export class Chats {
   subscribe(id: string, listener: (update: ChatUpdate) => void) {
     return this.store.subscribe(id, listener);
   }
-  private activeJobs(chat: ChatView) {
-    return this.store.chatJobs(chat).filter((job) => !terminal.includes(job.state));
-  }
   private generating(jobs: ReturnType<ChatStore['chatJobs']>) {
     return jobs.some(
       (job) =>
@@ -65,12 +65,9 @@ export class Chats {
   private working(id: string) {
     return this.turns.running(id) || this.preparing.has(id);
   }
-  private busy(chat: ChatView) {
-    return this.working(chat.id) || this.generating(this.store.chatJobs(chat));
-  }
   private checkVersion(chat: ChatView, version: number) {
     if (chat.version !== version)
-      throw Error('Chat changed in another tab. Refresh and send again.');
+      throw new SeedError('Chat changed in another tab. Refresh and send again.');
   }
   private commit(chat: StoredChat) {
     chat.version++;
@@ -88,7 +85,10 @@ export class Chats {
     return {
       ...view,
       activity: this.activity(chat.id, jobs),
-      asset_manifest: this.store.contextAssets(chat),
+      asset_manifest: this.store.contextAssets(
+        chat,
+        chat.queued?.flatMap((m) => m.assets),
+      ),
       jobs: jobs.map((job) => this.jobs.publicJob(job)),
       accounting: [...runs.flatMap((run) => run.accounting), ...(chat.title_accounting ?? [])],
     };
@@ -134,7 +134,7 @@ export class Chats {
       title: 'New chat',
       version: 0,
       epoch: 0,
-      reasoning: true,
+      reasoning: false,
       messages: [],
       groups: [],
       assets: [],
@@ -149,73 +149,70 @@ export class Chats {
   settings(id: string, version: number, values: Omit<ChatSettings, 'version'>) {
     const chat = this.store.get(id);
     this.checkVersion(chat, version);
-    if (this.busy(chat)) throw Error('Stop this chat before changing its settings.');
     // The route schema bounds the title length.
     if (values.title !== undefined) {
-      if (!values.title.trim()) throw Error('Choose a title of 1–120 characters.');
+      if (!values.title.trim()) throw new SeedError('Choose a title of 1–120 characters.');
       chat.title = values.title.trim();
       chat.title_manual = true;
     }
     if (values.reasoning !== undefined) chat.reasoning = values.reasoning;
     return this.commit(chat);
   }
-  delete(id: string) {
-    const chat = this.store.get(id);
-    if (this.busy(chat)) throw Error('Stop generation before deleting this chat, then try again.');
-    if (this.activeJobs(chat).length)
-      throw Error(
-        'Remote cancellation or output saving is still pending. Check the worker status and try deletion after it settles.',
-      );
+  async delete(id: string) {
+    this.store.get(id);
     this.turns.abortTitle(id);
+    // Both the turn and an approved submission read the chat again before they finish.
+    while (this.working(id)) {
+      this.stop(id);
+      await Promise.all([this.turns.settled(id), this.preparing.get(id)]);
+    }
+    this.queue.clear(this.store.get(id));
     this.db.prepare('DELETE FROM chats WHERE id=?').run(id);
   }
   stop(id: string) {
-    this.turns.abortTitle(id);
     const chat = this.store.get(id);
+    if (chat.activity !== 'thinking') return this.details(chat);
     chat.epoch++;
-    chat.version++;
     chat.activity = 'idle';
     endRunning(chat, 'stopped', 'stopped');
-    for (const group of chat.groups) if (group.state !== 'released') moveGroup(group, 'stopped');
-    this.db.transaction(() => {
-      this.jobs.stopJobs(this.store.jobIds(chat));
-      this.store.save(chat);
-    })();
+    const group = openGroup(chat);
+    if (group) review(group);
     this.turns.abort(id);
+    return this.commit(chat);
+  }
+  get queue() {
+    return this.turns.queue;
+  }
+  removePending(id: string, message: string) {
+    this.queue.change(this.store.get(id), message);
     return this.view(id);
   }
-  send(id: string, input: ChatMessageBody) {
+  send(id: string, input?: ChatMessageBody) {
     const chat = this.store.get(id);
-    this.checkVersion(chat, input.version);
-    // Running jobs do not hold a message back: the user can still change the other requests.
-    if (this.working(id)) throw Error('This chat is busy. Stop it before sending another message.');
-    if (!input.text.trim() || input.text.length > 16000)
-      throw Error('Write a message of 1–16000 characters.');
+    if (input?.edit) {
+      const updated = this.queue.change(chat, input.edit.id, input);
+      return { ...this.view(id), updated };
+    }
+    if (input) this.checkVersion(chat, input.version);
+    else if (this.turns.running(id) || !chat.queued?.length) return this.details(chat);
     const key = chatCredential(this.paths);
-    if (!key) throw Error('Add your OpenRouter key in Admin → Credentials.');
+    if (!key) throw new SeedError('Add your OpenRouter key in Admin → Credentials.');
     this.store.collectOutputs(chat);
-    this.store.assertAssets(chat, input.assets);
-    for (const asset of input.assets) if (!chat.assets.includes(asset)) chat.assets.push(asset);
-    const cards = allCards(chat);
-    const mentioned = [...input.text.matchAll(new RegExp(requestMentionPattern, 'g'))].map(
-      ([, , cardId]) => cards.find((c) => c.id === cardId),
-    );
-    if (mentioned.some((card) => !card)) throw Error('A mentioned request is not in this chat.');
-    this.turns.start(
-      chat,
-      input,
-      key,
-      mentioned.filter((card) => card !== undefined),
-    );
+    if (input) {
+      (chat.queued ??= []).push(this.queue.message(chat, input));
+      if (this.turns.running(id)) return this.commit(chat);
+    }
+
+    if (!this.turns.start(chat, key)) return this.commit(chat);
     return this.view(id);
   }
   revise(id: string, cardId: string, number: number, raw: object) {
     const chat = this.store.get(id);
-    if (this.working(id)) throw Error('Wait for the request to finish preparing.');
+    if (this.working(id)) throw new SeedError('Wait for the request to finish preparing.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
     if (!group || !card || latest(card).number !== number || latest(card).job_ids.length)
-      throw Error('Request changed or already started.');
+      throw new SeedError('Request changed or already started.');
     this.store.amend(
       chat,
       card,
@@ -223,11 +220,11 @@ export class Chats {
     );
     return this.commit(chat);
   }
-  /** Decides one request. An approved request starts at once; the review closes when every
-   *  request is denied or started. While the agent works, only the requests it edits wait. */
+  /** Approval starts a request immediately. The review closes once all are denied or started. */
   async decide(id: string, cardId: string, number: number, decision: 'approved' | 'denied') {
     const chat = this.store.get(id);
-    if (this.preparing.has(id)) throw Error('Wait for the approved request to start.');
+    if (decision === 'approved' && this.preparing.has(id))
+      throw new SeedError('Wait for the approved request to start.');
     const group = openGroup(chat),
       card = group?.cards.find((c) => c.id === cardId);
     if (
@@ -236,11 +233,10 @@ export class Chats {
       !card ||
       latest(card).number !== number
     )
-      throw Error('Review the current completed proposal.');
+      throw new SeedError('Review the current completed proposal.');
     const revision = latest(card);
-    if (revision.job_ids.length) throw Error('This request already started.');
-    if (revision.run_id && chat.runs.some((r) => r.id === revision.run_id && r.state === 'running'))
-      throw Error('Wait for the assistant to finish this request.');
+    if (revision.job_ids.length) throw new SeedError('This request already started.');
+    if (revising(chat, card, revision)) throw new SeedError('Wait for the assistant to finish.');
     if (decision === 'approved' && !revision.approved_snapshot) {
       revision.notes = this.store.notes(chat, revision.request);
       revision.request.resolved_seeds = seeds(revision.request);
@@ -250,28 +246,39 @@ export class Chats {
     revision.decision = decision;
     const prepare = decision === 'approved';
     if (prepare && chat.activity === 'idle') chat.activity = 'preparing';
-    if (!prepare) settle(group);
+    if (!prepare) {
+      if (revision.approved_snapshot && chat.activity === 'preparing') chat.activity = 'idle';
+      settle(group);
+    }
     // Persist the decision before any async work.
     chat.version++;
     this.store.save(chat);
-    if (prepare) await this.release(id, group.id, card.id, chat.epoch);
+    if (prepare) {
+      const task = this.release(id, group.id, card.id);
+      this.preparing.set(id, task);
+      try {
+        await task;
+      } finally {
+        this.preparing.delete(id);
+      }
+    }
     return this.view(id);
   }
   /** Starts one approved request's jobs. The chat is read again before they commit, since the
    *  agent may save other changes while media is prepared. */
-  private async release(id: string, groupId: string, cardId: string, epoch: number) {
+  private async release(id: string, groupId: string, cardId: string) {
     const find = (chat: StoredChat) => {
       const group = chat.groups.find((g) => g.id === groupId);
       return { group, card: group?.cards.find((c) => c.id === cardId) };
     };
-    this.preparing.add(id);
     try {
       await this.jobs.serialize(async () => {
         const chat = this.store.get(id),
           { group, card } = find(chat);
-        if (chat.epoch !== epoch || !group || !card || openGroup(chat) !== group) return;
+        if (!group || !card || openGroup(chat) !== group) return;
         const revision = latest(card);
         if (revision.decision !== 'approved' || revision.job_ids.length) return;
+        if (revision.request.mode !== chat.mode) throw new SeedError('Request unavailable.');
         this.store.assertAssets(chat, assetIds(revision.request));
         const submission = await this.jobs.prepareSubmission(
           revision.request,
@@ -289,13 +296,12 @@ export class Chats {
             found = find(final),
             current = found.card && latest(found.card);
           if (
-            final.epoch !== epoch ||
             !found.group ||
             openGroup(final) !== found.group ||
             current?.number !== revision.number ||
             current.decision !== 'approved'
           )
-            throw Error('Review was stopped or changed.');
+            throw new SeedError('Review was stopped or changed.');
           current.job_ids = submission.commit().jobs.map((j) => j.id);
           if (final.activity === 'preparing') final.activity = 'idle';
           settle(found.group);
@@ -310,54 +316,47 @@ export class Chats {
         revision = card && latest(card);
       // A revision the agent replaced meanwhile keeps no error: the new one is undecided.
       if (
-        chat.epoch === epoch &&
         openGroup(chat) === group &&
         revision?.decision === 'approved' &&
         !revision.job_ids.length
       ) {
-        revision.start_error = errorMessage(error);
+        revision.start_error = errorMessage(error, 'Could not start this request. Try again.');
         if (chat.activity === 'preparing') chat.activity = 'idle';
         chat.version++;
         this.store.save(chat);
       }
-    } finally {
-      // Keep the guard until stopped preparation drains; its finally must not clear a newer attempt.
-      this.preparing.delete(id);
     }
   }
-  /** Opens a review group holding one new card. */
   private propose(chat: StoredChat, card: Omit<ChatCard, 'id'>) {
-    chat.groups.push({
-      id: randomUUID(),
-      after_message_id: chat.messages.at(-1)?.id ?? null,
-      state: 'reviewing',
-      cards: [{ id: randomUUID(), ...card }],
-    });
+    addCard(chat, 'reviewing', card);
     return this.commit(chat);
   }
   branch(jobIds: string[], fresh: boolean, draft = false) {
     if (!jobIds.length || jobIds.length > 16 || new Set(jobIds).size !== jobIds.length)
-      throw Error('Choose one request to branch.');
+      throw new SeedError('Choose one request to branch.');
     const originals = jobIds.map((id) => {
       const job = this.jobs.open(id);
-      if (!job) throw Error('Job no longer available.');
+      if (!job) throw new SeedError('Job no longer available.');
       return job;
     });
     const [original] = originals;
     if (!original || originals.some((j) => j.submission_id !== original.submission_id))
-      throw Error('Choose outputs from one request.');
+      throw new SeedError('Choose outputs from one request.');
     return this.db.transaction(() => {
       const chat = original.source?.chat_id
         ? this.store.get(original.source.chat_id)
         : this.store.get(this.create(original.request.mode).id);
-      if (this.working(chat.id) || openGroup(chat))
-        throw Error('Resolve or stop current proposals in the original chat first.');
+      if (this.working(chat.id)) throw new SeedError(waitForTurn);
       const request = {
         ...original.request,
-        count: originals.length,
         seed: fresh ? 'random' : original.seed,
-        resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
+        resolved_seeds:
+          fresh || originals.length !== original.request.count
+            ? undefined
+            : originals.map((j) => j.seed),
       };
+      if (chat.mode !== request.mode) throw new SeedError('Request unavailable.');
+      this.store.assertAssets(chat, assetIds(request));
       chat.assets = [...new Set([...chat.assets, ...assetIds(request)])];
       return this.propose(chat, {
         workflow: request.workflow,
@@ -368,11 +367,10 @@ export class Chats {
   }
   private pastRevision(id: string, cardId: string, number: number) {
     const chat = this.store.get(id);
-    if (this.working(id) || openGroup(chat))
-      throw Error('Resolve or stop current proposals first.');
+    if (this.working(id)) throw new SeedError(waitForTurn);
     const card = allCards(chat).find((c) => c.id === cardId),
       revision = card?.revisions.find((r) => r.number === number);
-    if (!card || !revision) throw Error('Revision not found.');
+    if (!card || !revision) throw new SeedError('Revision not found.');
     return { chat, card, revision };
   }
   repeat(id: string, cardId: string, body: CardRepeatBody) {
@@ -381,8 +379,9 @@ export class Chats {
     const originals = revision.job_ids
       .flatMap((job) => this.jobs.get(job) ?? [])
       .filter((j) => (!failedOnly || j.state === 'failed') && (!jobId || j.id === jobId));
-    if (jobId && !originals.length) throw Error('Output not found in this request.');
-    if (failedOnly && !originals.length) throw Error('No definitively failed jobs to retry.');
+    if (jobId && !originals.length) throw new SeedError('Output not found in this request.');
+    if (failedOnly && !originals.length)
+      throw new SeedError('No definitively failed jobs to retry.');
     const [first] = originals;
     const request = {
       ...revision.request,
@@ -406,6 +405,7 @@ export class Chats {
     });
   }
   async close() {
+    this.queue.clear();
     await this.turns.stopTitles();
     for (const id of this.turns.active()) this.stop(id);
     await this.turns.settled();

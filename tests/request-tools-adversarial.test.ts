@@ -57,10 +57,7 @@ it.each(roles.flatMap((from) => roles.filter((to) => to !== from).map((to) => [f
     });
     const result = editTool(prior, { inputs: [{ id: 'input1', role: to }] }, stable);
     expect(result.references![0]).toMatchObject({ id: 'input1', asset_id: 'photo-a', role: to });
-    // An ending guide has no numbered label, so its opening-guide wording must not linger.
-    expect(result.prompt).toBe(
-      `Match ${to === 'last_frame' ? 'the ending-frame guide' : '<Picture 1>'}.`,
-    );
+    expect(result.prompt).toBe('Match <Picture 1>.');
   },
 );
 

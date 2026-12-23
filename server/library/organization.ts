@@ -1,12 +1,17 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { SelectionRequest, type SelectionResult } from '../../shared/contracts/library.js';
+import {
+  SelectionRequest,
+  type SelectionResult,
+  type DeletionResult,
+} from '../../shared/contracts/library.js';
 import type Database from 'better-sqlite3';
 import type { AssetCollection, AssetOrganization } from '../../shared/contracts/library.js';
 
 import { metadataSql } from '../core/db.js';
 type Mode = AssetOrganization['mode'];
-export class OrganizationError extends Error {
+export class OrganizationError extends SeedError {
   readonly status: number;
   readonly code: string;
   constructor(status: number, code: string, message: string) {
@@ -88,6 +93,7 @@ export function librarySql(
   projection: string,
   mode: Mode | undefined,
   favorites: boolean | undefined,
+  agents = false,
   cursor = '',
 ) {
   return `WITH items AS NOT MATERIALIZED (
@@ -101,11 +107,12 @@ export function librarySql(
       COALESCE(json_extract(${metadataSql('a.metadata_json')}, '$.mode'), 'sfw') AS mode,
       EXISTS(SELECT 1 FROM asset_favorites WHERE asset_id=a.id) AS favorite
     FROM assets a
-    WHERE COALESCE(json_extract(${metadataSql('a.metadata_json')}, '$.state'), 'ready')='ready'
+    WHERE json_extract(${metadataSql('a.metadata_json')}, '$.agent') ${agents ? "= 'output'" : 'IS NULL'}
+    AND COALESCE(json_extract(${metadataSql('a.metadata_json')}, '$.state'), 'ready')='ready'
   ) SELECT ${projection} FROM items WHERE ${mode ? 'mode=@mode' : '@mode IS NULL'} AND (@kind IS NULL OR kind=@kind)
     AND ${favorites ? 'items.id IN (SELECT asset_id FROM asset_favorites) AND @favorites=1' : '@favorites=0'}
     AND (@collection IS NULL OR EXISTS(SELECT 1 FROM collection_assets ca JOIN collections c ON c.id=ca.collection_id WHERE ca.asset_id=items.id AND c.id=@collection AND c.mode=items.mode))
-    ${cursor ? 'AND (created_at,id) < (SELECT created_at,id FROM items WHERE id=@cursor)' : ''}
+    ${cursor ? 'AND (created_at,id) < (SELECT created_at,id FROM items WHERE id=@cursor AND mode=@mode)' : ''}
     ORDER BY created_at DESC,id DESC LIMIT @limit`;
 }
 
@@ -119,7 +126,7 @@ function selectionScope(q: SelectionRequest, token: string) {
     limit: -1,
     token,
   };
-  const projection = librarySql('id,created_at', q.mode, q.favorites);
+  const projection = librarySql('id,created_at', q.mode, q.favorites, q.agents);
   return { args, projection };
 }
 function editSelection(db: Database.Database, q: SelectionRequest, token: string) {
@@ -137,8 +144,10 @@ function editSelection(db: Database.Database, q: SelectionRequest, token: string
   } else if (q.action === 'range') {
     const key = (id: string) =>
       db
-        .prepare<[string], { created_at: string }>('SELECT created_at FROM assets WHERE id=?')
-        .get(id)?.created_at;
+        .prepare<typeof args & { id: string }, { created_at: string }>(
+          `SELECT created_at FROM (${projection}) WHERE id=@id`,
+        )
+        .get({ ...args, id })?.created_at;
     const from = key(q.anchor ?? ''),
       to = key(q.id ?? '');
     if (!from || !to) return;
@@ -172,22 +181,25 @@ function editSelection(db: Database.Database, q: SelectionRequest, token: string
     ).run(params);
   }
 }
-export function registerSelections(app: FastifyInstance, db: Database.Database) {
+export function registerSelections(
+  app: FastifyInstance,
+  db: Database.Database,
+  remove: (rows: { id: string; relative_path: string }[]) => Promise<DeletionResult>,
+) {
   db.exec(
     'CREATE TEMP TABLE library_selections(token TEXT PRIMARY KEY,mode TEXT,used INTEGER,restore INTEGER); CREATE TEMP TABLE library_selected(token TEXT,asset_id TEXT,PRIMARY KEY(token,asset_id)) WITHOUT ROWID;',
   );
+  const expired = db
+    .prepare<[], string>('SELECT token FROM library_selections WHERE used<unixepoch()*1000-3600000')
+    .pluck();
   const drop = (token: string) => {
     db.prepare('DELETE FROM library_selected WHERE token=?').run(token);
     db.prepare('DELETE FROM library_selections WHERE token=?').run(token);
   };
   const create = (mode: Mode, restore = false) => {
     const token = randomUUID();
-    db.prepare('INSERT INTO library_selections VALUES (?,?,?,?)').run(
-      token,
-      mode,
-      Date.now(),
-      Number(restore),
-    );
+    const insert = db.prepare('INSERT INTO library_selections VALUES (?,?,?,?)');
+    insert.run(token, mode, Date.now(), Number(restore));
     return token;
   };
   const membership = db.transaction((q: SelectionRequest, token: string, target: string) => {
@@ -243,13 +255,8 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
     '/api/v1/assets/selection',
     { schema: { body: SelectionRequest } },
     ({ body: q }, reply) => {
-      const expired = db
-        .prepare<[], { token: string }>(
-          'SELECT token FROM library_selections WHERE used<unixepoch()*1000-3600000',
-        )
-        .all();
-      for (const t of expired) drop(t.token);
-      const token = q.token ?? create(q.mode);
+      for (const token of expired.all()) drop(token);
+      const token = q.token ?? (q.action === 'delete' ? '' : create(q.mode));
       if (
         !db
           .prepare('UPDATE library_selections SET used=? WHERE token=? AND mode=?')
@@ -263,18 +270,23 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
         drop(token);
         return result;
       }
+      if (q.action === 'delete') {
+        const rows = db
+          .prepare<[string], { id: string; relative_path: string }>(
+            'SELECT a.id,a.relative_path FROM library_selected s JOIN assets a ON a.id=s.asset_id WHERE s.token=?',
+          )
+          .all(token);
+        drop(token);
+        return remove(rows);
+      }
       result.days = edit(q, token);
-      if (q.action === 'forget')
-        db.prepare(
-          'DELETE FROM library_selected WHERE token=? AND asset_id IN (SELECT value FROM json_each(?))',
-        ).run(token, JSON.stringify(q.visible));
       if (q.action === 'page') {
         result.ids = db
-          .prepare<[string, string], { asset_id: string }>(
+          .prepare<[string, string], string>(
             'SELECT asset_id FROM library_selected WHERE token=? AND asset_id>? ORDER BY asset_id LIMIT 128',
           )
-          .all(token, q.after ?? '')
-          .map((i) => i.asset_id);
+          .pluck()
+          .all(token, q.after ?? '');
         return result;
       }
       const target = q.collection;
@@ -289,22 +301,23 @@ export function registerSelections(app: FastifyInstance, db: Database.Database) 
       }
       result.count =
         db
-          .prepare<[string], { n: number }>(
-            'SELECT count(*) AS n FROM library_selected WHERE token=?',
-          )
-          .get(token)?.n ?? 0;
+          .prepare<[string], number>('SELECT count(*) FROM library_selected WHERE token=?')
+          .pluck()
+          .get(token) ?? 0;
       result.selected = db
-        .prepare<[string, string], { asset_id: string }>(
+        .prepare<[string, string], string>(
           'SELECT asset_id FROM library_selected WHERE token=? AND asset_id IN (SELECT value FROM json_each(?))',
         )
-        .all(token, JSON.stringify(q.visible))
-        .map((i) => i.asset_id);
-      if (q.action === 'preview')
+        .pluck()
+        .all(token, JSON.stringify(q.visible));
+      if (q.action === 'preview') {
+        result.ids = db.prepare<{ token: string }, string>(members).pluck().all({ token });
         result.sample = db
           .prepare<{ token: string }, NonNullable<SelectionResult['sample']>[number]>(
             `SELECT a.id,a.kind FROM library_selected s JOIN assets a ON a.id=s.asset_id WHERE s.token=@token ORDER BY s.asset_id LIMIT 7`,
           )
           .all({ token });
+      }
       if (result.count && q.action === 'inspect')
         result.collections = db
           .prepare<[string, Mode, number], { collection_id: string }>(

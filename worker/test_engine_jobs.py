@@ -51,7 +51,7 @@ async def engine(tmp_path, monkeypatch, valid=True, observe_request=None):
 
     async def validate(job_id, graph, partial):
         calls.append(job_id)
-        return (valid, None, ["9"], {})
+        return (valid, None, ["9"], {"private": "synthetic-private"})
 
     execution = types.ModuleType("execution")
     execution.validate_prompt = validate
@@ -142,7 +142,8 @@ async def test_stop_during_validation_does_not_write_submission(tmp_path, monkey
         await entered.wait()
         queue.server.seed_stopping = True
         resume.set()
-        assert (await task).status == 409
+        response = await task
+        assert response.status == 409 and (await response.json())["code"] == "engine_stopping"
         assert (
             not spool.job_directory(tmp_path / "volume", job).joinpath("submission.json").exists()
         )
@@ -193,6 +194,23 @@ async def test_capabilities_cannot_be_ready_with_models_but_wrong_hardware(tmp_p
         assert response.status == 200 and value["ready"] is False
         assert value["hardware"]["ready"] is False and "32 GB" in value["hardware"]["error"]
         assert value["hardware"]["devices"][0]["vram_bytes"] == 24 * 1024**3
+        cuda.get_device_properties = lambda index: types.SimpleNamespace(
+            name="RTX 5090", total_memory=32 * 1024**3
+        )
+
+        async def workflows():
+            return (await (await client.get("/studio/capabilities")).json())["workflows"]
+
+        from worker.profile import read_json
+
+        for entry in read_json("models-edit.json"):
+            category, name = entry["path"].split("/")
+            names[category].append(name)
+        assert await workflows() == ["text-to-image"]
+        sys.modules["nodes"].NODE_CLASS_MAPPINGS["MiniMaxH3ImageConditioning"] = object()
+        assert await workflows() == ["text-to-image", "image-to-image"]
+        names["vae"].pop()
+        assert await workflows() == ["text-to-image"]
     finally:
         await client.close()
 
@@ -207,7 +225,7 @@ async def test_engine_stale_session_cannot_record_or_enqueue(tmp_path, monkeypat
             json=request_for(job_id),
             headers={"X-Studio-Engine-Session": "old-engine"},
         )
-        assert response.status == 409
+        assert response.status == 409 and (await response.json())["code"] == "stale_session"
         assert (await response.json())["accepted"] is False
         assert not calls and queue.put_count == 0
         assert spool.read_record(spool.job_directory(tmp_path / "volume", job_id)) is None
@@ -229,18 +247,26 @@ async def test_engine_duplicate_submission_and_queued_cancel(tmp_path, monkeypat
         assert queue.pending[0][3]["client_id"] == job_id
         changed = request_for(job_id)
         changed["prompt"]["9"]["inputs"]["other"] = True
-        assert (await client.post("/studio/prompt", json=changed, headers=HEADERS)).status == 409
+        response = await client.post("/studio/prompt", json=changed, headers=HEADERS)
+        assert response.status == 409 and (await response.json())["code"] == "digest_mismatch"
+        response = await client.post(
+            "/studio/prompt", json=request_for(str(uuid.uuid4())), headers=HEADERS
+        )
+        assert response.status == 409 and (await response.json())["code"] == "queue_busy"
         assert queue.put_count == 1
-        assert (
-            await client.post("/studio/cancel", json={"job_id": job_id}, headers=HEADERS)
-        ).status == 200
+        response = await client.post("/studio/cancel", json={"job_id": job_id}, headers=HEADERS)
+        assert response.status == 200 and (await response.json())["result"] == "cancelled"
         record = spool.read_record(spool.job_directory(tmp_path / "volume", job_id))
         assert record["manifest"]["state"] == "cancelled"
         assert record["manifest"]["outputs"] == []
         assert not queue.pending and not queue.interrupted
-        assert (
-            await client.post("/studio/cancel", json={"job_id": job_id}, headers=HEADERS)
-        ).status == 200
+        response = await client.post("/studio/cancel", json={"job_id": job_id}, headers=HEADERS)
+        assert response.status == 200
+        assert await response.json() == {
+            "result": "already_finished",
+            "state": "cancelled",
+            "cancel_requested": False,
+        }
     finally:
         await client.close()
 
@@ -293,20 +319,21 @@ async def test_same_id_retry_during_original_validation_enqueues_only_once(tmp_p
 
 @pytest.mark.asyncio
 async def test_existing_acceptance_without_queue_entry_is_not_silently_reenqueued(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, caplog
 ):
     client, queue, calls, _ = await engine(tmp_path, monkeypatch)
     put = queue.put
 
     def failed_handoff(_item):
-        raise RuntimeError("Synthetic failure after durable acceptance")
+        raise ValueError("privateEngine7462")
 
     monkeypatch.setattr(queue, "put", failed_handoff)
     try:
         job_id = str(uuid.uuid4())
         body = request_for(job_id)
         response = await client.post("/studio/prompt", json=body, headers=HEADERS)
-        assert response.status == 500
+        assert response.status == 500 and (await response.json())["code"] == "worker_error"
+        assert "privateEngine7462" not in caplog.text + await response.text()
         directory = spool.job_directory(tmp_path / "volume", job_id)
         before = (directory / "submission.json").read_bytes()
         assert spool.read_record(directory)["submission"]["job_id"] == job_id
@@ -327,7 +354,8 @@ async def test_engine_invalid_graph_not_accepted_or_recorded(tmp_path, monkeypat
     try:
         job_id = str(uuid.uuid4())
         response = await client.post("/studio/prompt", json=request_for(job_id), headers=HEADERS)
-        assert response.status == 422
+        assert response.status == 422 and (await response.json())["code"] == "invalid_request"
+        assert "synthetic-private" not in await response.text()
         assert (await response.json())["accepted"] is False
         assert queue.put_count == 0
         assert spool.read_record(spool.job_directory(tmp_path / "volume", job_id)) is None
@@ -338,7 +366,7 @@ async def test_engine_invalid_graph_not_accepted_or_recorded(tmp_path, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize("result", ["success", "failure", "missing", "outside", "cancelled-late"])
 async def test_engine_terminal_manifest_requires_success_and_owned_output(
-    tmp_path, monkeypatch, result
+    tmp_path, monkeypatch, result, caplog
 ):
     client, queue, _, output = await engine(tmp_path, monkeypatch)
     try:
@@ -348,9 +376,8 @@ async def test_engine_terminal_manifest_requires_success_and_owned_output(
         ).status == 200
         queue.currently_running[0] = queue.pending.pop()
         if result == "cancelled-late":
-            assert (
-                await client.post("/studio/cancel", json={"job_id": job_id}, headers=HEADERS)
-            ).status == 200
+            response = await client.post("/studio/cancel", json={"job_id": job_id}, headers=HEADERS)
+            assert response.status == 200 and (await response.json())["result"] == "cancelling"
         subfolder = "seed/" + (job_id if result != "outside" else str(uuid.uuid4()))
         file = output / subfolder / "image.png"
         file.parent.mkdir(parents=True)
@@ -375,6 +402,7 @@ async def test_engine_terminal_manifest_requires_success_and_owned_output(
 
         queue.before_done = before_done
         queue.task_done(0, {"outputs": {"9": {"images": images}}}, status)
+        assert "Traceback" not in caplog.text
         record = spool.read_record(spool.job_directory(tmp_path / "volume", job_id))
         if result == "success":
             assert record["manifest"]["state"] == "completed"
@@ -388,11 +416,10 @@ async def test_engine_terminal_manifest_requires_success_and_owned_output(
             assert record["manifest"]["outputs"] == []
         else:
             assert "manifest" not in record
-            assert (
-                await client.post(
-                    "/studio/prompt", json=request_for(str(uuid.uuid4())), headers=HEADERS
-                )
-            ).status == 503
+            response = await client.post(
+                "/studio/prompt", json=request_for(str(uuid.uuid4())), headers=HEADERS
+            )
+            assert response.status == 503 and (await response.json())["code"] == "terminal_error"
         assert file.read_bytes() == payload
     finally:
         await client.close()
@@ -472,7 +499,17 @@ async def test_measurement_targets_the_owned_engine_port(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_execution_event_starts_measurement_and_failure_finishes_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "event,kind,code",
+    [
+        ("execution_error", "torch.OutOfMemoryError", "out_of_memory"),
+        ("execution_error", "RuntimeError", "unknown"),
+        ("execution_interrupted", "", "interrupted"),
+    ],
+)
+async def test_execution_event_starts_measurement_and_failure_finishes_it(
+    tmp_path, monkeypatch, event, kind, code
+):
     client, queue, _, _ = await engine(tmp_path, monkeypatch)
     try:
         module = sys.modules["seed_engine_test_package.telemetry"]
@@ -484,9 +521,16 @@ async def test_execution_event_starts_measurement_and_failure_finishes_it(tmp_pa
         ).status == 200
         queue.currently_running[0] = queue.pending.pop()
         queue.server.send_sync("execution_start", {"prompt_id": job_id})
-        queue.task_done(0, {}, types.SimpleNamespace(status_str="error", completed=False))
+        data = {"exception_type": kind, "exception_message": "synthetic-private"}
+        queue.task_done(
+            0,
+            {},
+            types.SimpleNamespace(status_str="error", completed=False, messages=[(event, data)]),
+        )
         record = spool.read_record(spool.job_directory(tmp_path / "volume", job_id))
         assert record["manifest"]["state"] == "failed"
+        assert record["manifest"]["error"]["code"] == code
+        assert "synthetic-private" not in record["manifest_bytes"]
         assert record["telemetry"]["complete"]
         assert record["telemetry"]["sample_count"] == 0
         assert record["telemetry"]["gpus"] == []
@@ -585,7 +629,7 @@ def high_graph(job_id, adapters):
     return graph
 
 
-def install_adapters(tmp_path, count=1):
+def install_adapters(tmp_path, count=1, routes=None):
     from worker.model_files import activate
     from worker.test_worker_roles import adapter_bytes
 
@@ -597,7 +641,7 @@ def install_adapters(tmp_path, count=1):
             "path": f"loras/seed-{digest}.safetensors",
             "sha256": digest,
             "size": len(payload),
-            "routes": ["fl", "ref"],
+            "routes": routes or ["fl", "ref"],
         }
         file = tmp_path / "volume/ComfyUI/models" / entry["path"]
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -678,3 +722,17 @@ async def test_worker_class_decides_which_routes_run(tmp_path, monkeypatch, role
         assert response.status == status
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_unknown_and_previous_session(tmp_path, monkeypatch):
+    client, queue, _, _ = await engine(tmp_path, monkeypatch)
+    async with client:
+        job = str(uuid.uuid4())
+        directory = spool.job_directory(tmp_path / "volume", job)
+        for result in ("unknown", "previous_session"):
+            if result == "previous_session":
+                spool.atomic(directory / "submission.json", {"engine_session_id": "earlier"})
+            response = await client.post("/studio/cancel", json={"job_id": job}, headers=HEADERS)
+            assert response.status == 200 and (await response.json())["result"] == result
+            assert not queue.interrupted and not (directory / "cancel.json").exists()

@@ -15,7 +15,7 @@ import { rentalRecord, tempStudio } from './fake-pool.js';
 const worker = rentalRecord({ id: 'worker', worker_class: 'video', session_id: 'session' });
 const ready: WorkerStatus = {
   protocol_version: 2,
-  runtime_revision: 'seed-pool-v1',
+  runtime_revision: 'seed-pool-v2',
   worker_class: 'video',
   state: 'ready',
   workspace_id: 'workspace',
@@ -250,13 +250,13 @@ it('forwards only known active-file transfer report times, including stale repor
       stalled: true,
       files: [
         { path: 'model', state: 'downloading', updated_at: at },
-        { path: 'encoder', state: 'ready', updated_at: at + 100 },
+        { path: 'encoder', state: 'needs_source', updated_at: at + 100, error: 'privateFile7462' },
         { path: 'not-in-manifest', state: 'downloading', updated_at: at + 200 },
       ],
     });
-    expect((await driver.prepare(record)).preparation.last_transfer_update_at).toBe(
-      new Date(at * 1000).toISOString(),
-    );
+    const prep = (await driver.prepare(record)).preparation;
+    expect(prep.last_transfer_update_at).toBe(new Date(at * 1000).toISOString());
+    expect(prep.files[1]?.error).toBe('Download failed. Retry preparation.');
     for (const updated_at of [undefined, '1750000000', NaN, Infinity, -1, 9e12]) {
       c.json.mockResolvedValue({
         state: 'preparing',

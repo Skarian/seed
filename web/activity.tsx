@@ -1,3 +1,4 @@
+import { displayPrompt } from '../shared/reference-labels.js';
 import React, { useState } from 'react';
 import {
   emptyClearedActivity,
@@ -9,25 +10,20 @@ import {
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
 import type { PoolWorker } from '../shared/contracts/pool.js';
-import { groupJobs, jobActive, jobNeedsAttention } from '../shared/jobs.js';
+import { groupJobs, jobActive, jobStateLabels } from '../shared/jobs.js';
 import { loraWorkflowLabels } from '../shared/loras.js';
 import { workerClassLabels } from '../shared/pool.js';
 import { isRejectedLaunch, workerStatusLabel } from '../shared/worker-outcome.js';
 import type { Mode } from '../shared/contracts/common.js';
 import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
-import { dateTime, money, providerName, spend, workflowNames } from './format.js';
-import { ChatLink, JobDetails } from './job-details.js';
-import { OutputTile, ProgressText } from './jobs.js';
+import { money, providerName, spend, workflowNames } from './format.js';
+import { JobDetails, RelativeTime, canCancelJob } from './job-details.js';
+import { OutputTile, ProgressText, requestJobState } from './jobs.js';
+import { jobIssues } from './results.js';
 import { Dialog } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
-import { Button, Empty, ErrorText, Notice, cx, icons } from './ui.js';
-
-const submission = (job: JobRecord) => job.submission_id || job.id;
-type Entry =
-  | { type: 'generation'; group: JobRecord[]; created: string; key: string }
-  | { type: 'import'; job: LoraImportActivity; created: string; key: string }
-  | { type: 'worker'; worker: PoolWorker; created: string; key: string };
+import { Button, Empty, Notice, Retry, cx, icons } from './ui.js';
 
 /** Generations, LoRA imports and workers, newest first. Workers are global; the rest follow
  *  the current mode. Finished entries stay hidden after Clear until they change again. */
@@ -42,33 +38,27 @@ function useEntries(mode: Mode) {
   const workers = (pool.data?.workers ?? []).filter((worker) =>
     visibleActivityWorker(worker, cleared),
   );
-  const groups = groupJobs(jobs);
-  const entries: Entry[] = [
-    ...groups.map((group) => ({
-      type: 'generation' as const,
+  const entries = [
+    ...groupJobs(jobs).map((group) => ({
       group,
       created: group[0]?.created_at ?? '',
-      key: `job-${group[0] ? submission(group[0]) : ''}`,
+      key: 'job-' + (group[0]?.submission_id || group[0]?.id),
     })),
-    ...imports.map((job) => ({
-      type: 'import' as const,
-      job,
-      created: job.created_at,
-      key: `import-${job.id}`,
-    })),
+    ...imports.map((job) => ({ job, created: job.created_at, key: 'import-' + job.id })),
     ...workers.map((worker) => ({
-      type: 'worker' as const,
       worker,
       created: worker.created_at,
-      key: `worker-${worker.id}`,
+      key: 'worker-' + worker.id,
     })),
   ].sort((a, b) => b.created.localeCompare(a.created));
-  const loaded = !!activity.jobs.data && !!activity.imports.data && !!activity.cleared.data;
+  const queries = [...Object.values(activity), pool];
+  const loaded = queries.every((q) => q.data);
+  const errors = queries.filter((q) => q.isError);
   return {
-    groups,
     entries,
     loaded,
-    failed: activity.jobs.isError || activity.imports.isError || activity.cleared.isError,
+    failed: errors.length > 0,
+    retry: () => errors.forEach((q) => void q.refetch()),
     finished:
       loaded &&
       (jobs.some(finishedActivityJob) ||
@@ -80,104 +70,88 @@ function useEntries(mode: Mode) {
 export function ActivityDialog() {
   const mode = useMode();
   const close = useStore((state) => state.setActivityOpen);
-  const { groups, entries, loaded, failed, finished } = useEntries(mode);
+  const { entries, loaded, failed, retry, finished } = useEntries(mode);
   const clear = useClearActivity();
   const cancel = useJobAction();
-  const [detail, setDetail] = useState<{ group: string; job: string } | null>(null);
-  const [viewing, setViewing] = useState<{ group: string; output?: string }>();
-  const open = groups.find((group) => group.some((job) => submission(job) === detail?.group));
-  const shown = groups.find((group) => group.some((job) => submission(job) === viewing?.group));
+  const cancelling = cancel.isPending ? cancel.variables.id : undefined;
   return (
     <Dialog
       title="Activity"
-      description="Generations, workers and LoRA imports."
-      size="md"
+      sheet="bottom"
       onClose={() => close(false)}
-    >
-      <div className="mb-3 flex items-center gap-3">
-        <p role="status" className="flex-1 text-sm text-muted">
-          {clear.isSuccess && 'Finished activity cleared.'}
-        </p>
+      headerAction={
         <Button
           size="sm"
+          variant="ghost"
           title="Clear finished entries. Active work and saved media stay."
           disabled={!finished || clear.isPending || cancel.isPending}
           onClick={() => clear.mutate(mode)}
         >
           {clear.isPending ? 'Clearing…' : 'Clear activity'}
         </Button>
-      </div>
-      <div className="grid gap-2">
-        {clear.error && (
-          <Notice tone="danger">
-            {clear.error.message || 'Could not clear activity. Try again.'}
-          </Notice>
-        )}
+      }
+    >
+      <div className="max-h-[min(65dvh,560px)] min-h-[min(12rem,50dvh)]">
+        {clear.error && <Notice tone="danger">{clear.error.message}</Notice>}
         {cancel.error && <Notice tone="danger">{cancel.error.message}</Notice>}
-        {failed && <Notice>Could not load Activity. Retrying…</Notice>}
+        {!loaded || !entries.length ? (
+          <Empty
+            icon={icons.activity}
+            title={
+              failed ? 'Couldn’t load activity' : loaded ? 'No activity yet' : 'Loading activity…'
+            }
+            action={failed && <Retry onClick={retry} />}
+          />
+        ) : (
+          <ul className="divide-y divide-line">
+            {entries.map((entry) => (
+              <li key={entry.key}>
+                {'worker' in entry ? (
+                  <WorkerRow worker={entry.worker} />
+                ) : 'job' in entry ? (
+                  <ImportRow job={entry.job} />
+                ) : (
+                  <GenerationRow
+                    group={entry.group}
+                    cancelling={cancelling}
+                    cancel={(id) => cancel.mutate({ id, action: 'cancel' })}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      {entries.length ? (
-        <ul className="divide-y divide-line">
-          {entries.map((entry) => (
-            <li key={entry.key} className="py-4">
-              {entry.type === 'worker' ? (
-                <WorkerRow worker={entry.worker} />
-              ) : entry.type === 'import' ? (
-                <ImportRow job={entry.job} />
-              ) : (
-                <GenerationRow
-                  group={entry.group}
-                  cancelling={
-                    cancel.isPending && entry.group.some((job) => job.id === cancel.variables.id)
-                  }
-                  onDetails={(job) => setDetail({ group: submission(job), job: job.id })}
-                  onView={(job) => setViewing({ group: submission(job), output: job.outputs[0] })}
-                  onCancel={() =>
-                    entry.group
-                      .filter((job) => jobActive(job) || job.state === 'blocked')
-                      .forEach((job) => cancel.mutate({ id: job.id, action: 'cancel' }))
-                  }
-                />
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Empty icon={icons.activity} title={loaded ? 'No activity yet.' : 'Loading activity…'} />
-      )}
-      {open && detail && (
-        <JobDetails jobs={open} initial={detail.job} onClose={() => setDetail(null)} />
-      )}
-      {shown && (
-        <OutputPreview
-          jobs={shown}
-          initial={viewing?.output}
-          onClose={() => setViewing(undefined)}
-        />
-      )}
     </Dialog>
   );
 }
 
 function Row(props: {
-  title: React.ReactNode;
+  title: string;
   status: React.ReactNode;
-  attention?: boolean;
-  children: React.ReactNode;
+  detail: string;
+  created: string;
+  onOpen: () => void;
+  children?: React.ReactNode;
 }) {
   return (
-    <article className="grid gap-1.5">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="min-w-0 truncate font-semibold">{props.title}</h3>
-        <span
-          className={cx(
-            'shrink-0 text-sm',
-            props.attention ? 'font-medium text-warn' : 'text-muted',
-          )}
-        >
-          {props.status}
+    <article className="relative -mx-2 grid">
+      <button
+        type="button"
+        onClick={props.onOpen}
+        className="grid min-w-0 w-full gap-1 rounded-md px-2 py-3 text-left hover:bg-hover"
+      >
+        <span className="flex min-w-0 items-baseline justify-between gap-2">
+          <span className="truncate font-semibold">{props.title}</span>
+          <span className="truncate shrink-0 max-w-[60%] text-sm text-muted">{props.status}</span>
         </span>
-      </div>
+        <span className={cx('truncate text-sm text-muted', !!props.children && 'pr-28')}>
+          {props.detail}
+        </span>
+        <span className="text-xs text-subtle">
+          <RelativeTime iso={props.created} />
+        </span>
+      </button>
       {props.children}
     </article>
   );
@@ -185,93 +159,105 @@ function Row(props: {
 
 function GenerationRow(props: {
   group: JobRecord[];
-  cancelling: boolean;
-  onDetails: (job: JobRecord) => void;
-  onView: (job: JobRecord) => void;
-  onCancel: () => void;
+  cancelling?: string;
+  cancel: (id: string) => void;
 }) {
   const { group } = props;
+  const [detail, setDetail] = useState<string>();
+  const [viewing, setViewing] = useState<string>();
   const [first] = group;
   if (!first) return null;
   const active = group.filter(jobActive);
-  const saved = group.filter((job) => job.state === 'completed');
-  const issues = group.filter(jobNeedsAttention);
-  const lead = active.find((job) => job.progress);
-  const status =
-    [
-      active.length && `${active.length} in progress`,
-      saved.length && `${saved.length} saved`,
-      issues.length && `${issues.length} need attention`,
-    ]
-      .filter(Boolean)
-      .join(' · ') || 'Finished';
+  const saved = group.filter((job) => requestJobState(job) === 'completed');
+  const { first: issue, failed } = jobIssues(group);
+  const lead = active.find((job) => job.progress) ?? active[0];
+  const [preview] = saved;
+  const selected = issue ?? lead ?? first;
+  const cancellable = group.filter(canCancelJob);
+  const cancel = () => cancellable.forEach((job) => props.cancel(job.id));
+  const pending = cancellable.some((job) => job.id === props.cancelling);
+  let status: React.ReactNode;
+  if (failed) status = <span className="text-danger">{failed} failed</span>;
+  else if (issue) status = <span className="text-warn">Needs attention</span>;
+  else if (lead)
+    status = lead.progress ? <ProgressText job={lead} /> : jobStateLabels[requestJobState(lead)];
+  else if (!preview)
+    status = group.some((job) => job.state === 'completed') ? 'Output deleted' : 'Cancelled';
+  if (preview)
+    status = (
+      <>
+        <span className="text-success">{saved.length} saved</span>
+        {status && <> · {status}</>}
+      </>
+    );
   return (
-    <Row
-      title={workflowNames[first.request.workflow]}
-      attention={issues.length > 0}
-      status={
-        <>
-          {status}
-          {lead && (
-            <>
-              {' '}
-              · <ProgressText job={lead} />
-            </>
-          )}
-        </>
-      }
-    >
-      <p className="line-clamp-2 text-sm">{first.request.prompt}</p>
-      <p className="text-xs text-subtle">
-        {dateTime(first.created_at)}
-        <ChatLink chat={first.source?.chat_id} />
-      </p>
-      {saved.length > 0 && (
-        <div className="mt-1 flex flex-wrap gap-2">
-          {saved.map((job) => (
-            <OutputTile key={job.id} job={job} onSelect={() => props.onView(job)} />
-          ))}
-        </div>
-      )}
-      <div className="mt-1 flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => props.onDetails(issues[0] ?? active[0] ?? first)}>
-          {issues.length ? 'Resolve issue' : 'View details'}
-        </Button>
-        {group.some((job) => jobActive(job) || job.state === 'blocked') && (
-          <Button size="sm" disabled={props.cancelling} onClick={props.onCancel}>
-            Cancel request
-          </Button>
+    <>
+      <Row
+        title={workflowNames[first.request.workflow]}
+        created={first.created_at}
+        detail={displayPrompt(first.request.prompt)}
+        onOpen={() => setDetail(selected.id)}
+        status={status}
+      >
+        {(preview || cancellable.length > 0) && (
+          <div className="absolute bottom-1 right-2 flex items-center gap-2">
+            {preview && (
+              <OutputTile
+                className="size-9 grid-rows-1"
+                job={preview}
+                onSelect={() => setViewing(preview.outputs[0])}
+              />
+            )}
+            {cancellable.length > 0 && (
+              <Button size="sm" variant="ghost" disabled={pending} onClick={cancel}>
+                Cancel
+              </Button>
+            )}
+          </div>
         )}
-      </div>
-    </Row>
+      </Row>
+      {detail && <JobDetails jobs={group} initial={detail} onClose={() => setDetail(undefined)} />}
+      {viewing && (
+        <OutputPreview jobs={group} initial={viewing} onClose={() => setViewing(undefined)} />
+      )}
+    </>
   );
 }
 
-const importLabels = { ready: 'Ready', failed: 'Needs attention' };
+const importLabels = { ready: 'Ready', failed: 'Failed' };
 function ImportRow({ job }: { job: LoraImportActivity }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Row
-      title={
-        <>
-          {job.name} {job.version && <span className="font-normal text-muted">{job.version}</span>}
-        </>
-      }
-      status={importLabels[job.state]}
-      attention={job.state === 'failed'}
-    >
-      <p className="text-xs text-subtle">LoRA import · {dateTime(job.created_at)}</p>
-      <ul className="grid gap-1 text-sm">
-        {job.files.map((file) => (
-          <li key={`${file.route}:${file.name}`} className="flex justify-between gap-3">
-            <span className="min-w-0 truncate">
-              {file.name} <span className="text-muted">· {loraWorkflowLabels[file.route]}</span>
-            </span>
-            <span className="text-muted">{importLabels[file.state]}</span>
-          </li>
-        ))}
-      </ul>
-      <ErrorText>{job.error}</ErrorText>
-    </Row>
+    <>
+      <Row
+        title={[job.name, job.version].filter(Boolean).join(' ')}
+        status={
+          <span className={job.state === 'failed' ? 'text-danger' : 'text-success'}>
+            {importLabels[job.state]}
+          </span>
+        }
+        created={job.created_at}
+        detail={'LoRA import · ' + (job.error || job.files.map((file) => file.name).join(', '))}
+        onOpen={() => setOpen(true)}
+      />
+      {open && (
+        <Dialog title={job.name} onClose={() => setOpen(false)}>
+          <ul className="grid gap-2 text-sm">
+            {job.files.map((file) => (
+              <li className="flex justify-between gap-3" key={file.route + file.name}>
+                <span className="wrap-anywhere">
+                  {file.name} · {loraWorkflowLabels[file.route]}
+                </span>
+                <span className={file.state === 'failed' ? 'text-danger' : 'text-success'}>
+                  {importLabels[file.state]}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {job.error && <Notice tone="danger">{job.error}</Notice>}
+        </Dialog>
+      )}
+    </>
   );
 }
 
@@ -279,34 +265,21 @@ function WorkerRow({ worker }: { worker: PoolWorker }) {
   const openWorkers = useStore((state) => state.openWorkers);
   const findAnother = useStore((state) => state.findAnother);
   const rejected = isRejectedLaunch(worker);
+  const issue = worker.issue || worker.state === 'needs_attention';
+  const ready = worker.state === 'ready' && 'text-success';
+  const color = rejected ? 'text-danger' : issue ? 'text-warn' : ready || undefined;
   return (
     <Row
-      title={`${workerClassLabels[worker.worker_class]} worker · ${providerName(worker.provider)}`}
-      status={workerStatusLabel(worker)}
-      attention={!!worker.issue}
-    >
-      <p className="text-sm">{worker.gpu}</p>
-      <p className="text-xs tabular-nums text-subtle">
-        {dateTime(worker.created_at)} ·{' '}
-        {rejected
-          ? 'No rental was created'
-          : `${money(worker.hourly)}/hr · ${spend(worker.estimated_spend)} estimated spend`}
-      </p>
-      {worker.issue && (
-        <p role="alert" className="text-sm text-warn">
-          {worker.issue.message}
-        </p>
-      )}
-      <div className="mt-1">
-        <Button
-          size="sm"
-          onClick={() =>
-            rejected ? findAnother(worker.worker_class) : openWorkers(undefined, worker.id)
-          }
-        >
-          {rejected ? 'Find another GPU' : worker.issue ? 'Resolve worker issue' : 'View worker'}
-        </Button>
-      </div>
-    </Row>
+      title={workerClassLabels[worker.worker_class] + ' worker · ' + providerName(worker.provider)}
+      created={worker.created_at}
+      status={<span className={color}>{workerStatusLabel(worker)}</span>}
+      detail={
+        worker.issue?.message ||
+        `${worker.gpu} · ${money(worker.hourly)}/hr · ${spend(worker.estimated_spend)} estimated spend`
+      }
+      onOpen={() =>
+        rejected ? findAnother(worker.worker_class) : openWorkers(undefined, worker.id)
+      }
+    />
   );
 }

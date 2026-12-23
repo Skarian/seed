@@ -133,7 +133,7 @@ function mainRelease() {
     workflow: 'image-to-image',
     prompt: 'Make [[still]] dusk.',
     mode: 'sfw',
-    output: { aspect: 'source', size: '1mp' },
+    output: { aspect: 'source', size: 'edit-4mp' },
     seed: '11',
     count: 1,
     note: 'Synthetic note.',

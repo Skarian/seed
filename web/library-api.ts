@@ -22,6 +22,9 @@ import type {
   SavedFrame,
 } from '../shared/contracts/library.js';
 import { api, jobsChanged, read, readAsset } from './api.js';
+import { toast } from 'react-hot-toast/headless';
+import { plural } from './format.js';
+import type { SelectionRequest, DeletionResult } from '../shared/contracts/library.js';
 import { useMode } from './store.js';
 
 const keys = { library: ['library'], collections: ['collections'] } as const;
@@ -30,7 +33,12 @@ const keys = { library: ['library'], collections: ['collections'] } as const;
 // confirmed change is written into each cached list, and pending changes win over reads.
 type Pages = InfiniteData<LibraryPage>;
 export type LibraryKind = 'all' | LibraryAsset['kind'];
-export type LibraryFilter = { kind: LibraryKind; favorites: boolean; collection: string };
+export type LibraryFilter = {
+  kind: LibraryKind;
+  agents?: boolean;
+  favorites: boolean;
+  collection: string;
+};
 const asset = (id: string, rest = '') => `/assets/${encodeURIComponent(id)}${rest}`;
 
 // A layout can reuse completed rows only when the query appended to this exact list.
@@ -63,9 +71,14 @@ function useUniquePages() {
     };
   }, []);
 }
-const pageQuery = (mode: string, { kind, favorites, collection }: LibraryFilter, cursor = '') => {
+const pageQuery = (
+  mode: string,
+  { kind, favorites, collection, agents }: LibraryFilter,
+  cursor = '',
+) => {
   const query = new URLSearchParams({ mode });
   if (kind !== 'all') query.set('kind', kind);
+  if (agents) query.set('agents', 'true');
   if (favorites) query.set('favorites', 'true');
   if (collection) query.set('collection_id', collection);
   if (cursor) query.set('cursor', cursor);
@@ -131,10 +144,10 @@ export async function refreshFirstPage(
 export function useLibrary(filter: LibraryFilter, indexAll = false) {
   const mode = useMode();
   const client = useQueryClient();
-  const { kind, favorites, collection } = filter;
+  const { kind, favorites, collection, agents } = filter;
   const unique = useUniquePages();
   const query = useInfiniteQuery({
-    queryKey: [...keys.library, mode, kind, favorites, collection],
+    queryKey: [...keys.library, mode, kind, favorites, collection, agents],
     queryFn: ({ signal, pageParam }) =>
       readPage(
         pageQuery(mode, filter, pageParam) + (indexAll && pageParam ? '&limit=1000' : ''),
@@ -153,8 +166,8 @@ export function useLibrary(filter: LibraryFilter, indexAll = false) {
     return () => window.clearTimeout(idle);
   }, [indexAll, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
   useEffect(() => {
-    const queryKey = [...keys.library, mode, kind, favorites, collection];
-    const path = pageQuery(mode, { kind, favorites, collection });
+    const queryKey = [...keys.library, mode, kind, favorites, collection, agents];
+    const path = pageQuery(mode, { kind, favorites, collection, agents });
     const controller = new AbortController();
     const poll = () => {
       if (!document.hidden) void refreshFirstPage(client, queryKey, path, controller.signal);
@@ -164,17 +177,30 @@ export function useLibrary(filter: LibraryFilter, indexAll = false) {
       controller.abort();
       clearInterval(timer);
     };
-  }, [client, mode, kind, favorites, collection]);
-  return query;
+  }, [client, mode, kind, favorites, collection, agents]);
+  const hiding = useMutationState({
+    filters: { mutationKey: ['delete-selection'], status: 'pending' },
+    select: (m) => m.state.variables,
+  });
+  const data = useMemo(() => {
+    const sets = hiding.flatMap((v) =>
+      v && typeof v === 'object' && 'ids' in v && v.ids instanceof Set ? [v.ids] : [],
+    );
+    return sets.length
+      ? query.data?.filter((item) => !sets.some((ids) => ids.has(item.id)))
+      : query.data;
+  }, [query.data, hiding]);
+  return { ...query, data };
 }
-/** Rewrites one file in every cached list. `keep` says whether the list, by its key
- *  `[library, mode, kind, favorites, collection]`, still includes it. */
+/** Rewrites matching files in every cached list. `keep` says whether the list, by its key
+ *  `[library, mode, kind, favorites, collection, agents]`, still includes it. */
 async function editLibrary(
   client: QueryClient,
-  id: string,
+  target: string | Set<string>,
   keep: (key: readonly unknown[]) => boolean,
   patch: Partial<LibraryAsset> = {},
 ) {
+  const ids = typeof target === 'string' ? new Set([target]) : target;
   await client.cancelQueries({ queryKey: keys.library });
   for (const [key, data] of client.getQueriesData<Pages>({ queryKey: keys.library }))
     if (data)
@@ -183,7 +209,7 @@ async function editLibrary(
         pages: data.pages.map((page) => ({
           ...page,
           items: page.items.flatMap((item) =>
-            item.id !== id ? [item] : keep(key) ? [{ ...item, ...patch }] : [],
+            !ids.has(item.id) ? [item] : keep(key) ? [{ ...item, ...patch }] : [],
           ),
         })),
       });
@@ -204,6 +230,42 @@ export const assetQuery = (id: string | undefined) => ({
 });
 export const useAsset = (id: string | undefined) => useQuery(assetQuery(id));
 
+export function useDeleteSelection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: ['delete-selection'],
+    mutationFn: ({
+      token,
+      mode,
+    }: {
+      token: string;
+      mode: SelectionRequest['mode'];
+      ids: Set<string>;
+    }) =>
+      api<DeletionResult>('/assets/selection', ['count', 'inUse', 'failed'], {
+        body: { mode, token, action: 'delete', visible: [] },
+      }),
+    onSuccess: async ({ count, inUse, failed }, { ids: selected }) => {
+      const deleted = new Set(selected);
+      for (const id of [...inUse, ...failed]) deleted.delete(id);
+      await editLibrary(client, deleted, () => false);
+      void client.invalidateQueries({ queryKey: keys.collections });
+      void client.invalidateQueries({ queryKey: ['asset'] });
+      jobsChanged(client);
+      const message = 'Deleted ' + plural(count, 'item');
+      const prefix = count ? message + '. ' : '';
+      const skipped = failed.length + inUse.length;
+      if (failed.length) toast.error(`${prefix}${skipped} couldn't be deleted.`);
+      else if (inUse.length === 1) toast.error(prefix + '1 is in use and was kept.');
+      else if (inUse.length) toast.error(`${prefix}${skipped} are in use and were kept.`);
+      else if (count) toast.success(message);
+    },
+    onError: () => {
+      toast.error("Couldn't delete these items.");
+      void client.invalidateQueries({ queryKey: keys.library });
+    },
+  });
+}
 export function useDeleteAsset() {
   const client = useQueryClient();
   return useMutation({

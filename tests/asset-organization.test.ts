@@ -1,3 +1,4 @@
+import { Mode } from '../shared/contracts/common.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -59,6 +60,84 @@ const include = (id: string, collectionId: string, included = true) =>
 const organization = (id: string) =>
   app.inject({ url: `/api/v1/assets/${id}/organization`, headers: { host } });
 const listing = (query = '') => app.inject({ url: '/api/v1/assets' + query, headers: { host } });
+
+const select = (action: string, token?: string, mode = 'sfw') =>
+  send('POST', 'assets/selection', { action, mode, token, visible: [] });
+it('skips active inputs and unfinished outputs, and updates completed owners', async () => {
+  const input = asset('input'),
+    saving = asset('saving'),
+    first = asset('first'),
+    second = asset('second');
+  const time = '2026-09-25T00:00:00Z';
+  for (const state of ['needs_attention', 'completed']) {
+    const job = {
+      id: state,
+      state,
+      request: {
+        workflow: 'image-to-image',
+        mode: 'sfw',
+        prompt: 'Fixture',
+        count: 1,
+        seed: '42',
+        references: [{ id: 'input', asset_id: 'input', kind: 'image', role: 'source' }],
+        output: { aspect: 'source', size: 'edit-4mp' },
+      },
+      outputs: state === 'completed' ? ['first', 'second'] : ['saving'],
+      created_at: time,
+      updated_at: time,
+      seed: '42',
+      submission_id: state,
+      submission_index: 0,
+      error: null,
+    };
+    db.prepare('INSERT INTO submissions VALUES (?,?,?)').run(state, state, '{}');
+    const insert = db.prepare('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)');
+    insert.run(state, job.request.workflow, state, JSON.stringify(job), time, time, state, 0);
+  }
+
+  asset('unsafe');
+  db.exec("UPDATE assets SET relative_path='../outside' WHERE id='unsafe'");
+  // Simulate one selected row disappearing before its turn, in either scan order.
+  db.exec(`INSERT INTO assets VALUES ('a','image','a','a','{}','2026'),('b','image','b','b','{}','2026');
+    CREATE TRIGGER gone AFTER DELETE ON assets WHEN OLD.id IN ('a','b')
+    BEGIN DELETE FROM assets WHERE id IN ('a','b'); END;`);
+  const { token } = (await select('all')).json<{ token: string }>();
+  expect((await select('delete', token)).json()).toMatchObject({
+    count: 3,
+    inUse: ['input', 'saving'],
+    failed: ['unsafe'],
+  });
+  const history = db.prepare(
+    "SELECT json_extract(snapshot_json,'$.deleted_outputs') FROM jobs WHERE id='completed'",
+  );
+  expect(history.pluck().get()).toBe('["first","second"]');
+  await expect
+    .poll(() => [input, saving, first, second].map((file) => existsSync(file)))
+    .toEqual([true, true, false, false]);
+});
+it('resumes unfinished file cleanup on startup', async () => {
+  const original = asset('queued');
+  db.exec('INSERT INTO pending_unlinks SELECT relative_path FROM assets; DELETE FROM assets');
+  await app.close();
+  app = await createApp({ paths: resolvePaths(root), port: 4311 });
+  await app.ready();
+  await expect.poll(() => existsSync(original)).toBe(false);
+});
+it('consumes a 100k selection once, leaving later arrivals and other modes alone', async () => {
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+    INSERT INTO assets SELECT 'id-'||i,'image','Fixture','media/originals/'||i,'{}','2026-09-01' FROM n`);
+  asset('other', 'image', { mode: 'nsfw' });
+
+  const { token, count } = (await select('all')).json<{ token: string; count: number }>();
+  expect(count).toBe(100000);
+  asset('later');
+  expect((await select('delete', token, 'nsfw')).statusCode).toBe(404);
+  const result = await select('delete', token);
+  expect(result.json()).toEqual({ count, inUse: [], failed: [] });
+  expect((await select('delete', token)).statusCode).toBe(404);
+  expect(db.prepare('SELECT id FROM assets ORDER BY id').pluck().all()).toEqual(['later', 'other']);
+  expect(db.prepare('SELECT count(*) FROM pending_unlinks').pluck().get()).toBeGreaterThan(0);
+}, 30000);
 
 describe('asset favorites and collections', () => {
   it('persists explicit favorite and membership setters without changing saved files or metadata', async () => {
@@ -124,7 +203,8 @@ describe('asset favorites and collections', () => {
     await favorite('video');
     await include('video', collection.id);
     asset('other-mode', 'image', { mode: 'nsfw' });
-    await favorite('other-mode');
+    expect((await favorite('other-mode')).statusCode).toBe(404);
+    db.prepare('INSERT INTO asset_favorites VALUES (?)').run('other-mode');
     const query = `?mode=sfw&kind=image&favorites=true&collection_id=${collection.id}`;
     const first = (await listing(query)).json<LibraryPage>();
     expect(first.items).toHaveLength(50);
@@ -159,7 +239,10 @@ describe('asset favorites and collections', () => {
 
   it('enforces collection names and mode boundaries', async () => {
     const standard = await createCollection('Ideas'),
-      spicy = await createCollection('ideas', 'nsfw');
+      second = await createCollection(
+        'ideas',
+        Mode.enum.find((value) => value !== 'sfw'),
+      );
     expect((await send('POST', 'collections', { name: ' IDEAS ', mode: 'sfw' })).statusCode).toBe(
       409,
     );
@@ -178,26 +261,24 @@ describe('asset favorites and collections', () => {
       ).json(),
     ).toMatchObject({ name: 'Favorites to print' });
     asset('frame', 'image', { mode: 'nsfw' });
-    expect((await include('frame', standard.id)).statusCode).toBe(409);
-    expect((await include('frame', spicy.id)).json()).toMatchObject({
-      mode: 'nsfw',
-      collection_ids: [spicy.id],
-    });
-    const frame = await app.inject({ url: '/api/v1/assets/frame', headers: { host } });
-    expect(frame.json()).toMatchObject({ mode: 'nsfw' });
+    for (const target of [standard, second])
+      expect((await include('frame', target.id)).statusCode).toBe(404);
+    expect((await send('PATCH', 'collections/' + second.id, { name: 'Changed' })).statusCode).toBe(
+      404,
+    );
     expect(
-      (await listing('?mode=sfw&collection_id=' + spicy.id)).json<LibraryPage>().items,
+      (await listing('?mode=sfw&collection_id=' + second.id)).json<LibraryPage>().items,
     ).toEqual([]);
     expect(
       (await app.inject({ url: '/api/v1/collections?mode=sfw', headers: { host } }))
         .json<CollectionList>()
         .items.map((item) => item.id),
-    ).not.toContain(spicy.id);
+    ).not.toContain(second.id);
     expect(
       (
         await app.inject({ url: '/api/v1/collections?mode=nsfw', headers: { host } })
       ).json<CollectionList>().items,
-    ).toEqual([{ ...spicy, count: 1 }]);
+    ).toEqual([second]);
   });
 
   it('deletes collection associations only, and cascades asset deletion', async () => {

@@ -111,7 +111,6 @@ export function AssetNote({ id, onSaved }: { id: string; onSaved: () => void }) 
           maxLength={4000}
           value={value}
           disabled={!ready}
-          placeholder="Optional description for prompting"
           onChange={(event) => setDraft(event.target.value)}
         />
       </Field>

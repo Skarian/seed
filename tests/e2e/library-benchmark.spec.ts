@@ -1,4 +1,3 @@
-import { videoColor } from '../../server/library/media.js';
 import { exerciseScroll } from './support/ui.js';
 import { encodeFixture } from './support/fixture-media.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -20,7 +19,7 @@ for (const size of [500, 10_000, 100_000])
     test.setTimeout(300_000);
     const media = new Map<
       number,
-      { file: string; width: number; height: number; video: boolean; color?: string }
+      { file: string; width: number; height: number; video: boolean }
     >();
     const directory = path.join(seed.paths.data, 'media', 'originals');
     for (let i = 0; i < 6; i++) {
@@ -70,13 +69,12 @@ for (const size of [500, 10_000, 100_000])
         width,
         height,
         video,
-        color: video ? await videoColor(path.join(directory, file)) : undefined,
       });
     }
     const db = new Database(path.join(seed.paths.data, 'studio.sqlite'));
     const insert = db.prepare('INSERT INTO assets VALUES (?,?,?,?,?,?)');
     const pattern = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 4, 4, 4, 2, 3, 5];
-    const samples: Array<{ id: string; file: string }> = [];
+    const samples: Array<{ id: string; file: string; kind: 'image' | 'video' }> = [];
     db.transaction(() => {
       for (let i = 0; i < size; i++) {
         const item = media.get(pattern[i % pattern.length] ?? 0);
@@ -90,7 +88,6 @@ for (const size of [500, 10_000, 100_000])
           file,
           JSON.stringify({
             mode: 'sfw',
-            dominant_color: item.color,
             mime_type: item.video ? 'video/mp4' : 'image/jpeg',
             width: item.width,
             height: item.height,
@@ -99,7 +96,8 @@ for (const size of [500, 10_000, 100_000])
           }),
           new Date(Date.UTC(2026, 11, 12) - i * 1000).toISOString(),
         );
-        if ((i < 650 || i > size - 320) && !item.video) samples.push({ id, file });
+        if (i < 650 || i > size - 320)
+          samples.push({ id, file, kind: item.video ? 'video' : 'image' });
       }
     })();
     db.close();
@@ -111,22 +109,11 @@ for (const size of [500, 10_000, 100_000])
       save.run(color, id);
     });
     const probe = samples.at(-1);
-    if (probe) await cache.get(probe.id, probe.file, 384);
+    if (probe) await cache.get(probe.id, probe.file, 384, probe.kind);
     await page.unrouteAll({ behavior: 'wait' });
     await page.addInitScript(() => {
       const paints = new WeakMap<Element, number>();
       window.libraryPaints = paints;
-      document.addEventListener(
-        'loadstart',
-        (event) => {
-          const video = event.target;
-          if (video instanceof HTMLVideoElement)
-            video.requestVideoFrameCallback((_, frame) =>
-              paints.set(video, frame.expectedDisplayTime),
-            );
-        },
-        true,
-      );
       new PerformanceObserver((list) => {
         for (const e of list.getEntries()) {
           if (
@@ -186,10 +173,11 @@ for (const size of [500, 10_000, 100_000])
     const generation: number[] = [];
     for (const sample of samples.slice(90)) {
       const start = performance.now();
-      await cache.get(sample.id, sample.file, 384);
+      await cache.get(sample.id, sample.file, 384, sample.kind);
       generation.push(performance.now() - start);
     }
-    for (const sample of samples.slice(0, 90)) await cache.get(sample.id, sample.file, 384);
+    for (const sample of samples.slice(0, 90))
+      await cache.get(sample.id, sample.file, 384, sample.kind);
     colors.close();
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Network.clearBrowserCache');
@@ -229,8 +217,7 @@ for (const size of [500, 10_000, 100_000])
           peak = 0;
         const times: number[] = [];
         const firstVisible = new Map<Element, number>(),
-          observedFrames: Array<{ time: number; images: (HTMLImageElement | HTMLVideoElement)[] }> =
-            [];
+          observedFrames: Array<{ time: number; images: HTMLImageElement[] }> = [];
         let maxOffset = 0;
         let empty = 0;
         let last = performance.now();
@@ -240,18 +227,14 @@ for (const size of [500, 10_000, 100_000])
           times.push(now - last);
           last = now;
           frames++;
-          const visible: (HTMLImageElement | HTMLVideoElement)[] = [];
+          const visible: HTMLImageElement[] = [];
           maxOffset = Math.max(
             maxOffset,
             document.querySelector('[aria-label="Library media"]')?.scrollTop ?? 0,
           );
           let bad = 0,
             visibleCount = 0;
-          const imgs = Array.from(
-            document.querySelectorAll<HTMLImageElement | HTMLVideoElement>(
-              'main button :is(img,video)',
-            ),
-          );
+          const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('main button img'));
           peak = Math.max(peak, imgs.length);
           const header =
             document
@@ -293,7 +276,7 @@ for (const size of [500, 10_000, 100_000])
           empty,
           late,
           absent,
-          videos: [...firstVisible.keys()].filter((el) => el instanceof HTMLVideoElement).length,
+          videos: [...firstVisible.keys()].filter((el) => el.matches('[data-kind="video"]')).length,
           maxOffset,
           missed,
           max,
@@ -313,7 +296,7 @@ for (const size of [500, 10_000, 100_000])
       if (!scroller) throw Error('Missing scroller');
       const jumpAt = performance.now(),
         ticks: number[] = [];
-      let finalImages: (HTMLImageElement | HTMLVideoElement)[] = [];
+      let finalImages: HTMLImageElement[] = [];
       scroller.scrollTo(0, scroller.scrollHeight - scroller.clientHeight - 350);
       let firstColors = true,
         images = 0,
@@ -321,9 +304,7 @@ for (const size of [500, 10_000, 100_000])
       for (; frames < 120; frames++) {
         await new Promise(requestAnimationFrame);
         const tiles = Array.from(
-          document.querySelectorAll<HTMLImageElement | HTMLVideoElement>(
-            'main button :is(img,video)',
-          ),
+          document.querySelectorAll<HTMLImageElement>('main button img'),
         ).filter((img) => {
           const r = img.getBoundingClientRect();
           return (

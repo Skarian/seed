@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import type { SelectionProps } from './library-selection.js';
 import { plural } from './format.js';
 import { thumbnail, content, MediaThumb } from './media-files.js';
@@ -131,7 +132,7 @@ export function AssetCollections({ id, onClose }: { id: string; onClose: () => v
           ))}
         </fieldset>
       ) : (
-        <p className="text-muted">No collections yet. Create one below.</p>
+        <p className="text-muted">No collections yet.</p>
       )}
       <NewCollection
         placeholder="New collection"
@@ -210,7 +211,7 @@ export function DeleteAsset({
   return (
     <Confirm
       title={`Delete this ${asset.kind}?`}
-      description="This permanently removes the saved file from your PC. This cannot be undone."
+      description="This can't be undone."
       action="Delete"
       onConfirm={() => remove.mutateAsync(asset.id).then(() => onDeleted?.())}
       onClose={onClose}
@@ -221,7 +222,7 @@ export function DeleteAsset({
 export function SelectionDialogs({ state }: SelectionProps) {
   const {
     change,
-    visit,
+    deleteItems,
     setLibrary,
     mode,
     collection,
@@ -233,36 +234,29 @@ export function SelectionDialogs({ state }: SelectionProps) {
     count,
     changeItems,
   } = state;
-  const [sample, setSample] = useState<Array<{ id: string; kind: string }>>([]);
-  const { token, send } = state;
-  useEffect(() => {
-    if (dialog !== 'delete' || !token) return undefined;
-    let active = true;
-    void send('preview').then(
-      (r) => {
-        if (active) setSample(r.sample ?? []);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [dialog, token, send]);
+  const { token, previewDelete } = state;
+  const { data: preview, isError } = useQuery({
+    queryKey: ['delete-preview', token, count, dialog],
+    enabled: dialog === 'delete' && !!token,
+    queryFn: previewDelete,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
   return (
     <>
       {dialog === 'delete' && (
         <Confirm
           title={`Delete ${plural(count, 'item')}?`}
-          description="They'll be removed from this PC and from every collection. This can't be undone."
+          description="Files are deleted from this PC and all collections. This can't be undone."
           action={`Delete ${plural(count, 'item')}`}
           onClose={() => setDialog('')}
-          onConfirm={async () => {
-            setDialog('');
-            await visit(true).catch(() => toast.error('Could not finish deleting items'));
-          }}
+          disabled={!preview || preview.count !== count}
+          onConfirm={() => (preview ? deleteItems(preview.ids) : Promise.resolve())}
         >
+          {isError && <p role="alert">Couldn't load these items. Close and try again.</p>}
           <div className="flex gap-1 overflow-hidden">
-            {sample.map((i) => (
+            {preview?.sample?.map((i) => (
               <span
                 key={i.id}
                 className="grid h-12 w-14 shrink-0 place-items-center overflow-hidden rounded-sm"

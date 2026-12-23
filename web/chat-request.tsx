@@ -1,6 +1,12 @@
+import { SeedError } from '../shared/client-failure.js';
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { requestMentionPattern, type ChatDetails } from '../shared/contracts/chat.js';
+import {
+  isOpen,
+  reviewLimit,
+  requestMentionPattern,
+  type ChatDetails,
+} from '../shared/contracts/chat.js';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import type { JobRecord } from '../shared/contracts/jobs.js';
@@ -54,7 +60,7 @@ async function loadBranch(from: string, outputs: string[], mode: Mode) {
   const jobs = await Promise.all(
     outputs.map((id) =>
       readJob(id).catch(() => {
-        throw new Error('An original output is no longer available.');
+        throw new SeedError('An original output is no longer available.');
       }),
     ),
   );
@@ -64,14 +70,14 @@ async function loadBranch(from: string, outputs: string[], mode: Mode) {
     !outputs.includes(from) ||
     jobs.some((j) => j.submission_id !== first.submission_id)
   )
-    throw new Error('Choose outputs from one request.');
+    throw new SeedError('Choose outputs from one request.');
   if (first.request.mode !== mode)
-    throw new Error('Switch to the original request’s mode to use this draft.');
+    throw new SeedError('Switch to the original request’s mode to use this draft.');
   return jobs;
 }
 
 /** The branch draft named by the address, until it is sent or removed. */
-export function useBranchDraft(mode: Mode, chatId?: string) {
+export function useBranchDraft(mode: Mode, chatId?: string, chat?: ChatDetails) {
   const query = new URLSearchParams(useSearch());
   const from = query.get('fromJob') ?? '';
   const outputs = (query.get('outputs') || from).split(',');
@@ -82,12 +88,17 @@ export function useBranchDraft(mode: Mode, chatId?: string) {
     enabled: !!from,
     staleTime: Infinity,
   });
+  const error =
+    jobs.error?.message ??
+    (chat?.activity === 'thinking' || chat?.activity === 'preparing'
+      ? 'Wait for the current turn or request preparation to finish before sending this draft.'
+      : reviewLimit(chat?.groups.find(isOpen)));
   const clear = () =>
     navigate(chatId ? `/chat?chat=${encodeURIComponent(chatId)}` : '/chat', { replace: true });
   return {
     pending: !!from,
-    branch: from && jobs.data ? { jobs: jobs.data, fresh } : undefined,
-    error: from ? jobs.error?.message : undefined,
+    branch: from && !error && jobs.data ? { jobs: jobs.data, fresh } : undefined,
+    error: from ? error : undefined,
     clear,
   };
 }
@@ -207,7 +218,7 @@ export function BranchAttachment({
           onClose={() => setDetails(false)}
         >
           <RequestSummary
-            request={{ ...request, count: branch.jobs.length }}
+            request={request}
             seed={branch.fresh ? 'Random' : branch.jobs.map((job) => job.seed).join(', ')}
             inputs={first.input_snapshot}
           />
