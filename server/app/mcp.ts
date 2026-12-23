@@ -21,7 +21,7 @@ import { isVideoWorkflow, loraRoute, MAX_EDIT_IMAGES } from '../../shared/workfl
 import { bundleRoot } from '../chat/prompts.js';
 import { issuesOf } from '../chat/request-tools.js';
 import { agentReference, saveAgentFile } from '../jobs/agent-files.js';
-import type { Jobs } from '../jobs/jobs.js';
+import { jobBlockers, type Jobs } from '../jobs/jobs.js';
 import type { Job } from '../jobs/store.js';
 import { mixedFrameLabels, VideoRequestError } from '../requests/video.js';
 import { imageRequest } from '../requests/workflows.js';
@@ -53,13 +53,8 @@ const aspect = Type.Enum(['16:9', '9:16']);
 const recommended = {
   description: 'The default is recommended. Change it only when the user asks.',
 };
-const sizes = (workflow: string) =>
-  Type.Optional(
-    Type.Enum(
-      sizeChoices(workflow).map((s) => s.id),
-      recommended,
-    ),
-  );
+const sizeIds = (workflow: string) => sizeChoices(workflow).map((s) => s.id);
+const sizes = (workflow: string) => Type.Optional(Type.Enum(sizeIds(workflow), recommended));
 const guide = Closed({ workflow: Type.Enum(workflowIds) });
 const generate_image = Closed({ ...base, aspect, size: sizes('image') });
 const edit_image = Closed({
@@ -92,19 +87,13 @@ const descriptions: Record<string, string> = {
   generate_video:
     'Generate video from text or labeled inputs. Supply range for audio and video clips.',
   status:
-    'Check agent jobs or recent submissions. Set wait to hold until status changes. Report problems to the user. Do not try to fix Seed. Never present substitute media as Seed output.',
+    'Check agent jobs or recent submissions. Set wait to hold until the state, waiting reason or failure changes. Report problems to the user. Do not try to fix Seed. Never present substitute media as Seed output.',
   cancel: 'Cancel agent jobs by ID.',
   retry: 'Retry failed or cancelled agent jobs with the same IDs and seeds.',
 };
-const tools = Object.entries({
-  guide,
-  generate_image,
-  edit_image,
-  generate_video,
-  status,
-  cancel: selection,
-  retry: selection,
-}).map(([name, inputSchema]) => ({
+const generation = { generate_image, edit_image, generate_video };
+const schemas = { guide, ...generation, status, cancel: selection, retry: selection };
+const tools = Object.entries(schemas).map(([name, inputSchema]) => ({
   name,
   description: descriptions[name],
   inputSchema,
@@ -148,7 +137,7 @@ async function instructions(jobs: Jobs, workflow: WorkflowId) {
     workflow,
     ready: !error,
     error,
-    sizes: sizeChoices(workflow).map((s) => s.id),
+    sizes: sizeIds(workflow),
     default_size: defaultPreferences[resolutionFamily(workflow)],
     aspects: edit ? ['source'] : aspect.enum,
     count: [1, 16],
@@ -198,7 +187,7 @@ function summary(list: Job[]) {
     labels: Object.fromEntries(inputLabels(list[0]?.request.references ?? [])),
   };
 }
-type Submission = Static<typeof generate_image | typeof edit_image | typeof generate_video>;
+type Submission = Static<(typeof generation)[keyof typeof generation]>;
 function settings(a: Submission) {
   const video = 'duration_seconds' in a,
     edit = 'source' in a;
@@ -299,12 +288,12 @@ async function submit(db: Database.Database, jobs: Jobs, a: Submission) {
 
 function snapshot(jobs: Jobs, ids?: string[]) {
   return jobs.agentJobs(ids).map((record) => {
-    const { id, seed, state, progress } = record;
-    const reason = jobReason(jobs.publicJob(record));
+    const { id, seed, state, progress, agent } = record;
+    const job = jobs.publicJob(record);
+    const reason = jobReason(job);
     const phase = progress && jobPhase(progress).toLowerCase();
-    const file = record.agent?.file;
-    const error = state === 'failed' ? reason : null;
-    const missing = state === 'completed' && !file;
+    let error = state === 'failed' ? reason : null;
+    if (state === 'completed' && !agent?.file) error = 'Could not save the output to save_to.';
     return {
       id,
       seed,
@@ -313,9 +302,11 @@ function snapshot(jobs: Jobs, ids?: string[]) {
       preparing_loras: progress?.preparing_loras,
       percent: progress?.percent ?? null,
       waiting_reason: jobActive(record) ? reason : undefined,
-      error: missing ? 'Could not save the output to save_to.' : error,
-      outputs: file ? [file] : [],
-      advice: missing || reason ? notifyUser : undefined,
+      attempts: job.attempts,
+      failure: job.failure && { code: job.failure.code },
+      error,
+      outputs: agent?.file ? [agent.file] : [],
+      advice: error || Object.values(jobBlockers).includes(reason ?? '') ? notifyUser : undefined,
     };
   });
 }
@@ -332,35 +323,38 @@ async function call(
     case 'status': {
       const q = validate(status, args);
       let result = snapshot(jobs, q.ids);
-      const before = JSON.stringify(result),
+      const changes = () =>
+        JSON.stringify(result, ['id', 'state', 'waiting_reason', 'failure', 'code', 'error']);
+      const before = changes(),
         end = Date.now() + 55000;
       while (q.wait && result.some(jobActive) && Date.now() < end && !signal.aborted) {
         await delay(500);
         result = snapshot(jobs, q.ids);
-        if (JSON.stringify(result) !== before) break;
+        if (changes() !== before) break;
       }
       return { jobs: result };
     }
     case 'retry':
     case 'cancel': {
-      const selected = jobs.agentJobs(validate(selection, args).ids).map((j) => j.id);
-      if (name === 'retry')
+      const ids = [...new Set(validate(selection, args).ids)];
+      const selected = jobs.agentJobs(ids).map((j) => j.id);
+      if (name === 'retry') {
         db.transaction(() => {
-          for (const id of new Set(selected)) jobs.retry(id);
+          for (const id of selected) jobs.retry(id);
         })();
-      else {
-        jobs.stopJobs(selected);
-        void jobs.tick();
+        const skipped = ids
+          .filter((id) => !selected.includes(id))
+          .map((id) => ({ id, reason: 'Agent job not found.' }));
+        return { jobs: snapshot(jobs, selected), skipped };
       }
-
+      jobs.stopJobs(selected);
+      void jobs.tick();
       return { jobs: snapshot(jobs, selected) };
     }
     case 'generate_image':
-      return jobs.serialize(() => submit(db, jobs, validate(generate_image, args)));
     case 'edit_image':
-      return jobs.serialize(() => submit(db, jobs, validate(edit_image, args)));
     case 'generate_video':
-      return jobs.serialize(() => submit(db, jobs, validate(generate_video, args)));
+      return jobs.serialize(() => submit(db, jobs, validate(generation[name], args)));
     default:
       throw Error('Unknown tool.');
   }

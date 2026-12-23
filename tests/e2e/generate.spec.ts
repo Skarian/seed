@@ -1,3 +1,4 @@
+import type { JobsPage } from '../../shared/contracts/jobs.js';
 import { test, expect } from './support/seed.js';
 import {
   clickInSidebar,
@@ -79,17 +80,22 @@ test('a failed generation explains itself', async ({ page, seed }) => {
   await page.getByRole('button', { name: 'View issue' }).click();
   const details = page.getByRole('dialog', { name: 'Text to image', exact: true });
   await expect(details.getByRole('heading', { name: 'Failed' })).toBeVisible();
-  seed.gpu.scenario.generation = 'ok';
+  const jobs = async () => (await seed.api<JobsPage>('GET', '/api/v1/jobs')).items;
+  const [failed] = await jobs();
+  if (!failed) throw Error('Missing failed job');
+  seed.gpu.scenario.generation = 'hold';
   const retry = details.getByRole('button', { name: 'Retry' });
   if (test.info().project.name === 'phone') {
     await expect(retry).toHaveCSS('height', '44px');
     await expect(retry.locator('span')).toHaveCSS('height', '36px');
   }
   await retry.click();
-  // Retry reloads the form with the same request and seed.
-  await expect(prompt(page)).toHaveValue('A red kite in the wind');
-  await expect(page.getByRole('combobox', { name: 'Seed mode' })).toHaveValue('fixed');
-  await page.getByRole('button', { name: 'Create image ↗' }).click();
+  await expect(details.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+  await expect(details.getByRole('heading', { name: 'Failed' })).toBeHidden();
+  seed.gpu.scenario.generation = 'ok';
+  await expect(details.getByRole('heading', { name: 'Completed' })).toBeVisible({ timeout: 15000 });
+  expect(await jobs()).toMatchObject([{ id: failed.id, seed: failed.seed, state: 'completed' }]);
+  await details.getByRole('button', { name: 'Close Text to image' }).click();
   await expect(page.getByText('1 image saved to Library').first()).toBeVisible();
 });
 

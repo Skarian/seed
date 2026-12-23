@@ -368,13 +368,12 @@ export class Chats {
     return { chat, card, revision };
   }
   repeat(id: string, cardId: string, body: CardRepeatBody) {
-    const { fresh, failed_only: failedOnly, job_id: jobId } = body;
+    const { fresh, job_id: jobId } = body;
     const { chat, card, revision } = this.pastRevision(id, cardId, body.revision);
     const originals = revision.job_ids
       .flatMap((job) => this.jobs.get(job) ?? [])
-      .filter((j) => (!failedOnly || j.state === 'failed') && (!jobId || j.id === jobId));
+      .filter((j) => !jobId || j.id === jobId);
     if (jobId && !originals.length) throw Error('Output not found in this request.');
-    if (failedOnly && !originals.length) throw Error('No definitively failed jobs to retry.');
     const [first] = originals;
     const request = {
       ...revision.request,

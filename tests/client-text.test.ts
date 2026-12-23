@@ -167,14 +167,17 @@ describe('worker setup progress', () => {
 });
 
 it('keeps technical messages out of job explanations', () => {
-  const failed = { state: 'failed', retries_left: 0 } as const;
+  const failed = { state: 'failed' } as const;
   const failure = { code: 'engine_crashed', message: 'technical details' };
-  expect(jobReason({ ...failed, failure })).toBe(
+  expect(jobReason({ ...failed, failure, retries_left: 0 })).toBe(
     'Stopped after 4 tries. The engine kept crashing.',
   );
   expect(jobReason({ ...failed, failure: { ...failure, code: 'out_of_memory' } })).toBe(
     'The GPU ran out of memory.',
   );
+  expect(
+    jobReason({ ...failed, retries_left: 0, failure: { ...failure, code: 'save_timeout' } }),
+  ).toBe('Stopped after 4 tries. Saving the output took too long.');
   expect(jobReason({ ...failed, failure: { ...failure, code: 'unrecognized' } })).toBe(
     'Generation failed before the output was ready.',
   );

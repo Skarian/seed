@@ -218,7 +218,6 @@ export type CardRequestBody = Static<typeof CardRequestBody>;
 export const CardRepeatBody = Closed({
   revision: version,
   fresh: Type.Boolean(),
-  failed_only: optional.boolean,
   job_id: optional.string,
 });
 export type CardRepeatBody = Static<typeof CardRepeatBody>;

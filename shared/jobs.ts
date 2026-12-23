@@ -29,18 +29,18 @@ export function jobReason(
 ) {
   if (jobActive(job)) return job.waiting_reason;
   if (!jobFailed(job)) return undefined;
-  const { code, message } = job.failure ?? {};
-  if (code === 'engine_crashed')
-    return job.retries_left === 0
-      ? 'Stopped after 4 tries. The engine kept crashing.'
-      : 'The engine crashed.';
-  if (code === 'rejected')
-    return /adapter|lora/i.test(message ?? '')
-      ? 'A selected LoRA was unavailable.'
-      : 'The GPU couldn’t use these settings.';
-  return code && Object.hasOwn(causes, code)
+  const { code = '', message = '' } = job.failure ?? {};
+  const exhausted = job.retries_left === 0;
+  let cause = Object.hasOwn(causes, code)
     ? causes[code]
     : 'Generation failed before the output was ready.';
+  if (code === 'engine_crashed')
+    cause = exhausted ? 'The engine kept crashing.' : 'The engine crashed.';
+  if (code === 'rejected')
+    cause = /adapter|lora/i.test(message)
+      ? 'A selected LoRA was unavailable.'
+      : 'The GPU couldn’t use these settings.';
+  return exhausted ? 'Stopped after 4 tries. ' + cause : cause;
 }
 export function groupJobs(jobs: JobRecord[]) {
   const groups = new Map<string, JobRecord[]>();

@@ -17,7 +17,13 @@ import { JobRunner } from './runner.js';
 import { busyAssets } from '../library/cache.js';
 import { assignment, JobStore, move, terminal, type Job } from './store.js';
 
-const storageWait = "Seed's disk is full.";
+export const jobBlockers = {
+  storage: "Seed's disk is full.",
+  offline: 'This PC is offline.',
+  attention: 'This PC needs attention.',
+  settings: 'This PC can’t run these settings.',
+  rental: 'The rented GPU is offline.',
+};
 /**
  * The job queue: submissions, scheduling onto workers and cancellation. Saved jobs live in
  * `JobStore`, a running attempt in `JobRunner`.
@@ -77,7 +83,7 @@ export class Jobs {
       submission: _submission,
       ...worker
     } = job.worker ?? {};
-    if (storage && job.state === 'running') job.waiting_reason = storageWait;
+    if (storage && job.state === 'running') job.waiting_reason = jobBlockers.storage;
     return { ...job, worker, attempts, retries_left: Math.max(0, 3 - losses) };
   }
   serialize<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -248,7 +254,7 @@ export class Jobs {
       const attempt = saving ? null : this.db.transaction(() => this.assign(job))();
       if (attempt) this.step(attempt);
       else {
-        const reason = saving ? storageWait : this.waitingReason(job);
+        const reason = saving ? jobBlockers.storage : this.waitingReason(job);
         if (reason !== job.waiting_reason) {
           job.waiting_reason = reason;
           this.save(job);
@@ -286,18 +292,18 @@ export class Jobs {
       loras = assignment(job).loras.length,
       { target, workflow } = job.request;
     if (target !== 'cloud' && localWorker?.enabled && local?.supports(job.request)) {
-      if (!local?.gate.healthy(localWorker.id)) return 'This PC is offline.';
-      if (localWorker.issue) return 'This PC needs attention.';
+      if (!local?.gate.healthy(localWorker.id)) return jobBlockers.offline;
+      if (localWorker.issue) return jobBlockers.attention;
       if (localWorker.paused) return 'This PC is paused.';
       return loras ? 'This PC will download missing LoRAs when it’s free.' : 'This PC is busy.';
     }
     if (target === 'local')
-      return localWorker?.enabled ? 'This PC can’t run these settings.' : 'This PC isn’t enabled.';
+      return localWorker?.enabled ? jobBlockers.settings : 'This PC isn’t enabled.';
     const kind = workerClassFor(workflow);
     const rentals = this.pool
       .all()
       .filter((w) => w.state !== 'released' && w.worker_class === kind);
-    if (rentals.some((w) => !this.pool.gate.healthy(w.id))) return 'The rented GPU is offline.';
+    if (rentals.some((w) => !this.pool.gate.healthy(w.id))) return jobBlockers.rental;
     if (loras) return 'Waiting for a rented GPU with the selected LoRAs.';
     return workflow === 'image-to-image'
       ? 'Waiting for a rented GPU that can edit images.'
