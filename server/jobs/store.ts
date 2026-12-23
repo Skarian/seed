@@ -293,9 +293,14 @@ export class JobStore {
     const cleanup = Number(
       code === 'worker_unreachable' ||
         (['running', 'submitted'].includes(a.state) &&
-          ['receipt_failed', 'submit_failed', 'probe_failed', 'cancel_failed', 'storage'].includes(
-            code,
-          )),
+          [
+            'receipt_failed',
+            'submit_failed',
+            'probe_failed',
+            'cancel_failed',
+            'engine_unavailable',
+            'storage',
+          ].includes(code)),
     );
     this.db.transaction(() => {
       const end = ['lost', 'failed', 'cancelled', 'succeeded'].includes(state);

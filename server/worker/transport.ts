@@ -15,7 +15,7 @@ import {
 import { WorkerHttpError, TransferIntegrityError, OutputChecksumError } from './transfer.js';
 import { PoolError } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { matches, errorCode, isRecord } from '../core/storage.js';
+import { matches, errorCode } from '../core/storage.js';
 
 const Cleaned = Type.Object({ cleanup_complete: Type.Literal(true) });
 const plainErrors = ['Error', 'TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'];
@@ -217,14 +217,9 @@ export function offline(error: unknown) {
   return false;
 }
 export function classify(error: unknown, submitting = false) {
-  if (offline(error)) return 'offline';
+  if (offline(error)) return error instanceof WorkerHttpError ? 'engine_unavailable' : 'offline';
   const code = errorCode(error) ?? '';
-  if (
-    ['ENOSPC', 'EDQUOT', 'EPERM', 'EACCES', 'EROFS', 'EBUSY', 'EIO'].includes(code) ||
-    /^SQLITE_(FULL|READONLY|BUSY|LOCKED|IOERR|CANTOPEN)/.test(code) ||
-    (isRecord(error) && typeof error.path === 'string')
-  )
-    return 'storage';
+  if (code === 'ENOSPC' || code === 'EDQUOT') return 'storage';
   if (error instanceof TransferIntegrityError) return 'bug';
   if (error instanceof WorkerHttpError) {
     if (error.code === 'terminal_error') return 'engine_crashed';

@@ -1,4 +1,3 @@
-import type { classify } from './transport.js';
 import type { Attempt } from '../core/db.js';
 import type Database from 'better-sqlite3';
 type Health = {
@@ -58,21 +57,15 @@ export class WorkerGate {
     if (local && a.state === 'running') return 'seed_stopped';
     return a.reason;
   }
-  retry(a: Attempt, reason: string, outcome: ReturnType<typeof classify> = 'unavailable') {
-    const offline = outcome === 'offline';
-    const storage = outcome === 'storage';
+  retry(a: Attempt, reason: string) {
+    const storage = reason === 'storage';
     const since = storage && a.state === 'saving' ? null : (a.failure_since ?? this.now());
     this.db
       .prepare(
         'UPDATE job_attempts SET reason=?,failure_since=?,failures=failures+1,retry_at=? WHERE id=? AND ended_at IS NULL',
       )
-      .run(
-        offline ? 'worker_unreachable' : storage ? 'storage' : reason,
-        since,
-        this.retryAt(a.failures),
-        a.id,
-      );
-    if (!storage) this.defer(a.worker_id, offline);
+      .run(reason, since, this.retryAt(a.failures), a.id);
+    if (!storage) this.defer(a.worker_id, reason === 'worker_unreachable');
   }
   retryAt(failures: number) {
     return this.now() + Math.min(300000, 5000 * 2 ** failures);

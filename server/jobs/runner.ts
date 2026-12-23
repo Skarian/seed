@@ -106,7 +106,7 @@ export class JobRunner {
       return void this.discard(job, a, 'output_missing');
     if (a.state === 'saving') {
       if (this.discard(job, a)) return;
-      return gate.retry(a, 'save_failed', outcome);
+      return this.retry(w, a, gate, 'save_failed', outcome);
     }
     if (outcome === 'engine_crashed') return this.crash(job, a, w, gate);
     if (['bug', 'rejected'].includes(outcome)) {
@@ -126,14 +126,35 @@ export class JobRunner {
       );
     }
 
-    gate.retry(a, a.reason ?? 'upload_failed', outcome);
+    return this.retry(w, a, gate, a.reason ?? 'upload_failed', outcome);
+  }
+  private async retry(
+    w: ExecutionWorker,
+    a: Attempt,
+    gate: WorkerGate,
+    reason: string,
+    outcome: ReturnType<typeof classify>,
+  ) {
+    if (outcome === 'storage') return gate.retry(a, 'storage');
+    // Check health before deferring the shared gate. The jobs timer can win every retry.
+    if (outcome === 'offline' || outcome === 'engine_unavailable') {
+      try {
+        if (localExecutor(w)) {
+          const status = await this.pool.local?.runtime.connection().status({ fresh: true });
+          if (!status) return gate.retry(a, 'worker_unreachable');
+        } else await this.pool.dependencies.worker.prepare(w);
+      } catch {
+        return gate.retry(a, 'worker_unreachable');
+      }
+    }
+    gate.retry(a, outcome === 'engine_unavailable' ? outcome : reason);
   }
   private lastReceipt(w: ExecutionWorker, a: Attempt, gate: WorkerGate) {
     return this.pool
       .executionDriver(w)
       .receipt(a.id)
-      .catch((error: unknown) => {
-        gate.retry(a, 'receipt_failed', classify(error));
+      .catch(async (error: unknown) => {
+        await this.retry(w, a, gate, 'receipt_failed', classify(error));
         return undefined;
       });
   }

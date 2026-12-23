@@ -17,7 +17,7 @@ import { JobRunner } from './runner.js';
 import { busyAssets } from '../library/cache.js';
 import { assignment, JobStore, move, terminal, type Job } from './store.js';
 
-const storageWait = "Seed's disk is full or storage is unavailable. Waiting to save output.";
+const storageWait = "Seed's disk is full. Waiting to save output.";
 /**
  * The job queue: submissions, scheduling onto workers and cancellation. Saved jobs live in
  * `JobStore`, a running attempt in `JobRunner`.

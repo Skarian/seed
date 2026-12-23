@@ -5,50 +5,46 @@ import { fixture, simulation, eventually } from './jobs-fixture.js';
 import { jobsFixture } from './local-fixture.js';
 import { TransferIntegrityError, WorkerHttpError } from '../server/worker/transfer.js';
 
-it.each(['submit', 'receipt', 'upload', 'EPERM', 'EACCES'] as const)(
-  'bounds repeated %s failures while the rental stays healthy',
-  (stage) =>
-    fixture(async (f) => {
-      const [w] = await f.ready();
-      if (!w) throw Error('Missing rental');
-      const sim = simulation(f);
-      const upload = !['submit', 'receipt'].includes(stage);
-      if (stage === 'receipt') {
-        sim.hold();
-        f.worker.receipt.mockRejectedValue(new WorkerHttpError(500));
-      } else if (stage === 'submit') f.worker.submit.mockRejectedValue(Error('unexpected'));
-      else
-        f.worker.upload.mockRejectedValue(
-          stage === 'upload'
-            ? new WorkerHttpError(403)
-            : Object.assign(Error('denied'), { code: stage }),
-        );
-      const id = await sim.enqueue('loss-' + stage, upload);
-      for (let n = 0; n < 4; n++) {
-        await sim.step();
-        expect(f.pool.gate.status(w.id)?.since ?? null).toBeNull();
-        await sim.step(600000);
-        await sim.step(300000);
-      }
-      const job = f.jobs.get(id);
-      if (!job) throw Error('Missing job');
-      expect(f.jobs.publicJob(job)).toMatchObject({
-        state: 'failed',
-        attempts: 4,
-        retries_left: 0,
-      });
-      expect(job.failure?.code).toBe(
-        stage === 'receipt'
-          ? 'receipt_failed'
-          : stage === 'submit'
-            ? 'submit_failed'
-            : stage === 'upload'
-              ? 'upload_failed'
-              : 'storage',
-      );
-      expect(job.error).not.toMatch(/crash/i);
-    }),
-);
+for (const poolFirst of [false, true]) {
+  it.each([
+    ['submit', Error('unexpected'), 'submit_failed'],
+    ['upload', new WorkerHttpError(403), 'upload_failed'],
+    ['upload', Object.assign(Error('EPERM'), { code: 'EPERM' }), 'upload_failed'],
+    ['upload', Object.assign(Error('EACCES'), { code: 'EACCES' }), 'upload_failed'],
+    ['receipt', new WorkerHttpError(500), 'receipt_failed'],
+    ['receipt', new WorkerHttpError(502), 'engine_unavailable'],
+    ['receipt', new WorkerHttpError(503), 'engine_unavailable'],
+    ['receipt', new WorkerHttpError(504), 'engine_unavailable'],
+    ['receipt', new WorkerHttpError(409, 'engine_unavailable'), 'engine_unavailable'],
+    ['submit', new WorkerHttpError(502, 'engine_unavailable'), 'engine_unavailable'],
+    ['receipt', new DOMException('silent', 'TimeoutError'), 'receipt_failed'],
+  ] as const)(
+    'bounds repeated %s %s on a healthy rental (pool first ' + poolFirst + ')',
+    (stage, error, reason) =>
+      fixture(async (f) => {
+        await f.ready();
+        const sim = simulation(f);
+        if (stage === 'receipt') sim.hold();
+        f.worker[stage].mockRejectedValue(error);
+        const id = await sim.enqueue('loss-' + stage, stage === 'upload');
+        for (let n = 0; n < 4; n++) {
+          await sim.step(1500, poolFirst);
+          for (const delay of [5000, 10000, 20000, 40000, 80000, 160000, 300000])
+            await sim.step(delay, poolFirst);
+          await sim.step(300000, poolFirst);
+        }
+        const job = f.jobs.get(id);
+        if (!job) throw Error('Missing job');
+        expect(f.jobs.publicJob(job)).toMatchObject({
+          state: 'failed',
+          attempts: 4,
+          retries_left: 0,
+        });
+        expect(job.failure?.code).toBe(reason);
+        expect(job.error).not.toMatch(/crash/i);
+      }),
+  );
+}
 
 it.each([Error('unexpected'), new DOMException('slow', 'TimeoutError')])(
   'does not kill a local engine on one receipt error %s',
@@ -83,15 +79,20 @@ it('counts a Seed stop after repeated local receipt failures without blaming an 
     expect(f.jobs.publicJob(f.read(id)).retries_left).toBe(2);
   }));
 
-it.each(['finish', 'keep'] as const)(
-  'charges and releases a rental after ten minutes of failed saving (%s)',
+it.each(['finish', 'keep', 'job timeout', 'worker outage'] as const)(
+  'releases a rental after ten minutes of failed saving (%s)',
   (action) =>
     fixture(async (f) => {
       const [w] = await f.ready();
       if (!w) throw Error('Missing rental');
       const sim = simulation(f);
-      f.worker.download.mockRejectedValue(Error('unavailable'));
-      const id = await sim.enqueue('saving-' + action);
+      const outage = action === 'worker outage';
+      const timeout = new DOMException('offline', 'TimeoutError');
+      if (outage) f.worker.prepare.mockRejectedValue(timeout);
+      f.worker.download.mockRejectedValue(
+        outage || action === 'job timeout' ? timeout : Error('unavailable'),
+      );
+      const id = await sim.enqueue('saving-failure');
       await sim.step();
       if (action === 'finish') {
         await f.pool.action(w.id, 'finish');
@@ -102,25 +103,31 @@ it.each(['finish', 'keep'] as const)(
       await f.pool.tick();
       expect(f.pool.get(w.id)?.state).not.toMatch(/releas/);
       await sim.step();
-      expect(sim.attempts()[0]?.reason).toBe('save_timeout');
+      expect(sim.attempts()[0]?.reason).toBe(outage ? 'worker_unreachable' : 'save_timeout');
       await eventually(() => f.pool.get(w.id)?.state === 'released');
       const job = f.jobs.get(id);
       if (!job) throw Error('Missing job');
-      expect(f.jobs.publicJob(job)).toMatchObject({ state: 'queued', retries_left: 2 });
+      expect(f.jobs.publicJob(job)).toMatchObject({
+        state: 'queued',
+        retries_left: outage ? 3 : 2,
+      });
     }),
 );
 
-it('keeps the local spool through an extended save outage', () =>
-  jobsFixture(async (f) => {
-    const sim = simulation(f);
-    f.worker.download.mockRejectedValueOnce(Error('offline'));
-    const id = await sim.enqueue('local-long-save');
-    await sim.step();
-    await sim.step();
-    await sim.step(900000);
-    expect(f.read(id).state).toBe('completed');
-    expect(f.worker.submit).toHaveBeenCalledOnce();
-  }));
+it.each([Error('offline'), Object.assign(Error('file'), { code: 'ENOENT', path: 'part' })])(
+  'keeps the local spool through an extended save outage %s',
+  (error) =>
+    jobsFixture(async (f) => {
+      const sim = simulation(f);
+      f.worker.download.mockRejectedValueOnce(error);
+      const id = await sim.enqueue('local-long-save');
+      await sim.step();
+      await sim.step();
+      await sim.step(900000);
+      expect(f.read(id).state).toBe('completed');
+      expect(f.worker.submit).toHaveBeenCalledOnce();
+    }),
+);
 
 it.each(['download', 'receipt'] as const)('regenerates missing output at %s', (stage) =>
   fixture(async (f) => {
@@ -309,7 +316,7 @@ it.each([true, false])('does not charge a twelve-minute outage (pool first %s)',
 );
 
 it.each([502, 503, 504, 'engine_unavailable', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'] as const)(
-  'records transport outage from receipt %s',
+  'checks worker health after receipt transport error %s',
   (code) =>
     fixture(async (f) => {
       const [w] = await f.ready();
@@ -323,8 +330,10 @@ it.each([502, 503, 504, 'engine_unavailable', 'ECONNREFUSED', 'ECONNRESET', 'ETI
             ? new WorkerHttpError(409, code)
             : Error('fetch failed', { cause: Object.assign(Error(), { code }) }),
       );
+      f.worker.prepare.mockClear().mockRejectedValue(new DOMException('offline', 'TimeoutError'));
       await sim.enqueue('receipt-offline');
       await sim.step();
+      expect(f.worker.prepare).toHaveBeenCalledOnce();
       expect(f.pool.gate.status(w.id)?.since).toBe(f.pool.now());
     }),
 );
@@ -347,41 +356,23 @@ it.each([false, true])('keeps a local run on one missed status (persistent %s)',
   }),
 );
 
-it.each(['ENOSPC', 'EPERM', 'EBUSY', 'SQLITE_BUSY', 'EIO'])(
-  'holds a rental save through local storage failure %s',
-  (code) =>
-    fixture(async (f) => {
-      const [w] = await f.ready();
-      if (!w) throw Error('Missing worker');
-      const sim = simulation(f);
-      f.worker.download.mockRejectedValueOnce(Object.assign(Error('storage'), { code }));
-      const id = await sim.enqueue('save-storage');
-      await sim.step();
-      const job = f.jobs.get(id);
-      if (!job) throw Error('Missing job');
-      expect(f.jobs.publicJob(job).waiting_reason).toMatch(/disk|storage/i);
-      await sim.step(900000);
-      expect(f.jobs.get(id)?.state).toBe('completed');
-      expect(f.worker.submit).toHaveBeenCalledOnce();
-      expect(f.pool.get(w.id)?.state).not.toMatch(/releas/);
-    }),
-);
-
-it('releases a rental without charge on a save outage', () =>
+it.each(['ENOSPC', 'EDQUOT'])('holds a rental save through local storage failure %s', (code) =>
   fixture(async (f) => {
     const [w] = await f.ready();
     if (!w) throw Error('Missing worker');
     const sim = simulation(f);
-    f.worker.download.mockRejectedValue(new DOMException('offline', 'TimeoutError'));
-    const id = await sim.enqueue('save-offline');
+    f.worker.download.mockRejectedValueOnce(Object.assign(Error('storage'), { code }));
+    const id = await sim.enqueue('save-storage');
     await sim.step();
-    await sim.step(600000);
-    expect(sim.attempts()[0]?.reason).toBe('worker_unreachable');
-    await eventually(() => f.pool.get(w.id)?.state === 'released');
     const job = f.jobs.get(id);
     if (!job) throw Error('Missing job');
-    expect(f.jobs.publicJob(job).retries_left).toBe(3);
-  }));
+    expect(f.jobs.publicJob(job).waiting_reason).toContain('disk is full');
+    await sim.step(900000);
+    expect(f.jobs.get(id)?.state).toBe('completed');
+    expect(f.worker.submit).toHaveBeenCalledOnce();
+    expect(f.pool.get(w.id)?.state).not.toMatch(/releas/);
+  }),
+);
 
 it('labels local submit failure with the operation that failed', () =>
   jobsFixture(async (f) => {
@@ -394,3 +385,29 @@ it('labels local submit failure with the operation that failed', () =>
     expect(sim.attempts()[0]?.reason).toBe('submit_failed');
     expect(f.jobs.publicJob(f.read(id)).retries_left).toBe(2);
   }));
+
+it.each(['ENOENT', 'EPERM', 'EACCES', 'EBUSY', 'SQLITE_BUSY', 'EIO'])(
+  'isolates a rental save error %s',
+  (code) =>
+    fixture(async (f) => {
+      await f.ready('image', 2);
+      const sim = simulation(f);
+      const download = f.worker.download.getMockImplementation();
+      const id = await sim.enqueue('one-broken-save');
+      f.worker.download.mockImplementation(async (...args) => {
+        if (args[1] === f.jobs.get(id)?.current_attempt_id)
+          throw Object.assign(Error('file'), { code, path: 'fixture.part' });
+        await download?.(...args);
+      });
+      await sim.step();
+      const next = await sim.enqueue('other-rental');
+      await sim.step();
+      expect(f.jobs.get(next)?.state).toBe('completed');
+      const job = f.jobs.get(id);
+      if (!job) throw Error('Missing job');
+      expect(f.jobs.publicJob(job).waiting_reason).toBeUndefined();
+      await sim.step(600000);
+      expect(sim.attempts()[0]?.reason).toBe('save_timeout');
+      expect(f.jobs.publicJob(job).retries_left).toBe(2);
+    }),
+);
