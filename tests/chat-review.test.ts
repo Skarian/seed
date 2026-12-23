@@ -136,7 +136,7 @@ it('a request that fails to start admits no jobs until retried, and leaves start
       savedSeeds = failed.groups[0]!.cards.flatMap(
         (card) => card.revisions.at(-1)!.request.resolved_seeds!,
       );
-    const failure = 'Could not start this request. Check the inputs and retry.';
+    const failure = 'Could not start this request. Try again.';
     expect(failed.groups[0]!.cards[1]!.revisions[0]!.start_error).toBe(failure);
     // Each outcome is a new version, so a read taken while preparing cannot replace it.
     expect(failed.version).toBeGreaterThan(preparing);

@@ -34,7 +34,6 @@ import { ChatTurns } from './turn.js';
 
 const terminal = ['completed', 'failed', 'cancelled'];
 
-const startFailed = 'Could not start this request. Check the inputs and retry.';
 const waitForTurn = 'Wait for the current turn or request preparation to finish, then send again.';
 /** Chats: their messages, agent turns and the review of the requests the agent prepares. */
 export class Chats {
@@ -321,7 +320,7 @@ export class Chats {
         revision?.decision === 'approved' &&
         !revision.job_ids.length
       ) {
-        revision.start_error = errorMessage(error, startFailed);
+        revision.start_error = errorMessage(error, 'Could not start this request. Try again.');
         if (chat.activity === 'preparing') chat.activity = 'idle';
         chat.version++;
         this.store.save(chat);

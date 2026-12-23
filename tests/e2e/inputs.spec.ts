@@ -84,7 +84,7 @@ test('pick up to 16 images for editing across filters, then replace the draft', 
   ).setFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
   await expect(
     inputs.getByText(
-      'broken.png: This browser cannot preview this file. Try a valid JPEG, PNG or WebP image.',
+      'Selected file 1: This browser cannot preview this file. Try a valid JPEG, PNG or WebP image.',
     ),
   ).toBeVisible();
   await expect(chosen).toHaveCount(1);
