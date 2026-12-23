@@ -1,4 +1,5 @@
 // Recovering a job whose worker stopped answering, without generating it twice.
+import { jobErrors } from './messages.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { LocalWorkerRecord } from '../local/record.js';
 import { TransferIntegrityError, WorkerHttpError } from '../worker/transfer.js';
@@ -90,10 +91,7 @@ export class JobRecovery {
     const current = action === 'retry_local' ? this.localRetryWorker(id) : this.recoveryWorker(id);
     if (current && this.runner.retained(current.job, error)) this.store.save(current.job);
     else if (current) {
-      current.job.error =
-        action === 'retry_local'
-          ? 'Local retry could not proceed. The prior attempt and any output files are preserved; check the worker before retrying.'
-          : 'The worker could not confirm recovery. The original request is still reserved; check its worker before trying again.';
+      current.job.error = action === 'retry_local' ? jobErrors.localRetry : jobErrors.recovery;
       this.store.settle(current.job, 'needs_attention');
     }
   }
@@ -174,8 +172,7 @@ export class JobRecovery {
       return await this.runner.advance(current.job, current.worker, receipt, observed.session_id);
     }
     if (observed.state !== 'ready' || observed.active_job_id || !observed.session_id) {
-      current.job.error =
-        'The worker is not idle and ready. The original request is still reserved; view its worker before retrying.';
+      current.job.error = jobErrors.notReady;
       this.store.save(current.job);
       return this.recoveryEvent(id, 'worker_not_ready');
     }

@@ -14,7 +14,7 @@
     "scripts/**/*.{ts,mjs,cjs}",
     "tests/**/*.ts"
   ],
-  "ignoreBinaries": ["uvx"],
+  "ignoreBinaries": ["uvx", "nvidia-smi"],
   "playwright": {
     "config": ["playwright.config.ts"]
   }

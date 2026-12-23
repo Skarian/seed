@@ -1,3 +1,4 @@
+import { jobErrors } from './messages.js';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -220,7 +221,7 @@ export class Jobs {
         : j.request.target !== 'local' && (!j.worker?.id || local !== j.worker.id);
     for (const job of this.all().filter((j) => !terminal.includes(j.state) && quits(j))) {
       if (job.worker) job.worker.quit_now = true;
-      job.error = 'Cancelled when the worker was terminated. Unsaved output may be unavailable.';
+      job.error = jobErrors.terminated;
       this.store.settle(job, 'cancelled', undefined, true);
     }
   }
@@ -245,8 +246,7 @@ export class Jobs {
     if (job.state === 'queued' && !this.assign(job)) return;
     const worker = assigned.id ? this.pool.executor(assigned.id) : null;
     if (!worker) {
-      job.error =
-        'The assigned worker record is missing. This request will not be submitted again automatically.';
+      job.error = jobErrors.missingWorker;
       this.store.settle(job, 'needs_attention');
       return;
     }
@@ -274,8 +274,7 @@ export class Jobs {
     if (worker.state === 'released') {
       if (terminal.includes(job.state)) this.pool.complete(job.id);
       else {
-        job.error =
-          'The worker rental ended before this output was saved. Submit a new request to try again.';
+        job.error = jobErrors.rentalEnded;
         this.store.settle(job, 'failed', undefined, true);
       }
       return;
