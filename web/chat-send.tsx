@@ -194,7 +194,7 @@ export function Actions(props: {
       {confirming && confirming === send.replyId && stop && !stopping && (
         <Confirm
           title="Stop this reply?"
-          description="The agent will stop writing. You can still review existing requests."
+          description="Requests it already prepared stay for you to review."
           action="Stop"
           onConfirm={stop}
           onClose={() => setConfirming(undefined)}
