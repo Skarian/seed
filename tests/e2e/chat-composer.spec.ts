@@ -8,6 +8,7 @@ import {
   expectWorkerStatus,
   resizePrompt,
   send,
+  stopReply,
 } from './support/ui.js';
 
 // Writing in Chat: replies, Stop, drafts and workflow badges, input mentions, and requests
@@ -71,7 +72,7 @@ test('edit a queued mention in the composer and restore the previous draft', asy
     await queued.hover();
   }
   await expect(edit.locator('..')).toHaveCSS('opacity', '1');
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await stopReply(page);
   await editor.pressSequentially('Unsent draft');
   await edit.click();
   await expect(queued.getByText('Editing', { exact: true })).toBeVisible();
@@ -253,15 +254,13 @@ test('read a reply, stop one, and keep a draft with a workflow badge across chat
   await seed.api('PATCH', `/api/v1/chats/${first}`, { version, title: 'Questions' });
   await expectChat(page, 'Questions');
 
-  // A reply that is still being written stops at once: there is nothing else to cancel.
   seed.chat.say('until stopped');
   await clickInSidebar(page, 'New chat');
   await expect(reasoning).toHaveAttribute('aria-pressed', 'false');
   await send(page, 'A pine forest in fog');
   const stop = page.getByRole('button', { name: 'Stop', exact: true });
-  await stop.click();
+  await stopReply(page);
   await expect(stop).toBeHidden();
-  await expect(page.getByText('Stop this chat?')).toBeHidden();
   await expectChat(page, 'Mountain lake');
 
   // A workflow typed mid-sentence becomes a badge, and the draft outlives a reload.

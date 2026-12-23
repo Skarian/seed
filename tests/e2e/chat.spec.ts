@@ -8,6 +8,7 @@ import {
   openContextMenu,
   prompt,
   send,
+  stopReply,
   sidebar,
 } from './support/ui.js';
 
@@ -222,7 +223,7 @@ test.describe('while a request is generating', () => {
       await stopRequest.wait;
       await route.continue();
     });
-    await stop.click();
+    await stopReply(page);
     try {
       await expect(page.getByRole('button', { name: 'Stopping…' })).toBeDisabled();
     } finally {
