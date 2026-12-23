@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type { InputReference } from '../../shared/contracts/generation.js';
 import type { Jobs } from './jobs.js';
 import { VideoRequestError } from '../requests/video.js';
@@ -22,7 +23,7 @@ async function localPath(paths: StudioPaths, value: string, create = false): Pro
         value.slice(2).includes(':') ||
         value.split(/[\\/]/).some((s) => /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s))))
   )
-    throw Error('Use an absolute local path.');
+    throw new SeedError('Use an absolute local path.');
   const normalized = path.resolve(value);
   const root = path.parse(normalized).root;
   let current = root;
@@ -34,14 +35,14 @@ async function localPath(paths: StudioPaths, value: string, create = false): Pro
       throw error;
     });
     if (!entry) break;
-    if (entry.isSymbolicLink()) throw Error('Use a path without links.');
+    if (entry.isSymbolicLink()) throw new SeedError('Use a path without links.');
     current = next;
   }
   const file = path.resolve(await realpath(current), path.relative(current, normalized));
   for (const dir of [...Object.values(paths), ...Object.values(resolvePaths())]) {
     const relative = path.relative(await realpath(dir).catch(() => dir), file);
     if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))
-      throw Error('Choose a location outside Seed storage.');
+      throw new SeedError('Choose a location outside Seed storage.');
   }
   if (current !== normalized) {
     await mkdir(file, { recursive: true });
@@ -56,7 +57,7 @@ async function importInput(db: Database.Database, media: Media, value: string) {
   const source = await localPath(media.paths, value);
   const info = await lstat(source);
   if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > 512 * 1024 * 1024)
-    throw Error('Choose a regular media file up to 512 MiB.');
+    throw new SeedError('Choose a regular media file up to 512 MiB.');
   const kind = /\.(mp4|mov|webm|mkv|m4v)$/i.test(source)
     ? 'video'
     : /\.(wav|mp3|flac|ogg|m4a|aac)$/i.test(source)
@@ -71,7 +72,7 @@ async function importInput(db: Database.Database, media: Media, value: string) {
       actual.ino !== info.ino ||
       actual.nlink !== 1
     )
-      throw Error('Input changed.');
+      throw new SeedError('Input changed.');
     await pipeline(
       handle.createReadStream({ end: info.size - 1 }),
       createWriteStream(file, { flags: 'wx' }),
@@ -147,7 +148,7 @@ export async function agentReference(
       asset = await importInput(db, jobs.media, item.path);
       imports.push(asset);
     }
-    if (!asset) throw Error('Unavailable input.');
+    if (!asset) throw new SeedError('Unavailable input.');
     return {
       id,
       asset_id: asset.id,

@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
 import type { ChatMessage, ChatMessageBody, QueueEdit } from '../../shared/contracts/chat.js';
 import { bindChatMentions, mentionedRequests, requestScope } from './context.js';
@@ -12,7 +13,7 @@ export class ChatQueue {
   }
   message(chat: StoredChat, input: ChatMessageBody): ChatMessage {
     if (!input.text.trim() || input.text.length > 16000)
-      throw Error('Write a message of 1–16000 characters.');
+      throw new SeedError('Write a message of 1–16000 characters.');
     this.store.assertAssets(chat, input.assets);
     const requests = mentionedRequests(chat, input.text);
     const [only] = requests;
@@ -53,7 +54,7 @@ export class ChatQueue {
   hold(chat: string, edit: QueueEdit) {
     if (!this.store.get(chat).queued?.some((m) => m.id === edit.id)) return { held: false };
     const existing = this.holds.get(edit.id);
-    if (existing && existing.token !== edit.token) throw Error('Already being edited.');
+    if (existing && existing.token !== edit.token) throw new SeedError('Already being edited.');
     if (existing) existing.timer.refresh();
     else {
       const timer = setTimeout(() => this.release(edit.id), 180_000).unref();

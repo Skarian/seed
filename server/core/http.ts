@@ -1,7 +1,10 @@
 import type { FastifyReply } from 'fastify';
 
-export const errorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
+import { SeedError } from '../../shared/client-failure.js';
+export const errorMessage = (
+  error: unknown,
+  fallback = 'Seed could not complete this request. Try again.',
+) => (error instanceof SeedError ? error.message : fallback);
 
 /** The standard error body: `{ error: { code, message, retryable }, request_id }`. */
 export function fail(

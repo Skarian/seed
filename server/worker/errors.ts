@@ -1,9 +1,13 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { isRecord } from '../core/storage.js';
 import type { PoolIssue, Provider } from '../../shared/contracts/pool.js';
 /** A bounded initial transport wait; retain evidence without declaring a fault. */
 export class WorkerStarting extends Error {}
-export class PoolError extends Error {
+export class PoolError extends SeedError {
   issue: PoolIssue;
+  get code() {
+    return this.issue.code;
+  }
   definitive: boolean;
   retryAfterMs?: number;
   constructor(issue: PoolIssue, definitive = true, retryAfterMs?: number) {
@@ -39,7 +43,7 @@ const failures: Partial<Record<number, readonly [string, string, string, boolean
   401: ['invalid_credentials', 'The provider key was rejected.', 'Update credentials', false],
   402: [
     'insufficient_funds',
-    'The provider balance is too low to start this worker.',
+    'Insufficient account balance. Add funds before starting this worker.',
     'Open provider billing',
     false,
   ],
@@ -63,8 +67,7 @@ export function providerFailure(status: number, provider: Provider, detail?: unk
     .map((part) => (typeof part === 'string' || typeof part === 'number' ? String(part) : ''))
     .join(' ')
     .toLowerCase();
-  // Provider-specific replies can use 400/200 for business failures. Keep raw
-  // explanations in private diagnostics; user copy remains controlled.
+  // Provider-specific replies can use 400/200 for business failures. Classify them without retaining the response.
   const business = status === 400 || status === 200;
   const effective =
     business && /insufficient.*(fund|credit|balance)|balance.*(low|insufficient)/.test(reason)

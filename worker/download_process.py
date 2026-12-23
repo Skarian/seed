@@ -90,11 +90,8 @@ if __name__ == "__main__":
     except Exception as exc:
         from worker.diagnostics import error_details
 
-        secrets = body.get("credentials", {}).values() if isinstance(body, dict) else ()
         print(
-            json.dumps(
-                {"error": type(exc).__name__, "diagnostic_error": error_details(exc, secrets)}
-            ),
+            json.dumps({"error": type(exc).__name__, "diagnostic_error": error_details(exc)}),
             flush=True,
         )
         raise SystemExit(1) from exc

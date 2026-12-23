@@ -1,3 +1,4 @@
+import { startupStage, startupWarning } from './provider-api.js';
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { Type, type Static } from 'typebox';
@@ -7,7 +8,7 @@ import { type ProviderDriver, type RentalRecord, rental } from '../worker/contra
 import { readRental } from './rentals.js';
 import { Diagnostics, sanitize } from '../core/diagnostics.js';
 import { matches } from '../core/storage.js';
-import { LogCollectionError, lastLines, plainText } from './provider-logs.js';
+import { LogCollectionError, plainText } from './provider-logs.js';
 
 const StartupRecord = Type.Object({
   ...StartupLogSnapshot.properties,
@@ -316,20 +317,21 @@ export class StartupLogs {
         current.cursor = result.cursor;
         current.truncated ||= result.truncated;
         let section = current.sections.find((s) => s.source === result.source);
-        const incoming = this.clean(result.text);
-        // SSE delivers new lines; Vast delivers a repeated tail snapshot.
-        const text =
-          w.provider === 'runpod' && section && incoming
-            ? section.text + '\n' + incoming
-            : incoming;
-        if (!text || section?.text === text) return;
-        const tail = lastLines(text);
-        current.truncated ||= tail.truncated;
+        const stage = startupStage(result.text);
+        const incoming =
+          result.text &&
+          (startupWarning(result.text) ??
+            (stage === 'downloading_container'
+              ? 'Downloading container image.'
+              : stage === 'verifying_container'
+                ? 'Verifying container layers.'
+                : 'The provider reported container startup activity.'));
+        if (!incoming || section?.text === incoming) return;
         if (!section) {
           section = { source: result.source, text: '', captured_at: this.date() };
           current.sections.unshift(section);
         }
-        section.text = tail.text;
+        section.text = incoming;
         section.captured_at = this.date();
         current.captured_at = this.date();
       });

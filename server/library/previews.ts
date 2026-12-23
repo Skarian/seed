@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ffmpegPath } from '../core/runtime.js';
@@ -7,7 +8,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 async function videoStill(file: string) {
-  if (!ffmpegPath) throw Error('FFmpeg is unavailable.');
+  if (!ffmpegPath) throw new SeedError('FFmpeg is unavailable.');
   const { stdout } = await promisify(execFile)(
     ffmpegPath,
     [
@@ -56,7 +57,7 @@ export class Previews {
     if (!existsSync(target)) return undefined;
     const file = path.resolve(this.data, relative),
       root = this.root;
-    if (!realpathSync.native(file).startsWith(root)) throw Error('Invalid preview source.');
+    if (!realpathSync.native(file).startsWith(root)) throw new SeedError('Invalid preview source.');
     return target;
   }
   async warm(id: string, relative: string, kind: 'image' | 'video' | 'audio') {
@@ -70,14 +71,15 @@ export class Previews {
   get(id: string, relative: string, size: 384 | 1280, kind: 'image' | 'video' = 'image') {
     const key = id + '-' + size,
       existing = this.pending.get(key);
-    if (this.blocked.has(id)) return Promise.reject(Error('This asset is being deleted.'));
+    if (this.blocked.has(id)) return Promise.reject(new SeedError('This asset is being deleted.'));
     if (existing) return existing;
     const cached = this.cached(id, relative, size);
     if (cached) return Promise.resolve(cached);
     const operation = this.chain.then(async () => {
       const file = path.resolve(this.data, relative),
         root = this.root;
-      if (!realpathSync.native(file).startsWith(root)) throw Error('Invalid preview source.');
+      if (!realpathSync.native(file).startsWith(root))
+        throw new SeedError('Invalid preview source.');
       const directory = path.join(this.cache, 'previews'),
         target = path.join(directory, key + '.webp');
       if (existsSync(target)) return target;

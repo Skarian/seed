@@ -17,7 +17,7 @@ import { metadataSql, openDatabase } from '../core/db.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { fail } from '../core/http.js';
 import { packageRoot } from '../core/runtime.js';
-import { matches, isRecord, parseJson, prepareStorage, type StudioPaths } from '../core/storage.js';
+import { matches, isRecord, prepareStorage, type StudioPaths } from '../core/storage.js';
 import { Activity } from '../jobs/activity.js';
 import { Jobs } from '../jobs/jobs.js';
 import { registerJobs } from '../jobs/routes.js';
@@ -223,13 +223,6 @@ export async function createApp(options: {
     });
     app.addHook('onSend', (request, reply, payload, done) => {
       if (reply.statusCode >= 400 && request.routeOptions.url !== clientFailurePath) {
-        let detail: unknown;
-        try {
-          const body = typeof payload === 'string' ? parseJson(payload) : undefined;
-          if (isRecord(body)) detail = body.error;
-        } catch {
-          /* Not a JSON error body. */
-        }
         const { method, routeOptions, id } = request,
           status = reply.statusCode;
         diagnostics.event({
@@ -237,7 +230,7 @@ export async function createApp(options: {
           operation: 'http.response',
           level: status >= 500 ? 'error' : 'warn',
           request_id: id,
-          data: { method, path: routeOptions.url, status, error: detail },
+          data: { method, path: routeOptions.url, status },
         });
       }
       reply.header('X-Content-Type-Options', 'nosniff');

@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { PreparedReference } from '../library/prepare.js';
 import { loraRoute } from '../../shared/workflows.js';
@@ -99,12 +100,12 @@ function editGraph(
   refs: PreparedReference[],
   hardware?: HardwareProfile,
 ): Graph {
-  if (!hardware) throw Error('Editing needs a hardware profile.');
+  if (!hardware) throw new SeedError('Editing needs a hardware profile.');
   const { models } = hardware;
   const source = refs[0],
     chain = loraChain(loras, '1');
   if (source?.role !== 'source' || !source.width || !source.height)
-    throw Error('A prepared source image is required.');
+    throw new SeedError('A prepared source image is required.');
   // Nodes 100 onward load the source and then each reference image.
   const images: Graph = {},
     imageInputs: Inputs = {};
@@ -208,9 +209,9 @@ function videoGraph(
   refs: PreparedReference[] = [],
   hardware?: HardwareProfile,
 ): Graph {
-  if (!hardware) throw Error('Video needs a hardware profile.');
+  if (!hardware) throw new SeedError('Video needs a hardware profile.');
   const { size, aspect, duration_seconds: seconds } = request.output;
-  if (seconds === undefined) throw Error('Video needs a duration.');
+  if (seconds === undefined) throw new SeedError('Video needs a duration.');
   const route = loraRoute(request),
     { width, height } = resolveDimensions(request.workflow, size, aspect),
     { models } = hardware,

@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type { AccessSettings } from '../../shared/contracts/admin.js';
 import type { StudioPaths } from '../core/storage.js';
 import { settings, saveSettings } from '../core/settings.js';
@@ -5,13 +6,13 @@ import { settings, saveSettings } from '../core/settings.js';
 export function normalizePublicOrigin(value: unknown, localUrl: string): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) {
-    throw Error('Enter an HTTPS address, or clear the remote URL.');
+    throw new SeedError('Enter an HTTPS address, or clear the remote URL.');
   }
   let url: URL;
   try {
     url = new URL(value.trim());
   } catch {
-    throw Error('Enter a complete HTTPS address, such as https://seed.example.com.');
+    throw new SeedError('Enter a complete HTTPS address, such as https://seed.example.com.');
   }
   // The pattern already rules out other schemes, paths, queries and fragments.
   if (
@@ -20,10 +21,12 @@ export function normalizePublicOrigin(value: unknown, localUrl: string): string 
     url.password ||
     url.hostname.includes('*')
   ) {
-    throw Error('Use an HTTPS address without a path, query, login, or wildcard.');
+    throw new SeedError('Use an HTTPS address without a path, query, login, or wildcard.');
   }
   if (url.host === new URL(localUrl).host)
-    throw Error('The remote URL must use a different hostname or port from the local address.');
+    throw new SeedError(
+      'The remote URL must use a different hostname or port from the local address.',
+    );
   return url.origin;
 }
 
@@ -56,7 +59,7 @@ export class HttpAccess {
     try {
       saveSettings(this.paths, { ...settings(this.paths), publicOrigin: next.publicOrigin });
     } catch {
-      throw Error('Could not save access settings.');
+      throw new SeedError('Could not save access settings.');
     }
     this.state = next;
     return this.snapshot();

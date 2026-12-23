@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { Type, type Static } from 'typebox';
 import type {
   OfferResult,
@@ -11,6 +12,7 @@ import { isRecord, matches } from '../core/storage.js';
 import { PoolError, providerFailure } from '../worker/errors.js';
 import {
   type ProviderApi,
+  startupStage,
   Loose,
   Numeric,
   Rejected,
@@ -126,14 +128,6 @@ function offer(g: Offer, role: WorkerClass, release: PinnedImage): OfferResult[]
     },
   ];
 }
-function startupStage(message?: string | null): RentalResource['startup_stage'] {
-  const text = message?.slice(0, 4096) ?? '';
-  if (/retrying|retry in \d/i.test(text)) return 'retrying_container';
-  if (/verifying checksum|extracting|unpacking/i.test(text)) return 'verifying_container';
-  if (/downloading|pulling (?:fs layer|image|container)/i.test(text))
-    return 'downloading_container';
-  return undefined;
-}
 function resource(p: Instance): RentalResource {
   const direct = p.ports?.['22/tcp']?.[0]?.HostPort,
     host = direct ? p.public_ipaddr : p.ssh_host,
@@ -153,7 +147,7 @@ function resource(p: Instance): RentalResource {
 
 /** An instance Seed launched, read closely; one that does not match the schema is an error. */
 function launchedInstance(p: unknown) {
-  if (!matches(Instance, p)) throw Error('Vast returned an invalid instance.');
+  if (!matches(Instance, p)) throw new SeedError('Vast returned an invalid instance.');
   return resource(p);
 }
 const labelled = (p: unknown, label: string) => isRecord(p) && p.label === label;
@@ -176,7 +170,7 @@ export function vastDriver(api: ProviderApi, configured: () => boolean): Provide
       result.push(...page.instances);
       token = page.next_token;
       if (result.length > 10000 || (token && seen.has(token)))
-        throw Error('Cannot finish verifying Vast rentals.');
+        throw new SeedError('Cannot finish verifying Vast rentals.');
       if (token) seen.add(token);
     } while (token);
     return result;
@@ -205,7 +199,7 @@ export function vastDriver(api: ProviderApi, configured: () => boolean): Provide
         ],
         limit: 50,
       });
-      if (!offers) throw Error('Cannot read the Vast GPU catalog.');
+      if (!offers) throw new SeedError('Cannot read the Vast GPU catalog.');
       return offers.flatMap((g) => offer(g, role, release));
     },
     async create(w, auth) {
@@ -259,7 +253,7 @@ export function vastDriver(api: ProviderApi, configured: () => boolean): Provide
       return launched(found, 'instance', launchedInstance);
     },
     async prepareAccess(w, publicKey) {
-      if (!w.resource) throw Error('Cannot prepare access to an unidentified instance.');
+      if (!w.resource) throw new SeedError('Cannot prepare access to an unidentified instance.');
       // Vast can replace authorized_keys during container startup. Register
       // this rental's existing key with the instance, never the account.
       const r = await api(instance(w.resource.id) + 'ssh/', Access, {
@@ -268,10 +262,10 @@ export function vastDriver(api: ProviderApi, configured: () => boolean): Provide
         invalid: unconfirmed,
       });
       if (r.success !== true && r.msg !== 'SSH key already associated with instance.')
-        throw Error(unconfirmed);
+        throw new SeedError(unconfirmed);
     },
     async destroy(w) {
-      if (!w.resource) throw Error('Cannot terminate an unidentified instance.');
+      if (!w.resource) throw new SeedError('Cannot terminate an unidentified instance.');
       await api(instance(w.resource.id), Anything, { method: 'DELETE' });
     },
     async validateCredential(key, workers) {

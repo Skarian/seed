@@ -91,7 +91,10 @@ function preparedFiles(w: RentalRecord, prep: Prepared, files: (PreparedFile | u
       ...(file?.error
         ? {
             error:
-              typeof file.error === 'string' ? file.error : 'Download failed. Retry preparation.',
+              [
+                'Downloaded adapter is not a supported LoRA/LoKR safetensors file',
+                'Direct download or verification failed',
+              ].find((reason) => reason === file.error) ?? 'Download failed. Retry preparation.',
           }
         : {}),
     };

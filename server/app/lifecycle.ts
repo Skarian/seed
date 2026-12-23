@@ -1,3 +1,6 @@
+import { errorDetails } from '../core/diagnostics.js';
+import { errorMessage } from '../core/http.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
@@ -6,6 +9,13 @@ import { Type } from 'typebox';
 import { errorCode, isRecord, parseJson, type StudioPaths } from '../core/storage.js';
 import { credentialFields } from '../core/credential-store.js';
 
+export function startupError(error: unknown, fallback: string) {
+  const { name, code, frames } = errorDetails(error);
+  return [
+    [name, code, errorMessage(error, fallback)].filter(Boolean).join(' '),
+    ...(frames ?? []),
+  ].join('\n');
+}
 const integer = Type.Integer(),
   text = Type.String();
 const Running = Type.Object({ port: integer, token: text, url: text, pid: integer });
@@ -19,7 +29,7 @@ export function savedRunning(paths: StudioPaths) {
     if (errorCode(error) === 'ENOENT') return null;
     throw error;
   }
-  return parseJson(saved, Running, `Seed's control state ${stateFile(paths)} is damaged.`);
+  return parseJson(saved, Running, "Seed's control state running.json is damaged.");
 }
 /** The saved control state, or null when it is missing or damaged. */
 export function readRunning(paths: StudioPaths) {
@@ -65,7 +75,8 @@ export async function startControl(paths: StudioPaths, url: string, stop: () => 
     server.listen(0, '127.0.0.1', resolve);
   });
   const address = server.address();
-  if (typeof address !== 'object' || !address) throw Error('The control server has no port.');
+  if (typeof address !== 'object' || !address)
+    throw new SeedError('The control server has no port.');
   const port = address.port;
   const state = { token, port, url, pid: process.pid };
   const file = stateFile(paths);

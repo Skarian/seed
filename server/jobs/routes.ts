@@ -5,6 +5,7 @@ import { visibleActivityImport, visibleActivityJob } from '../../shared/activity
 import { jobNeedsAttention } from '../../shared/jobs.js';
 import { EmptyBody, ModeBody, type IdParams } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/jobs.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { conflict, fail } from '../core/http.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { LoraImports } from '../loras/imports.js';
@@ -131,7 +132,7 @@ export function registerJobs(
             !isRecord(request.body.request) ||
             request.body.request.mode !== request.mode
           )
-            throw Error('Job not found.');
+            throw new SeedError('Job not found.');
           const staged = await jobs.prepareSubmission(request.body.request, key(request.headers), {
             ...original.source,
             job_id: original.id,

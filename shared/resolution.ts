@@ -1,3 +1,4 @@
+import { SeedError } from './client-failure.js';
 import catalog from '../worker/resolutions.json' with { type: 'json' };
 import {
   EditSize,
@@ -62,11 +63,11 @@ export function editDimensions(width: number, height: number, size?: ResolutionS
     width / height > 4 ||
     height / width > 4
   )
-    throw Error(
+    throw new SeedError(
       'Choose an image at least 32 pixels on each side, up to 100 megapixels, with an aspect ratio between 1:4 and 4:1.',
     );
   const preset = catalog.edit.find((p) => p.id === size);
-  if (size && !preset) throw Error('Unsupported image resolution.');
+  if (size && !preset) throw new SeedError('Unsupported image resolution.');
   const scale = Math.min(
     1,
     preset ? Math.sqrt(preset.area / (width * height)) : 2048 / Math.min(width, height),
@@ -83,12 +84,13 @@ export function resolveDimensions(
   source?: Dimensions,
 ): Dimensions {
   const preset = presets[resolutionFamily(workflow)].find((p) => p.id === size);
-  if (!preset) throw Error('Unsupported resolution.');
+  if (!preset) throw new SeedError('Unsupported resolution.');
   if (workflow === 'image-to-image') {
-    if (!source) throw Error('Choose a source image first.');
+    if (!source) throw new SeedError('Choose a source image first.');
     return editDimensions(source.width, source.height, size);
   }
-  if (aspect !== '16:9' && aspect !== '9:16') throw Error('Choose a supported orientation.');
+  if (aspect !== '16:9' && aspect !== '9:16')
+    throw new SeedError('Choose a supported orientation.');
   return aspect === '9:16'
     ? { width: preset.height, height: preset.width }
     : { width: preset.width, height: preset.height };

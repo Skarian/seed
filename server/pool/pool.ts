@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { Loras } from '../loras/loras.js';
@@ -88,7 +89,7 @@ export class WorkerPool {
   }
   async localAction(action: 'enable' | 'disable' | 'pause' | 'cancel' | 'recover' | 'unload') {
     const local = this.local;
-    if (!local) throw Error('Local workers are unavailable.');
+    if (!local) throw new SeedError('Local workers are unavailable.');
     if (action === 'enable' || action === 'disable') await local.enable(action === 'enable');
     else if (action === 'cancel') await local.cancelNow((id) => this.cancelJobs(id));
     else await local[action]();
@@ -104,7 +105,7 @@ export class WorkerPool {
   }
   executionDriver(worker: ExecutionWorker) {
     if (localExecutor(worker)) {
-      if (!this.local) throw Error('Local worker is unavailable.');
+      if (!this.local) throw new SeedError('Local worker is unavailable.');
       return bindExecutor(new LocalTransport(this.local.runtime), worker);
     }
     return bindExecutor(this.dependencies.worker, worker);
@@ -217,7 +218,7 @@ export class WorkerPool {
   }
   private dismiss(w: RentalRecord) {
     if (!isRejectedLaunch(w) || w.resource)
-      throw Error('Only a confirmed rejected launch can be dismissed.');
+      throw new SeedError('Only a confirmed rejected launch can be dismissed.');
     if (w.launch_failure_dismissed_at) return;
     this.store.update(w.id, (current) => {
       current.launch_failure_dismissed_at = this.date();
@@ -244,7 +245,7 @@ export class WorkerPool {
     const driver = this.dependencies.worker,
       id = w.id;
     if (!driver.fallbackBaseModels || frozen(w) || w.current_job_id || !failedBaseModel(w))
-      throw Error(
+      throw new SeedError(
         'Local fallback is available only for failed base models before a worker becomes ready.',
       );
     void this.supervisor
@@ -281,13 +282,13 @@ export class WorkerPool {
   /** Retries preparation, or omits the chosen failed optional adapters. */
   private async prepareAgain(w: RentalRecord, action: PoolAction, paths?: string[]) {
     if (frozen(w) || w.current_job_id)
-      throw Error(
+      throw new SeedError(
         'Adapter preparation is frozen after the worker becomes ready. Start a new worker for new LoRAs.',
       );
     const omittable = (p: string) =>
       w.preparation?.files.some((f) => f.path === p && f.optional && failedFile(f));
     if (action === 'omit_loras' && (!paths?.length || !paths.every(omittable)))
-      throw Error('Choose failed optional LoRAs to omit.');
+      throw new SeedError('Choose failed optional LoRAs to omit.');
     await this.supervisor.exclusive(w.id, async () => {
       const health = await this.dependencies.worker.prepare(
         w,
@@ -386,10 +387,11 @@ export class WorkerPool {
     await this.supervisor.changingCredentials(provider, async () => {
       const workers = this.all().filter((w) => w.provider === provider && !stopped(w));
       if (workers.length) {
-        if (!next) throw Error('Quit all workers from this provider before removing its key.');
+        if (!next)
+          throw new SeedError('Quit all workers from this provider before removing its key.');
         const driver = this.dependencies.providers[provider];
         if (!driver.validateCredential)
-          throw Error(
+          throw new SeedError(
             'This provider cannot verify replacement keys while workers are active. Quit those workers first.',
           );
         await driver.validateCredential(next, workers);

@@ -1,3 +1,5 @@
+import { SeedError } from '../../shared/client-failure.js';
+import { errorMessage } from '../core/http.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { IdParams, Saved } from '../../shared/contracts/common.js';
 import * as api from '../../shared/contracts/pool.js';
@@ -30,17 +32,14 @@ export function registerPool(
                 ? error.issue
                 : {
                     code: 'pool_request_failed',
-                    message:
-                      error instanceof Error
-                        ? error.message
-                        : 'Cannot complete this worker action.',
+                    message: errorMessage(error, 'Cannot complete this worker action.'),
                     retryable: false,
                   },
           });
         }
       });
   const idle = async (message: string) => {
-    if (pool.local?.get()?.current_job_id) throw Error(message);
+    if (pool.local?.get()?.current_job_id) throw new SeedError(message);
     await pool.local?.enable(false);
   };
 
@@ -93,7 +92,7 @@ export function registerPool(
     { schema: { body: api.LocalActionBody } },
     poolResult(async (request: Body<api.LocalActionBody>) => {
       if (request.body.action === 'enable' && !(await localSetup.status()).installed)
-        throw Error('Finish setup before enabling This PC.');
+        throw new SeedError('Finish setup before enabling This PC.');
       return pool.localAction(request.body.action);
     }),
   );

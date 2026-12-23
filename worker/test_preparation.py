@@ -29,6 +29,22 @@ async def finished(manager):
 
 
 @pytest.mark.asyncio
+async def test_preparation_omits_downloader_exception(tmp_path):
+    async def fail(*args, **kwargs):
+        assert kwargs["stderr"] == asyncio.subprocess.DEVNULL
+        raise RuntimeError("privatePreparation7462")
+
+    manager = Preparation(tmp_path / "workspace", tmp_path / "runtime", {})
+    manager.spawn = fail
+    await manager.ensure([item()], {}, 0)
+    await finished(manager)
+    assert manager.state == "needs_source"
+    assert "privatePreparation7462" not in json.dumps(manager.refresh())
+    evidence = (tmp_path / "runtime/diagnostics.jsonl").read_text()
+    assert "RuntimeError" in evidence and "privatePreparation7462" not in evidence
+
+
+@pytest.mark.asyncio
 async def test_retry_clears_stale_download_errors_before_reporting_progress(tmp_path):
     entry = item()
     target = tmp_path / "workspace/ComfyUI/models" / entry["path"]

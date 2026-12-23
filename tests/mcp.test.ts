@@ -47,7 +47,8 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
       expect(JSON.stringify(response.structuredContent)).not.toContain('Seed application rules');
       expect(JSON.stringify(response.structuredContent).length).toBeGreaterThan(1000);
     }
-    const base = { request_id: 'first', prompt: 'synthetic', save_to: seed.root };
+    const marker = 'privateMcp7462';
+    const base = { request_id: 'first', prompt: marker, save_to: seed.root };
     const image = { ...base, aspect: '16:9' };
     expect(JSON.stringify((await call('generate_image', image)).content)).toContain(
       'Tell the user',
@@ -55,11 +56,12 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
     seed.local.status.installed = true;
     await seed.api('POST', '/api/v1/pool/local/actions', { action: 'enable' });
     for (const [name, args, field] of [
-      ['generate_image', { ...image, aspect: 'square' }, 'aspect'],
+      ['generate_image', { ...image, aspect: marker, [marker]: marker }, 'aspect'],
+      ['generate_image', { ...image, loras: [{ id: marker }] }, 'loras'],
       ['generate_video', { ...image, duration_seconds: 4 }, 'duration_seconds'],
       [
         'generate_video',
-        { ...image, duration_seconds: 5, inputs: [{ path: 'relative', role: 'reference' }] },
+        { ...image, duration_seconds: 5, inputs: [{ path: marker, role: 'reference' }] },
         'input_1',
       ],
       ['generate_image', { ...image, save_to: path.join(seed.paths.config, 'new') }, 'save_to'],
@@ -73,6 +75,7 @@ it('serves MCP to non-browser clients and validates agent submissions', async ()
       const response = await call(name, args);
       expect(response.isError).toBe(true);
       expect(JSON.stringify(response.content)).toContain(field);
+      expect(JSON.stringify(response)).not.toContain(marker);
     }
     expect(existsSync(path.join(seed.paths.config, 'new'))).toBe(false);
     await seed.api('POST', '/api/v1/pool/local/actions', { action: 'pause' });

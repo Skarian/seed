@@ -90,7 +90,7 @@ export function compileStablePrompt(
         refs.some((r) => r.id === audioId && r.kind === 'video' && !r.include_audio);
       issues.push({
         field: 'prompt',
-        message: `Input token [[${handle}]] is not available in this request.`,
+        message: 'An input token is not available in this request.',
         fix: [
           valid
             ? `Available prompt tokens: ${valid}.`

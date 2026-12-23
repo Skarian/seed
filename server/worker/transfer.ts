@@ -1,8 +1,9 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { createReadStream } from 'node:fs';
 import { Upload } from 'tus-js-client';
 import { errorCode } from '../core/storage.js';
 /** A bounded attempt, not a retry loop. The preparation/job owner decides retries. */
-export class WorkerHttpError extends Error {
+export class WorkerHttpError extends SeedError {
   readonly status: number;
   readonly code?: string;
   constructor(status: number, code?: string) {
@@ -14,7 +15,7 @@ export class WorkerHttpError extends Error {
     return ![408, 425, 429, 502, 503, 504].includes(this.status);
   }
 }
-export class TransferIntegrityError extends Error {}
+export class TransferIntegrityError extends SeedError {}
 export function actionableTransfer(error: unknown) {
   return (
     error instanceof TransferIntegrityError ||
@@ -42,7 +43,7 @@ export async function transferFetch(
 ): Promise<Response> {
   const abort = new AbortController();
   const { touch, clear } = idleTimer(
-    () => abort.abort(new Error('Transfer stopped making progress.')),
+    () => abort.abort(new SeedError('Transfer stopped making progress.')),
     idleMs,
   );
   // Request encodes multipart using the native implementation. Observe its body
@@ -118,7 +119,7 @@ export async function tusUpload(
   let upload: Upload | undefined,
     stopping: Promise<void> | undefined,
     stop: (error: unknown) => void = () => {};
-  const idle = idleTimer(() => stop(new Error('Model upload stopped making progress.')));
+  const idle = idleTimer(() => stop(new SeedError('Model upload stopped making progress.')));
   try {
     await new Promise<void>((resolve, reject) => {
       let settled = false,
@@ -142,7 +143,7 @@ export async function tusUpload(
       const cancel = () =>
         stop(signal?.reason ?? new DOMException('Model transfer cancelled', 'AbortError'));
       const progress = () => idle.touch(verifying ? 300000 : 30000);
-      input.on('error', () => stop(new Error('Cannot read the cached model file.')));
+      input.on('error', () => stop(new SeedError('Cannot read the cached model file.')));
       upload = new Upload(input, {
         uploadUrl: url,
         uploadSize: size,
@@ -174,7 +175,7 @@ export async function tusUpload(
           finish(
             status
               ? new WorkerHttpError(status)
-              : new Error('Model upload was interrupted. Retry to resume it.'),
+              : new SeedError('Model upload was interrupted. Retry to resume it.'),
           );
         },
       });
@@ -187,7 +188,7 @@ export async function tusUpload(
       try {
         upload.start();
       } catch {
-        stop(new Error('Cannot start the model upload.'));
+        stop(new SeedError('Cannot start the model upload.'));
       }
     });
   } finally {

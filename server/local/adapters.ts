@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -59,7 +60,7 @@ export async function prepareLocalAdapters(
   for (const source of sources) {
     // Callers pass saved records, so check the shape (including the route) at run time too.
     if (!Value.Check(LoraSourceManifest, source))
-      throw Error('This LoRA needs a valid pinned source. Update it in Admin.');
+      throw new SeedError('This LoRA needs a valid pinned source. Update it in Admin.');
     const { sha256, revision, route, path: file, size_bytes: size, url } = source;
     const sized = Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 ** 3;
     if (
@@ -68,12 +69,12 @@ export async function prepareLocalAdapters(
       file !== `loras/seed-${sha256}.safetensors` ||
       !sized
     )
-      throw Error('This LoRA needs a valid pinned source. Update it in Admin.');
+      throw new SeedError('This LoRA needs a valid pinned source. Update it in Admin.');
     if (!civitaiFile.test(url))
-      throw Error('This LoRA needs an exact Civitai file source. Update it in Admin.');
+      throw new SeedError('This LoRA needs an exact Civitai file source. Update it in Admin.');
     const prior = entries.get(file);
     if (prior && (prior.url !== url || prior.size !== size))
-      throw Error('Conflicting LoRA file sources. Update them in Admin.');
+      throw new SeedError('Conflicting LoRA file sources. Update them in Admin.');
     const routes = [...new Set([...(prior?.routes ?? []), route])];
     entries.set(file, { path: file, url, sha256, size, routes });
   }
@@ -113,7 +114,7 @@ export async function prepareLocalAdapters(
     child.stderr.resume(); // Never forward provider URLs or credentials into UI/logs.
     child.on('error', () => {
       signal?.removeEventListener('abort', abort);
-      reject(Error('The local LoRA downloader could not start. Check local setup.'));
+      reject(new SeedError('The local LoRA downloader could not start. Check local setup.'));
     });
     /** Records a file's progress; returns the failure a message reports, if any. */
     const receive = (message: Message) => {
@@ -123,9 +124,9 @@ export async function prepareLocalAdapters(
         files.set(source.path, message);
         const verb =
           state === 'downloading' ? 'Downloading' : state === 'ready' ? 'Ready:' : 'Checking';
-        report(`${verb} ${source.name}`);
+        report(`${verb} LoRA ${source.id}`);
         if (state === 'needs_source')
-          return `Could not download or verify ${source.name}${status ? ` (HTTP ${status})` : ''}. Check the Civitai key and source in Admin, then retry the download.`;
+          return `Could not download or verify LoRA ${source.id}${status ? ` (HTTP ${status})` : ''}. Check the Civitai key and source in Admin, then retry the download.`;
       }
       if (message.error && !file)
         return 'The local LoRA download stopped. Check credentials, source access and disk space, then retry the download.';
@@ -144,7 +145,7 @@ export async function prepareLocalAdapters(
         buffer = buffer.slice(end + 1);
         try {
           const message: unknown = JSON.parse(line);
-          if (!Value.Check(Message, message)) throw Error('Unexpected downloader message.');
+          if (!Value.Check(Message, message)) throw new SeedError('Unexpected downloader message.');
           failure = receive(message) ?? failure;
           if (message.complete === true && message.installed_loras)
             inventory = message.installed_loras;
@@ -169,7 +170,7 @@ export async function prepareLocalAdapters(
       else if (code === 0 && inventory && !verified)
         failure ??= 'The downloader did not verify every selected LoRA. Retry the download.';
       if (failure || code !== 0 || !inventory) {
-        reject(Error(failure ?? 'LoRA preparation did not finish. Retry the download.'));
+        reject(new SeedError(failure ?? 'LoRA preparation did not finish. Retry the download.'));
         return;
       }
       report('Selected LoRAs are ready');

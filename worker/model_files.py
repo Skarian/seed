@@ -243,7 +243,7 @@ def direct_download(workspace, item, token, fetch=None, progress=None):
             "error": "Downloaded adapter is not a supported LoRA/LoKR safetensors file"
             if isinstance(exc, AdapterValidationError)
             else "Direct download or verification failed",
-            "diagnostic_error": error_details(exc, [token]),
+            "diagnostic_error": error_details(exc),
             "error_type": type(exc).__name__,
             "http_status": code if isinstance(code, int) and 100 <= code <= 599 else None,
             "errno": getattr(exc, "errno", None)

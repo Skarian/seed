@@ -1,3 +1,4 @@
+import { tempStudio } from './fake-pool.js';
 import { Mode } from '../shared/contracts/common.js';
 import { it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, statSync, copyFileSync, readFileSync } from 'node:fs';
@@ -330,4 +331,62 @@ it('reports missing media executables before startup', async () => {
     'install scripts enabled',
   );
   await verifyMediaTools();
+});
+
+it('identifies invalid fields without echoing submitted text or file names', async () => {
+  const { root, paths } = tempStudio('private-http-');
+  const host = '127.0.0.1:4311';
+  const app = await createApp({ paths, port: 4311, webRoot: path.resolve('dist/web') });
+  try {
+    const marker = 'privateHttp7462';
+    const headers = { host, origin: 'http://' + host, 'idempotency-key': 'private-field-fixture' };
+    for (const [extra, field] of [
+      [{ note: marker.repeat(300) }, 'note'],
+      [{ loras: [{ name: marker }] }, 'LoRA'],
+    ] as const) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/jobs',
+        headers,
+        payload: {
+          workflow: 'text-to-image',
+          prompt: marker,
+          mode: 'sfw',
+          output: { aspect: '16:9', size: 'image-768' },
+          ...extra,
+        },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.body).toContain(field);
+      expect(response.body).not.toContain(marker);
+    }
+    const create = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/collections',
+        headers,
+        payload: { mode: 'sfw', name: marker },
+      });
+    expect((await create()).statusCode).toBe(201);
+    const duplicate = await create();
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.body).not.toContain(marker);
+    const upload = await app.inject({
+      method: 'POST',
+      url: '/api/v1/uploads',
+      headers: {
+        ...headers,
+        'tus-resumable': '1.0.0',
+        'upload-length': '1',
+        'upload-metadata': 'filename ' + Buffer.from(marker).toString('base64'),
+      },
+    });
+    expect(upload.statusCode).toBe(400);
+    expect(upload.body).not.toContain(marker);
+    expect(upload.body).toContain('Choose a supported media file.');
+    expect(JSON.stringify(app.seedDiagnostics.events())).not.toContain(marker);
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

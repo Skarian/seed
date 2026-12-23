@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import * as api from '../../shared/contracts/admin.js';
 import type { AdminSettings, CredentialField } from '../../shared/credentials.js';
 import type { StudioPaths } from '../core/storage.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { adminAction } from '../core/http.js';
 import type { HttpAccess } from './access.js';
 import {
@@ -32,7 +33,7 @@ const checkUrls: Record<CredentialField, string> = {
   huggingFaceToken: 'https://huggingface.co/api/whoami-v2',
 };
 const fieldOf = (value: string): CredentialField => {
-  if (!isCredentialField(value)) throw Error('Unknown credential.');
+  if (!isCredentialField(value)) throw new SeedError('Unknown credential.');
   return value;
 };
 
@@ -85,7 +86,7 @@ export function registerAdmin(
     adminAction(async (request: FieldRequest): Promise<api.CredentialCheck> => {
       const field = fieldOf(request.params.field),
         key = credential(paths, field);
-      if (!key) throw Error('Save a key first.');
+      if (!key) throw new SeedError('Save a key first.');
       let response: Response;
       try {
         response = await fetcher(checkUrls[field], {
@@ -94,14 +95,15 @@ export function registerAdmin(
           signal: AbortSignal.timeout(15000),
         });
       } catch {
-        throw Error('Could not reach the provider. Check your connection.');
+        throw new SeedError('Could not reach the provider. Check your connection.');
       }
       await response.body?.cancel();
       if (response.status === 401 || response.status === 403) {
         recordCredentialCheck(paths, field, key, false);
-        throw Error('The provider did not accept this key or its permissions.');
+        throw new SeedError('The provider did not accept this key or its permissions.');
       }
-      if (!response.ok) throw Error('The provider could not validate the key. Try again later.');
+      if (!response.ok)
+        throw new SeedError('The provider could not validate the key. Try again later.');
       recordCredentialCheck(paths, field, key, true);
       return { valid: true, credentials: credentialStatus(paths) };
     }),

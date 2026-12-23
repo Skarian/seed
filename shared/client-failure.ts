@@ -1,3 +1,5 @@
+// Only Seed-authored guidance may cross a response or persistence boundary.
+export class SeedError extends Error {}
 export const failureClasses = [
   'Error',
   'TypeError',

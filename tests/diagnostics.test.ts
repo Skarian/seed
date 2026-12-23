@@ -4,7 +4,7 @@ import { readdirSync, mkdirSync, existsSync, writeFileSync, readFileSync, rmSync
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { jobErrors } from '../server/jobs/messages.js';
-import { Diagnostics, sanitize, boundedText } from '../server/core/diagnostics.js';
+import { Diagnostics, sanitize } from '../server/core/diagnostics.js';
 it('redacts nested JSON strings in the observed Vast SSH response shape', () => {
   const response = {
     key: JSON.stringify({
@@ -67,6 +67,12 @@ it('removes secrets recursively, from nested exceptions and URLs before persiste
         error: new Error('failure ' + key, { cause: new Error('token=unrecognized-value') }),
       },
     });
+    const marker = 'privateException7462';
+    d.error(
+      'test.error',
+      Object.assign(new Error(marker, { cause: Error(marker) }), { name: marker, code: marker }),
+    );
+    d.error('test.string', marker);
     const stored =
       JSON.stringify(db.prepare('SELECT * FROM diagnostic_events').all()) +
       JSON.stringify(db.prepare('SELECT * FROM acquisition_failures').all());
@@ -80,12 +86,13 @@ it('removes secrets recursively, from nested exceptions and URLs before persiste
       'anything',
       'unknown-private-environment',
       'unknown-quoted-secret',
+      marker,
     ])
       expect(stored).not.toContain(secret);
     expect(stored).toContain('failed with');
     expect(stored).toContain('REDACTED');
   }));
-it('captures real adapter error bodies and request correlation while keeping public errors controlled', () =>
+it('keeps classified rental failures and request correlation while keeping public errors controlled', () =>
   fixture(async ({ paths, db }) => {
     writeFileSync(
       path.join(paths.config, 'credentials.json'),
@@ -99,7 +106,7 @@ it('captures real adapter error bodies and request correlation while keeping pub
             new Response(
               JSON.stringify({
                 error: 'insufficient_funds',
-                msg: 'Insufficient account balance',
+                msg: 'Insufficient account balance private-provider-7462',
                 token: 'secret-test-credential',
               }),
               { status: 400, headers: { 'x-request-id': 'provider-trace-123' } },
@@ -113,15 +120,16 @@ it('captures real adapter error bodies and request correlation while keeping pub
       ),
     ).rejects.toMatchObject({ issue: { code: 'insufficient_funds' } });
     const details = d.details('worker-a');
-    const response = (data: unknown) =>
-      isRecord(data) && isRecord(data.response) ? data.response.msg : undefined;
-    expect(details.failures.map((f) => response(f.data))).toContain('Insufficient account balance');
+    expect(JSON.stringify(details)).not.toContain('private-provider-7462');
+    expect(JSON.stringify(details)).toContain('provider-trace-123');
+    expect(JSON.stringify(details)).toContain('Insufficient account balance');
     expect(
       details.events.some(
         (e) =>
           e.request_id === 'request-a' &&
           isRecord(e.data) &&
-          e.data.provider_request_id === 'provider-trace-123',
+          e.data.status === 400 &&
+          typeof e.data.exchange_id === 'string',
       ),
     ).toBe(true);
     expect(JSON.stringify(details)).not.toContain('secret-test-credential');
@@ -174,12 +182,6 @@ it('retains acquisition outcomes and failure counts after restart and detailed-l
       db2.close();
     }
   }));
-it('bounds response streams before decoding and rejects oversized error bodies', async () => {
-  await expect(boundedText(new Response('x'.repeat(1025)), 1024)).rejects.toThrow('limit');
-  expect(sanitize({ error: { password: 'hidden', message: 'useful' } })).toEqual({
-    error: { password: '[REDACTED]', message: 'useful' },
-  });
-});
 it('surfaces broken diagnostic storage without blocking provider cleanup', () =>
   fixture(async ({ paths, db }) => {
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);

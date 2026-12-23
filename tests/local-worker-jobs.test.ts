@@ -1,3 +1,4 @@
+import { SeedError } from '../shared/client-failure.js';
 import { it, expect, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -51,6 +52,20 @@ async function interrupted(f: JobsContext, key: string) {
   await f.settle();
   return { job, attempt };
 }
+it('keeps receipt exceptions out of local recovery records', () =>
+  jobsFixture(async (f) => {
+    f.accept();
+    const job = await f.one('local-recovery-canary', {
+      target: 'local',
+      prompt: 'privateRecovery7462',
+    });
+    await f.settle();
+    f.worker.receipt.mockRejectedValue(Error('privateRecovery7462'));
+    f.crash();
+    await f.settle();
+    expect(f.read(job.id).error).toContain('recovery');
+    expect(f.read(job.id).error).not.toContain('privateRecovery7462');
+  }));
 it('downloads selected LoRAs added after enablement, including additions while the image engine is warm', () =>
   jobsFixture(async (f) => {
     const loras = catalog(f.paths, ['a']);
@@ -72,12 +87,16 @@ it('downloads selected LoRAs added after enablement, including additions while t
 it('keeps failed LoRA downloads retryable without submitting or replacing the image attempt', () =>
   jobsFixture(async (f) => {
     const loras = catalog(f.paths, ['a']);
-    f.runtime.prepareAdapters.mockRejectedValueOnce(Error('HTTP 401: check the Civitai key'));
+    f.runtime.prepareAdapters.mockRejectedValueOnce(
+      new SeedError(
+        'Could not download or verify LoRA a (HTTP 401). Check the Civitai key and source in Admin.',
+      ),
+    );
     const job = await f.one('retry-local-lora', { target: 'local', loras });
     await f.settle();
     const attempt = f.attempt(job.id);
     expect(f.read(job.id).state).toBe('needs_attention');
-    expect(f.read(job.id).error).toContain('401');
+    expect(f.read(job.id).error).toContain('HTTP 401');
     expect(f.runtime.start).not.toHaveBeenCalled();
     expect(f.worker.submit).not.toHaveBeenCalled();
     await f.local.recover();
@@ -201,7 +220,11 @@ it('does not replay a cancelled or deterministically failed local attempt', () =
     f.worker.submit.mockImplementation((_worker, body) => {
       f.receipts.set(String(body.prompt_id), {
         submission: { engine_session_id: 'engine' },
-        manifest: { state: 'failed', outputs: [], error: 'CUDA out of memory' },
+        manifest: {
+          state: 'failed',
+          outputs: [],
+          error: { code: 'out_of_memory', message: 'private-engine-7462' },
+        },
         manifest_digest: 'failed',
       });
       return Promise.reject(Error('lost response'));
@@ -213,6 +236,7 @@ it('does not replay a cancelled or deterministically failed local attempt', () =
     f.crash();
     await f.settle();
     expect(f.read(failed.id).state).toBe('failed');
+    expect(JSON.stringify(f.read(failed.id))).not.toContain('private-engine-7462');
     expect(f.worker.submit).toHaveBeenCalledTimes(2);
   }));
 it.each([false, true])(

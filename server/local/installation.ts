@@ -1,8 +1,9 @@
 /**
  * The local engine installation that setup writes and the worker reads: its record, its model
  * files and its lease. The setup script imports this module, and it runs from source by type
- * stripping, so this file imports no other server module.
+ * stripping, so this file uses explicit .ts imports.
  */
+import { SeedError } from '../../shared/client-failure.ts';
 import { readFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -53,9 +54,10 @@ function profileModels(name: string) {
   try {
     value = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
-    throw Error(`The model manifest ${name} is missing or unreadable.`, { cause: error });
+    throw new SeedError(`The model manifest ${name} is missing or unreadable.`, { cause: error });
   }
-  if (!Value.Check(ModelManifest, value)) throw Error(`The model manifest ${name} is damaged.`);
+  if (!Value.Check(ModelManifest, value))
+    throw new SeedError(`The model manifest ${name} is damaged.`);
   return value;
 }
 /** Every model file for `gpu`, or for the first hardware profile when no GPU is known yet. */
@@ -84,7 +86,7 @@ export async function localLease(root: string) {
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
     if (code === 'EADDRINUSE' || code === 'EACCES')
-      throw Error(
+      throw new SeedError(
         'This local installation is in use by another setup or worker. Stop it before continuing.',
         { cause: error },
       );
