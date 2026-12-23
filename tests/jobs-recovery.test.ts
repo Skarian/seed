@@ -84,7 +84,7 @@ it.each(['unreachable', 'busy', 'preparing', 'no session'] as const)(
     }),
 );
 
-it('fails closed when a completed receipt lacks its digest', () =>
+it('waits for a verified digest before saving a completed receipt', () =>
   fixture(async (f) => {
     await f.ready();
     const submit = f.worker.submit.getMockImplementation();
@@ -94,8 +94,12 @@ it('fails closed when a completed receipt lacks its digest', () =>
     });
     const job = await f.one('missing-digest-fixture');
     await f.settle();
-    expect(f.jobs.get(job?.id ?? '')?.failure?.code).toBe('unknown');
+    expect(f.jobs.get(job?.id ?? '')?.state).toBe('running');
     expect(f.worker.download).not.toHaveBeenCalled();
+    for (const receipt of f.receipts.values()) receipt.manifest_digest = 'fixture-digest';
+    f.advance(5000);
+    await f.settle();
+    expect(f.jobs.get(job?.id ?? '')?.state).toBe('completed');
   }));
 it('checks each output of a receipt before downloading it', () =>
   fixture(async (f) => {
@@ -108,7 +112,7 @@ it('checks each output of a receipt before downloading it', () =>
     });
     const job = await f.one('empty-output-fixture');
     await f.settle();
-    expect(f.jobs.get(job!.id)).toMatchObject({ state: 'failed', outputs: [] });
+    expect(f.jobs.get(job!.id)).toMatchObject({ state: 'running', outputs: [] });
     expect(f.worker.download).not.toHaveBeenCalled();
   }));
 

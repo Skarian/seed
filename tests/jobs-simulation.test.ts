@@ -238,7 +238,7 @@ it.each(['previous_session', 'unknown', 'already_finished', 'cancelled'] as cons
 it('fails a deterministic local submit once without stopping the engine', () =>
   jobsFixture(async (f) => {
     const sim = simulation(f);
-    f.worker.submit.mockRejectedValue(Error('deterministic failure'));
+    f.worker.submit.mockRejectedValue(new WorkerHttpError(400, 'invalid_request'));
     const id = await sim.enqueue('plain-submit');
     await sim.step();
     await sim.step();
@@ -248,7 +248,7 @@ it('fails a deterministic local submit once without stopping the engine', () =>
     expect(sim.attempts()).toHaveLength(1);
   }));
 
-it('fails checksum-valid undecodable output once and allows manual Retry', () =>
+it('keeps checksum-valid undecodable output in saving until cancellation', () =>
   fixture(async (f) => {
     await f.ready();
     const sim = simulation(f);
@@ -262,7 +262,6 @@ it('fails checksum-valid undecodable output once and allows manual Retry', () =>
     };
     f.worker.submit.mockImplementationOnce((_w, body) => {
       const id = String(body.prompt_id);
-      sim.invalid.add(id);
       f.receipts.set(id, {
         submission: {},
         manifest: { state: 'completed', outputs: [output] },
@@ -274,9 +273,12 @@ it('fails checksum-valid undecodable output once and allows manual Retry', () =>
     const id = await sim.enqueue('broken-png');
     await sim.step();
     await sim.step(600001);
-    expect(f.jobs.get(id)?.failure?.code).toBe('unknown');
-    expect(f.pool.assigned(id)).toBeNull();
+    expect(sim.attempts()[0]?.state).toBe('saving');
+    expect(f.worker.acknowledge).not.toHaveBeenCalled();
     expect(f.attempts(id)).toBe(1);
+    sim.cancel(id);
+    await sim.step();
+    expect(f.pool.assigned(id)).toBeNull();
     sim.retry(id);
     await sim.step();
     expect(f.jobs.get(id)?.state).toBe('completed');

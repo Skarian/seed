@@ -223,7 +223,7 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
       })
       .catch((error: unknown) => {
         this.diagnostics?.error('worker.preparation_request', error, rental(w));
-        if (['bug', 'rejected'].includes(classify(error)))
+        if (['bug', 'rejected'].includes(classify(error, true)))
           throw poolError(
             'preparation_failed',
             'The worker rejected its model preparation request. Check that Seed and the worker image use the same release before retrying.',

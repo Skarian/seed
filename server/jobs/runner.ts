@@ -88,24 +88,23 @@ export class JobRunner {
   private async failed(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate, error: unknown) {
     if (this.store.stopped) return;
     if (error instanceof BeforePostCancelled) return this.store.change(job, a, 'cancelled');
-    const outcome = classify(error);
+    const outcome = classify(error, a.state === 'submitted');
     this.pool.diagnostics?.error('job.execute', error, { worker_id: w.id, job_id: job.id });
-    if (a.state === 'saving' && outcome !== 'bug') {
+    if (a.state === 'saving') {
       if (this.finishCancellation(job, a)) return;
-      const disk = outcome === 'storage';
-      if (!disk) gate.defer(w.id, true);
+      if (outcome === 'worker_unreachable') gate.defer(w.id, true);
       this.store.db
         .prepare('UPDATE job_attempts SET reason=?,failures=failures+1,retry_at=? WHERE id=?')
-        .run(disk ? 'storage' : null, gate.now() + Math.min(300000, 5000 * 2 ** a.failures), a.id);
+        .run(outcome === 'storage' ? 'storage' : null, gate.retryAt(a.failures), a.id);
       return;
     }
     if (outcome === 'engine_crashed') return this.crash(job, a, w, gate);
-    if (['bug', 'rejected', 'storage'].includes(outcome)) {
+    if (outcome === 'bug' || outcome === 'rejected') {
       if (a.state === 'submitted') {
         const record = await this.pool
           .executionDriver(w)
           .receipt(a.id)
-          .catch(() => (outcome === 'bug' ? null : undefined));
+          .catch(() => undefined);
         if (record === undefined) return gate.defer(w.id, true);
         if (record) return this.finish(job, a, w, record);
       }
@@ -120,7 +119,7 @@ export class JobRunner {
       );
     }
 
-    gate.defer(w.id, outcome === 'worker_unreachable' || this.cancelled(job, a));
+    gate.defer(w.id, outcome !== 'transient' || this.cancelled(job, a));
     if (localExecutor(w) && outcome === 'worker_unreachable') await this.pool.local?.stopEngine();
   }
   private async crash(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
@@ -207,6 +206,7 @@ export class JobRunner {
 
     const record = job.worker?.receipt?.manifest ? job.worker.receipt : await driver.receipt(a.id);
     if (record?.manifest) return this.finish(job, a, w, record);
+    if (a.state === 'saving') throw new TransferIntegrityError('Waiting for the saved manifest.');
     const local = localExecutor(w) ? this.pool.local : undefined;
     if (local?.runtime.recovering)
       return this.store.change(
@@ -278,9 +278,9 @@ export class JobRunner {
     else if (job.state === 'completed' || job.state === 'failed')
       this.store.change(job, a, job.state === 'completed' ? 'succeeded' : 'failed');
     else if (manifest.state === 'completed') {
-      if (!manifest_digest) throw new TransferIntegrityError('Missing manifest digest.');
-      assignment(job).receipt = record;
+      if (manifest_digest) assignment(job).receipt = record;
       if (a.state !== 'saving') this.store.change(job, a, 'saving');
+      if (!manifest_digest) throw new TransferIntegrityError('Missing manifest digest.');
       await this.retrieve(job, a, w, manifest.outputs);
     } else if (
       manifest.state === 'cancelled' ||
@@ -337,7 +337,9 @@ export class JobRunner {
       await this.pool.executionDriver(w).download(executionId(job), output, file);
     if (this.finishCancellation(job, a)) return;
     if (!(await intact())) throw new TransferIntegrityError('Saved output checksum failed.');
-    const media = image ? await verifyImage(file) : await verifyVideo(file);
+    const media = await (image ? verifyImage(file) : verifyVideo(file)).catch((cause: unknown) => {
+      throw new TransferIntegrityError('Output verification failed.', { cause });
+    });
     if (this.finishCancellation(job, a)) return;
     const relative = path.relative(this.media.paths.data, file).split(path.sep).join('/');
     // A missing or unwritable save_to must not lose the result; status reports the failed copy.

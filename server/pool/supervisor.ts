@@ -222,29 +222,36 @@ export class RentalSupervisor {
       const driver = this.dependencies.worker;
       const current = this.store.require(id);
       if (current.current_job_id && this.gate.status(id)?.since != null) return undefined;
-      try {
-        const row = this.store.db
-          .prepare<[string], { id: string }>(
-            'SELECT id FROM job_attempts WHERE worker_id=? AND cleanup=1 LIMIT 1',
-          )
-          .get(id);
-        if (row) {
+      const row = this.store.db
+        .prepare<[string], { id: string; ended_at: string }>(
+          'SELECT id,ended_at FROM job_attempts WHERE worker_id=? AND cleanup=1 LIMIT 1',
+        )
+        .get(id);
+      if (row) {
+        const expired = this.gate.expired(id, Date.parse(row.ended_at));
+        try {
           let receipt = await driver.receipt(current, row.id);
           if (receipt && !receipt.manifest_digest) {
             const result = await driver.cancel(current, row.id);
-            if (result === 'cancelling') return undefined;
+            if (result === 'cancelling' && !expired) return undefined;
             if (result === 'cancelled' || result === 'already_finished')
               receipt = await driver.receipt(current, row.id);
           }
           if (receipt?.manifest_digest)
             void driver.acknowledge(current, row.id, receipt.manifest_digest).catch(() => {});
-          this.store.db.prepare('UPDATE job_attempts SET cleanup=0 WHERE id=?').run(row.id);
+        } catch (error) {
+          if (!expired) {
+            this.gate.defer(id, true);
+            throw error;
+          }
+          this.diagnostics?.error('worker.cleanup', error, rental(current));
         }
-        return await driver.prepare(current);
-      } catch (error) {
+        this.store.db.prepare('UPDATE job_attempts SET cleanup=0 WHERE id=?').run(row.id);
+      }
+      return driver.prepare(current).catch((error: unknown) => {
         if (!(error instanceof WorkerStarting) && current.ready_at) this.gate.defer(id, true);
         throw error;
-      }
+      });
     });
     if (!health) return;
     if (!this.store.require(id).current_job_id) {

@@ -298,7 +298,7 @@ export class JobStore {
           state,
           a.engine_session_id,
           reason,
-          end ? new Date().toISOString() : null,
+          end ? new Date(this.pool.now()).toISOString() : null,
           Number(reason === 'worker_unreachable'),
           a.id,
         );

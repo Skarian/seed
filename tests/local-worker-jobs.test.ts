@@ -1,9 +1,16 @@
-import { it, expect, vi } from 'vitest';
+import * as media from '../server/library/media.js';
+import { JobStore } from '../server/jobs/store.js';
+import { simulation } from './jobs-fixture.js';
+import { TransferIntegrityError } from '../server/worker/transfer.js';
+import { it, expect, vi, afterEach } from 'vitest';
 
 import { fakePool } from './fake-pool.js';
 
 import type { AdapterInventory } from '../server/local/adapters.js';
 import { catalog, deferred, fixture, jobsFixture, type JobsContext } from './local-fixture.js';
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 it('routes Auto to existing rentals first, uses local capacity when busy, and respects overrides', () =>
   fixture(async ({ local, end, db, paths, request, job }) => {
     const cloud = fakePool(db, paths);
@@ -211,3 +218,164 @@ it('requeues without charging retries after three starts fail', () =>
     expect(f.jobs.publicJob(f.read(job.id))).toMatchObject({ state: 'queued', retries_left: 3 });
     expect(f.worker.submit).not.toHaveBeenCalled();
   }));
+
+for (const target of ['local', 'cloud'] as const) {
+  it.each(['receipt', 'probe'] as const)(target + ' running survives a plain %s error', (stage) =>
+    jobsFixture(async (f) => {
+      if (target === 'cloud') await f.ready();
+      const sim = simulation(f);
+      const submit = f.worker.submit.getMockImplementation();
+      sim.hold();
+      const { id } = await f.one('running-error-' + stage, { target });
+      await sim.step();
+      if (target === 'local') await sim.step();
+      const call = f.worker.submit.mock.calls[0];
+      if (!call || !submit) throw Error('Expected accepted submission');
+      f.worker[stage].mockRejectedValueOnce(Error('Local worker is asleep or unavailable.'));
+      await sim.step();
+      expect(f.read(id).state).toBe('running');
+      await sim.step(4999);
+      await submit(...call);
+      await sim.step(1);
+      expect(f.read(id).state).toBe('completed');
+      expect(f.worker.submit).toHaveBeenCalledOnce();
+    }),
+  );
+  it(target + ' saving recovers after ffprobe timeout', () =>
+    jobsFixture(async (f) => {
+      if (target === 'cloud') await f.ready('video');
+      const sim = simulation(f);
+      const submit = f.worker.submit.getMockImplementation();
+      f.worker.submit.mockImplementationOnce(async (...args) => {
+        await submit?.(...args);
+        const output = f.receipts.get(String(args[1].prompt_id))?.manifest?.outputs[0];
+        if (output) output.mime_type = 'video/mp4';
+      });
+      const probe = vi
+        .spyOn(media, 'probe')
+        .mockRejectedValueOnce(Object.assign(Error('timeout'), { killed: true, signal: 'SIGTERM' }))
+        .mockResolvedValueOnce({
+          duration: 5,
+          width: 640,
+          height: 480,
+          has_video: true,
+          has_audio: false,
+          format: 'mp4',
+        });
+      const { id } = await f.one('video-probe-retry', {
+        target,
+        workflow: 'text-to-video',
+        audio: { output: 'generated' },
+        output: {
+          size: target === 'local' ? '480p' : '768p',
+          aspect: '16:9',
+          duration_seconds: 5,
+        },
+      });
+      await sim.step();
+      if (target === 'local') await sim.step();
+      expect(sim.attempts()[0]?.state).toBe('saving');
+      await sim.step(4999);
+      expect(probe).toHaveBeenCalledOnce();
+      await sim.step(1);
+      expect(f.read(id).state).toBe('completed');
+      expect(f.worker.download).toHaveBeenCalledOnce();
+    }),
+  );
+  it.each(['download', 'receipt', 'EBUSY', 'SQLITE_BUSY'] as const)(
+    target + ' saving recovers after %s',
+    (stage) =>
+      jobsFixture(async (f) => {
+        if (target === 'cloud') await f.ready();
+        const sim = simulation(f);
+        const { id } = await f.one('saving-error-' + stage, { target });
+        if (stage === 'SQLITE_BUSY') {
+          vi.spyOn(JobStore.prototype, 'publish').mockImplementationOnce(() => {
+            throw Object.assign(Error('busy'), { code: stage });
+          });
+        } else {
+          const code = stage === 'receipt' ? 'ENOSPC' : stage;
+          f.worker.download.mockRejectedValueOnce(
+            stage === 'download'
+              ? Error('connection lost')
+              : Object.assign(Error('busy'), { code }),
+          );
+        }
+        await sim.step();
+        if (target === 'local') await sim.step();
+        if (stage === 'receipt') {
+          // Legacy saving rows can have a spool reference but no cached manifest.
+          f.db
+            .prepare(
+              "UPDATE jobs SET snapshot_json=json_remove(snapshot_json,'$.worker.receipt') WHERE id=?",
+            )
+            .run(id);
+          f.worker.receipt.mockRejectedValueOnce(Error('gateway restarting'));
+          await sim.step(5000);
+        }
+        expect(sim.attempts()[0]?.state).toBe('saving');
+        expect(f.worker.acknowledge).not.toHaveBeenCalled();
+        f.worker.probe.mockRejectedValue(Error('no engine while saving'));
+        const delay = stage === 'receipt' ? 10000 : 5000;
+        await sim.step(delay - 1);
+        expect(sim.attempts()[0]?.state).toBe('saving');
+        expect(f.worker.download).toHaveBeenCalledOnce();
+        await sim.step(1);
+        expect(f.read(id).state).toBe('completed');
+        expect(f.worker.probe).not.toHaveBeenCalled();
+        expect(f.worker.receipt).toHaveBeenCalledTimes(stage === 'receipt' ? 3 : 1);
+        expect(f.worker.submit).toHaveBeenCalledOnce();
+      }),
+  );
+}
+
+it.each(['running', 'saving'] as const)(
+  'backs off a local recovery start failure while %s',
+  (stage) =>
+    jobsFixture(async (f) => {
+      const sim = simulation(f);
+      if (stage === 'running') sim.hold();
+      else
+        f.worker.download.mockRejectedValueOnce(Object.assign(Error('full'), { code: 'ENOSPC' }));
+      const id = await sim.enqueue('start-' + stage);
+      await sim.step();
+      await sim.step();
+      f.crash();
+      f.runtime.start.mockRejectedValueOnce(Error('The local worker did not start in time.'));
+      await sim.step(5000);
+      expect(sim.attempts()[0]?.state).toBe(stage);
+      expect(f.runtime.start).toHaveBeenCalledTimes(2);
+      await sim.step(4999);
+      expect(f.runtime.start).toHaveBeenCalledTimes(2);
+      await sim.step(5001);
+      expect(f.read(id).state).toBe(stage === 'saving' ? 'completed' : 'queued');
+      expect(f.local.get()?.issue).toBeUndefined();
+    }),
+);
+
+it.each([Error('offline'), new TransferIntegrityError('bad receipt')])(
+  'bounds cleanup after %s',
+  (error) =>
+    jobsFixture(async (f) => {
+      const [w] = await f.ready();
+      if (!w) throw Error('Missing worker');
+      const sim = simulation(f);
+      sim.hold();
+      const { id } = await f.one('cleanup-failure-case', { target: 'cloud' });
+      await sim.step();
+      f.worker.receipt
+        .mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'))
+        .mockRejectedValue(error);
+      sim.cancel(id);
+      await sim.step();
+      await sim.step(600000);
+      expect(f.pool.gate.healthy(w.id)).toBe(false);
+      await sim.step(600000);
+      expect(
+        f.db
+          .prepare('SELECT cleanup FROM job_attempts WHERE job_id=? ORDER BY rowid LIMIT 1')
+          .get(id),
+      ).toEqual({ cleanup: 0 });
+      expect(f.pool.gate.healthy(w.id)).toBe(true);
+    }),
+);

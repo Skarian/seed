@@ -114,7 +114,7 @@ it('recovers an accepted submission after restart using its durable receipt with
     const submit = f.worker.submit.getMockImplementation()!;
     f.worker.submit.mockImplementationOnce(async (...args) => {
       await submit(...args);
-      throw new DOMException('response lost after worker accepted', 'TimeoutError');
+      throw Error('response lost after worker accepted');
     });
     const job = await f.one('restart-receipt-fixture');
     await f.jobs.reconcile();

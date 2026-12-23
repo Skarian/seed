@@ -199,8 +199,7 @@ export function simulation(
  END`);
   const attempts = () => db.prepare<[], Row>('SELECT * FROM job_attempts ORDER BY rowid').all();
   const count = (id: string) => attempts().filter((a) => a.job_id === id).length;
-  const stopped = new Set<string>(),
-    invalid = new Set<string>();
+  const stopped = new Set<string>();
   const check = () => {
     const rows = attempts();
     const local = f.pool.local?.get();
@@ -254,8 +253,7 @@ export function simulation(
           f.receipts.get(a.id)?.manifest?.state === 'completed' &&
           job.current_attempt_id === a.id &&
           !cancelled.has(job.id) &&
-          a.state !== 'saving' &&
-          !invalid.has(a.id)
+          a.state !== 'saving'
         )
           completed.add(a.id);
       }
@@ -384,5 +382,5 @@ export function simulation(
       f.receipts.set(String(body.prompt_id), { submission: { engine_session_id: w.session_id } });
       return Promise.resolve();
     });
-  return { step, check, cancel, retry, enqueue, attempts, down, invalid, hold: holdSubmission };
+  return { step, check, cancel, retry, enqueue, attempts, down, hold: holdSubmission };
 }

@@ -39,9 +39,11 @@ export class WorkerGate {
       this.busy.delete(id);
     }
   }
-  expired(id: string) {
-    const since = this.status(id)?.since;
+  expired(id: string, since = this.status(id)?.since) {
     return since != null && this.now() - since >= 600000;
+  }
+  retryAt(failures: number) {
+    return this.now() + Math.min(300000, 5000 * 2 ** failures);
   }
   defer(id: string, offline: boolean) {
     const h = this.status(id),
@@ -51,12 +53,7 @@ export class WorkerGate {
         `INSERT INTO worker_health(worker_id,since,due,failures) VALUES(?,?,?,?)
  ON CONFLICT(worker_id) DO UPDATE SET since=excluded.since,due=excluded.due,failures=excluded.failures`,
       )
-      .run(
-        id,
-        offline ? (h?.since ?? this.now()) : null,
-        this.now() + Math.min(300000, 5000 * 2 ** failures),
-        failures + 1,
-      );
+      .run(id, offline ? (h?.since ?? this.now()) : null, this.retryAt(failures), failures + 1);
   }
   startFailed(id: string, broken = false) {
     this.defer(id, false);

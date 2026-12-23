@@ -13,7 +13,7 @@ import {
   type WorkerProbe,
 } from './contracts.js';
 import { WorkerHttpError, TransferIntegrityError } from './transfer.js';
-import { PoolError, WorkerStarting } from './errors.js';
+import { PoolError } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import { matches, errorCode } from '../core/storage.js';
 
@@ -192,13 +192,16 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
   }
 }
 
-export function classify(error: unknown) {
+export function classify(error: unknown, submitting = false) {
+  const code = errorCode(error) ?? '';
   if (
     ['ENOSPC', 'EDQUOT', 'EPERM', 'EACCES', 'EROFS', 'SQLITE_FULL', 'SQLITE_READONLY'].includes(
-      errorCode(error) ?? '',
+      code,
     )
   )
     return 'storage';
+  if (['EBUSY', 'SQLITE_BUSY'].includes(code)) return 'transient';
+  if (error instanceof TransferIntegrityError) return 'bug';
   if (error instanceof WorkerHttpError) {
     if (error.code === 'terminal_error') return 'engine_crashed';
     if (
@@ -208,26 +211,12 @@ export function classify(error: unknown) {
       )
     )
       return 'transient';
-    if (error.status === 422 || error.code === 'adapters_unavailable') return 'rejected';
-    return [408, 425, 429, 502, 503, 504].includes(error.status) ? 'worker_unreachable' : 'bug';
+    if (error.code === 'invalid_request') return 'bug';
+    if (submitting) {
+      if (error.status === 422 || error.code === 'adapters_unavailable') return 'rejected';
+      if (error.status >= 400 && error.status < 500 && ![408, 425, 429].includes(error.status))
+        return 'bug';
+    }
   }
-  if (
-    error instanceof PoolError ||
-    error instanceof WorkerStarting ||
-    (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||
-    (error instanceof TypeError &&
-      (error.message === 'fetch failed' || error.message === 'terminated')) ||
-    [
-      'ECONNRESET',
-      'ECONNREFUSED',
-      'EHOSTUNREACH',
-      'ENETUNREACH',
-      'ETIMEDOUT',
-      'EPIPE',
-      'EAI_AGAIN',
-      'ENOTFOUND',
-    ].includes(errorCode(error) ?? '')
-  )
-    return 'worker_unreachable';
-  return 'bug';
+  return 'worker_unreachable';
 }

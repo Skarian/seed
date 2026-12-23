@@ -1,11 +1,10 @@
 import type { LocalSetupService } from './setup.js';
 import type Database from 'better-sqlite3';
-import { beginAttempt, reservation } from '../core/db.js';
+import { beginAttempt, reservation, cancelIntent } from '../core/db.js';
 import { WorkerGate } from '../worker/gate.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import { errorMessage } from '../core/http.js';
-import { cancelIntent } from '../core/db.js';
 import { LocalRuntime, type StopOutcome } from './runtime.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import { Capabilities } from '../worker/contracts.js';
@@ -238,7 +237,13 @@ export class LocalWorker {
         assignment.update((value) => local.attention(value, 'local_gone', 'This PC needs setup.'));
         return;
       }
-      await this.runtime.start(recovering);
+      try {
+        await this.runtime.start(recovering);
+      } catch (error) {
+        if (!recovering) throw error;
+        if (assignment.held()) this.gate.defer(record.id, true);
+        return;
+      }
       if (!assignment.held()) return;
       this.preparingSince = this.now();
     }
