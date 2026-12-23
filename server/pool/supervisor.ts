@@ -1,3 +1,4 @@
+import { offline } from '../worker/transport.js';
 import { reservation } from '../core/db.js';
 import type { WorkerGate } from '../worker/gate.js';
 import { preparationFallback } from '../../shared/pool.js';
@@ -231,7 +232,6 @@ export class RentalSupervisor {
         )
         .get(id);
       if (row) {
-        const expired = this.gate.expired(id, Date.parse(row.ended_at));
         // Once cancellation is confirmed in progress, a lost reply cannot free the worker.
         const cancelling = row.cleanup === 2;
         try {
@@ -252,7 +252,7 @@ export class RentalSupervisor {
           if (receipt?.manifest_digest)
             void driver.acknowledge(current, row.id, receipt.manifest_digest).catch(() => {});
         } catch (error) {
-          if (!expired || cancelling) {
+          if (cancelling || !this.gate.expired(id, Date.parse(row.ended_at))) {
             this.gate.defer(id, true);
             throw error;
           }
@@ -261,7 +261,8 @@ export class RentalSupervisor {
         this.store.db.prepare('UPDATE job_attempts SET cleanup=0 WHERE id=?').run(row.id);
       }
       return driver.prepare(current).catch((error: unknown) => {
-        if (!(error instanceof WorkerStarting) && current.ready_at) this.gate.defer(id, true);
+        if (current.ready_at && (!(error instanceof WorkerStarting) || offline(error)))
+          this.gate.defer(id, true);
         throw error;
       });
     });

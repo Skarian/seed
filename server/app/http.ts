@@ -287,6 +287,8 @@ export async function createApp(options: {
       // Every shutdown stage runs even if another fails. Diagnostics never throw.
       const attempt = (stage: string, close: () => Promise<unknown>) =>
         close().catch(() => record('close.incomplete', { stage }));
+      // Stop dispatch before /studio/stop interrupts the local engine.
+      const jobsClosed = attempt('jobs', () => jobs.close());
       await Promise.all([
         attempt('local', () => pool.local?.close() ?? Promise.resolve()),
         attempt('background_0', () => localSetup.close()),
@@ -294,7 +296,7 @@ export async function createApp(options: {
         attempt('background_2', () => chats.close()),
       ]);
       await attempt('cloud', () => pool.close({ skipLocal: true }));
-      await attempt('jobs', () => jobs.close());
+      await jobsClosed;
     });
     app.addHook('onClose', async () => {
       await jobs.media.close();

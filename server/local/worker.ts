@@ -1,6 +1,7 @@
 import type { LocalSetupService } from './setup.js';
 import type Database from 'better-sqlite3';
 import { beginAttempt, reservation, cancelIntent } from '../core/db.js';
+import { offline } from '../worker/transport.js';
 import { WorkerGate } from '../worker/gate.js';
 import type { StudioPaths } from '../core/storage.js';
 import type { Diagnostics } from '../core/diagnostics.js';
@@ -197,6 +198,8 @@ export class LocalWorker {
     const task = this.gate
       .run(record.id, () => (job ? this.serve(record, job, assignment) : this.idle(record)))
       .catch((error: unknown) => {
+        if (this.runtime.alive && offline(error) && assignment.held())
+          return this.gate.defer(record.id, true);
         assignment.update((value) => {
           const kept = value.issue?.code === 'local_stop_pending' ? value.issue : undefined;
           const message = kept?.message ?? errorMessage(error);
@@ -255,7 +258,7 @@ export class LocalWorker {
     if (!assignment.held()) return;
     if (!status) {
       this.gate.defer(record.id, true);
-      return this.stopEngine('worker_unreachable');
+      return starting ? this.stopEngine('worker_unreachable') : undefined;
     }
     if (status.protocol_version !== 3) {
       await this.stopEngine('worker_down');
@@ -288,7 +291,7 @@ export class LocalWorker {
         !capability.ready
       )
         throw Error('Local models or native kernels are not ready. Run setup again.');
-      if (starting) this.gate.online(record.id, status.engine_session_id ?? undefined);
+      this.gate.online(record.id, status.engine_session_id ?? undefined);
     }
     assignment.update((value) => local.mirror(value, status, this.now()));
   }

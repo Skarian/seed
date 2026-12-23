@@ -257,8 +257,11 @@ export class JobStore {
   }
   counts(job: Job) {
     const row = this.db
-      .prepare<[number, string], { attempts: number; losses: number; last: number }>(
-        "SELECT count(*) attempts,count(*) FILTER(WHERE state='lost' AND coalesce(reason,'') NOT IN ('seed_restart','user_stopped','worker_gone','worker_down','worker_unreachable') AND rowid>?) losses,coalesce(max(rowid),0) last FROM job_attempts WHERE job_id=?",
+      .prepare<
+        [number, string],
+        { attempts: number; losses: number; last: number; storage: number }
+      >(
+        "SELECT count(*) attempts,count(*) FILTER(WHERE state='saving' AND reason='storage') storage,count(*) FILTER(WHERE state='lost' AND coalesce(reason,'') NOT IN ('seed_restart','user_stopped','worker_gone','worker_down','worker_unreachable') AND rowid>?) losses,coalesce(max(rowid),0) last FROM job_attempts WHERE job_id=?",
       )
       .get(job.retry_after ?? 0, job.id);
     if (!row) throw Error('Attempt count unavailable.');

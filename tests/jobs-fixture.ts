@@ -285,7 +285,7 @@ export function simulation(
     }
     for (const id of completed) expect(published.has(id), 'completed output').toBe(true);
   };
-  const step = async (ms = 1500) => {
+  const step = async (ms = 1500, poolFirst = false) => {
     checkBackoff();
     f.advance(ms);
 
@@ -329,14 +329,17 @@ export function simulation(
         if (job) next.add(job.id);
       }
     }
-    for (const id of eligible.keys()) if (!next.has(id)) eligible.delete(id);
+    eligible.forEach((_, id) => {
+      if (!next.has(id)) eligible.delete(id);
+    });
     for (const id of next) {
       if (!eligible.has(id)) starts.set(id, count(id));
       eligible.set(id, (eligible.get(id) ?? 0) + 1);
     }
     const probes = f.worker.probe.mock.calls.length;
     await f.pool.local?.tick();
-    await f.jobs.reconcile();
+    const ticks = [() => f.jobs.reconcile(), () => f.pool.tick()];
+    for (const tick of poolFirst ? ticks.reverse() : ticks) await tick();
     await Promise.all(
       f.worker.probe.mock.results.slice(probes).map(async (result) => {
         if (result.type !== 'return') return;
@@ -346,7 +349,6 @@ export function simulation(
             stopped.add(a.id);
       }),
     );
-    await f.pool.tick();
     check();
   };
   const cancel = (id: string) => {

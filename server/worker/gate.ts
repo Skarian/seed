@@ -1,3 +1,4 @@
+import type { classify } from './transport.js';
 import type { Attempt } from '../core/db.js';
 import type Database from 'better-sqlite3';
 type Health = {
@@ -45,26 +46,33 @@ export class WorkerGate {
     return since != null && this.now() - since >= 600000;
   }
   loss(a: Attempt) {
-    const expired = this.expired(a.worker_id, a.failure_since);
-    if (a.state === 'saving')
-      return !a.worker_id.startsWith('local-') && (expired || this.expired(a.worker_id))
-        ? 'save_timeout'
-        : null;
+    const local = a.worker_id.startsWith('local-');
+    const saving = a.state === 'saving';
+    if (saving && (local || a.reason === 'storage')) return null;
     if (this.down(a.worker_id)) return 'worker_down';
-    if (this.expired(a.worker_id)) return 'worker_unreachable';
-    if (!expired) return null;
-    if (this.status(a.worker_id)?.since != null) return 'worker_unreachable';
-    if (a.worker_id.startsWith('local-') && a.state !== 'starting') return 'seed_stopped';
+    const since = this.status(a.worker_id)?.since;
+    if (since != null) return this.expired(a.worker_id, since) ? 'worker_unreachable' : null;
+    if (!this.expired(a.worker_id, a.failure_since)) return null;
+    if (a.reason === 'worker_unreachable') return a.reason;
+    if (saving) return 'save_timeout';
+    if (local && a.state === 'running') return 'seed_stopped';
     return a.reason;
   }
-  retry(a: Attempt, reason: string, workerCall = true) {
-    const due = this.retryAt(a.failures);
+  retry(a: Attempt, reason: string, outcome: ReturnType<typeof classify> = 'unavailable') {
+    const offline = outcome === 'offline';
+    const storage = outcome === 'storage';
+    const since = storage && a.state === 'saving' ? null : (a.failure_since ?? this.now());
     this.db
       .prepare(
-        'UPDATE job_attempts SET reason=?,failure_since=coalesce(failure_since,?),failures=failures+1,retry_at=? WHERE id=? AND ended_at IS NULL',
+        'UPDATE job_attempts SET reason=?,failure_since=?,failures=failures+1,retry_at=? WHERE id=? AND ended_at IS NULL',
       )
-      .run(reason, this.now(), due, a.id);
-    if (workerCall) this.defer(a.worker_id, false);
+      .run(
+        offline ? 'worker_unreachable' : storage ? 'storage' : reason,
+        since,
+        this.retryAt(a.failures),
+        a.id,
+      );
+    if (!storage) this.defer(a.worker_id, offline);
   }
   retryAt(failures: number) {
     return this.now() + Math.min(300000, 5000 * 2 ** failures);

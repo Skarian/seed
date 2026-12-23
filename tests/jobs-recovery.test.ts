@@ -1,3 +1,4 @@
+import { WorkerHttpError } from '../server/worker/transfer.js';
 import { jobsFixture } from './local-fixture.js';
 import { it, expect } from 'vitest';
 import { openDatabase } from '../server/core/db.js';
@@ -366,4 +367,17 @@ it('keeps a down worker from failing jobs and releases a finishing rental', () =
     await f.pool.action(w.id, 'finish');
     await eventually(() => f.pool.get(w.id)?.state === 'released');
     sim.check();
+  }));
+
+it('gates local status checks during a submit backoff', () =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    f.worker.submit.mockRejectedValueOnce(new WorkerHttpError(409, 'queue_busy'));
+    const id = await sim.enqueue('local-backoff');
+    await sim.step();
+    await sim.step();
+    await sim.step(4999);
+    expect(f.status).toHaveBeenCalledOnce();
+    await sim.step(1);
+    expect(f.jobs.get(id)?.state).toBe('completed');
   }));

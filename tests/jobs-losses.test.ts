@@ -289,3 +289,108 @@ it('regenerates after receipt integrity fails before saving', () =>
     expect(f.jobs.get(id)?.state).toBe('completed');
     expect(f.attempts(id)).toBe(2);
   }));
+
+it.each([true, false])('does not charge a twelve-minute outage (pool first %s)', (poolFirst) =>
+  fixture(async (f) => {
+    await f.ready();
+    const sim = simulation(f);
+    sim.hold();
+    const id = await sim.enqueue('timer-race');
+    await sim.step();
+    const timeout = new DOMException('unreachable', 'TimeoutError');
+    f.worker.prepare.mockRejectedValue(timeout);
+    f.worker.receipt.mockRejectedValue(timeout);
+    for (let i = 0; i <= 720; i += 5) await sim.step(5000, poolFirst);
+    expect(sim.attempts()[0]?.reason).toBe('worker_unreachable');
+    const job = f.jobs.get(id);
+    if (!job) throw Error('Missing job');
+    expect(f.jobs.publicJob(job).retries_left).toBe(3);
+  }),
+);
+
+it.each([502, 503, 504, 'engine_unavailable', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'] as const)(
+  'records transport outage from receipt %s',
+  (code) =>
+    fixture(async (f) => {
+      const [w] = await f.ready();
+      if (!w) throw Error('Missing worker');
+      const sim = simulation(f);
+      sim.hold();
+      f.worker.receipt.mockRejectedValueOnce(
+        typeof code === 'number'
+          ? new WorkerHttpError(code)
+          : code === 'engine_unavailable'
+            ? new WorkerHttpError(409, code)
+            : Error('fetch failed', { cause: Object.assign(Error(), { code }) }),
+      );
+      await sim.enqueue('receipt-offline');
+      await sim.step();
+      expect(f.pool.gate.status(w.id)?.since).toBe(f.pool.now());
+    }),
+);
+
+it.each([false, true])('keeps a local run on one missed status (persistent %s)', (persistent) =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    sim.hold();
+    const id = await sim.enqueue('missed-status');
+    await sim.step();
+    await sim.step();
+    if (persistent) f.status.mockResolvedValue(null);
+    else f.status.mockResolvedValueOnce(null);
+    await sim.step();
+    expect(f.runtime.stop).not.toHaveBeenCalled();
+    await sim.step(persistent ? 600000 : 5000);
+    expect(f.runtime.stop).toHaveBeenCalledTimes(persistent ? 1 : 0);
+    expect(f.read(id).state).toBe(persistent ? 'queued' : 'running');
+    expect(f.jobs.publicJob(f.read(id)).retries_left).toBe(3);
+  }),
+);
+
+it.each(['ENOSPC', 'EPERM', 'EBUSY', 'SQLITE_BUSY', 'EIO'])(
+  'holds a rental save through local storage failure %s',
+  (code) =>
+    fixture(async (f) => {
+      const [w] = await f.ready();
+      if (!w) throw Error('Missing worker');
+      const sim = simulation(f);
+      f.worker.download.mockRejectedValueOnce(Object.assign(Error('storage'), { code }));
+      const id = await sim.enqueue('save-storage');
+      await sim.step();
+      const job = f.jobs.get(id);
+      if (!job) throw Error('Missing job');
+      expect(f.jobs.publicJob(job).waiting_reason).toMatch(/disk|storage/i);
+      await sim.step(900000);
+      expect(f.jobs.get(id)?.state).toBe('completed');
+      expect(f.worker.submit).toHaveBeenCalledOnce();
+      expect(f.pool.get(w.id)?.state).not.toMatch(/releas/);
+    }),
+);
+
+it('releases a rental without charge on a save outage', () =>
+  fixture(async (f) => {
+    const [w] = await f.ready();
+    if (!w) throw Error('Missing worker');
+    const sim = simulation(f);
+    f.worker.download.mockRejectedValue(new DOMException('offline', 'TimeoutError'));
+    const id = await sim.enqueue('save-offline');
+    await sim.step();
+    await sim.step(600000);
+    expect(sim.attempts()[0]?.reason).toBe('worker_unreachable');
+    await eventually(() => f.pool.get(w.id)?.state === 'released');
+    const job = f.jobs.get(id);
+    if (!job) throw Error('Missing job');
+    expect(f.jobs.publicJob(job).retries_left).toBe(3);
+  }));
+
+it('labels local submit failure with the operation that failed', () =>
+  jobsFixture(async (f) => {
+    const sim = simulation(f);
+    f.worker.submit.mockRejectedValue(Error('submit'));
+    const id = await sim.enqueue('local-submit');
+    await sim.step();
+    await sim.step();
+    await sim.step(600000);
+    expect(sim.attempts()[0]?.reason).toBe('submit_failed');
+    expect(f.jobs.publicJob(f.read(id)).retries_left).toBe(2);
+  }));

@@ -54,7 +54,7 @@ export class JobRunner {
       await local?.cancelPreparation(job.id);
       return this.store.change(job, a, 'cancelled');
     }
-    if (loss === 'save_timeout') {
+    if (loss && a.state === 'saving') {
       this.discard(job, a, loss);
       await this.pool.action(w.id, 'quit');
       return;
@@ -106,17 +106,13 @@ export class JobRunner {
       return void this.discard(job, a, 'output_missing');
     if (a.state === 'saving') {
       if (this.discard(job, a)) return;
-      return gate.retry(
-        a,
-        outcome === 'storage' ? 'storage' : 'save_failed',
-        outcome === 'unavailable',
-      );
+      return gate.retry(a, 'save_failed', outcome);
     }
     if (outcome === 'engine_crashed') return this.crash(job, a, w, gate);
     if (['bug', 'rejected'].includes(outcome)) {
       if (a.state === 'submitted') {
-        const record = await this.lastReceipt(w, a);
-        if (record === undefined) return gate.retry(a, 'receipt_failed');
+        const record = await this.lastReceipt(w, a, gate);
+        if (record === undefined) return;
         if (record) return this.finish(job, a, w, record);
       }
       return this.store.change(
@@ -130,18 +126,20 @@ export class JobRunner {
       );
     }
 
-    const reason = outcome === 'storage' ? 'storage' : (a.reason ?? 'upload_failed');
-    gate.retry(a, reason, outcome !== 'storage');
+    gate.retry(a, a.reason ?? 'upload_failed', outcome);
   }
-  private lastReceipt(w: ExecutionWorker, a: Attempt) {
+  private lastReceipt(w: ExecutionWorker, a: Attempt, gate: WorkerGate) {
     return this.pool
       .executionDriver(w)
       .receipt(a.id)
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        gate.retry(a, 'receipt_failed', classify(error));
+        return undefined;
+      });
   }
   private async crash(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
-    const late = await this.lastReceipt(w, a);
-    if (late === undefined) return gate.retry(a, 'receipt_failed');
+    const late = await this.lastReceipt(w, a, gate);
+    if (late === undefined) return;
     if (late?.manifest) return this.finish(job, a, w, late);
     if (localExecutor(w)) await this.pool.local?.stopEngine();
     else gate.restart(w.id, a.engine_session_id ?? w.session_id ?? '');
@@ -211,6 +209,11 @@ export class JobRunner {
     if (record?.manifest) return this.finish(job, a, w, record);
     if (this.cancelled(job, a)) return this.cancelEngine(job, a, driver);
   }
+  private interruption(a: Attempt, w: ExecutionWorker) {
+    if (!localExecutor(w)) return null;
+    if (this.store.stopped || this.startup.has(a.id)) return 'seed_restart';
+    return w.paused ? 'user_stopped' : null;
+  }
   private async advance(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
     const driver = this.pool.executionDriver(w);
 
@@ -225,11 +228,10 @@ export class JobRunner {
         job,
         a,
         this.cancelled(job, a) ? 'cancelled' : 'lost',
-        this.startup.has(a.id)
-          ? 'seed_restart'
-          : previous && ['worker_unreachable', 'worker_down', 'seed_stopped'].includes(previous)
+        this.interruption(a, w) ??
+          (previous && ['worker_unreachable', 'worker_down', 'seed_stopped'].includes(previous)
             ? previous
-            : 'engine_crashed',
+            : 'engine_crashed'),
       );
     if (!record && a.state === 'running' && !this.cancelled(job, a))
       return this.store.change(job, a, 'lost', 'output_missing');
@@ -269,12 +271,7 @@ export class JobRunner {
     if ((record || a.state === 'running') && accepted && probe.session_id !== accepted) {
       const late = await driver.receipt(a.id);
       if (late?.manifest) return this.finish(job, a, w, late);
-      return this.store.change(
-        job,
-        a,
-        'lost',
-        this.startup.has(a.id) ? 'seed_restart' : 'engine_crashed',
-      );
+      return this.store.change(job, a, 'lost', this.interruption(a, w) ?? 'engine_crashed');
     }
     this.startup.delete(a.id);
     if (!record && a.state === 'submitted') {
@@ -303,12 +300,7 @@ export class JobRunner {
       if (!manifest_digest) return void this.discard(job, a, 'output_missing');
       await this.retrieve(job, a, w, manifest.outputs);
     } else if (manifest.state === 'cancelled' || error?.code === 'interrupted')
-      this.store.change(
-        job,
-        a,
-        'lost',
-        localExecutor(w) && w.paused ? 'user_stopped' : 'engine_stopped',
-      );
+      this.store.change(job, a, 'lost', this.interruption(a, w) ?? 'engine_stopped');
     else {
       this.store.change(job, a, 'failed', error?.code ?? 'unknown', error?.message);
     }

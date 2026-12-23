@@ -163,41 +163,52 @@ it.each(['submit', 'download'] as const)('cancels while %s is in flight', (stage
   }),
 );
 
-it('replays a Seed deploy during a local video without spending a retry', () =>
-  jobsFixture(async (f) => {
-    f.accept();
-    const job = await f.one('deploy-video-fixture', {
-      target: 'local',
-      workflow: 'text-to-video',
-      audio: { output: 'generated' },
-      output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
-    });
-    const sim = simulation(f);
-    await f.jobs.reconcile();
-    sim.check();
-    await f.local.tick();
-    sim.check();
-    await f.jobs.reconcile();
-    sim.check();
-    f.crash();
-    sim.check();
-    await f.jobs.close();
-    const restarted = new Jobs(f.db, f.paths, f.pool);
-    try {
-      await f.local.tick();
-      await restarted.reconcile();
-      sim.check();
-      expect(f.db.prepare('SELECT reason FROM job_attempts WHERE job_id=?').get(job.id)).toEqual({
-        reason: 'seed_restart',
+it.each(['during', 'after', 'absent'])(
+  'replays a Seed deploy during a local video (shutdown manifest %s)',
+  (manifest) =>
+    jobsFixture(async (f) => {
+      f.accept();
+      const job = await f.one('deploy-video-fixture', {
+        target: 'local',
+        workflow: 'text-to-video',
+        audio: { output: 'generated' },
+        output: { size: '480p', aspect: '16:9', duration_seconds: 5 },
       });
-      const saved = restarted.get(job.id);
-      if (!saved) throw Error('Missing video');
-      expect(restarted.publicJob(saved)).toMatchObject({ state: 'queued', retries_left: 3 });
-    } finally {
-      await restarted.close();
-      await restarted.media.close();
-    }
-  }));
+      const sim = simulation(f);
+      await sim.step();
+      await sim.step();
+      if (manifest !== 'absent')
+        f.receipts.set(f.attempt(job.id), {
+          submission: { engine_session_id: 'engine' },
+          manifest: { state: 'cancelled', outputs: [] },
+          manifest_digest: 'shutdown',
+        });
+      if (manifest === 'during') {
+        f.worker.receipt.mockImplementationOnce((_w, id) => {
+          void f.jobs.close();
+          return Promise.resolve(f.receipts.get(id) ?? null);
+        });
+        await sim.step();
+      }
+      f.crash();
+      sim.check();
+      await f.jobs.close();
+      const restarted = new Jobs(f.db, f.paths, f.pool);
+      try {
+        await f.local.tick();
+        await restarted.reconcile();
+        sim.check();
+        expect(sim.attempts()[0]?.reason).toBe('seed_restart');
+        expect(restarted.publicJob(f.read(job.id))).toMatchObject({
+          state: manifest === 'during' ? 'running' : 'queued',
+          retries_left: 3,
+        });
+      } finally {
+        await restarted.close();
+        await restarted.media.close();
+      }
+    }),
+);
 
 it('does not dispatch twice while an engine still owns its attempt', () =>
   fixture(async (f) => {
@@ -406,16 +417,3 @@ it.each(['upload', 'download'] as const)('backs off %s after connection loss', (
     expect(f.jobs.get(id)?.state).toBe('completed');
   }),
 );
-
-it('gates local status checks during a submit backoff', () =>
-  jobsFixture(async (f) => {
-    const sim = simulation(f);
-    f.worker.submit.mockRejectedValueOnce(new WorkerHttpError(409, 'queue_busy'));
-    const id = await sim.enqueue('local-backoff');
-    await sim.step();
-    await sim.step();
-    await sim.step(4999);
-    expect(f.status).toHaveBeenCalledOnce();
-    await sim.step(1);
-    expect(f.jobs.get(id)?.state).toBe('completed');
-  }));

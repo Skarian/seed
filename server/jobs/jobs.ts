@@ -17,6 +17,7 @@ import { JobRunner } from './runner.js';
 import { busyAssets } from '../library/cache.js';
 import { assignment, JobStore, move, terminal, type Job } from './store.js';
 
+const storageWait = "Seed's disk is full or storage is unavailable. Waiting to save output.";
 /**
  * The job queue: submissions, scheduling onto workers and cancellation. Saved jobs live in
  * `JobStore`, a running attempt in `JobRunner`.
@@ -68,7 +69,7 @@ export class Jobs {
   save = (job: Job) => this.store.save(job);
   isInFlight = (id: string) => this.store.isInFlight(id);
   publicJob(record: Job) {
-    const { attempts, losses } = this.store.counts(record);
+    const { attempts, losses, storage } = this.store.counts(record);
     const { agent: _agent, retry_after: _after, queued_at: _queued, ...job } = record;
     const {
       graph: _graph,
@@ -76,6 +77,7 @@ export class Jobs {
       submission: _submission,
       ...worker
     } = job.worker ?? {};
+    if (storage && job.state === 'running') job.waiting_reason = storageWait;
     return { ...job, worker, attempts, retries_left: Math.max(0, 3 - losses) };
   }
   serialize<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -246,9 +248,7 @@ export class Jobs {
       const attempt = saving ? null : this.db.transaction(() => this.assign(job))();
       if (attempt) this.step(attempt);
       else {
-        const reason = saving
-          ? "Seed's disk is full. Waiting to save output."
-          : this.waitingReason(job);
+        const reason = saving ? storageWait : this.waitingReason(job);
         if (reason !== job.waiting_reason) {
           job.waiting_reason = reason;
           this.save(job);

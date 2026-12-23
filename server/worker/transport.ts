@@ -15,7 +15,7 @@ import {
 import { WorkerHttpError, TransferIntegrityError, OutputChecksumError } from './transfer.js';
 import { PoolError } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { matches, errorCode } from '../core/storage.js';
+import { matches, errorCode, isRecord } from '../core/storage.js';
 
 const Cleaned = Type.Object({ cleanup_complete: Type.Literal(true) });
 const plainErrors = ['Error', 'TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'];
@@ -192,25 +192,44 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
   }
 }
 
+export function offline(error: unknown) {
+  if (error instanceof WorkerHttpError)
+    return (
+      error.code !== 'terminal_error' &&
+      ([502, 503, 504].includes(error.status) || error.code === 'engine_unavailable')
+    );
+  if (error instanceof PoolError) return error.issue.code === 'connection_failed';
+  // SSH startup can wrap a fetch error, which in turn wraps the socket error.
+  let cause = error;
+  for (let depth = 0; depth < 3 && cause instanceof Error; depth++, cause = cause.cause) {
+    if (
+      cause.name === 'TimeoutError' ||
+      [
+        'ETIMEDOUT',
+        'ECONNREFUSED',
+        'ECONNRESET',
+        'UND_ERR_CONNECT_TIMEOUT',
+        'UND_ERR_SOCKET',
+      ].includes(errorCode(cause) ?? '')
+    )
+      return true;
+  }
+  return false;
+}
 export function classify(error: unknown, submitting = false) {
+  if (offline(error)) return 'offline';
   const code = errorCode(error) ?? '';
   if (
-    ['ENOSPC', 'EDQUOT', 'EPERM', 'EACCES', 'EROFS', 'SQLITE_FULL', 'SQLITE_READONLY'].includes(
-      code,
-    )
+    ['ENOSPC', 'EDQUOT', 'EPERM', 'EACCES', 'EROFS', 'EBUSY', 'EIO'].includes(code) ||
+    /^SQLITE_(FULL|READONLY|BUSY|LOCKED|IOERR|CANTOPEN)/.test(code) ||
+    (isRecord(error) && typeof error.path === 'string')
   )
     return 'storage';
-  if (['EBUSY', 'SQLITE_BUSY'].includes(code)) return 'transient';
   if (error instanceof TransferIntegrityError) return 'bug';
   if (error instanceof WorkerHttpError) {
     if (error.code === 'terminal_error') return 'engine_crashed';
     if (error.status === 404) return 'missing';
-    if (
-      error.code === 'engine_unavailable' ||
-      ['queue_busy', 'engine_stopping', 'preparation_not_ready', 'stale_session'].includes(
-        error.code ?? '',
-      )
-    )
+    if (['queue_busy', 'engine_stopping', 'preparation_not_ready', 'stale_session'].includes(code))
       return 'transient';
     if (error.code === 'invalid_request') return 'bug';
     if (submitting) {
