@@ -240,7 +240,7 @@ export function requestToolResultError(error: unknown, operation: 'create' | 'ed
  *  A saved card is recorded at once. */
 export function requestTools(
   store: ChatStore,
-  turn: { id: string; epoch: number; runId: string },
+  turn: { id: string; epoch: number; runId: string; failures?: Map<string, string> },
   assets: ToolAsset[],
 ) {
   const initial = store.get(turn.id),
@@ -338,7 +338,7 @@ export function requestTools(
           ? 'Prepare one new request for user review. Does not generate media.'
           : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
       parameters: schemas[operation],
-      execute: (_call: string, raw: unknown) => {
+      execute: (call: string, raw: unknown) => {
         try {
           const result = save(operation, raw);
           return Promise.resolve({
@@ -347,7 +347,8 @@ export function requestTools(
           });
         } catch (error) {
           const message = JSON.stringify(requestToolResultError(error, operation));
-          return Promise.reject(new Error(message, { cause: error }));
+          turn.failures?.set(call, message);
+          return Promise.reject(new SeedError(message, { cause: error }));
         }
       },
     }));
@@ -370,7 +371,7 @@ const UseWorkflow = Type.Object(
  *  inputs belongs to Reference to video. */
 export function turnTools(
   store: ChatStore,
-  turn: { id: string; epoch: number; runId: string },
+  turn: { id: string; epoch: number; runId: string; failures?: Map<string, string> },
   assets: ToolAsset[],
   options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object> },
 ) {
@@ -386,7 +387,8 @@ export function turnTools(
       "Load a workflow's guide and make it active, so create_request and edit_request work in it. Call it alone, before preparing or editing a request in a workflow that is not active, and read its result first: it lists that workflow's request settings.",
     parameters: UseWorkflow,
     execute: (_call: string, raw: unknown) => {
-      if (!Value.Check(UseWorkflow, raw)) return Promise.reject(new Error('Choose a workflow.'));
+      if (!Value.Check(UseWorkflow, raw))
+        return Promise.reject(new SeedError('Choose a workflow.'));
       const { workflow } = raw;
       active = workflow;
       const loras = JSON.stringify(loraCatalog(store.eligibleLoras(mode, workflow)));
@@ -402,7 +404,7 @@ export function turnTools(
       ...(tool() || { ...idle, parameters: Type.Object({}) }),
       execute: (call: string, raw: unknown) =>
         tool()?.execute(call, raw) ??
-        Promise.reject(new Error('No workflow is active. Call use_workflow first.')),
+        Promise.reject(new SeedError('No workflow is active. Call use_workflow first.')),
     };
   };
 

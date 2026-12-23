@@ -134,10 +134,15 @@ export class LocalSetup {
             child.stdout.resume();
             child.on('error', reject);
             const failed = `Local ${mode} setup failed. Retry to resume verified downloads.`;
-            child.on('exit', (code) => {
+            child.on('exit', (code, signal) => {
               if (this.child === child) this.child = undefined;
               if (code === 0) resolve();
-              else reject(new SeedError(failed));
+              else
+                reject(
+                  new SeedError(
+                    failed + (signal ? ' Signal ' + signal : ' Exit code ' + code) + '.',
+                  ),
+                );
             });
           });
           if (this.closing) throw new SeedError('Setup interrupted by shutdown.');

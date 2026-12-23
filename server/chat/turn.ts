@@ -37,7 +37,13 @@ import { createReadInputTool, sampleInputs, selectedAssets } from './visual-cont
 import { ChatQueue } from './queue.js';
 const interrupted = 'The chat response was interrupted. Send a follow-up to continue.';
 const titleFailed = 'Could not generate a chat title. Rename the chat or retry.';
-type Turn = { id: string; epoch: number; runId: string; referenced: string[] };
+type Turn = {
+  id: string;
+  epoch: number;
+  runId: string;
+  referenced: string[];
+  failures: Map<string, string>;
+};
 /** Closes a finished turn: its transcript, where its revisions sit, and its review. */
 function completeTurn(chat: StoredChat, runId: string, failed: boolean) {
   const message = chat.messages.find((m) => m.id === runId);
@@ -136,7 +142,8 @@ export class ChatTurns {
       transcript: { started_at: now(), state: 'running', steps: [] },
     });
     this.store.save(chat);
-    const turn = { id: chat.id, epoch: chat.epoch, runId, referenced };
+    const failures = new Map<string, string>();
+    const turn = { id: chat.id, epoch: chat.epoch, runId, referenced, failures };
     const contextIds = contextCards.map((c) => c.id);
     const task = this.run(turn, key, selected, contextIds).finally(() => {
       this.tasks.delete(chat.id);
@@ -348,7 +355,7 @@ export class ChatTurns {
       if (c.epoch !== turn.epoch) return;
       const message = c.messages.find((m) => m.id === turn.runId);
       if (!message?.transcript) return;
-      recordTurnEvent(message.transcript, event, messageIndex);
+      recordTurnEvent(message.transcript, event, messageIndex, undefined, turn.failures);
       message.text = replyText(message.transcript.steps);
       this.store.save(c);
       lastUpdate = Date.now();
@@ -363,7 +370,11 @@ export class ChatTurns {
       m.role === 'assistant' && m.errorMessage
         ? { ...m, errorMessage: stopError(m) }
         : m.role === 'toolResult' && m.isError
-          ? { ...m, content: [{ type: 'text', text: toolFailure }], details: undefined }
+          ? {
+              ...m,
+              content: [{ type: 'text', text: turn.failures.get(m.toolCallId) ?? toolFailure }],
+              details: undefined,
+            }
           : m.role === 'user' && typeof m.content !== 'string'
             ? { ...m, content: m.content.filter((part) => part.type !== 'image') }
             : m,

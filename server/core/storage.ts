@@ -1,4 +1,4 @@
-import { SeedError } from '../../shared/client-failure.js';
+import { SeedError } from '../../shared/client-failure.ts';
 import envPaths from 'env-paths';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';

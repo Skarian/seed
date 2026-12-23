@@ -61,7 +61,7 @@ async function fixture(run: (f: ReturnType<typeof setup>) => Promise<void> | voi
 }
 const result = {
   source: 'Vast startup',
-  text: 'Downloading container layer privateBoot7462',
+  text: 'Downloading container layer privateBoot7462, 0 failed',
   truncated: false,
 };
 const unused = () => Promise.reject(Error('Startup logs use only log collection.'));
@@ -168,7 +168,7 @@ it('retains provider evidence, preparation failure and retry through readiness/r
     advance();
     await restored.collect(w, driver(collect));
     expect(collect).not.toHaveBeenCalled();
-    expect(JSON.stringify(restored.read(w.id))).toContain('container startup activity');
+    expect(JSON.stringify(restored.read(w.id))).toContain('Downloading container image.');
   }));
 it('does not capture workers without a log record or expose old mixed diagnostic events', () =>
   fixture(async ({ logs, w, db }) => {
@@ -188,7 +188,7 @@ it('retains text on temporary errors and suspends auth failures until credential
     const collect = vi.fn(() => Promise.reject(new LogCollectionError('Access denied', true)));
     await logs.collect(w, driver(collect));
     expect(logs.read(w.id)?.availability).toBe('unavailable');
-    expect(JSON.stringify(logs.read(w.id))).toContain('container startup activity');
+    expect(JSON.stringify(logs.read(w.id))).toContain('Downloading container image.');
     advance();
     await logs.collect(w, driver(collect));
     expect(collect).toHaveBeenCalledOnce();

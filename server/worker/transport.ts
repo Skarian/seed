@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { fileDigest } from '../core/runtime.js';
 import { createHash } from 'node:crypto';
 import { existsSync, statSync, renameSync } from 'node:fs';
@@ -12,12 +13,10 @@ import {
   type WorkerProbe,
 } from './contracts.js';
 import { WorkerHttpError, TransferIntegrityError } from './transfer.js';
-import { PoolError } from './errors.js';
-import type { Diagnostics } from '../core/diagnostics.js';
+import { errorDetails, type Diagnostics } from '../core/diagnostics.js';
 import { matches } from '../core/storage.js';
 
 const Cleaned = Type.Object({ cleanup_complete: Type.Literal(true) });
-const plainErrors = ['Error', 'TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'];
 /** Shared authenticated protocol, integrity checks and resumable output copy. */
 export abstract class WorkerTransport<W extends { id: string; session_id?: string }> {
   protected diagnostics?: Diagnostics;
@@ -46,16 +45,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     // Only controlled values enter these events. Error names can also contain
     // user data, so never copy an arbitrary name, message, cause or response.
     const observe = (outcome: 'started' | 'invoked' | 'succeeded' | 'failed', error?: unknown) => {
-      const known = [WorkerHttpError, TransferIntegrityError, PoolError].find(
-        (type) => error instanceof type,
-      );
-      const errorClass =
-        known?.name ??
-        (error instanceof Error && plainErrors.includes(error.name)
-          ? error.name
-          : error === undefined
-            ? undefined
-            : 'UnknownError');
+      const failure = error === undefined ? undefined : errorDetails(error);
       this.diagnostics?.event({
         category: 'job',
         operation: 'submission.transport',
@@ -67,12 +57,12 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
           outcome,
           post_invoked: postInvoked,
           elapsed_ms: Date.now() - started,
-          ...(errorClass ? { error_class: errorClass } : {}),
-          ...(error instanceof WorkerHttpError &&
-          Number.isInteger(error.status) &&
-          error.status >= 100 &&
-          error.status <= 599
-            ? { status: error.status }
+          ...(failure
+            ? {
+                error_class: failure.name === 'Unknown' ? 'UnknownError' : failure.name,
+                status: failure.status,
+                code: failure.code,
+              }
             : {}),
         },
       });
@@ -180,6 +170,6 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
       method: 'POST',
       body: { manifest_digest: digest },
     });
-    if (!matches(Cleaned, reply)) throw Error('Worker cleanup is pending.');
+    if (!matches(Cleaned, reply)) throw new SeedError('Worker cleanup is pending.');
   }
 }

@@ -150,7 +150,7 @@ export class WorkerConnection {
     if (this.changing) throw new SeedError('Reconnect the recorded worker over SSH first.');
     if (!this.verified) await this.status();
     if (connection !== this.connection || !this.verified)
-      throw this.verificationError ?? new Error('Worker identity has not been verified.');
+      throw this.verificationError ?? new SeedError('Worker identity has not been verified.');
     return connection;
   }
   async upload(jobId: string, file: string, filename: string, signal?: AbortSignal) {
@@ -369,7 +369,7 @@ export class WorkerConnection {
         const failed = result.terminal_error ? { job_id, message: terminalFailure } : null;
         value = { ...result, terminal_error: failed };
       } catch (error) {
-        failure = error instanceof Error ? error : new Error('Worker identity check failed.');
+        failure = error instanceof Error ? error : new SeedError('Worker identity check failed.');
       }
       if (revision !== this.revision) return null;
       this.verified = value !== null;

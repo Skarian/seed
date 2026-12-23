@@ -213,6 +213,11 @@ async def test_gateway_preparation_and_engine_errors(tmp_path, monkeypatch):
             client.app[MANAGER].ready.set()
             response = await client.post("/comfy/prompt", headers=headers)
             assert response.status == 409
+            reply = await response.json()
+            assert reply["code"] == "queue_busy" and reply["accepted"] is False
+            assert b"private-engine-7462" not in await response.read()
+            body = b'{"code":"private-engine-7462","accepted":false}'
+            response = await client.post("/comfy/prompt", headers=headers)
             assert (await response.json())["code"] == "engine_request_failed"
             assert b"private-engine-7462" not in await response.read()
             await backend.close()

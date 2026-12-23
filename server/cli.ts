@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { SeedError } from '../shared/client-failure.js';
-import { errorMessage } from './core/http.js';
+import { Diagnostics } from './core/diagnostics.js';
 import { spawn } from 'node:child_process';
 import { openSync, closeSync, statSync, renameSync, rmSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,13 @@ import { parseJson, prepareStorage, resolvePaths } from './core/storage.js';
 import { settings, saveSettings } from './core/settings.js';
 import { Type } from 'typebox';
 import { storedCredentials } from './core/credential-store.js';
-import { control, readRunning, savedRunning, webServerEnvironment } from './app/lifecycle.js';
+import {
+  startupError,
+  control,
+  readRunning,
+  savedRunning,
+  webServerEnvironment,
+} from './app/lifecycle.js';
 import { initializeChatPrompts } from './chat/prompts.js';
 
 const paths = resolvePaths(process.env.STUDIO_DEV_ROOT);
@@ -25,7 +31,6 @@ const value = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) +
 
 async function diagnostics() {
   const { default: Database } = await import('better-sqlite3');
-  const { Diagnostics } = await import('./core/diagnostics.js');
   const db = new Database(path.join(paths.data, 'studio.sqlite'), {
     readonly: true,
     fileMustExist: true,
@@ -190,6 +195,6 @@ async function run() {
 try {
   await run();
 } catch (error) {
-  console.error(errorMessage(error, 'seed could not complete the command.'));
+  console.error(startupError(error, 'seed could not complete the command.'));
   process.exitCode = 1;
 }

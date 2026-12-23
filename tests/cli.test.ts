@@ -1,7 +1,18 @@
+import { WorkerHttpError, TransferIntegrityError } from '../server/worker/transfer.js';
+import { poolError } from '../server/worker/errors.js';
+import { sanitize, boundedText } from '../server/core/diagnostics.js';
 import { it, expect, vi, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import {
+  readdirSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { createServer } from 'node:net';
 import { readRunning, webServerEnvironment } from '../server/app/lifecycle.js';
@@ -15,6 +26,32 @@ import {
 } from '../server/core/credential-store.js';
 import { tempStudio } from './fake-pool.js';
 const exec = promisify(execFile);
+it('retains only technical error metadata across diagnostic boundaries', () => {
+  const marker = 'privateException7462';
+  expect(sanitize(new WorkerHttpError(409, 'queue_busy'))).toMatchObject({
+    name: 'WorkerHttpError',
+    status: 409,
+    code: 'queue_busy',
+  });
+  expect(sanitize(poolError('rate_limited', marker, true))).toMatchObject({
+    name: 'PoolError',
+    code: 'rate_limited',
+  });
+  expect(sanitize(new TransferIntegrityError(marker)).name).toBe('TransferIntegrityError');
+  const detail = sanitize(Object.assign(Error(marker), { code: 'EADDRINUSE' }));
+  expect(detail.code).toBe('EADDRINUSE');
+  expect(JSON.stringify(detail)).not.toContain(marker);
+});
+it('marks server guidance as Seed-authored before it reaches a route', () => {
+  const files = readdirSync('server', { recursive: true, encoding: 'utf8' }).filter((file) =>
+    file.endsWith('.ts'),
+  );
+  expect(
+    files.filter((file) =>
+      /\bError\s*\(\s*['"\x60]/.test(readFileSync(path.join('server', file), 'utf8')),
+    ),
+  ).toEqual([]);
+});
 
 it('CLI setup, concurrent start, authenticated stop, restart and data preservation', async () => {
   mkdirSync('.local/tests', { recursive: true });
@@ -66,9 +103,9 @@ it('CLI setup, concurrent start, authenticated stop, restart and data preservati
     await run('service', 'stop');
     writeFileSync(path.join(root, 'config/running.json'), 'privateControl7462');
     expect((await run('status')).stdout).toContain('seed is stopped.');
-    await expect(run('service', 'stop')).rejects.toMatchObject({
-      stderr: "Seed's control state running.json is damaged.\n",
-    });
+    await expect(run('service', 'stop')).rejects.toThrow(
+      /SeedError Seed's control state running\.json is damaged\.\r?\n    at server\/core\/storage\.js:\d+:\d+/,
+    );
   } finally {
     await run('stop');
   }
@@ -160,3 +197,10 @@ it('reports an occupied port before a managed server exits', async () => {
     await new Promise<void>((resolve) => occupied.close(() => resolve()));
   }
 }, 45000);
+
+it('bounds response streams before decoding and rejects oversized error bodies', async () => {
+  await expect(boundedText(new Response('x'.repeat(1025)), 1024)).rejects.toThrow('limit');
+  expect(sanitize({ error: { password: 'hidden', message: 'useful' } })).toEqual({
+    error: { password: '[REDACTED]', message: 'useful' },
+  });
+});

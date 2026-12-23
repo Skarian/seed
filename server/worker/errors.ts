@@ -5,6 +5,9 @@ import type { PoolIssue, Provider } from '../../shared/contracts/pool.js';
 export class WorkerStarting extends Error {}
 export class PoolError extends SeedError {
   issue: PoolIssue;
+  get code() {
+    return this.issue.code;
+  }
   definitive: boolean;
   retryAfterMs?: number;
   constructor(issue: PoolIssue, definitive = true, retryAfterMs?: number) {
@@ -40,7 +43,7 @@ const failures: Partial<Record<number, readonly [string, string, string, boolean
   401: ['invalid_credentials', 'The provider key was rejected.', 'Update credentials', false],
   402: [
     'insufficient_funds',
-    'The provider balance is too low to start this worker.',
+    'Insufficient account balance. Add funds before starting this worker.',
     'Open provider billing',
     false,
   ],

@@ -1,3 +1,4 @@
+import { startupStage, startupWarning } from './provider-api.js';
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { Type, type Static } from 'typebox';
@@ -316,11 +317,15 @@ export class StartupLogs {
         current.cursor = result.cursor;
         current.truncated ||= result.truncated;
         let section = current.sections.find((s) => s.source === result.source);
+        const stage = startupStage(result.text);
         const incoming =
           result.text &&
-          (/error|fail|denied|timeout|timed out/i.test(result.text)
-            ? 'The provider reported a container startup problem.'
-            : 'The provider reported container startup activity.');
+          (startupWarning(result.text) ??
+            (stage === 'downloading_container'
+              ? 'Downloading container image.'
+              : stage === 'verifying_container'
+                ? 'Verifying container layers.'
+                : 'The provider reported container startup activity.'));
         if (!incoming || section?.text === incoming) return;
         if (!section) {
           section = { source: result.source, text: '', captured_at: this.date() };

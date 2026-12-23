@@ -1,3 +1,4 @@
+import { SeedError } from '../shared/client-failure.js';
 import { it, expect, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -86,13 +87,16 @@ it('downloads selected LoRAs added after enablement, including additions while t
 it('keeps failed LoRA downloads retryable without submitting or replacing the image attempt', () =>
   jobsFixture(async (f) => {
     const loras = catalog(f.paths, ['a']);
-    f.runtime.prepareAdapters.mockRejectedValueOnce(Error('HTTP 401: private-adapter-7462'));
+    f.runtime.prepareAdapters.mockRejectedValueOnce(
+      new SeedError(
+        'Could not download or verify LoRA a (HTTP 401). Check the Civitai key and source in Admin.',
+      ),
+    );
     const job = await f.one('retry-local-lora', { target: 'local', loras });
     await f.settle();
     const attempt = f.attempt(job.id);
     expect(f.read(job.id).state).toBe('needs_attention');
-    expect(f.read(job.id).error).toContain('LoRAs');
-    expect(f.read(job.id).error).not.toContain('private-adapter-7462');
+    expect(f.read(job.id).error).toContain('HTTP 401');
     expect(f.runtime.start).not.toHaveBeenCalled();
     expect(f.worker.submit).not.toHaveBeenCalled();
     await f.local.recover();

@@ -284,6 +284,7 @@ it('records an invoked POST rejection without retaining its private response bod
       outcome: 'failed',
       post_invoked: true,
       error_class: 'WorkerHttpError',
+      code: 'queue_busy',
       status: 409,
     });
     const saved = JSON.stringify(f.events());

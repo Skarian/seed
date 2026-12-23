@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { Type, type Static } from 'typebox';
 import type {
   OfferResult,
@@ -96,7 +97,7 @@ function resource(p: Pod): RentalResource {
 }
 /** A pod Seed launched, read closely; one that does not match the schema is an error. */
 function launchedPod(p: unknown) {
-  if (!matches(Pod, p)) throw Error(invalidPod);
+  if (!matches(Pod, p)) throw new SeedError(invalidPod);
   return resource(p);
 }
 
@@ -114,7 +115,7 @@ export function runpodDriver(api: ProviderApi, configured: () => boolean): Provi
     configured,
     async offers(role, release) {
       const found = await gpus(role);
-      if (!found) throw Error('Cannot read the RunPod GPU catalog.');
+      if (!found) throw new SeedError('Cannot read the RunPod GPU catalog.');
       return found.map((g) => offer(g, role, release));
     },
     async create(w, auth) {
@@ -149,7 +150,7 @@ export function runpodDriver(api: ProviderApi, configured: () => boolean): Provi
       return launched(found, 'pod', launchedPod);
     },
     async destroy(w) {
-      if (!w.resource) throw Error('Cannot terminate an unidentified pod.');
+      if (!w.resource) throw new SeedError('Cannot terminate an unidentified pod.');
       const route = pod(w.resource.id);
       try {
         await api(route, Anything, { method: 'DELETE' });

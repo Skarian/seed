@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 // Runs one job on its worker: upload, submit, follow the receipt and save the output.
 import { jobErrors } from './messages.js';
 import { saveAgentFile } from './agent-files.js';
@@ -90,7 +91,7 @@ export class JobRunner {
   }
   submission(job: Job) {
     if (!job.worker?.graph || !job.worker.submission)
-      throw Error('The original submission is unavailable.');
+      throw new SeedError('The original submission is unavailable.');
     return { prompt_id: executionId(job), prompt: job.worker.graph, ...job.worker.submission };
   }
   private async dispatch(job: Job, w: ExecutionWorker) {
@@ -109,7 +110,7 @@ export class JobRunner {
       const installed = w.installed_loras.find(
         (i) => i.id === l.id && i.revision === l.revision && i.route === loraRoute(job.request),
       );
-      if (!installed) throw Error('The assigned worker is missing a selected adapter.');
+      if (!installed) throw new SeedError('The assigned worker is missing a selected adapter.');
       return { filename: installed.filename, sha256: installed.sha256, strength_model: l.scale };
     });
     const hardware = hardwareProfile(w.gpu);

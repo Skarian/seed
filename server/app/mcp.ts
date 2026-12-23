@@ -309,7 +309,7 @@ function snapshot(jobs: Jobs, ids?: string[]) {
       return {
         id,
         seed,
-        error: error || stuck ? notifyUser + ' Check this job in Activity.' : null,
+        error: error || stuck ? notifyUser + ' ' + (error ?? 'The local GPU is blocked.') : null,
         phase: progress?.phase ?? state,
         percent: progress?.percent ?? null,
         outputs: agent?.file ? [agent.file] : [],

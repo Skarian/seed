@@ -222,6 +222,7 @@ export function recordTurnEvent(
   event: AgentEvent,
   messageIndex: number,
   at = new Date().toISOString(),
+  failures?: ReadonlyMap<string, string>,
 ) {
   if (turn.state !== 'running') return;
   if (
@@ -258,7 +259,7 @@ export function recordTurnEvent(
         event.type === 'tool_execution_end' && event.isError
           ? Object.hasOwn(record(step.input), 'size')
             ? 'Set size in the request editor. Omit size from the tool call.'
-            : toolFailure
+            : (failures?.get(event.toolCallId) ?? toolFailure)
           : displayResult(event.type === 'tool_execution_end' ? event.result : event.partialResult);
       if (event.type === 'tool_execution_end') {
         step.state = event.isError ? 'failed' : 'succeeded';
@@ -294,9 +295,17 @@ export const stepText = (steps: TurnStep[], kind: TurnStep['kind']) =>
 // Text following the latest tool is the currently streamed response.
 export const replyText = (steps: TurnStep[]) =>
   stepText(steps.slice(steps.map((s) => s.kind).lastIndexOf('tool') + 1), 'text');
-export const stopError = (final: { stopReason: string; errorMessage?: string }) =>
-  final.stopReason === 'length'
-    ? 'Agent output limit reached. Send feedback to continue.'
-    : final.errorMessage?.includes('timed out')
-      ? 'The model response timed out after 10 minutes. Saved request changes are preserved; send a follow-up to continue.'
-      : 'The model response was interrupted. Send a follow-up to continue.';
+export function stopError(final: { stopReason: string; errorMessage?: string }) {
+  const reason = final.errorMessage ?? '';
+  if (final.stopReason === 'length')
+    return 'Agent output limit reached. Send feedback to continue.';
+  if (/\b401\b|invalid api key/i.test(reason))
+    return 'OpenRouter rejected the API key. Update it in Admin under Credentials.';
+  if (/\b402\b|insufficient credits/i.test(reason))
+    return 'OpenRouter has insufficient credits. Add credits before continuing.';
+  if (/\b429\b|rate limit/i.test(reason))
+    return 'OpenRouter rate limit reached. Wait a moment before continuing.';
+  if (/\b(408|504)\b|timed out|timeout/i.test(reason))
+    return 'The model response timed out. Saved request changes are preserved; send a follow-up to continue.';
+  return 'The model response was interrupted. Send a follow-up to continue.';
+}

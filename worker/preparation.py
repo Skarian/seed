@@ -227,7 +227,11 @@ class Preparation:
                 complete = complete or value.get("complete") is True
                 if "error" in value and "path" not in value:
                     self.status["error"] = {
-                        "message": "Model preparation failed. Check credentials and storage."
+                        "message": "Model preparation failed. Check credentials and storage.",
+                        "type": value["error"]
+                        if isinstance(value["error"], str)
+                        and re.fullmatch(r"[A-Za-z]{1,60}Error", value["error"])
+                        else "Unknown",
                     }
                 self.refresh()
             code = await self.process.wait()

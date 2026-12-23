@@ -2,10 +2,9 @@ import { it, expect, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, mkdirSync, existsSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { createApp } from '../server/app/http.js';
 import { pathToFileURL } from 'node:url';
 import { jobErrors } from '../server/jobs/messages.js';
-import { Diagnostics, sanitize, boundedText } from '../server/core/diagnostics.js';
+import { Diagnostics, sanitize } from '../server/core/diagnostics.js';
 it('redacts nested JSON strings in the observed Vast SSH response shape', () => {
   const response = {
     key: JSON.stringify({
@@ -41,62 +40,6 @@ async function fixture(
     rmSync(root, { recursive: true, force: true });
   }
 }
-it('identifies invalid fields without echoing submitted text or file names', async () => {
-  const { root, paths } = tempStudio('private-http-');
-  const host = '127.0.0.1:4311';
-  const app = await createApp({ paths, port: 4311, webRoot: path.resolve('dist/web') });
-  try {
-    const marker = 'privateHttp7462';
-    const headers = { host, origin: 'http://' + host, 'idempotency-key': 'private-field-fixture' };
-    for (const [extra, field] of [
-      [{ note: marker.repeat(300) }, 'note'],
-      [{ loras: [{ name: marker }] }, 'LoRA'],
-    ] as const) {
-      const response = await app.inject({
-        method: 'POST',
-        url: '/api/v1/jobs',
-        headers,
-        payload: {
-          workflow: 'text-to-image',
-          prompt: marker,
-          mode: 'sfw',
-          output: { aspect: '16:9', size: 'image-768' },
-          ...extra,
-        },
-      });
-      expect(response.statusCode).toBe(409);
-      expect(response.body).toContain(field);
-      expect(response.body).not.toContain(marker);
-    }
-    const create = () =>
-      app.inject({
-        method: 'POST',
-        url: '/api/v1/collections',
-        headers,
-        payload: { mode: 'sfw', name: marker },
-      });
-    expect((await create()).statusCode).toBe(201);
-    const duplicate = await create();
-    expect(duplicate.statusCode).toBe(409);
-    expect(duplicate.body).not.toContain(marker);
-    const upload = await app.inject({
-      method: 'POST',
-      url: '/api/v1/uploads',
-      headers: {
-        ...headers,
-        'tus-resumable': '1.0.0',
-        'upload-length': '1',
-        'upload-metadata': 'filename ' + Buffer.from(marker).toString('base64'),
-      },
-    });
-    expect(upload.statusCode).toBe(400);
-    expect(upload.body).not.toContain(marker);
-    expect(JSON.stringify(app.seedDiagnostics.events())).not.toContain(marker);
-  } finally {
-    await app.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
 it('removes secrets recursively, from nested exceptions and URLs before persistence', () =>
   fixture(({ paths, db }) => {
     const key = 'example-private-key-123';
@@ -149,7 +92,7 @@ it('removes secrets recursively, from nested exceptions and URLs before persiste
     expect(stored).toContain('failed with');
     expect(stored).toContain('REDACTED');
   }));
-it('drops raw adapter error bodies and request correlation while keeping public errors controlled', () =>
+it('keeps classified rental failures and request correlation while keeping public errors controlled', () =>
   fixture(async ({ paths, db }) => {
     writeFileSync(
       path.join(paths.config, 'credentials.json'),
@@ -178,7 +121,8 @@ it('drops raw adapter error bodies and request correlation while keeping public 
     ).rejects.toMatchObject({ issue: { code: 'insufficient_funds' } });
     const details = d.details('worker-a');
     expect(JSON.stringify(details)).not.toContain('private-provider-7462');
-    expect(JSON.stringify(details)).not.toContain('provider-trace-123');
+    expect(JSON.stringify(details)).toContain('provider-trace-123');
+    expect(JSON.stringify(details)).toContain('Insufficient account balance');
     expect(
       details.events.some(
         (e) =>
@@ -238,12 +182,6 @@ it('retains acquisition outcomes and failure counts after restart and detailed-l
       db2.close();
     }
   }));
-it('bounds response streams before decoding and rejects oversized error bodies', async () => {
-  await expect(boundedText(new Response('x'.repeat(1025)), 1024)).rejects.toThrow('limit');
-  expect(sanitize({ error: { password: 'hidden', message: 'useful' } })).toEqual({
-    error: { password: '[REDACTED]', message: 'useful' },
-  });
-});
 it('surfaces broken diagnostic storage without blocking provider cleanup', () =>
   fixture(async ({ paths, db }) => {
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);

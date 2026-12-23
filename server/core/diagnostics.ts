@@ -3,8 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
-import { failureClasses } from '../../shared/client-failure.js';
-import { parseJson, type StudioPaths } from './storage.js';
+import { SeedError, failureClasses } from '../../shared/client-failure.js';
+import { isRecord, errorCode, parseJson, type StudioPaths } from './storage.js';
 import { credentialFields, storedCredentials } from './credential-store.js';
 import { acquisitionReport, isSnapshot, nextSnapshot, parseSnapshot } from './acquisitions.js';
 import type { RentalRecord } from '../worker/contracts.js';
@@ -67,6 +67,45 @@ function sanitizeFields(value: object, secrets: string[], depth: number): Fields
   if (entries.length > 256) result.truncated_fields = entries.length - 256;
   return result;
 }
+export function errorDetails(error: unknown) {
+  const name =
+    error instanceof Error
+      ? ([
+          'WorkerHttpError',
+          'TransferIntegrityError',
+          'PoolError',
+          'SeedError',
+          'SqliteError',
+        ].find((n) => n === error.constructor.name) ??
+        [...failureClasses, 'TimeoutError', 'AbortError'].find((n) => n === error.name) ??
+        'Unknown')
+      : 'Unknown';
+  const raw = errorCode(error);
+  const pattern =
+    name === 'PoolError' || name === 'WorkerHttpError'
+      ? /^[a-z][a-z0-9_]{0,63}$/
+      : /^(?:E|SQLITE_)[A-Z0-9_]{1,48}$/;
+  const status = isRecord(error) && typeof error.status === 'number' ? error.status : undefined;
+  const root = new URL('../', import.meta.url).href;
+  const frames =
+    error instanceof Error
+      ? error.stack
+          ?.slice(error.toString().length)
+          .split('\n')
+          .flatMap((line) => {
+            const file = line.split(root)[1]?.match(/^([\w/-]+\.[jt]s:\d+:\d+)\)?$/)?.[1];
+            return file ? ['    at server/' + file] : [];
+          })
+          .slice(0, 10)
+      : undefined;
+  return {
+    name,
+    code: raw && pattern.test(raw) ? raw : undefined,
+    status:
+      status && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
+    frames,
+  };
+}
 /** Sanitize before persistence, not just when displaying/exporting. Never retain request headers. */
 export function sanitize(value: string, secrets?: string[]): string;
 export function sanitize(value: object, secrets?: string[]): Fields;
@@ -74,7 +113,7 @@ export function sanitize(value: unknown, secrets?: string[], depth?: number): un
 export function sanitize(value: unknown, secrets: string[] = [], depth = 0): unknown {
   if (depth > 8) return '[depth limit]';
   if (value instanceof Error) {
-    return { name: failureClasses.find((name) => name === value.name) ?? 'Unknown' };
+    return errorDetails(value);
   }
   if (typeof value === 'string') return sanitizeText(value, secrets, depth);
   if (Array.isArray(value)) {
@@ -283,10 +322,10 @@ export class Diagnostics {
   }
   annotate(worker_id: string, values: Annotation) {
     const record = this.snapshot(worker_id);
-    if (!record) throw Error('Worker history not found.');
+    if (!record) throw new SeedError('Worker history not found.');
     const clean = this.clean(values);
     if (clean.manual_intervention === false && record.manual_intervention === true)
-      throw Error('A recorded intervention cannot be erased.');
+      throw new SeedError('A recorded intervention cannot be erased.');
     this.db
       .prepare('UPDATE acquisition_history SET snapshot_json=? WHERE worker_id=?')
       .run(JSON.stringify({ ...record, ...clean }), worker_id);
@@ -367,7 +406,7 @@ export async function boundedText(
   try {
     for (let next = await reader.read(); !next.done; next = await reader.read()) {
       size += next.value.length;
-      if (size > limit) throw Error(tooLarge);
+      if (size > limit) throw new SeedError(tooLarge);
       chunks.push(next.value);
     }
   } finally {

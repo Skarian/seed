@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type { FastifyInstance } from 'fastify';
 import { realpath, unlink } from 'node:fs/promises';
 import type { LibraryJobs } from './routes.js';
@@ -26,7 +27,7 @@ const owner = (pattern: RegExp, name: string) => pattern.exec(name)?.[1];
 
 function invalidEntry() {
   return Object.assign(
-    Error('A cached file has an unsafe location. Close apps using it and retry.'),
+    new SeedError('A cached file has an unsafe location. Close apps using it and retry.'),
     { code: 'UNSAFE_CACHE_PATH' },
   );
 }
@@ -121,7 +122,7 @@ export function removeAssetCaches(
     records = jobs.all();
   const busy = busyAssets(jobs, records);
   if (assetIds.some((id) => busy.has(id)))
-    throw Error('A job still needs this file. Wait for it to finish.');
+    throw new SeedError('A job still needs this file. Wait for it to finish.');
   const keep = retained(paths, jobs, records, liveAssets(db), targets),
     candidates = new Set(
       records
@@ -137,7 +138,7 @@ export function removeAssetCaches(
       if (targets.has(owner(thumbnail, name) ?? '')) remove(paths, 'previews', name);
   } catch (error) {
     throw Object.assign(
-      Error('Could not remove a cached copy. Close apps using it and retry deletion.'),
+      new SeedError('Could not remove a cached copy. Close apps using it and retry deletion.'),
       { code: errorCode(error) ?? 'CACHE_DELETE_FAILED' },
     );
   }

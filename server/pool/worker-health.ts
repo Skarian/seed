@@ -88,7 +88,15 @@ function preparedFiles(w: RentalRecord, prep: Prepared, files: (PreparedFile | u
       omitted: prep.omitted_paths?.includes(entry.path) ?? false,
       bytes: file?.bytes_done ?? 0,
       total: entry.size,
-      ...(file?.error ? { error: 'Download failed. Retry preparation.' } : {}),
+      ...(file?.error
+        ? {
+            error:
+              [
+                'Downloaded adapter is not a supported LoRA/LoKR safetensors file',
+                'Direct download or verification failed',
+              ].find((reason) => reason === file.error) ?? 'Download failed. Retry preparation.',
+          }
+        : {}),
     };
   });
 }

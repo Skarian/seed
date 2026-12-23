@@ -69,9 +69,7 @@ function inputIssues(items: InputItem[]) {
         item.end - item.start < 2 ||
         item.end - item.start > 15)
     )
-      issues.push(
-        `Input ${items.indexOf(item) + 1}: choose a 2–15 second range within the source.`,
-      );
+      issues.push(`${item.name}: choose a 2–15 second range within the source.`);
   for (const kind of ['video', 'audio'] as const)
     if (seconds(items.filter((item) => item.kind === kind)) > 15)
       issues.push(`Choose at most 15 seconds of ${kind} across the selected clips.`);
@@ -87,8 +85,7 @@ function inputIssues(items: InputItem[]) {
   )
     issues.push('Choose at most 12 files and 3 audio clips, including video soundtracks.');
   for (const item of items)
-    if (item.upload === 'failed')
-      issues.push(item.error ?? `Input ${items.indexOf(item) + 1}: the upload failed.`);
+    if (item.upload === 'failed') issues.push(item.error ?? `${item.name}: the upload failed.`);
   return issues;
 }
 
@@ -201,8 +198,7 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       step({ type: 'ready', asset_id });
       return asset_id;
     } catch (error) {
-      const text =
-        'Input ' + (items(mode).findIndex((i) => i.id === item.id) + 1) + ': ' + message(error);
+      const text = item.name + ': ' + message(error);
       step({ type: 'failed', error: text });
       throw new SeedError(text);
     }
@@ -215,15 +211,15 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
     const errors: string[] = [];
     const notes: string[] = [];
 
-    for (const [index, source] of sources.entries()) {
+    for (const source of sources) {
       const item = await inspect(source).catch((error: unknown) => {
-        errors.push('Selected file ' + (index + 1) + ': ' + message(error));
+        errors.push(source.name + ': ' + message(error));
       });
       if (!item) continue;
       const reason = epoch === started ? limitReason(items(mode), item, editing) : 'stale';
       if (reason) forget(item);
       if (reason === 'stale') break;
-      if (reason) errors.push(`Selected file ${index + 1}: ${reason}`);
+      if (reason) errors.push(`${source.name}: ${reason}`);
       if (reason) continue;
       write(mode, [...items(mode), item]);
       if (defer && item.file) notes.push(item.id);

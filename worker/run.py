@@ -181,7 +181,10 @@ def services(config):
                     phase="engine stopped",
                     error={"message": "ComfyUI stopped. Check the worker setup and retry."},
                 )
-                atomic(runtime / "engine-exit.json", {"exit_code": code})
+                atomic(
+                    runtime / "engine-exit.json",
+                    {"exit_code": code, "signal": -code if code < 0 else None},
+                )
             except OSError as exc:
                 app[PREPARATION].update(
                     phase="engine stopped",

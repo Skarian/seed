@@ -132,7 +132,7 @@ export class JobStore {
       } catch {
         // The parse error can quote the saved text, which holds the prompt, so report only the id.
         if (!this.damaged.has(id))
-          this.pool.diagnostics?.error('job.damaged', Error('A saved job is damaged.'), {
+          this.pool.diagnostics?.error('job.damaged', new SeedError('A saved job is damaged.'), {
             job_id: id,
           });
         this.damaged.add(id);

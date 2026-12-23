@@ -1,6 +1,6 @@
 import { SeedError } from '../shared/client-failure.js';
 import { modeUrl } from './store.js';
-import { Upload } from 'tus-js-client';
+import { DetailedError, Upload } from 'tus-js-client';
 import type { Mode } from '../shared/contracts/common.js';
 import { readAsset } from './api.js';
 import type { InputItem, InputSource } from './inputs.js';
@@ -125,7 +125,16 @@ export async function upload(item: InputItem, mode: Mode, progress: (value: numb
       removeFingerprintOnSuccess: true,
       metadata: { filename: item.name, filetype: item.type, kind: item.kind, mode },
       onProgress: (sent, total) => progress(total ? sent / total : 0),
-      onError: () => reject(new SeedError('Upload failed. Check the connection and retry.')),
+      onError: (error) => {
+        const body =
+          error instanceof DetailedError ? error.originalResponse?.getBody().trim() : undefined;
+        const reason = [
+          'Invalid upload mode.',
+          'Choose a supported media file.',
+          'Not enough free disk space for this upload.',
+        ].find((message) => message === body);
+        reject(new SeedError(reason ?? 'Upload failed. Check the connection and retry.'));
+      },
       onSuccess: () => resolve(tus.url?.split('/').pop() ?? ''),
     });
     tus.findPreviousUploads().then((previous) => {
