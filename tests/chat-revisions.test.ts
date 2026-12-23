@@ -1,7 +1,43 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { it, expect } from 'vitest';
-import { drafted, idle, request, scripted } from './chat-fixture.js';
+import { requestTools } from '../server/chat/request-tools.js';
+import { addImage, drafted, idle, request, scripted } from './chat-fixture.js';
+
+it('inherits quantity from a selected output for drafts and image edits unless overridden', () =>
+  scripted(async (studio) => {
+    const { chats, jobs, store } = studio;
+    const chat = await drafted(studio, 'Four images', [
+      { operation: 'create', request: { ...request, count: 4 } },
+    ]);
+    const card = chat.groups[0]?.cards[0];
+    expect.assert(card);
+    await chats.decide(chat.id, card.id, 1, 'approved');
+    const job = jobs.all()[1];
+    expect.assert(job);
+    await addImage(studio, 'scene');
+    jobs.save({ ...job, state: 'completed', outputs: ['scene'] });
+    const draft = chats.branch([job.id], false, true);
+    const branched = draft.groups.at(-1)?.cards[0]?.revisions[0]?.request;
+    expect(branched).toMatchObject({ count: 4, seed: job.seed });
+    expect(branched?.resolved_seeds).toBeUndefined();
+    const current = store.get(chat.id);
+    store.collectOutputs(current);
+    store.save(current);
+    const tools = requestTools(store, { id: chat.id, epoch: chat.epoch, runId: 'edit' }, [
+      { handle: 'input1', kind: 'image', asset_id: 'scene' },
+    ]);
+    const [blank] = tools('text-to-image');
+    expect.assert(blank);
+    expect((await blank.execute('new', { prompt: 'A lake' })).details.request.batch_size).toBe(5);
+    const args = { prompt: 'Add mist', inputs: [{ asset: 'input1' }] };
+    const [create] = tools('image-to-image');
+    expect.assert(create);
+    expect((await create.execute('inherit', args)).details.request.batch_size).toBe(4);
+    expect(
+      (await create.execute('override', { ...args, batch_size: 1 })).details.request.batch_size,
+    ).toBe(1);
+  }));
 
 it('restoring an old revision keeps prior copies and requires new approval', () =>
   scripted(async (studio) => {

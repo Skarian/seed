@@ -186,9 +186,12 @@ function checkArguments(
 /** Build and validate the entire candidate before callers save anything. Does not mutate context. */
 export const prepareToolRequest = (context: RequestToolContext, raw: unknown) =>
   prepareRequest(context, toolArguments(raw));
-function prepareRequest(context: RequestToolContext, args: ToolArguments): GenerationRequest {
-  const settings: Record<string, unknown> = args,
-    issues: RequestIssue[] = [];
+function prepareRequest(
+  context: RequestToolContext,
+  args: ToolArguments,
+  jobs?: ReturnType<ChatStore['chatJobs']>,
+): GenerationRequest {
+  const issues: RequestIssue[] = [];
   const add: InputContext['add'] = (field, message, fix) => {
     issues.push({ field, message, ...(fix ? { fix } : {}) });
     return null;
@@ -205,9 +208,12 @@ function prepareRequest(context: RequestToolContext, args: ToolArguments): Gener
       ),
     )
     .filter((ref) => ref !== null);
-  const request = candidate(context, settings);
-  const refs: Candidate[] = prepared ?? context.previous?.references ?? [];
+  const request = candidate(context, args);
+  const refs = prepared ?? context.previous?.references ?? [];
   if (prepared) request.references = prepared;
+  const source = refs.find((ref) => ref.role === 'source') ?? refs[0];
+  const job = source && jobs?.find((j) => j.outputs.includes(source.asset_id));
+  if (job) request.count = job.request.count;
   let prompt = args.prompt ?? context.previous?.prompt ?? '';
   if (!issues.length)
     try {
@@ -297,6 +303,9 @@ export function requestTools(
           referenceMode: referenceMode(),
         },
         args,
+        operation === 'create' && args.inputs?.length && !Object.hasOwn(args, 'batch_size')
+          ? store.chatJobs(current)
+          : undefined,
       );
       const prior = operation === 'create' && allCards(current).at(-1);
       if (prior && !Object.hasOwn(args, 'loras')) {

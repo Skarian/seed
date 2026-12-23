@@ -348,9 +348,11 @@ export class Chats {
         throw Error('Wait for the current turn or request preparation to finish, then send again.');
       const request = {
         ...original.request,
-        count: originals.length,
         seed: fresh ? 'random' : original.seed,
-        resolved_seeds: fresh ? undefined : originals.map((j) => j.seed),
+        resolved_seeds:
+          fresh || originals.length !== original.request.count
+            ? undefined
+            : originals.map((j) => j.seed),
       };
       if (chat.mode !== request.mode) throw Error('Request unavailable.');
       this.store.assertAssets(chat, assetIds(request));
