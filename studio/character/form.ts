@@ -1,3 +1,4 @@
+import { MathUtils } from 'three';
 import type { Shape } from '../types.ts';
 
 // Body shape learned from the reference sheets. A few global fields follow
@@ -85,5 +86,36 @@ export function reliefHeights(form: Form) {
       blend(heights.fill(0), form.relief, weights);
     }
     return heights;
+  };
+}
+
+// The rig models a small raised nipple that no slider removes. Relax that
+// patch into the chest around it. The learned skin restores the fullness.
+export function fairAreola(chart: Float32Array, pairs: number[]) {
+  const rings = new Map<number, number[]>();
+  const weight = (i: number) =>
+    chart[i + 2] < 0.03
+      ? 0
+      : 1 -
+        MathUtils.smoothstep(
+          Math.hypot(Math.abs(chart[i]) - 0.111, chart[i + 1] - 0.352),
+          0.022,
+          0.036,
+        );
+  for (let j = 0; j < pairs.length; j += 3)
+    for (const [a, b] of [
+      [pairs[j], pairs[j + 1]],
+      [pairs[j + 1], pairs[j]],
+    ])
+      if (weight(a)) rings.set(a, [...(rings.get(a) ?? []), b]);
+  const points = [...rings].map(([i, ring]) => ({ i, ring, pull: 0.9 * weight(i) }));
+  return (v: Float64Array, passes: number) => {
+    for (let pass = 0; pass < passes; pass++)
+      for (const { i, ring, pull } of points)
+        for (let k = i; k < i + 3; k++) {
+          let sum = 0;
+          for (const j of ring) sum += v[j + k - i];
+          v[k] += pull * (sum / ring.length - v[k]);
+        }
   };
 }

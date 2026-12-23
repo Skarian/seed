@@ -8,7 +8,7 @@ const restAreas = new WeakMap<Prepared, Float32Array>();
 export function bindAreas(body: Prepared, v: Float32Array) {
   const { chart, arrays } = body.asset;
   const heights = reliefHeights(body.asset.form)(body.model.settings);
-  for (let i = 0; i < body.relief.length; i++) body.relief[i] = Math.max(0, heights[i]);
+  body.relief.set(heights.subarray(0, body.relief.length));
   if (!trial.joints && !trial.compare) return;
   const { triangles } = arrays;
   const rows: number[] = [];

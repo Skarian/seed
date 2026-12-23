@@ -938,7 +938,7 @@ function supportHeight(
       /^(pelvis|root|upperleg)/.test(prepared.asset.dominant[i / 3]) &&
       Math.abs(v[i + 2] - z) < 0.211 * factor
     )
-      minimum = Math.min(minimum, v[i + 1]);
+      minimum = Math.min(minimum, v[i + 1] - prepared.relief[i / 3]);
   return Number.isFinite(minimum) ? minimum : seat;
 }
 // A cut-out names the body vertex of each point and finds its split edges.

@@ -1,4 +1,4 @@
-import { shapeSkin, unpackForm } from './form.ts';
+import { fairAreola, shapeSkin, unpackForm } from './form.ts';
 import { tissueChart, fitTissue, fingerWeights } from '../tissue.ts';
 import type { Asset, Model, Pose, Shape } from '../types.ts';
 // Browser/Node adapter for NAVER Anny, Apache-2.0. See THIRD_PARTY.md.
@@ -64,9 +64,11 @@ export function unpack(meta: typeof import('./anny.json'), buffer: ArrayBuffer) 
       ...list.map((j) => (pairs[j] === i * 3 ? pairs[j + 1] : pairs[j])),
     );
   }
+  const chart = tissueChart(meta, arrays);
   return {
     meta,
-    chart: tissueChart(meta, arrays),
+    chart,
+    fairAreola: fairAreola(chart, pairs),
     form: unpackForm(meta.form, { skin: learned('skin'), relief: learned('relief') }),
     sculpt: sculptFields(meta, arrays, adjacent, pairs),
     arrays,
@@ -289,7 +291,9 @@ export function createRestModel(asset: Asset, input: Shape) {
     for (let i = 0; i < field.length; i += 2) vertices[field[i]] += field[i + 1] * s[key];
   }
   fitTissue(asset, vertices, heads, s);
+  asset.fairAreola(vertices, 60);
   shapeSkin(asset.form, vertices, s);
+  asset.fairAreola(vertices, 14);
   const rest: Matrix4[] = [],
     inverse: Matrix4[] = [],
     reference: Matrix4[] = [],
