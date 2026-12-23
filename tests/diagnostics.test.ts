@@ -1,6 +1,9 @@
 import { it, expect, vi } from 'vitest';
-import { existsSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, mkdirSync, existsSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { jobErrors } from '../server/jobs/messages.js';
 import { Diagnostics, sanitize, boundedText } from '../server/core/diagnostics.js';
 it('redacts nested JSON strings in the observed Vast SSH response shape', () => {
   const response = {
@@ -241,4 +244,151 @@ it('waits for the provider release retry window and then verifies deletion autom
     expect(f.providers.vast.destroy).toHaveBeenCalledTimes(2);
     expect(f.pool.all()[0]!.state).toBe('released');
     await f.pool.close();
+  }));
+it('reports only technical metadata from a read-only profile', () =>
+  fixture(({ root, paths, db }) => {
+    const secret = 'PRIVATE_CANARY';
+    const at = new Date().toISOString();
+    const graph = { node: { inputs: { text: secret } } };
+    const error = { code: 'out_of_memory', message: secret };
+    const worker = {
+      id: 'local-test',
+      executor: 'local',
+      execution_id: 'a',
+      graph,
+      loras: [{ filename: secret }],
+      receipt: { submission: { graph }, manifest: { error } },
+    };
+    const job = JSON.stringify({
+      request: { prompt: secret },
+      input_snapshot: [{ name: secret, note: secret }],
+      worker,
+      error: jobErrors.generationFailed + secret,
+      metrics: { submitted_at: at, saved_at: { future: secret } },
+      future: secret,
+    });
+    db.prepare("INSERT INTO jobs VALUES ('j','text-to-image','failed',?,?,?,'s',0)").run(
+      job,
+      at,
+      at,
+    );
+    const transcript = {
+      state: 'failed',
+      started_at: at,
+      ended_at: at,
+      error: secret,
+      steps: [{ text: secret, input: secret }],
+    };
+    db.prepare("INSERT INTO chats VALUES ('c','sfw',?)").run(
+      JSON.stringify({ messages: [{ text: secret, transcript }] }),
+    );
+    db.prepare("INSERT INTO jobs VALUES ('k','image-to-image','needs_attention',?,?,?,'s',2)").run(
+      JSON.stringify({ error: jobErrors.engineNotReady }),
+      at,
+      at,
+    );
+    db.prepare("INSERT INTO submissions VALUES ('s','key',?)").run(job);
+    db.prepare("INSERT INTO assets VALUES ('asset','image',?,?,?,?)").run(secret, secret, job, at);
+    db.prepare("INSERT INTO asset_notes VALUES ('asset',?,0)").run(secret);
+    db.prepare(
+      "INSERT INTO jobs VALUES ('old','text-to-image','completed',?,'2000','2000','s',1)",
+    ).run(job);
+    db.prepare("INSERT INTO pool_workers VALUES ('local-test',?)").run(
+      JSON.stringify({
+        executor: 'local',
+        state: 'ready',
+        ready: true,
+        created_at: at,
+        installed_loras: [secret],
+        issue: { message: secret },
+      }),
+    );
+    db.prepare("INSERT INTO job_attempts VALUES ('a','j','local-test','finished',?)").run(
+      JSON.stringify({ created_at: at, future: secret }),
+    );
+    const diagnostics = new Diagnostics(db, paths);
+    diagnostics.event({ category: 'server', operation: 'started' });
+    diagnostics.event({
+      category: 'job',
+      operation: 'state_changed',
+      worker_id: 'local-test',
+      data: { job_id: 'j', state: 'failed', error: jobErrors.generationFailed, outputs: [secret] },
+    });
+    diagnostics.event({
+      category: 'job',
+      operation: 'state_changed',
+      data: { job_id: 'k', state: 'needs_attention', error: jobErrors.engineNotReady + secret },
+    });
+    diagnostics.event({
+      category: 'server',
+      operation: 'http.response',
+      level: 'warn',
+      data: { method: 'POST', path: '/api/v1/jobs', status: 409, error, body: secret },
+    });
+    diagnostics.event({ category: 'server', operation: secret });
+    diagnostics.milestone('local-test', 'state_changed', {
+      state: 'ready',
+      failed_files: [{ name: secret }],
+    });
+    diagnostics.event({ category: 'server', operation: 'stopped' });
+    const localRoot = path.join(paths.data, 'local-worker');
+    const instance = path.join(localRoot, 'instances', secret);
+    mkdirSync(instance, { recursive: true });
+    writeFileSync(path.join(instance, 'engine.log'), secret);
+    const smi = path.join(root, 'smi.mjs');
+    writeFileSync(
+      smi,
+      `import child from 'node:child_process';
+      import {syncBuiltinESMExports} from 'node:module';
+      child.spawnSync = () => ({status:0,stdout:'<gpu id="0"><gpu_util>39 %</gpu_util>' +
+      '<fb_memory_usage><used>125 MiB</used><total>8000 MiB</total></fb_memory_usage>' +
+      '<process_info><type>C</type><process_name>/${secret}/python --arg ${secret}</process_name></process_info>' +
+      '<process_info><type>G</type><process_name>${secret}</process_name></process_info></gpu>'});
+      syncBuiltinESMExports();`,
+    );
+    const version = db.pragma('data_version', { simple: true });
+    const preload = ['--import', pathToFileURL(smi).href];
+    const args = ['scripts/diagnose.ts', '--profile', root, '--since', '2h'];
+    const diagnose = () =>
+      execFileSync(process.execPath, [...preload, ...args], {
+        encoding: 'utf8',
+        env: { ...process.env, SEED_LOCAL_ROOT: localRoot },
+      });
+    const output = diagnose();
+    expect(db.pragma('data_version', { simple: true })).toBe(version);
+    db.close();
+    const before = readdirSync(paths.data);
+    expect(diagnose()).not.toContain(secret);
+    expect(readdirSync(paths.data)).toEqual(before);
+    expect(output).not.toContain(secret);
+    expect(JSON.parse(output)).toMatchObject({
+      chat_turns: [{ chat_id: 'c', mode: 'sfw', state: 'failed', started_at: at, ended_at: at }],
+      gpus: [{ utilization_percent: 39, used_mib: 125, total_mib: 8000, processes: ['python'] }],
+      engine_launches: [expect.any(String)],
+      service: [{ operation: 'started' }, { operation: 'stopped' }],
+      jobs: [
+        {
+          id: 'j',
+          seed_error: null,
+          worker_id: 'local-test',
+          submitted_at: at,
+          error_code: 'out_of_memory',
+          error_message: 'The engine ran out of memory.',
+        },
+        { id: 'k', seed_error: jobErrors.engineNotReady },
+      ],
+      workers: [{ id: 'local-test', executor: 'local', ready: 1 }],
+      attempts: [{ id: 'a', job_id: 'j', state: 'finished' }],
+      events: [
+        {
+          operation: 'state_changed',
+          job_id: 'j',
+          state: 'failed',
+          seed_error: jobErrors.generationFailed,
+        },
+        { operation: 'state_changed', job_id: 'k', seed_error: null },
+        { method: 'POST', path: '/api/v1/jobs', status: 409 },
+        { operation: 'state_changed', worker_id: 'local-test', state: 'ready' },
+      ],
+    });
   }));
