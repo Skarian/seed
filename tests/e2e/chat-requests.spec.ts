@@ -48,6 +48,38 @@ async function expectSteady(shown: Locator, gone: Locator) {
   }
 }
 
+test('scroll to bottom resumes following the reply', async ({ page, seed, isMobile }) => {
+  const { wait, release } = gate();
+  seed.chat.say(
+    { text: 'A long conversation.\n\n'.repeat(60) },
+    { ...request('Lake'), wait },
+    { text: 'The latest reply.' },
+  );
+  await page.goto('/chat');
+  await send(page, 'Tell me a story');
+  await expect(page.getByText('A long conversation.', { exact: true }).last()).toBeVisible();
+  await send(page, 'Make a lake scene');
+  const jump = page.getByRole('button', { name: 'Scroll to bottom' });
+  const atBottom = () =>
+    page.evaluate(() => innerHeight + scrollY >= document.documentElement.scrollHeight - 5);
+  try {
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await expect(jump).toBeHidden();
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect(jump).toBeVisible();
+    if (isMobile) await jump.tap();
+    else await jump.click();
+    await expect.poll(atBottom).toBe(true);
+    await expect(jump).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(cards(page)).toBeInViewport();
+  await expect(page.getByText('The latest reply.')).toBeInViewport();
+  await expect.poll(atBottom).toBe(true);
+  await expect(jump).toBeHidden();
+});
+
 test('Cancel keeps the reply running until it finishes', async ({ page, seed }) => {
   const turn = gate();
   seed.chat.say({ text: 'Finished reply', wait: turn.wait });
