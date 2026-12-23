@@ -134,6 +134,7 @@ export const keys = {
   studio: ['studio'],
   pool: ['pool'],
   jobs: ['jobs'],
+  chat: ['chat'],
   loras: ['loras'],
   offers: ['offers'],
   localSetup: ['local-setup'],
@@ -189,14 +190,16 @@ export const useJobs = (ids: string[]) =>
       ),
   });
 
-export const jobsChanged = (client: QueryClient) => {
-  for (const key of [keys.studio, keys.jobs, keys.activity])
-    void client.invalidateQueries({ queryKey: key });
-};
+export const jobsChanged = (client: QueryClient) =>
+  Promise.all(
+    [keys.studio, keys.jobs, keys.activity].map((queryKey) =>
+      client.invalidateQueries({ queryKey }),
+    ),
+  );
 /** A worker action or launch answers with the pool, which replaces the polled one. */
 const poolChanged = (client: QueryClient) => async (snapshot: PoolSnapshot) => {
   await writeResponse(client, keys.pool, snapshot);
-  jobsChanged(client);
+  void jobsChanged(client);
 };
 
 /** `scope` is a worker id, or 'pool' for actions on every cloud worker; see `usePoolBusy`. */
@@ -315,25 +318,12 @@ export function useClearActivity() {
   });
 }
 
-const jobPath = (id: string, action: string) => `/jobs/${encodeURIComponent(id)}/${action}`;
 export function useJobAction() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { id: string; action: 'cancel' | 'continue' | 'retry-save' }) =>
-      api<object>(jobPath(input.id, input.action), [], { body: {} }),
-    onSuccess: () => jobsChanged(client),
-  });
-}
-
-/** Returns the accepted record, which can be newer than the next poll. */
-export function useRecoverJob() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      api<JobRecord>(jobPath(id, 'recover'), ['id', 'updated_at'], { body: {} }),
-    onSuccess: () => {
-      jobsChanged(client);
-      void client.invalidateQueries({ queryKey: keys.pool });
-    },
+    mutationFn: (input: { id: string; action: 'cancel' | 'retry' }) =>
+      api<object>(`/jobs/${encodeURIComponent(input.id)}/${input.action}`, [], { body: {} }),
+    onSuccess: () =>
+      Promise.all([jobsChanged(client), client.invalidateQueries({ queryKey: keys.chat })]),
   });
 }

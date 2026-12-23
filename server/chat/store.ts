@@ -277,11 +277,14 @@ export class ChatStore {
     this.damaged.add(id);
     return null;
   }
-  chatJobs(chat: ChatView) {
+  storedJobs(chat: ChatView) {
     const ids = allCards(chat).flatMap((c) => c.revisions.flatMap((r) => r.job_ids));
     return this.jobs.all([...new Set(ids)]).filter((job) => job.request.mode === chat.mode);
   }
-  collectOutputs(chat: StoredChat, jobs = this.chatJobs(chat)) {
+  chatJobs(chat: ChatView) {
+    return this.storedJobs(chat).map((job) => this.jobs.publicJob(job));
+  }
+  collectOutputs(chat: StoredChat, jobs: { outputs: string[] }[] = this.storedJobs(chat)) {
     chat.assets = [...new Set([...chat.assets, ...jobs.flatMap((job) => job.outputs)])];
   }
   assertAssets(chat: StoredChat, ids: string[]) {

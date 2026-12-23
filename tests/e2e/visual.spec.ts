@@ -210,6 +210,7 @@ test('request cards and batch viewer', async ({ page, seed }) => {
       created_at: now,
       updated_at: now,
       output_dimensions: i ? { width: 432, height: 768 } : { width: 1344, height: 768 },
+      waiting_reason: undefined,
       state: state === 'loading' || state === 'generating' ? 'running' : state,
       progress:
         state === 'loading' || state === 'generating'
@@ -258,8 +259,7 @@ test('request cards and batch viewer', async ({ page, seed }) => {
     { ...first, id: 'third', submission_index: 2, state: 'queued' },
   ];
   await page.reload();
-  await expect(card.getByText('Starting engine')).toHaveCount(1);
-  await expect(card.getByText('12s')).toBeVisible();
+  await expect(card.getByText('Preparing')).toHaveCount(1);
   await expect(card.getByText('Queued')).toHaveCount(2);
   const active = card.getByRole('button', { name: 'Running' });
   expect(await active.evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);

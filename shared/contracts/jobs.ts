@@ -3,11 +3,7 @@ import { Closed, Nullable, Page, optional } from './common.js';
 import { GenerationRequest } from './generation.js';
 import { PoolSummary } from './pool.js';
 
-export const JobState = Type.Union([
-  Type.Enum(['queued', 'blocked', 'needs_attention', 'cancel_requested']),
-  Type.Enum(['uploading', 'submitting', 'running', 'copying']),
-  Type.Enum(['completed', 'failed', 'cancelled']),
-]);
+export const JobState = Type.Enum(['queued', 'running', 'completed', 'failed', 'cancelled']);
 export type JobState = Static<typeof JobState>;
 export const GenerationProgress = Type.Object({
   phase: Type.Enum(['starting', 'loading', 'generating', 'finishing']),
@@ -16,10 +12,6 @@ export const GenerationProgress = Type.Object({
   preparing_loras: Type.Optional(Type.Literal(true)),
 });
 export type GenerationProgress = Static<typeof GenerationProgress>;
-const RecoveryReason = Type.Union([
-  Type.Enum(['submission_unknown', 'worker_unavailable', 'submission_unavailable', 'cancelled']),
-  Type.Enum(['engine_interrupted', 'local_preparation_failed', 'local_stop_pending']),
-]);
 export const JobRecord = Type.Object({
   id: Type.String(),
   state: JobState,
@@ -31,8 +23,10 @@ export const JobRecord = Type.Object({
   error: Nullable(Type.String()),
   created_at: Type.String(),
   updated_at: Type.String(),
-  submission_pending: Type.Optional(Type.Boolean()),
-  recovery_blocked: Type.Optional(Type.Boolean()),
+  current_attempt_id: optional.string,
+  attempts: Type.Optional(Type.Integer()),
+  retries_left: Type.Optional(Type.Integer()),
+  failure: Type.Optional(Type.Object({ code: Type.String(), message: Type.String() })),
   output_dimensions: Type.Optional(Type.Object({ width: Type.Number(), height: Type.Number() })),
   worker: Type.Optional(
     Type.Object({
@@ -40,14 +34,6 @@ export const JobRecord = Type.Object({
       executor: Type.Optional(Type.Enum(['local', 'cloud'])),
       profile: optional.string,
       runtime_revision: optional.string,
-    }),
-  ),
-  recovery: Type.Optional(
-    Type.Object({
-      pending: Type.Boolean(),
-      action: Type.Optional(Type.Enum(['retry', 'retry_local'])),
-      reason: RecoveryReason,
-      worker_id: optional.string,
     }),
   ),
   progress: Type.Optional(GenerationProgress),
@@ -100,7 +86,7 @@ export type JobsPage = Static<typeof JobsPage>;
 /** POST `/jobs/:id/repeat`. Submission checks the request itself, as for POST `/jobs`. */
 export const RepeatBody = Closed({ request: Type.Unknown() });
 export type RepeatBody = Static<typeof RepeatBody>;
-/** POST `/jobs` and `/jobs/:id/repeat`. `/jobs/:id/continue` returns only `jobs`. */
+/** POST `/jobs` and `/jobs/:id/repeat`. */
 export const Submission = Type.Object({
   submission_id: Type.String(),
   jobs: Type.Array(JobRecord),

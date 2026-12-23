@@ -202,8 +202,8 @@ test('shows each phase once in portrait tiles', async ({ page, seed, isMobile })
   expect(await clock.evaluate(size)).toEqual(await tile.locator('svg').evaluate(size));
   scenario.phase = { phase: 'loading' };
   const status = card.getByRole('status');
-  await expect(status).toHaveText('Loading models');
-  await expect(card.getByText('Loading models', { exact: true })).toHaveCount(1);
+  await expect(status).toHaveText('Preparing');
+  await expect(card.getByText('Preparing', { exact: true })).toHaveCount(1);
   const fits = () =>
     tile.evaluate(
       (button) =>
@@ -219,5 +219,36 @@ test('shows each phase once in portrait tiles', async ({ page, seed, isMobile })
   await expect(card.locator('header')).not.toContainText(/Running|Generating|%/);
   expect(await fits()).toBe(true);
   scenario.phase = { phase: 'finishing' };
-  await expect(card.getByText('Finishing', { exact: true })).toHaveCount(1);
+  await expect(card.getByText('Saving', { exact: true })).toHaveCount(1);
+});
+
+test('Retry keeps the same job and seed from chat and cancelled output details', async ({
+  page,
+  seed,
+}) => {
+  await seed.rent('image');
+  await expectWorkerStatus(page, '1 ready');
+  seed.gpu.scenario.generation = 'failure';
+  seed.chat.say(request('A lake'));
+  await page.goto('/chat');
+  await send(page, 'Create a lake');
+  const card = cards(page);
+  await card.getByRole('button', { name: 'Approve' }).click();
+  await expect(card).toContainText('Generation failed before the output was ready.');
+  const url = '/api/v1/chats/' + new URL(page.url()).searchParams.get('chat');
+  const [original] = (await seed.api<ChatDetails>('GET', url)).jobs;
+  if (!original) throw Error('Missing job');
+  seed.gpu.scenario.generation = 'hold';
+  await card.getByRole('button', { name: 'Retry' }).click();
+  await expect(card.getByRole('button', { name: 'Running' })).toBeVisible();
+  await card.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await card.getByRole('button', { name: 'Cancelled', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Text to image' });
+  await expect(dialog.getByRole('button', { name: 'Edit request' })).toBeVisible();
+  seed.gpu.scenario.generation = 'ok';
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Completed' })).toBeVisible({ timeout: 15000 });
+  expect((await seed.api<ChatDetails>('GET', url)).jobs).toMatchObject([
+    { id: original.id, seed: original.seed, state: 'completed', retries_left: 3 },
+  ]);
 });

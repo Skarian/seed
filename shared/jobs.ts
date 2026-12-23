@@ -1,31 +1,47 @@
-import type { JobRecord, JobState } from './contracts/jobs.js';
-const shownStates: Partial<Record<JobState, string>> = {
-  needs_attention: 'unknown',
-  uploading: 'starting',
-  submitting: 'starting',
-  copying: 'saving',
-  cancel_requested: 'cancelling',
-};
-export function jobState(job: JobRecord) {
-  if (job.state === 'completed') return 'completed';
-  return job.recovery_blocked ? 'failed' : (shownStates[job.state] ?? job.state);
-}
+import type { JobRecord } from './contracts/jobs.js';
 export const jobStateLabels: Record<string, string> = {
   queued: 'Queued',
-  starting: 'Starting',
   running: 'Running',
-  saving: 'Saving',
-  cancelling: 'Cancelling',
-  completed: 'Complete',
+  completed: 'Completed',
   failed: 'Failed',
-  blocked: 'Needs attention',
-  unknown: 'Needs attention',
   cancelled: 'Cancelled',
 };
-export const jobActive = (j: JobRecord) =>
-  !['completed', 'failed', 'cancelled', 'unknown', 'blocked'].includes(jobState(j));
-export const jobNeedsAttention = (job: JobRecord) =>
-  ['failed', 'blocked', 'unknown'].includes(jobState(job));
+export const jobActive = (j: Pick<JobRecord, 'state'>) =>
+  j.state === 'queued' || j.state === 'running';
+export const jobFailed = (j: Pick<JobRecord, 'state'>) => j.state === 'failed';
+
+const causes: Record<string, string> = {
+  out_of_memory: 'The GPU ran out of memory.',
+  seed_stopped: 'Seed stopped before generation finished.',
+  engine_stopped: 'The engine stopped before generation finished.',
+  engine_unavailable: 'Seed couldn’t reach the engine.',
+  submit_failed: 'Seed couldn’t send the request to the GPU.',
+  receipt_failed: 'Seed couldn’t confirm the result.',
+  probe_failed: 'Seed couldn’t check the progress.',
+  upload_failed: 'Seed couldn’t upload the inputs.',
+  storage: 'There wasn’t enough disk space.',
+  output_missing: 'Seed couldn’t find the output.',
+  output_invalid: 'Seed couldn’t verify the output.',
+  save_timeout: 'Saving the output took too long.',
+};
+export function jobReason(
+  job: Pick<JobRecord, 'state' | 'waiting_reason' | 'failure' | 'retries_left'>,
+) {
+  if (jobActive(job)) return job.waiting_reason;
+  if (!jobFailed(job)) return undefined;
+  const { code = '', message = '' } = job.failure ?? {};
+  const exhausted = job.retries_left === 0;
+  let cause = Object.hasOwn(causes, code)
+    ? causes[code]
+    : 'Generation failed before the output was ready.';
+  if (code === 'engine_crashed')
+    cause = exhausted ? 'The engine kept crashing.' : 'The engine crashed.';
+  if (code === 'rejected')
+    cause = /adapter|lora/i.test(message)
+      ? 'A selected LoRA was unavailable.'
+      : 'The GPU couldn’t use these settings.';
+  return exhausted ? 'Stopped after 4 tries. ' + cause : cause;
+}
 export function groupJobs(jobs: JobRecord[]) {
   const groups = new Map<string, JobRecord[]>();
   for (const job of jobs) {

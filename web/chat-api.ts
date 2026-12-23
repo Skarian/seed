@@ -28,7 +28,7 @@ import { useStore } from './store.js';
 const encode = encodeURIComponent;
 const chatKeys = {
   list: (mode: Mode) => ['chats', mode],
-  chat: (id: string) => ['chat', id],
+  chat: (id: string) => [...keys.chat, id],
   config: ['chat-config'],
 };
 const fields: Array<keyof ChatDetails> = ['id', 'version', 'messages', 'groups'];
@@ -218,15 +218,13 @@ export function useChatActions() {
       const latestRevision = group?.cards.find((item) => item.id === cardId)?.revisions.at(-1);
       if (approved && latestRevision?.decision === 'approved')
         offerWorkers(client, latestRevision.request);
-      jobsChanged(client);
+      void jobsChanged(client);
       return chat;
     },
     revise: (id: string, cardId: string, revision: number, request: object) =>
       post(client, card(id, cardId, 'revise'), { revision, request }),
     restore: (id: string, cardId: string, revision: number, request: object) =>
       post(client, card(id, cardId, 'restore'), { revision, request }),
-    retry: (id: string, cardId: string, revision: number) =>
-      post(client, card(id, cardId, 'repeat'), { revision, fresh: false, failed_only: true }),
     branch: (jobIds: string[], fresh: boolean) => {
       const [first = ''] = jobIds;
       const body = { fresh, job_ids: jobIds, draft: true };

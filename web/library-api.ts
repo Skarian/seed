@@ -251,7 +251,7 @@ export function useDeleteSelection() {
       await editLibrary(client, deleted, () => false);
       void client.invalidateQueries({ queryKey: keys.collections });
       void client.invalidateQueries({ queryKey: ['asset'] });
-      jobsChanged(client);
+      void jobsChanged(client);
       const message = 'Deleted ' + plural(count, 'item');
       const prefix = count ? message + '. ' : '';
       const skipped = failed.length + inUse.length;
@@ -273,7 +273,7 @@ export function useDeleteAsset() {
     onSuccess: async (_, id) => {
       await editLibrary(client, id, () => false);
       void client.invalidateQueries({ queryKey: keys.collections });
-      jobsChanged(client);
+      void jobsChanged(client);
     },
   });
 }

@@ -10,16 +10,16 @@ import {
 import type { JobRecord } from '../shared/contracts/jobs.js';
 import type { LoraImportActivity } from '../shared/contracts/loras.js';
 import type { PoolWorker } from '../shared/contracts/pool.js';
-import { groupJobs, jobActive, jobStateLabels } from '../shared/jobs.js';
+import { groupJobs, jobActive, jobFailed, jobReason, jobStateLabels } from '../shared/jobs.js';
 import { loraWorkflowLabels } from '../shared/loras.js';
 import { workerClassLabels } from '../shared/pool.js';
 import { isRejectedLaunch, workerStatusLabel } from '../shared/worker-outcome.js';
 import type { Mode } from '../shared/contracts/common.js';
 import { useActivity, useClearActivity, useJobAction, usePool } from './api.js';
 import { money, providerName, spend, workflowNames } from './format.js';
-import { JobDetails, RelativeTime, canCancelJob } from './job-details.js';
-import { OutputTile, ProgressText, requestJobState } from './jobs.js';
-import { jobIssues } from './results.js';
+import { JobDetails, RelativeTime } from './job-details.js';
+import { OutputTile, requestJobState } from './jobs.js';
+import { progressLabel } from '../shared/generation-progress.js';
 import { Dialog } from './overlays.js';
 import { OutputPreview } from './preview.js';
 import { useMode, useStore } from './store.js';
@@ -130,6 +130,7 @@ function Row(props: {
   title: string;
   status: React.ReactNode;
   detail: string;
+  reason?: string;
   created: string;
   onOpen: () => void;
   children?: React.ReactNode;
@@ -148,8 +149,9 @@ function Row(props: {
         <span className={cx('truncate text-sm text-muted', !!props.children && 'pr-28')}>
           {props.detail}
         </span>
-        <span className="text-xs text-subtle">
+        <span className={cx('text-xs text-subtle', !!props.children && 'pr-28')}>
           <RelativeTime iso={props.created} />
+          {props.reason && ' · ' + props.reason.replace(/\.$/, '')}
         </span>
       </button>
       {props.children}
@@ -169,18 +171,20 @@ function GenerationRow(props: {
   if (!first) return null;
   const active = group.filter(jobActive);
   const saved = group.filter((job) => requestJobState(job) === 'completed');
-  const { first: issue, failed } = jobIssues(group);
-  const lead = active.find((job) => job.progress) ?? active[0];
+  const failed = group.filter(jobFailed);
+  const lead = active.find((job) => job.state === 'running') ?? active[0];
   const [preview] = saved;
-  const selected = issue ?? lead ?? first;
-  const cancellable = group.filter(canCancelJob);
-  const cancel = () => cancellable.forEach((job) => props.cancel(job.id));
-  const pending = cancellable.some((job) => job.id === props.cancelling);
+  const selected = failed[0] ?? lead ?? first;
+  const cancel = () => active.forEach((job) => props.cancel(job.id));
+  const pending = active.some((job) => job.id === props.cancelling);
   let status: React.ReactNode;
-  if (failed) status = <span className="text-danger">{failed} failed</span>;
-  else if (issue) status = <span className="text-warn">Needs attention</span>;
-  else if (lead)
-    status = lead.progress ? <ProgressText job={lead} /> : jobStateLabels[requestJobState(lead)];
+  if (failed.length)
+    status = (
+      <span className="text-danger">
+        {group.length === 1 ? 'Failed' : failed.length + ' failed'}
+      </span>
+    );
+  else if (lead) status = lead.progress ? progressLabel(lead.progress) : jobStateLabels[lead.state];
   else if (!preview)
     status = group.some((job) => job.state === 'completed') ? 'Output deleted' : 'Cancelled';
   if (preview)
@@ -195,11 +199,12 @@ function GenerationRow(props: {
       <Row
         title={workflowNames[first.request.workflow]}
         created={first.created_at}
+        reason={jobReason(selected)}
         detail={displayPrompt(first.request.prompt)}
         onOpen={() => setDetail(selected.id)}
         status={status}
       >
-        {(preview || cancellable.length > 0) && (
+        {(preview || active.length > 0) && (
           <div className="absolute bottom-1 right-2 flex items-center gap-2">
             {preview && (
               <OutputTile
@@ -208,7 +213,7 @@ function GenerationRow(props: {
                 onSelect={() => setViewing(preview.outputs[0])}
               />
             )}
-            {cancellable.length > 0 && (
+            {active.length > 0 && (
               <Button size="sm" variant="ghost" disabled={pending} onClick={cancel}>
                 Cancel
               </Button>

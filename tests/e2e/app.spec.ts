@@ -93,7 +93,7 @@ test('a request in progress survives a restart of Seed', async ({ page, seed }) 
 
   await clickInSidebar(page, /^Activity/);
   const row = page.getByRole('article').filter({ hasText: 'Text to image' });
-  await expect(row).toContainText('Generating · 42%');
+  await expect(row).toContainText('Generating 42%');
   await expect(row).not.toContainText('in progress');
   await seed.restart();
   seed.gpu.scenario.generation = 'ok';
@@ -189,13 +189,20 @@ test('Activity keeps both outcomes when one output fails', async ({ page, seed }
     state: 'failed',
     outputs: [],
     error: 'Out of memory',
+    failure: { code: 'out_of_memory', message: 'Out of memory' },
   };
   await page.route('**/api/v1/jobs?mode=*', (r) =>
     r.fulfill({ json: { items: [saved, failed], next_cursor: null } }),
   );
   await clickInSidebar(page, /^Activity/);
-  await page.getByRole('button', { name: /1 saved · 1 failed/ }).click();
+  const row = page.getByRole('button', { name: /1 saved · 1 failed/ });
+  await expect(row).toContainText('The GPU ran out of memory');
+  await row.click();
   await expect(
-    page.getByText('Out of memory', { exact: true }).filter({ visible: true }),
+    page.getByText('The GPU ran out of memory.', { exact: true }).filter({ visible: true }),
   ).toBeVisible();
+  const details = page.getByRole('dialog', { name: 'Text to image' });
+  await expect(details.getByRole('button', { name: 'Retry' })).toHaveCount(1);
+  await details.getByText('Error details').click();
+  await expect(details).toContainText('out_of_memory');
 });

@@ -1,66 +1,16 @@
 import React, { useState } from 'react';
 import type { JobRecord } from '../shared/contracts/jobs.js';
-import { jobActive, jobState, jobStateLabels } from '../shared/jobs.js';
+import { jobActive, jobReason, jobStateLabels } from '../shared/jobs.js';
+import { progressLabel } from '../shared/generation-progress.js';
 import { isVideoWorkflow } from '../shared/workflows.js';
-import { useJobAction, useRecoverJob } from './api.js';
+import { useJobAction } from './api.js';
 import { elapsed, workflowNames } from './format.js';
 import { Dialog } from './overlays.js';
 import { content, thumbnail } from './media-files.js';
 import { OutputPreview } from './preview.js';
 import { useStore } from './store.js';
 import { Button, Disclosure, Notice, useNow } from './ui.js';
-import {
-  requestJobState,
-  jobText,
-  BranchMenu,
-  OutputTile,
-  ProgressText,
-  RequestSummary,
-  branchJobs,
-} from './jobs.js';
-
-function unknownText(job: JobRecord) {
-  const recovery = job.recovery;
-  if (!recovery) return 'The worker hasn’t confirmed whether it received this request.';
-  if (recovery.action === 'retry_local')
-    return 'The local engine was interrupted. Retry on This PC checks saved output before starting a new attempt.';
-  if (recovery.action === 'retry' || recovery.pending)
-    return 'Seed couldn’t confirm this request. Retry checks with the worker before sending it again.';
-  const reasons: Partial<Record<typeof recovery.reason, string>> = {
-    worker_unavailable:
-      'The original worker is unavailable. View its status to check the connection.',
-    local_preparation_failed:
-      'A selected LoRA could not be prepared. Open This PC and retry the download.',
-    local_stop_pending:
-      'This PC is confirming that the previous engine has stopped. The request is retained.',
-    submission_unavailable:
-      'The saved submission is incomplete. Seed cannot safely retry this request.',
-    engine_interrupted:
-      'The worker accepted this request before its engine was interrupted. Seed cannot safely start it again.',
-    cancelled: 'Cancellation has been requested for this output.',
-  };
-  return reasons[recovery.reason] ?? 'Seed still cannot confirm this request.';
-}
-export function explanation(job: JobRecord, state: string) {
-  const media = isVideoWorkflow(job.request.workflow) ? 'video' : 'image';
-  const reason = job.error
-    ?.trim()
-    .split(/\n|(?<=\.)\s+/)[0]
-    ?.trim();
-  const texts: Record<string, string> = {
-    blocked: reason || job.waiting_reason || `No compatible ${media} worker is ready.`,
-    unknown: unknownText(job),
-    failed: job.recovery_blocked
-      ? 'This output is already generated. Fix the connection or storage issue, then retry saving. This does not generate again.'
-      : reason || 'The worker didn’t return an output.',
-    queued: job.waiting_reason ?? `Waiting for a compatible ${media} worker.`,
-    saving: 'Saving the output to Library.',
-    cancelled: 'This output was cancelled.',
-    starting: 'Sending to the worker.',
-    cancelling: 'Cancellation requested. The worker remains rented until you quit it.',
-  };
-  return texts[state] ?? 'Waiting for the worker to report progress.';
-}
+import { requestJobState, jobText, BranchMenu, OutputTile, RequestSummary } from './jobs.js';
 
 /** Every output of one submission, with the request and what can be done about each output. */
 export function JobDetails(props: { jobs: JobRecord[]; initial?: string; onClose: () => void }) {
@@ -155,42 +105,6 @@ function Technical({ job }: { job: JobRecord }) {
   );
 }
 
-type OutputButton = { label: string; onClick: () => void; tone?: 'primary' | 'ghost' };
-type Handlers = {
-  run: (action: 'cancel' | 'continue' | 'retry-save') => void;
-  recover: () => void;
-  retry: () => void;
-  viewWorker: (id: string) => void;
-  openWorkers: () => void;
-};
-export function outputButtons(job: JobRecord, state: string, checking: boolean, on: Handlers) {
-  const buttons: OutputButton[] = [];
-  const primary = 'primary' as const;
-  if (state === 'failed' && !job.recovery_blocked)
-    buttons.push({ label: 'Retry', tone: primary, onClick: on.retry });
-  if (job.recovery_blocked)
-    buttons.push({ label: 'Retry saving', tone: primary, onClick: () => on.run('retry-save') });
-  if (state === 'blocked') {
-    buttons.push({ label: 'Continue request', tone: primary, onClick: () => on.run('continue') });
-    buttons.push({ label: 'View workers', onClick: on.openWorkers });
-  }
-  const recovering = state === 'unknown' || checking;
-  const recovery = job.recovery;
-  if (recovering && recovery?.action && !checking)
-    buttons.push({
-      label: recovery.action === 'retry_local' ? 'Retry on This PC' : 'Retry',
-      tone: primary,
-      onClick: on.recover,
-    });
-  const workerId = recovery?.worker_id ?? job.worker?.id;
-  if (recovering && workerId)
-    buttons.push({ label: 'View worker', onClick: () => on.viewWorker(workerId) });
-  if (state === 'queued') buttons.push({ label: 'Open workers', onClick: on.openWorkers });
-  if (canCancelJob(job))
-    buttons.push({ label: 'Cancel', tone: 'ghost', onClick: () => on.run('cancel') });
-  return buttons;
-}
-
 function OutputMedia({ job, jobs }: { job: JobRecord; jobs: JobRecord[] }) {
   const [viewing, setViewing] = useState(false);
   const asset = job.outputs[0];
@@ -240,84 +154,68 @@ function Copy({ text, label }: { text: string; label: string }) {
   );
 }
 
-/** The accepted recovery stays shown until a poll catches up, so Retry never flashes back. */
-function useRecovery(job: JobRecord) {
-  const recover = useRecoverJob();
-  const held =
-    recover.data?.id === job.id && recover.data.updated_at >= job.updated_at ? recover.data : null;
-  const checking = recover.isPending || !!job.recovery?.pending || !!held?.recovery?.pending;
-  return { recover, checking };
-}
-
 function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () => void }) {
   const { job, jobs, onClose } = props;
-  const state = jobState(job);
-  const action = useJobAction();
-  const { recover, checking } = useRecovery(job);
+  const { state, failure } = job;
+  const { mutate, isPending: pending, error } = useJobAction();
   const openWorkers = useStore((store) => store.openWorkers);
-  const pending = action.isPending || recover.isPending;
-  const error = action.error ?? recover.error;
-  const buttons = outputButtons(job, state, checking, {
-    run: (name) => action.mutate({ id: job.id, action: name }),
-    recover: () => recover.mutate(job.id),
-    retry: () => {
-      onClose();
-      branchJobs([job], false, job.source?.chat_id ? 'chat' : 'generate');
-    },
-    viewWorker: (id) => {
-      onClose();
-      openWorkers(undefined, id);
-    },
-    openWorkers: () => {
-      onClose();
-      openWorkers(
-        state === 'blocked' ? undefined : isVideoWorkflow(job.request.workflow) ? 'video' : 'image',
-      );
-    },
-  });
+  const reason = jobReason(job);
+  const technical = failure ? failure.code + '\n' + failure.message : job.error;
   const label = requestJobState(job);
-  const actions = (buttons.length > 0 || checking) && (
-    <div className="flex flex-wrap gap-2">
-      {checking && job.recovery && (
-        <Button size="sm" variant="primary" disabled>
-          Checking worker…
-        </Button>
-      )}
-      {buttons.map((button) => (
-        <Button
-          key={button.label}
-          size="sm"
-          variant={button.tone ?? 'secondary'}
-          disabled={pending && button.label !== 'View worker'}
-          onClick={button.onClick}
-        >
-          {button.label}
-        </Button>
-      ))}
-    </div>
+  const retry = (
+    <Button
+      size="sm"
+      variant={state === 'failed' ? 'primary' : 'secondary'}
+      disabled={pending}
+      onClick={() => mutate({ id: job.id, action: 'retry' })}
+    >
+      Retry
+    </Button>
   );
-  const progress = job.progress && jobActive(job);
-  const heading = <span className={jobText[label]}>{jobStateLabels[label]}</span>;
   return (
     <div
-      aria-busy={checking}
+      aria-busy={pending}
       className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-line p-4"
     >
       {label !== 'missing' && (
-        <h4 className="font-semibold">{progress ? <ProgressText job={job} /> : heading}</h4>
+        <h4 className={`font-semibold ${jobText[label] ?? ''}`}>
+          {job.progress && state === 'running'
+            ? progressLabel(job.progress)
+            : jobStateLabels[label]}
+        </h4>
       )}
-      {state === 'completed' ? (
-        <OutputMedia job={job} jobs={jobs} />
-      ) : (
-        !progress && <p className="text-sm wrap-anywhere">{explanation(job, state)}</p>
+      {state === 'completed' && <OutputMedia job={job} jobs={jobs} />}
+      {reason && <p className="text-sm wrap-anywhere">{reason}</p>}
+      {jobActive(job) && (
+        <div className="flex flex-wrap gap-2">
+          {state === 'queued' && (
+            <Button
+              size="sm"
+              onClick={() => {
+                onClose();
+                openWorkers(isVideoWorkflow(job.request.workflow) ? 'video' : 'image');
+              }}
+            >
+              Open workers
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={pending}
+            onClick={() => mutate({ id: job.id, action: 'cancel' })}
+          >
+            Cancel
+          </Button>
+        </div>
       )}
-      {actions}
-      {job.error && ['failed', 'unknown', 'blocked'].includes(state) && (
+      {state === 'failed' && <div>{retry}</div>}
+      {state === 'failed' && technical && (
         <Disclosure summary="Error details" className="min-w-0">
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-sunken p-2.5 font-mono text-xs">
-            {job.error}
+            {technical}
           </pre>
-          <Copy text={job.error} label="Copy error" />
+          <Copy text={technical} label="Copy error" />
         </Disclosure>
       )}
       {error && <Notice tone="danger">{error.message}</Notice>}
@@ -327,15 +225,18 @@ function SelectedOutput(props: { job: JobRecord; jobs: JobRecord[]; onClose: () 
           <RelativeTime iso={job.metrics?.terminal_at ?? job.updated_at} />
         </span>
         {['completed', 'cancelled'].includes(state) && (
-          <BranchMenu
-            align="end"
-            jobs={[job]}
-            disabled={pending}
-            close={(branch) => {
-              onClose();
-              branch();
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {state === 'cancelled' && retry}
+            <BranchMenu
+              align="end"
+              jobs={[job]}
+              disabled={pending}
+              close={(branch) => {
+                onClose();
+                branch();
+              }}
+            />
+          </div>
         )}
       </div>
     </div>
@@ -351,7 +252,3 @@ export function RelativeTime({ iso }: { iso: string }) {
     </time>
   );
 }
-export const canCancelJob = (job: JobRecord) =>
-  job.state !== 'cancel_requested' &&
-  job.recovery?.reason !== 'cancelled' &&
-  (jobActive(job) || job.state === 'blocked' || job.state === 'needs_attention');

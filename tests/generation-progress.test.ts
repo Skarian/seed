@@ -5,7 +5,6 @@ import path from 'node:path';
 import {
   enginePhase,
   projectedPercent,
-  nextProgress,
   nextSample,
   progressLabel,
   workerPhaseLabel,
@@ -48,38 +47,15 @@ it('moves smoothly for one poll, holds an overestimate, and waits for confirmed 
   expect(projectedPercent(100, 0, 0, 99)).toBe(100);
 });
 
-it('shows four plain steps, with a percent while generating and elapsed time otherwise', () => {
-  const start = new Date('2026-11-02T10:00:00Z'),
-    at = (s: number) => start.getTime() + s * 1000;
-  expect(
-    progressLabel(nextProgress(undefined, 'starting', undefined, start), 'text-to-video', at(0)),
-  ).toBe('Starting engine…');
-  const loading = nextProgress(undefined, 'loading', undefined, start);
-  expect(progressLabel(loading, 'text-to-video', at(0))).toBe('Loading models…');
-  expect(
-    progressLabel(
-      nextProgress(loading, 'loading', undefined, new Date(at(18))),
-      'text-to-video',
-      at(18),
-    ),
-  ).toBe('Loading models · 18s');
-  expect(progressLabel(loading, 'text-to-video', at(75))).toBe('Loading models · 1m 15s');
-  expect(
-    progressLabel(nextProgress(loading, 'generating', 42, new Date(at(80))), 'text-to-video'),
-  ).toBe('Generating · 42%');
-  expect(progressLabel(nextProgress(loading, 'generating', 7, start), 'image-to-image')).toBe(
-    'Editing · 7%',
+it('shows three job phases and identifies LoRA preparation', () => {
+  const since = new Date().toISOString();
+  expect(progressLabel({ phase: 'starting', since })).toBe('Preparing');
+  expect(progressLabel({ phase: 'starting', since, preparing_loras: true })).toBe(
+    'Preparing LoRAs',
   );
-  expect(
-    progressLabel(nextProgress(undefined, 'finishing', undefined, start), 'text-to-image', at(3)),
-  ).toBe('Finishing · 3s');
-  expect(
-    progressLabel(
-      { ...nextProgress(undefined, 'starting', undefined, start), preparing_loras: true },
-      'text-to-video',
-      at(5),
-    ),
-  ).toBe('Preparing LoRAs · 5s');
+  expect(progressLabel({ phase: 'loading', since })).toBe('Preparing');
+  expect(progressLabel({ phase: 'generating', since, percent: 42 })).toBe('Generating 42%');
+  expect(progressLabel({ phase: 'finishing', since })).toBe('Saving');
   expect(workerPhaseLabel({ phase: 'generating', percent: 5 })).toBe('Generating · 5%');
   expect(workerPhaseLabel({ phase: 'finishing' })).toBe('Finishing');
 });
