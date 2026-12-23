@@ -5,7 +5,7 @@ import type { ChatDetails } from '../../shared/contracts/chat.js';
 import type { JobRecord } from '../../shared/contracts/jobs.js';
 import { encodeFixture, fixtureMedia } from './support/fixture-media.js';
 import { test, expect } from './support/seed.js';
-import { clickInSidebar, gate, prompt, send, sidebar } from './support/ui.js';
+import { clickInSidebar, gate, prompt, send, stopReply, sidebar } from './support/ui.js';
 
 const now = '2026-06-10T12:00:00Z';
 const shot = 'The camera tracks along the empty platform as the last carriage slips out of frame.';
@@ -150,7 +150,7 @@ test('pending messages after Stop', async ({ page, seed, isMobile }) => {
   await send(page, 'Add a wooden canoe near the shore.');
   await send(page, 'Keep the water still.');
   await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(2);
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await stopReply(page);
   await expect(page.getByRole('group', { name: 'Queued message 2 of 2, not sent' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume' })).toBeEnabled();
   await captureChat(page, 'pending');

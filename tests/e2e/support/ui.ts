@@ -155,6 +155,11 @@ export function gate() {
   return { wait, release };
 }
 
+export async function stopReply(page: Page) {
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
+}
+
 /** Sends a chat message. The assistant picks the workflow unless a slash command names one. */
 export async function send(page: Page, text = '', workflow?: string) {
   const composer = page.getByRole('combobox', { name: 'Chat message' });

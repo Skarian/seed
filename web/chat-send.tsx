@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { isOpen, type ChatDetails, type QueueEdit } from '../shared/contracts/chat.js';
 import { ApiError, errorText } from './api.js';
-import { useChatActions } from './chat-api.js';
+import { useChatActions, type useConnection } from './chat-api.js';
 import { requestToken } from './chat-cards.js';
 import type { Branch } from './chat-request.js';
 import { mentionPattern, workflowIn } from './chat-timeline.js';
 import type { Inputs } from './input-panel.js';
 import { useMode } from './store.js';
-import { toast } from './ui.js';
+import { Confirm } from './overlays.js';
+import { Button, IconButton, Spinner, icons, toast } from './ui.js';
 
 // Chat's sending and scrolling: posting a message with everything attached to it, and keeping
 // the newest content in view.
@@ -153,6 +154,7 @@ export function useSend(
   }
   return {
     ...send,
+    replyId: thinking ? chat.messages.at(-1)?.id : undefined,
     stop: thinking && empty && !editing ? stop : undefined,
     stopping,
     label: editing ? 'Update' : resume ? 'Resume' : thinking ? 'Steer' : 'Send',
@@ -160,4 +162,67 @@ export function useSend(
     busy: send.state === 'uploading' || send.state === 'sending',
     submit,
   } as const;
+}
+
+/** Where the message stands, and Stop, Reconnect or Send. */
+export function Actions(props: {
+  connection: ReturnType<typeof useConnection>;
+  send: ReturnType<typeof useSend>;
+  error?: string;
+  ready: boolean;
+  children: React.ReactNode;
+}) {
+  const { connection, send } = props;
+  const { stopping, stop, label } = send;
+  const [confirming, setConfirming] = useState<string>();
+  const glyph = { Update: icons.check, Resume: icons.play, Steer: icons.steer, Send: icons.send };
+  const circle =
+    'size-9! rounded-full! transition-transform! enabled:hover:scale-105 border-transparent bg-clip-padding pointer-coarse:-m-1 pointer-coarse:border-4 [&_svg]:size-5';
+  const lost = connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed';
+  const progress = send.state === 'uploading' ? 'Uploading…' : 'Sending…';
+  const note = connection.state !== 'online' ? lost : send.busy && progress;
+  return (
+    <div className="flex items-center gap-2 pb-2 pl-12 pr-2">
+      <span role="status" className="min-w-0 flex-1 truncate text-sm text-danger">
+        {note ? (
+          <span className="text-muted">{note}</span>
+        ) : (
+          props.error && `Couldn’t send. ${props.error}`
+        )}
+      </span>
+      {props.children}
+      {confirming && confirming === send.replyId && stop && !stopping && (
+        <Confirm
+          title="Stop this reply?"
+          description="The agent will stop writing. You can still review existing requests."
+          action="Stop"
+          onConfirm={stop}
+          onClose={() => setConfirming(undefined)}
+        />
+      )}
+      {(stop || stopping) && !send.busy ? (
+        <IconButton
+          label={stopping ? 'Stopping…' : 'Stop'}
+          disabled={stopping}
+          className={circle}
+          variant="danger"
+          onClick={() => setConfirming(send.replyId)}
+        >
+          {stopping ? <Spinner /> : icons.stop}
+        </IconButton>
+      ) : connection.state === 'offline' ? (
+        <Button onClick={connection.reconnect}>Reconnect</Button>
+      ) : (
+        <IconButton
+          label={send.busy ? progress : label}
+          type="submit"
+          variant="primary"
+          disabled={!props.ready}
+          className={circle + ' disabled:bg-fg/12! disabled:text-muted!'}
+        >
+          {send.busy ? <Spinner /> : glyph[label]}
+        </IconButton>
+      )}
+    </div>
+  );
 }

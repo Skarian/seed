@@ -20,7 +20,7 @@ import {
   useBranchDraft,
 } from './chat-request.js';
 import { Attachments, useMentions } from './chat-inputs.js';
-import { useFollow, useSend } from './chat-send.js';
+import { Actions, useFollow, useSend } from './chat-send.js';
 import { AssetPreview, Timeline, commandName, tokens } from './chat-timeline.js';
 import { Composer, type Choice, type ComposerHandle } from './composer.js';
 import { workflowNames } from './format.js';
@@ -28,7 +28,7 @@ import { useInputs } from './input-panel.js';
 import { ReviewDialog } from './review.js';
 import { navigate, useSearch } from './router.js';
 import { useMode, useStore } from './store.js';
-import { Button, IconButton, Notice, Spinner, icons, toast } from './ui.js';
+import { Button, Notice, Spinner, toast } from './ui.js';
 
 // Chat: talk through what to make; the assistant prepares requests and nothing runs until
 // they are approved. The view is keyed by chat, so switching chats starts clean.
@@ -355,59 +355,6 @@ function ComposerBar(props: BarProps) {
           </Button>
         </Actions>
       </form>
-    </div>
-  );
-}
-
-/** Where the message stands, and Stop, Reconnect or Send. */
-function Actions(props: {
-  connection: BarProps['connection'];
-  send: ReturnType<typeof useSend>;
-  error?: string;
-  ready: boolean;
-  children: React.ReactNode;
-}) {
-  const { connection, send } = props;
-  const { stopping, stop, label } = send;
-  const glyph = { Update: icons.check, Resume: icons.play, Steer: icons.steer, Send: icons.send };
-  const circle =
-    'size-9! rounded-full! transition-transform! enabled:hover:scale-105 border-transparent bg-clip-padding pointer-coarse:-m-1 pointer-coarse:border-4 [&_svg]:size-5';
-  const lost = connection.state === 'reconnecting' ? '⟳ Reconnecting…' : '● Can’t reach Seed';
-  const progress = send.state === 'uploading' ? 'Uploading…' : 'Sending…';
-  const note = connection.state !== 'online' ? lost : send.busy && progress;
-  return (
-    <div className="flex items-center gap-2 pb-2 pl-12 pr-2">
-      <span role="status" className="min-w-0 flex-1 truncate text-sm text-danger">
-        {note ? (
-          <span className="text-muted">{note}</span>
-        ) : (
-          props.error && `Couldn’t send. ${props.error}`
-        )}
-      </span>
-      {props.children}
-      {(stop || stopping) && !send.busy ? (
-        <IconButton
-          label={stopping ? 'Stopping…' : 'Stop'}
-          disabled={stopping}
-          className={circle}
-          variant="danger"
-          onClick={() => void stop?.()}
-        >
-          {stopping ? <Spinner /> : icons.stop}
-        </IconButton>
-      ) : connection.state === 'offline' ? (
-        <Button onClick={connection.reconnect}>Reconnect</Button>
-      ) : (
-        <IconButton
-          label={send.busy ? progress : label}
-          type="submit"
-          variant="primary"
-          disabled={!props.ready}
-          className={circle + ' disabled:bg-fg/12! disabled:text-muted!'}
-        >
-          {send.busy ? <Spinner /> : glyph[label]}
-        </IconButton>
-      )}
     </div>
   );
 }

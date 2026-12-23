@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import type { ChatDetails } from '../../shared/contracts/chat.js';
 import { test, expect } from './support/seed.js';
-import { expectWorkerStatus, send } from './support/ui.js';
+import { expectWorkerStatus, gate, send, stopReply } from './support/ui.js';
 
 // Deciding on the requests the assistant prepares: several at once, starting them with or
 // without GPU workers, a start that fails, and reads that arrive after a newer decision.
@@ -48,6 +48,26 @@ async function expectSteady(shown: Locator, gone: Locator) {
   }
 }
 
+test('Cancel keeps the reply running until it finishes', async ({ page, seed }) => {
+  const turn = gate();
+  seed.chat.say({ text: 'Finished reply', wait: turn.wait });
+  await page.goto('/chat');
+  await send(page, 'Think about a lake');
+  const stop = page.getByRole('button', { name: 'Stop', exact: true });
+  const dialog = page.getByRole('alertdialog', { name: 'Stop this reply?' });
+  try {
+    await stop.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await stop.click();
+    await expect(dialog).toBeVisible();
+  } finally {
+    turn.release();
+  }
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Finished reply')).toBeVisible();
+});
+
 test('feedback holds only that request until the reply ends', async ({ page, seed }) => {
   seed.chat.say(request('Lake'), request('Forest'), { text: 'Two scenes.' }, 'until stopped');
   await page.goto('/chat');
@@ -72,7 +92,7 @@ test('feedback holds only that request until the reply ends', async ({ page, see
   await forest.getByRole('button', { name: 'Approve', exact: true }).click();
   await page.getByRole('button', { name: 'Close GPU workers' }).click();
   await expect(lake.getByText('Revising')).toBeVisible();
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await stopReply(page);
   await lake.getByRole('button', { name: 'Deny' }).click();
   await expect(lake.getByText('Denied')).toBeVisible();
 });
