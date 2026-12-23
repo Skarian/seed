@@ -89,7 +89,7 @@ function update(quality: boolean) {
   if (live.active) live.sync();
   else drawCast(app, asset, stage, quality);
   for (const [i, { value }] of stage.wear.entries()) {
-    const { shape } = (i && s.partner) || s;
+    const { shape } = live.active ? live : (i && s.partner) || s;
     value.set(Number(s.wear && shape.gender >= 0.4), Number(s.wear));
   }
   stage.renderer.toneMappingExposure = s.exposure;
@@ -116,7 +116,8 @@ function refresh(fit = false) {
   cancelAnimationFrame(frame);
   frame = 0;
   update(true);
-  if (fit && !app.state.lock) stage.frame();
+  if (fit && live.active) live.fit();
+  else if (fit && !app.state.lock) stage.frame();
   draw();
   panel(app.state, app.rig, stage);
   if (example === 'lineup') study.studyPicker(app, asset, stage);

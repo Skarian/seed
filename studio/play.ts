@@ -29,7 +29,8 @@ export function player(asset: Asset, stage: View, app: App, leave: (pose?: Pose)
     status: Frame['status'] | null = null,
     vertices: Float32Array | null = null;
   let shape: Shape, pose: Pose, seated: boolean, color: string;
-  let growing: Shape | null = null;
+  let growing: Shape | null = null,
+    worn: Shape = app.state.shape;
   let motion = 'hold',
     paused = false,
     last = 0,
@@ -79,9 +80,12 @@ export function player(asset: Asset, stage: View, app: App, leave: (pose?: Pose)
       stage.canvas.dataset.live = dock.dataset.live = 'true';
       // The clock kept running while this body grew. Catch up.
       if (status) order({ do: 'resume', cue: { ...status.cue, motion, pose, seat: seated } });
+      if (growing) worn = growing;
       controls();
-      if (growing !== shape) grow();
+      app.preview();
     }
+    // An edit may have arrived while this worker was busy.
+    if (growing !== shape) grow();
   }
   const order = (value: Order) => current?.post({ kind: 'order', order: value });
   function grow() {
@@ -337,6 +341,7 @@ export function player(asset: Asset, stage: View, app: App, leave: (pose?: Pose)
       paused = false;
       tune.speed = 1;
       status = frame = growing = null;
+      worn = shape;
       focus.set(pose.position[0], 0, pose.position[2]);
       pelvis.copy(focus);
       stage.centre(focus);
@@ -362,6 +367,13 @@ export function player(asset: Asset, stage: View, app: App, leave: (pose?: Pose)
       stage.home();
       stage.controls.enabled = !app.state.lock;
       controls();
+    },
+    // The body on screen, which trails the sliders while a new one grows.
+    get shape() {
+      return worn;
+    },
+    fit() {
+      reach = 60;
     },
     pause() {
       paused = true;
