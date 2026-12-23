@@ -1,6 +1,11 @@
 import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
-import type { ChatMessage, ChatMessageBody, QueueEdit } from '../../shared/contracts/chat.js';
+import {
+  requestMentionPattern,
+  type ChatMessage,
+  type ChatMessageBody,
+  type QueueEdit,
+} from '../../shared/contracts/chat.js';
 import { bindChatMentions, mentionedRequests, requestScope } from './context.js';
 import { now, type ChatStore, type StoredChat } from './store.js';
 
@@ -47,6 +52,8 @@ export class ChatQueue {
         if (!batch.length && resume) hold.resume = resume;
         break;
       }
+      // Card feedback needs its own workflow and tools. Only a turn start supplies resume.
+      if (requestMentionPattern.test(message.text) && (!resume || batch.length)) break;
       batch.push(message);
     }
     return batch;

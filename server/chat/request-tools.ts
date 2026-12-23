@@ -265,7 +265,7 @@ export function requestTools(
         );
       if (named.workflow !== workflow)
         throw new SeedError(
-          `This request is ${named.workflow}. Call use_workflow with ${named.workflow} to edit it, or create a new request in ${workflow}.`,
+          `This request is ${named.workflow}. It can only be edited in that workflow.`,
         );
       const revision = latest(named);
       const starting = revision.decision === 'approved' && !revision.start_error;
@@ -371,7 +371,13 @@ const UseWorkflow = Type.Object(
  *  inputs belongs to Reference to video. */
 export function turnTools(
   store: ChatStore,
-  turn: { id: string; epoch: number; runId: string; failures?: Map<string, string> },
+  turn: {
+    id: string;
+    epoch: number;
+    runId: string;
+    failures?: Map<string, string>;
+    feedback: boolean;
+  },
   assets: ToolAsset[],
   options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object> },
 ) {
@@ -409,7 +415,7 @@ export function turnTools(
   };
 
   return (): AgentTool<TSchema, object>[] => [
-    use,
+    ...(turn.feedback ? [] : [use]),
     request('create_request'),
     request('edit_request'),
     ...(active === 'reference-to-video' && assets.some(video) ? [options.readInput] : []),

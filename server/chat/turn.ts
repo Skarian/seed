@@ -41,6 +41,7 @@ type Turn = {
   id: string;
   epoch: number;
   runId: string;
+  feedback: boolean;
   referenced: string[];
   failures: Map<string, string>;
 };
@@ -101,14 +102,15 @@ export class ChatTurns {
       }
     };
     const batch = this.queue.ready(chat, next);
-    if (!batch.length) return false;
+    if (!batch[0]) return false;
     const group = openGroup(chat);
     const recent = (group ?? chat.groups.at(-1))?.cards ?? [];
-    const requests = batch.flatMap((m) => mentionedRequests(chat, m.text));
+    const requests = mentionedRequests(chat, batch[0].text);
     const contextCards = [...new Set([...recent, ...requests])];
     const workflow =
+      requests.at(-1)?.workflow ??
       batch.filter((m) => m.workflow).at(-1)?.workflow ??
-      (requests.at(-1) ?? recent.at(-1))?.workflow;
+      recent.at(-1)?.workflow;
     const inputs = selectedAssets(this.store, chat, batch, requests, recent);
     const { text, assets, selected, referenced } = inputs;
     const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, workflow ?? null);
@@ -143,7 +145,7 @@ export class ChatTurns {
     });
     this.store.save(chat);
     const failures = new Map<string, string>();
-    const turn = { id: chat.id, epoch: chat.epoch, runId, referenced, failures };
+    const turn = { id, epoch, runId, referenced, failures, feedback: requests.length > 0 };
     const contextIds = contextCards.map((c) => c.id);
     const task = this.run(turn, key, selected, contextIds).finally(() => {
       this.tasks.delete(chat.id);
@@ -306,9 +308,8 @@ export class ChatTurns {
     const chat = store.get(turn.id),
       batch = this.queue.ready(chat);
     if (!batch.length || chat.epoch !== turn.epoch) return;
-    const cards = batch.flatMap((m) => mentionedRequests(chat, m.text));
-    const { selected, assets, referenced } = selectedAssets(store, chat, batch, cards);
-    const visual = await sampleInputs(store, selected, cards);
+    const { selected, assets, referenced } = selectedAssets(store, chat, batch, []);
+    const visual = await sampleInputs(store, selected, []);
     const current = store.get(turn.id);
     if (current.epoch !== turn.epoch) return;
     const ready = this.queue.ready(current);
@@ -320,13 +321,13 @@ export class ChatTurns {
     const manifest = store.contextAssets(current, [], referenced);
     // Existing tool closures share this array. Keep earlier handles in place.
     tools.splice(0, tools.length, ...toolAssetsOf(manifest));
-    const recent = conversationMessages(batch, tools, cards);
+    const recent = conversationMessages(batch, tools, []);
     const context = turnContext(current, turn.runId, {
       manifest,
       toolAssets: tools,
       visual,
       compact: { recent, summary: undefined },
-      contextCardIds: cards.map((c) => c.id),
+      contextCardIds: [],
       jobs: store.chatJobs(current),
     });
     const text = 'New user messages (data):\n' + context;

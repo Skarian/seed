@@ -1,6 +1,14 @@
 // The agent chooses each request's workflow, loading one workflow guide at a time.
 import { expect, it } from 'vitest';
-import { idle, partText, sse, toolCalls, withChats, type ProviderBody } from './chat-fixture.js';
+import {
+  addImage,
+  idle,
+  partText,
+  sse,
+  toolCalls,
+  withChats,
+  type ProviderBody,
+} from './chat-fixture.js';
 
 const names = (body: ProviderBody | undefined) =>
   body?.tools?.map((tool) => tool.function.name) ?? [];
@@ -10,7 +18,7 @@ const createSchema = (body: ProviderBody | undefined) =>
 /** Answers the agent's model calls in order, then replies in text. */
 function script(requests: ProviderBody[], replies: Array<() => Response>) {
   return (body: ProviderBody) => {
-    // The title request has no tools; every chat turn offers at least use_workflow.
+    // The title request has no tools.
     if (!body.tools?.length) return sse({ content: 'Synthetic title' });
     requests.push(body);
     return (replies[requests.length - 1] ?? (() => sse({ content: 'Ready to review.' })))();
@@ -122,7 +130,7 @@ it('one review holds requests from two workflows, and each is edited in its own'
       expect(c.groups).toHaveLength(1);
       const refused = JSON.stringify(requests.at(-1)!.messages);
       expect(refused).toContain('This request is text-to-image');
-      expect(refused).toContain('Call use_workflow with text-to-image');
+      expect(refused).not.toContain('or create a new request');
       expect(still!.revisions).toHaveLength(1);
     },
     script(requests, [
@@ -137,6 +145,60 @@ it('one review holds requests from two workflows, and each is edited in its own'
             args: { request_id: stillId(), prompt: 'A red fox in deep snow.' },
           },
         ]),
+    ]),
+  );
+});
+
+it.each([false, true])('keeps image edit feedback in its workflow (queued: %s)', (queued) => {
+  const requests: ProviderBody[] = [];
+  const video = { workflow: 'reference-to-video' as const };
+  const inputs = [{ asset: 'input1' }];
+  let id = '';
+  return withChats(
+    async (studio) => {
+      const { chats, store } = studio;
+      await addImage(studio, 'lake');
+      let c = chats.create('sfw');
+      chats.send(c.id, {
+        version: c.version,
+        text: 'Animate and edit',
+        assets: ['lake'],
+        ...video,
+      });
+      c = await idle(chats, c.id);
+      const cards = c.groups[0]?.cards;
+      expect(cards?.map((card) => card.workflow)).toEqual(['reference-to-video', 'image-to-image']);
+      const image = cards?.[1];
+      expect.assert(image);
+      id = image.id;
+      if (queued)
+        c = chats.send(c.id, {
+          version: c.version,
+          text: 'Discuss the clip',
+          assets: [],
+          ...video,
+        });
+      chats.send(c.id, {
+        version: c.version,
+        text: `[Request 2](request:${id}) Make it darker`,
+        assets: [],
+      });
+      c = await idle(chats, c.id);
+      expect(store.get(c.id).runs.at(-1)?.workflow).toBe('image-to-image');
+      expect(names(requests.at(-1))).not.toContain('use_workflow');
+      expect(c.groups[0]?.cards[1]?.revisions.at(-1)).toMatchObject({
+        number: 2,
+        request: { workflow: 'image-to-image' },
+      });
+    },
+    script(requests, [
+      call('create_request', { prompt: 'Animate [[input1]]', inputs }),
+      call('use_workflow', { workflow: 'image-to-image' }),
+      call('create_request', { prompt: 'Add mist', inputs }),
+      () => sse({ content: 'Ready' }),
+      ...(queued ? [() => sse({ content: 'A clip' })] : []),
+      call('use_workflow', video),
+      () => call('edit_request', { request_id: id, prompt: 'Darker mist' })(),
     ]),
   );
 });
