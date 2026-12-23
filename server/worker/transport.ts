@@ -12,7 +12,7 @@ import {
   type WorkerOutput,
   type WorkerProbe,
 } from './contracts.js';
-import { WorkerHttpError, TransferIntegrityError } from './transfer.js';
+import { WorkerHttpError, TransferIntegrityError, OutputChecksumError } from './transfer.js';
 import { PoolError } from './errors.js';
 import type { Diagnostics } from '../core/diagnostics.js';
 import { matches, errorCode } from '../core/storage.js';
@@ -178,7 +178,7 @@ export abstract class WorkerTransport<W extends { id: string; session_id?: strin
     }
     if (statSync(partial).size !== output.size || (await fileDigest(partial)) !== output.sha256) {
       await writeFile(partial, '');
-      throw new TransferIntegrityError('Output checksum failed.');
+      throw new OutputChecksumError('Output checksum failed.');
     }
     renameSync(partial, target);
   }
@@ -204,6 +204,7 @@ export function classify(error: unknown, submitting = false) {
   if (error instanceof TransferIntegrityError) return 'bug';
   if (error instanceof WorkerHttpError) {
     if (error.code === 'terminal_error') return 'engine_crashed';
+    if (error.status === 404) return 'missing';
     if (
       error.code === 'engine_unavailable' ||
       ['queue_busy', 'engine_stopping', 'preparation_not_ready', 'stale_session'].includes(
@@ -218,5 +219,5 @@ export function classify(error: unknown, submitting = false) {
         return 'bug';
     }
   }
-  return 'worker_unreachable';
+  return 'unavailable';
 }

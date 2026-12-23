@@ -149,7 +149,8 @@ export function simulation(
     status?: { mock: { calls: unknown[] } };
   },
 ) {
-  const cancelled = new Set<string>(),
+  const invalid = new Set<string>(),
+    cancelled = new Set<string>(),
     published = new Set<string>(),
     completed = new Set<string>();
   const starts = new Map<string, number>(),
@@ -191,7 +192,8 @@ export function simulation(
       });
     });
   }
-  const down = new Set<string>();
+  const down = new Set<string>(),
+    reset = new Map<string, number>();
   const db = f.db;
   db.exec(`CREATE TEMP TABLE publications(job TEXT,attempt TEXT,current TEXT);
  CREATE TEMP TRIGGER publish BEFORE INSERT ON assets BEGIN
@@ -225,13 +227,25 @@ export function simulation(
       );
       expect(runs.length, 'double run').toBeLessThanOrEqual(1);
       expect(
-        history.filter((a) => a.reason === 'engine_crashed').length,
+        history
+          .slice(reset.get(job.id) ?? 0)
+          .filter(
+            (a) =>
+              a.state === 'lost' &&
+              ![
+                'worker_unreachable',
+                'worker_down',
+                'worker_gone',
+                'user_stopped',
+                'seed_restart',
+              ].includes(a.reason ?? ''),
+          ).length,
         'retry cap',
       ).toBeLessThanOrEqual(4);
       const last = history.at(-1);
       expect([last?.state, last?.reason, job.state], 'free losses').not.toEqual([
         'lost',
-        expect.stringMatching(/^worker_|^seed_restart|^engine_stopped/),
+        expect.stringMatching(/^worker_|^seed_restart|^user_stopped/),
         'failed',
       ]);
       expect(cancelled.has(job.id) && job.state !== 'cancelled', 'cancel').toBe(false);
@@ -253,7 +267,8 @@ export function simulation(
           f.receipts.get(a.id)?.manifest?.state === 'completed' &&
           job.current_attempt_id === a.id &&
           !cancelled.has(job.id) &&
-          a.state !== 'saving'
+          a.state !== 'saving' &&
+          !invalid.has(a.id)
         )
           completed.add(a.id);
       }
@@ -262,6 +277,7 @@ export function simulation(
     for (const p of db
       .prepare<[], { attempt: string; current: string; job: string }>('SELECT * FROM publications')
       .all()) {
+      expect(invalid.has(p.attempt), 'corrupt output').toBe(false);
       expect(p.attempt, 'single publish').toBe(p.current);
       expect(published.has(p.attempt), 'single publish').toBe(false);
       expect(cancelled.has(p.job), 'single publish').toBe(false);
@@ -341,6 +357,7 @@ export function simulation(
   const retry = (id: string) => {
     const job = f.jobs.retry(id);
     cancelled.delete(id);
+    reset.set(id, count(id));
     check();
     return job;
   };
@@ -382,5 +399,5 @@ export function simulation(
       f.receipts.set(String(body.prompt_id), { submission: { engine_session_id: w.session_id } });
       return Promise.resolve();
     });
-  return { step, check, cancel, retry, enqueue, attempts, down, hold: holdSubmission };
+  return { step, check, cancel, retry, enqueue, attempts, down, invalid, hold: holdSubmission };
 }

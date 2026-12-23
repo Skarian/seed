@@ -222,6 +222,7 @@ function migrateAttempts(db: Database.Database) {
     ALTER TABLE job_attempts ADD COLUMN reason TEXT;
     ALTER TABLE job_attempts ADD COLUMN ended_at TEXT;
     ALTER TABLE job_attempts ADD COLUMN null_since INTEGER;
+    ALTER TABLE job_attempts ADD COLUMN failure_since INTEGER;
     ALTER TABLE job_attempts ADD COLUMN retry_at INTEGER;
     ALTER TABLE job_attempts ADD COLUMN failures INTEGER DEFAULT 0;
     ALTER TABLE job_attempts ADD COLUMN cleanup INTEGER DEFAULT 0;
@@ -283,7 +284,7 @@ function migrateAttempts(db: Database.Database) {
     DROP TABLE migrating;
     CREATE UNIQUE INDEX one_worker_attempt ON job_attempts(worker_id) WHERE ${holdsGpu};
     CREATE UNIQUE INDEX one_job_attempt ON job_attempts(job_id) WHERE ended_at IS NULL;
-    CREATE INDEX pending_cleanup ON job_attempts(worker_id) WHERE cleanup=1;
+    CREATE INDEX pending_cleanup ON job_attempts(worker_id) WHERE cleanup!=0;
   `);
 }
 
@@ -296,6 +297,7 @@ export type Attempt = {
   engine_session_id: string | null;
   reason: string | null;
   null_since: number | null;
+  failure_since: number | null;
   retry_at: number | null;
   failures: number;
 };

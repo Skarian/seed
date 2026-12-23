@@ -1,3 +1,4 @@
+import { reservation } from '../core/db.js';
 import type { WorkerGate } from '../worker/gate.js';
 import { preparationFallback } from '../../shared/pool.js';
 import type { Provider, WorkerState } from '../../shared/contracts/pool.js';
@@ -127,7 +128,7 @@ export class RentalSupervisor {
         w.quit_mode === 'now' ||
         (w.quit_mode === 'finish' &&
           (this.gate.down(w.id) || this.gate.expired(w.id)) &&
-          w.state !== 'saving')
+          reservation(this.store.db, w.id)?.state !== 'saving')
       ) {
         this.releaseNow(w.id);
         continue;
@@ -221,26 +222,37 @@ export class RentalSupervisor {
     const health = await this.gate.run(id, async () => {
       const driver = this.dependencies.worker;
       const current = this.store.require(id);
-      if (current.current_job_id && this.gate.status(id)?.since != null) return undefined;
       const row = this.store.db
-        .prepare<[string], { id: string; ended_at: string }>(
-          'SELECT id,ended_at FROM job_attempts WHERE worker_id=? AND cleanup=1 LIMIT 1',
+        .prepare<
+          [string],
+          { id: string; cleanup: number; ended_at: string; engine_session_id: string | null }
+        >(
+          'SELECT id,cleanup,ended_at,engine_session_id FROM job_attempts WHERE worker_id=? AND cleanup!=0 LIMIT 1',
         )
         .get(id);
       if (row) {
         const expired = this.gate.expired(id, Date.parse(row.ended_at));
+        // Once cancellation is confirmed in progress, a lost reply cannot free the worker.
+        const cancelling = row.cleanup === 2;
         try {
-          let receipt = await driver.receipt(current, row.id);
-          if (receipt && !receipt.manifest_digest) {
-            const result = await driver.cancel(current, row.id);
-            if (result === 'cancelling' && !expired) return undefined;
+          let receipt = await driver.receipt(current, row.id).catch(() => undefined);
+          if ((cancelling || receipt !== null) && !receipt?.manifest_digest) {
+            const session = cancelling ? (await driver.probe(current)).session_id : null;
+            const changed = session && row.engine_session_id && session !== row.engine_session_id;
+            const result = changed ? null : await driver.cancel(current, row.id);
+            if (result === 'cancelling') {
+              this.store.db
+                .prepare('UPDATE job_attempts SET cleanup=2 WHERE id=? AND cleanup=1')
+                .run(row.id);
+              return undefined;
+            }
             if (result === 'cancelled' || result === 'already_finished')
-              receipt = await driver.receipt(current, row.id);
+              receipt = await driver.receipt(current, row.id).catch(() => null);
           }
           if (receipt?.manifest_digest)
             void driver.acknowledge(current, row.id, receipt.manifest_digest).catch(() => {});
         } catch (error) {
-          if (!expired) {
+          if (!expired || cancelling) {
             this.gate.defer(id, true);
             throw error;
           }
@@ -254,10 +266,9 @@ export class RentalSupervisor {
       });
     });
     if (!health) return;
-    if (!this.store.require(id).current_job_id) {
-      if (health.ready) this.gate.online(id, health.session_id);
-      else if (health.preparation.error) this.gate.startFailed(id);
-    }
+    if (health.ready) this.gate.online(id, health.session_id);
+    else if (!this.store.require(id).current_job_id && health.preparation.error)
+      this.gate.startFailed(id);
 
     if (live(this.store.require(id)))
       this.store.update(id, (current) => applyHealth(current, health, this.date()));

@@ -2,21 +2,14 @@
 import { saveAgentFile } from './agent-files.js';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
-import type { Static } from 'typebox';
-import {
-  executionProfile,
-  isVideoWorkflow,
-  loraRoute,
-  H3_EDIT_PROFILE,
-  H3_EDIT_SETTINGS,
-} from '../../shared/workflows.js';
+import { verifyImage, verifyVideo } from './outputs.js';
+import { isVideoWorkflow, loraRoute } from '../../shared/workflows.js';
 import { hardwareProfile } from '../../shared/hardware.js';
 import { fileDigest } from '../core/runtime.js';
-import { probe as probeMedia, type Media } from '../library/media.js';
+import type { Media } from '../library/media.js';
 import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import { OutputManifest } from '../worker/contracts.js';
-import { TransferIntegrityError } from '../worker/transfer.js';
+import { TransferIntegrityError, OutputChecksumError } from '../worker/transfer.js';
 import { matches } from '../core/storage.js';
 import type { Loras } from '../loras/loras.js';
 import type { WorkerPool } from '../pool/pool.js';
@@ -56,14 +49,27 @@ export class JobRunner {
     const local = localExecutor(w) ? this.pool.local : undefined;
     const gate = local?.gate ?? this.pool.gate;
     const cancelled = this.cancelled(job, a);
+    const loss = gate.loss(a);
     if (cancelled && a.state === 'starting') {
       await local?.cancelPreparation(job.id);
       return this.store.change(job, a, 'cancelled');
     }
-    if (gate.expired(w.id) && a.state !== 'saving')
-      return this.store.change(job, a, cancelled ? 'cancelled' : 'lost', 'worker_unreachable');
-    if (gate.down(w.id) && a.state !== 'saving')
-      return this.store.change(job, a, 'lost', 'worker_gone');
+    if (loss === 'save_timeout') {
+      this.discard(job, a, loss);
+      await this.pool.action(w.id, 'quit');
+      return;
+    }
+    if (loss) {
+      const stop = local?.runtime.alive && a.state !== 'starting';
+      if (stop) await local.stopEngine();
+      return this.store.change(
+        job,
+        a,
+        cancelled ? 'cancelled' : 'lost',
+        loss,
+        'The worker could not finish this request.',
+      );
+    }
     if (!cancelled && Number(a.retry_at) > gate.now()) return;
     await gate.run(w.id, async () => {
       try {
@@ -74,8 +80,16 @@ export class JobRunner {
           if (local && !local.runtime.alive) await local.runtime.start(true);
           await this.advance(job, a, w, gate);
         }
-        if ((gate.status(w.id)?.due ?? 0) <= gate.now()) gate.online(w.id, w.session_id);
+        if ((gate.status(w.id)?.due ?? 0) <= gate.now()) gate.online(w.id, w.session_id, a);
       } catch (error) {
+        if (this.store.stopped) return;
+        this.pool.diagnostics?.error('job.execute', error, { worker_id: w.id, job_id: job.id });
+        if (
+          error instanceof TransferIntegrityError &&
+          (a.state === 'saving' || a.reason === 'receipt_failed') &&
+          !(error instanceof OutputChecksumError && !a.failures)
+        )
+          return void this.discard(job, a, 'output_invalid');
         await this.failed(job, a, w, gate, error);
       }
     });
@@ -86,26 +100,23 @@ export class JobRunner {
     );
   }
   private async failed(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate, error: unknown) {
-    if (this.store.stopped) return;
     if (error instanceof BeforePostCancelled) return this.store.change(job, a, 'cancelled');
     const outcome = classify(error, a.state === 'submitted');
-    this.pool.diagnostics?.error('job.execute', error, { worker_id: w.id, job_id: job.id });
+    if (outcome === 'missing' && (a.state === 'saving' || a.reason === 'receipt_failed'))
+      return void this.discard(job, a, 'output_missing');
     if (a.state === 'saving') {
-      if (this.finishCancellation(job, a)) return;
-      if (outcome === 'worker_unreachable') gate.defer(w.id, true);
-      this.store.db
-        .prepare('UPDATE job_attempts SET reason=?,failures=failures+1,retry_at=? WHERE id=?')
-        .run(outcome === 'storage' ? 'storage' : null, gate.retryAt(a.failures), a.id);
-      return;
+      if (this.discard(job, a)) return;
+      return gate.retry(
+        a,
+        outcome === 'storage' ? 'storage' : 'save_failed',
+        outcome === 'unavailable',
+      );
     }
     if (outcome === 'engine_crashed') return this.crash(job, a, w, gate);
-    if (outcome === 'bug' || outcome === 'rejected') {
+    if (['bug', 'rejected'].includes(outcome)) {
       if (a.state === 'submitted') {
-        const record = await this.pool
-          .executionDriver(w)
-          .receipt(a.id)
-          .catch(() => undefined);
-        if (record === undefined) return gate.defer(w.id, true);
+        const record = await this.lastReceipt(w, a);
+        if (record === undefined) return gate.retry(a, 'receipt_failed');
         if (record) return this.finish(job, a, w, record);
       }
       return this.store.change(
@@ -119,15 +130,18 @@ export class JobRunner {
       );
     }
 
-    gate.defer(w.id, outcome !== 'transient' || this.cancelled(job, a));
-    if (localExecutor(w) && outcome === 'worker_unreachable') await this.pool.local?.stopEngine();
+    const reason = outcome === 'storage' ? 'storage' : (a.reason ?? 'upload_failed');
+    gate.retry(a, reason, outcome !== 'storage');
   }
-  private async crash(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
-    const late = await this.pool
+  private lastReceipt(w: ExecutionWorker, a: Attempt) {
+    return this.pool
       .executionDriver(w)
       .receipt(a.id)
       .catch(() => undefined);
-    if (late === undefined) return gate.defer(w.id, true);
+  }
+  private async crash(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
+    const late = await this.lastReceipt(w, a);
+    if (late === undefined) return gate.retry(a, 'receipt_failed');
     if (late?.manifest) return this.finish(job, a, w, late);
     if (localExecutor(w)) await this.pool.local?.stopEngine();
     else gate.restart(w.id, a.engine_session_id ?? w.session_id ?? '');
@@ -137,8 +151,9 @@ export class JobRunner {
   private async dispatch(job: Job, a: Attempt, w: ExecutionWorker, driver: Driver) {
     if (w.issue?.code === 'local_adapter_failed')
       return this.store.change(job, a, 'failed', 'rejected', w.issue.message);
-    if (localExecutor(w) && w.issue) return this.store.change(job, a, 'lost', 'worker_gone');
+    if (localExecutor(w) && w.issue) return this.store.change(job, a, 'lost', 'worker_down');
     if (!w.ready) return this.store.refreshProgress(job);
+    a.reason = 'upload_failed';
     const attempt = a.id;
     const controller = new AbortController();
     this.store.uploads.set(job.id, controller);
@@ -161,19 +176,12 @@ export class JobRunner {
       const installed = w.installed_loras.find(
         (i) => i.id === l.id && i.revision === l.revision && i.route === loraRoute(job.request),
       );
-      if (!installed)
-        return this.store.change(
-          job,
-          a,
-          'failed',
-          'rejected',
-          'The requested adapters are unavailable.',
-        );
-      loras.push({
-        filename: installed.filename,
-        sha256: installed.sha256,
-        strength_model: l.scale,
-      });
+      if (!installed) {
+        const message = 'The requested adapters are unavailable.';
+        return this.store.change(job, a, 'failed', 'rejected', message);
+      }
+      const { filename, sha256 } = installed;
+      loras.push({ filename, sha256, strength_model: l.scale });
     }
     const hardware = hardwareProfile(w.gpu);
     assignment(job).graph = graphFor(job.request, attempt, job.seed, loras, job.prepared, hardware);
@@ -187,6 +195,7 @@ export class JobRunner {
     const { graph, submission } = assignment(job);
     if (!graph || !submission)
       throw new TransferIntegrityError('The original submission is unavailable.');
+    a.reason = 'submit_failed';
     await driver.submit(
       { prompt_id: a.id, prompt: graph, ...submission },
       {
@@ -197,6 +206,7 @@ export class JobRunner {
     );
     if (this.store.stopped) return;
     this.store.change(job, a, 'running');
+    a.reason = 'receipt_failed';
     const record = await driver.receipt(a.id);
     if (record?.manifest) return this.finish(job, a, w, record);
     if (this.cancelled(job, a)) return this.cancelEngine(job, a, driver);
@@ -204,20 +214,29 @@ export class JobRunner {
   private async advance(job: Job, a: Attempt, w: ExecutionWorker, gate: WorkerGate) {
     const driver = this.pool.executionDriver(w);
 
+    const previous = a.reason;
+    a.reason = 'receipt_failed';
     const record = job.worker?.receipt?.manifest ? job.worker.receipt : await driver.receipt(a.id);
     if (record?.manifest) return this.finish(job, a, w, record);
-    if (a.state === 'saving') throw new TransferIntegrityError('Waiting for the saved manifest.');
+    if (a.state === 'saving') return void this.discard(job, a, 'output_missing');
     const local = localExecutor(w) ? this.pool.local : undefined;
     if (local?.runtime.recovering)
       return this.store.change(
         job,
         a,
         this.cancelled(job, a) ? 'cancelled' : 'lost',
-        this.startup.has(a.id) ? 'seed_restart' : 'engine_crashed',
+        this.startup.has(a.id)
+          ? 'seed_restart'
+          : previous && ['worker_unreachable', 'worker_down', 'seed_stopped'].includes(previous)
+            ? previous
+            : 'engine_crashed',
       );
+    if (!record && a.state === 'running' && !this.cancelled(job, a))
+      return this.store.change(job, a, 'lost', 'output_missing');
     await this.observeSession(job, a, w, driver, record, gate);
   }
   private async cancelEngine(job: Job, a: Attempt, driver: Driver) {
+    a.reason = 'cancel_failed';
     if ((await driver.cancel(a.id)) === 'cancelling') return;
     this.store.change(job, a, 'cancelled');
     const late = await driver.receipt(a.id).catch(() => null);
@@ -231,6 +250,7 @@ export class JobRunner {
     record: Receipt | null,
     gate: WorkerGate,
   ) {
+    a.reason = 'probe_failed';
     const probe = await driver.probe();
     const accepted = record?.submission?.engine_session_id ?? a.engine_session_id;
     if (probe.terminal_error) return this.crash(job, a, w, gate);
@@ -259,7 +279,7 @@ export class JobRunner {
     this.startup.delete(a.id);
     if (!record && a.state === 'submitted') {
       if (probe.state !== 'ready') {
-        gate.defer(w.id, false);
+        gate.retry(a, 'submit_failed');
         return;
       }
       w.session_id = probe.session_id;
@@ -273,43 +293,46 @@ export class JobRunner {
   private async finish(job: Job, a: Attempt, w: ExecutionWorker, record: Receipt) {
     const { manifest, manifest_digest } = record;
     if (!manifest) return this.store.change(job, a, 'running');
-    const error = manifest.error;
+    const error = typeof manifest.error === 'object' ? manifest.error : null;
     if (this.cancelled(job, a)) this.store.change(job, a, 'cancelled');
     else if (job.state === 'completed' || job.state === 'failed')
       this.store.change(job, a, job.state === 'completed' ? 'succeeded' : 'failed');
     else if (manifest.state === 'completed') {
       if (manifest_digest) assignment(job).receipt = record;
       if (a.state !== 'saving') this.store.change(job, a, 'saving');
-      if (!manifest_digest) throw new TransferIntegrityError('Missing manifest digest.');
+      if (!manifest_digest) return void this.discard(job, a, 'output_missing');
       await this.retrieve(job, a, w, manifest.outputs);
-    } else if (
-      manifest.state === 'cancelled' ||
-      (error && typeof error === 'object' && error.code === 'interrupted')
-    )
-      this.store.change(job, a, 'lost', 'engine_stopped');
-    else {
-      const reason = typeof error === 'object' ? error : null;
+    } else if (manifest.state === 'cancelled' || error?.code === 'interrupted')
       this.store.change(
         job,
         a,
-        'failed',
-        reason?.code ?? 'unknown',
-        reason?.message ?? 'The worker could not generate this output.',
+        'lost',
+        localExecutor(w) && w.paused ? 'user_stopped' : 'engine_stopped',
       );
+    else {
+      this.store.change(job, a, 'failed', error?.code ?? 'unknown', error?.message);
     }
     if (manifest_digest) this.ack(this.pool.executionDriver(w), a.id, manifest_digest);
   }
   private ack(driver: Driver, id: string, digest: string) {
     void driver.acknowledge(id, digest).catch(() => {});
   }
-  private outputFile(job: Job) {
+  private outputFile(job: Job, a: Attempt) {
     const extension = isVideoWorkflow(job.request.workflow) ? '.mp4' : '.png';
-    return path.join(this.media.paths.data, 'media/outputs', executionId(job) + '-0' + extension);
+    return path.join(this.media.paths.data, 'media/outputs', a.id + '-0' + extension);
   }
-  private finishCancellation(job: Job, a: Attempt) {
-    if (!this.cancelled(job, a)) return false;
-    this.store.change(job, a, 'cancelled');
-    const file = this.outputFile(job);
+  private discard(job: Job, a: Attempt, reason?: string) {
+    if (this.cancelled(job, a)) this.store.change(job, a, 'cancelled');
+    else if (reason)
+      this.store.change(
+        job,
+        a,
+        'lost',
+        reason,
+        'The generated output could not be saved or verified.',
+      );
+    else return false;
+    const file = this.outputFile(job, a);
     for (const target of [file, file + '.part']) {
       try {
         rmSync(target, { force: true });
@@ -330,17 +353,15 @@ export class JobRunner {
       output.mime_type !== (image ? 'image/png' : 'video/mp4')
     )
       throw new TransferIntegrityError('Unexpected worker output.');
-    const file = this.outputFile(job);
+    const file = this.outputFile(job, a);
     const intact = async () =>
       statSync(file).size === output.size && (await fileDigest(file)) === output.sha256;
     if (!existsSync(file) || !(await intact()))
       await this.pool.executionDriver(w).download(executionId(job), output, file);
-    if (this.finishCancellation(job, a)) return;
-    if (!(await intact())) throw new TransferIntegrityError('Saved output checksum failed.');
-    const media = await (image ? verifyImage(file) : verifyVideo(file)).catch((cause: unknown) => {
-      throw new TransferIntegrityError('Output verification failed.', { cause });
-    });
-    if (this.finishCancellation(job, a)) return;
+    if (this.discard(job, a)) return;
+    if (!(await intact())) throw new OutputChecksumError('Saved output checksum failed.');
+    const media = image ? await verifyImage(file) : await verifyVideo(file);
+    if (this.discard(job, a)) return;
     const relative = path.relative(this.media.paths.data, file).split(path.sep).join('/');
     // A missing or unwritable save_to must not lose the result; status reports the failed copy.
     if (job.agent && !job.agent.file)
@@ -351,10 +372,10 @@ export class JobRunner {
         this.pool.diagnostics?.error('job.agent_save', error, { job_id: job.id });
         return undefined;
       });
-    if (this.finishCancellation(job, a)) return;
+    if (this.discard(job, a)) return;
     const id = job.id + '-0';
     const kind = image ? 'image' : 'video';
-    this.store.publish(job, a, id, kind, relative, { ...media, ...outputMetadata(job, w, output) });
+    this.store.publish(job, a, id, kind, relative, media, w, output);
     void this.media.previews.warm(id, relative, kind);
     try {
       this.loras.markVerified(assignment(job).loras, job.id, 'worker:' + w.worker_class);
@@ -362,48 +383,4 @@ export class JobRunner {
       /* LoRA verification bookkeeping cannot invalidate a saved result. */
     }
   }
-}
-
-async function verifyImage(file: string) {
-  const m = await sharp(file).metadata();
-  if (!m.width || !m.height || m.format !== 'png')
-    throw new TransferIntegrityError('Invalid image output.');
-  const {
-    dominant: { r, g, b },
-  } = await sharp(file).stats();
-  return { width: m.width, height: m.height, dominant_color: `rgb(${r},${g},${b})` };
-}
-async function verifyVideo(file: string) {
-  const m = await probeMedia(file);
-  if (!m.has_video || !m.duration) throw new TransferIntegrityError('Invalid video output.');
-  return m;
-}
-/** How an output was made, saved with it in the Library. */
-function outputMetadata(job: Job, w: ExecutionWorker, output: Static<typeof WorkerOutput>) {
-  const edit =
-    job.request.workflow === 'image-to-image'
-      ? {
-          runtime_profile: H3_EDIT_PROFILE,
-          runtime_settings: H3_EDIT_SETTINGS,
-          source_asset_id: job.request.references?.find((r) => r.role === 'source')?.asset_id,
-          input_asset_ids: job.request.references?.map((r) => r.asset_id),
-          resolved_width: job.prepared?.[0]?.width,
-          resolved_height: job.prepared?.[0]?.height,
-        }
-      : {};
-  return {
-    ...edit,
-    agent: job.agent ? 'output' : undefined,
-    prompt: job.request.prompt,
-    job_id: job.id,
-    mode: job.request.mode,
-    mime_type: output.mime_type,
-    size: output.size,
-    sha256: output.sha256,
-    worker_id: w.id,
-    executor: localExecutor(w) ? 'local' : 'cloud',
-    execution_profile: executionProfile(job.request),
-    runtime_revision: localExecutor(w) ? w.runtime_revision : undefined,
-    execution_id: executionId(job),
-  };
 }

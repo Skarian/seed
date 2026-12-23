@@ -1,3 +1,4 @@
+import type { Attempt } from '../core/db.js';
 import type Database from 'better-sqlite3';
 type Health = {
   since: number | null;
@@ -25,7 +26,8 @@ export class WorkerGate {
   }
   healthy(id: string) {
     const h = this.status(id);
-    return !h || (h.since === null && !h.restart_session && !h.starts && !h.due);
+    if (h && (h.since !== null || h.restart_session || h.starts)) return false;
+    return !this.db.prepare('SELECT 1 FROM job_attempts WHERE worker_id=? AND cleanup!=0').get(id);
   }
   available(id: string) {
     return !this.busy.has(id) && (this.status(id)?.due ?? 0) <= this.now() && !this.down(id);
@@ -42,6 +44,28 @@ export class WorkerGate {
   expired(id: string, since = this.status(id)?.since) {
     return since != null && this.now() - since >= 600000;
   }
+  loss(a: Attempt) {
+    const expired = this.expired(a.worker_id, a.failure_since);
+    if (a.state === 'saving')
+      return !a.worker_id.startsWith('local-') && (expired || this.expired(a.worker_id))
+        ? 'save_timeout'
+        : null;
+    if (this.down(a.worker_id)) return 'worker_down';
+    if (this.expired(a.worker_id)) return 'worker_unreachable';
+    if (!expired) return null;
+    if (this.status(a.worker_id)?.since != null) return 'worker_unreachable';
+    if (a.worker_id.startsWith('local-') && a.state !== 'starting') return 'seed_stopped';
+    return a.reason;
+  }
+  retry(a: Attempt, reason: string, workerCall = true) {
+    const due = this.retryAt(a.failures);
+    this.db
+      .prepare(
+        'UPDATE job_attempts SET reason=?,failure_since=coalesce(failure_since,?),failures=failures+1,retry_at=? WHERE id=? AND ended_at IS NULL',
+      )
+      .run(reason, this.now(), due, a.id);
+    if (workerCall) this.defer(a.worker_id, false);
+  }
   retryAt(failures: number) {
     return this.now() + Math.min(300000, 5000 * 2 ** failures);
   }
@@ -53,7 +77,7 @@ export class WorkerGate {
         `INSERT INTO worker_health(worker_id,since,due,failures) VALUES(?,?,?,?)
  ON CONFLICT(worker_id) DO UPDATE SET since=excluded.since,due=excluded.due,failures=excluded.failures`,
       )
-      .run(id, offline ? (h?.since ?? this.now()) : null, this.retryAt(failures), failures + 1);
+      .run(id, h?.since ?? (offline ? this.now() : null), this.retryAt(failures), failures + 1);
   }
   startFailed(id: string, broken = false) {
     this.defer(id, false);
@@ -70,7 +94,13 @@ export class WorkerGate {
       )
       .run(id, session);
   }
-  online(id: string, session?: string) {
+  online(id: string, session?: string, a?: Attempt) {
+    if (a?.failures)
+      this.db
+        .prepare(
+          'UPDATE job_attempts SET reason=NULL,failure_since=NULL,failures=0,retry_at=NULL WHERE id=? AND ended_at IS NULL',
+        )
+        .run(a.id);
     this.db
       .prepare(
         'DELETE FROM worker_health WHERE worker_id=? AND (restart_session IS NULL OR restart_session!=?)',

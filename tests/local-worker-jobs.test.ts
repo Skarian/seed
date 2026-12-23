@@ -366,6 +366,7 @@ it.each([Error('offline'), new TransferIntegrityError('bad receipt')])(
       f.worker.receipt
         .mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'))
         .mockRejectedValue(error);
+      f.worker.cancel.mockRejectedValue(error);
       sim.cancel(id);
       await sim.step();
       await sim.step(600000);

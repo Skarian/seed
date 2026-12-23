@@ -84,7 +84,7 @@ it.each(['unreachable', 'busy', 'preparing', 'no session'] as const)(
     }),
 );
 
-it('waits for a verified digest before saving a completed receipt', () =>
+it('regenerates an output with no digest', () =>
   fixture(async (f) => {
     await f.ready();
     const submit = f.worker.submit.getMockImplementation();
@@ -94,11 +94,7 @@ it('waits for a verified digest before saving a completed receipt', () =>
     });
     const job = await f.one('missing-digest-fixture');
     await f.settle();
-    expect(f.jobs.get(job?.id ?? '')?.state).toBe('running');
-    expect(f.worker.download).not.toHaveBeenCalled();
-    for (const receipt of f.receipts.values()) receipt.manifest_digest = 'fixture-digest';
-    f.advance(5000);
-    await f.settle();
+    expect(f.attempts(job?.id ?? '')).toBe(2);
     expect(f.jobs.get(job?.id ?? '')?.state).toBe('completed');
   }));
 it('checks each output of a receipt before downloading it', () =>
@@ -108,12 +104,12 @@ it('checks each output of a receipt before downloading it', () =>
     f.worker.submit.mockImplementationOnce(async (...args) => {
       await submit(...args);
       for (const { manifest } of f.receipts.values())
-        if (manifest?.outputs[0]) manifest.outputs[0].size = 0;
+        if (manifest?.outputs[0]) manifest.outputs[0] = { ...manifest.outputs[0], size: 0 };
     });
     const job = await f.one('empty-output-fixture');
     await f.settle();
-    expect(f.jobs.get(job!.id)).toMatchObject({ state: 'running', outputs: [] });
-    expect(f.worker.download).not.toHaveBeenCalled();
+    expect(f.attempts(job!.id)).toBe(2);
+    expect(f.jobs.get(job!.id)?.state).toBe('completed');
   }));
 
 it('resets crash credits and clears a durable cancel without changing the seed', () =>
@@ -331,8 +327,9 @@ it('releases a finishing rental even when pending work remains after ten minutes
     await sim.enqueue('finish-next');
     await f.pool.action(w.id, 'finish');
     await f.pool.tick();
-    f.worker.receipt.mockRejectedValue(new DOMException('offline', 'TimeoutError'));
-    await sim.step();
+    f.worker.prepare.mockRejectedValue(new DOMException('offline', 'TimeoutError'));
+    await f.pool.tick();
+    await sim.step(0);
     expect(f.pool.gate.status(w.id)?.since).toBe(f.pool.now());
     await sim.step(600000);
     await eventually(() => f.pool.get(w.id)?.state === 'released');

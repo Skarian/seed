@@ -60,8 +60,9 @@ it('replays a ten-minute rental outage, healthy fallback and late manifest', () 
     await sim.step();
     const body = f.worker.submit.mock.calls[0]?.[1];
     if (!body || !submit) throw Error('Missing body');
-    f.worker.receipt.mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'));
-    await sim.step();
+    f.worker.prepare.mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'));
+    await f.pool.tick();
+    await sim.step(0);
 
     await sim.step(4999);
     f.worker.receipt.mockRejectedValueOnce(new DOMException('offline', 'TimeoutError'));
@@ -76,6 +77,9 @@ it('replays a ten-minute rental outage, healthy fallback and late manifest', () 
     await sim.step();
     await sim.step();
     expect(sim.attempts()[0]?.reason).toBe('worker_unreachable');
+    const recovered = f.jobs.get(id);
+    if (!recovered) throw Error('Missing job');
+    expect(f.jobs.publicJob(recovered).retries_left).toBe(3);
     expect(f.jobs.get(id)?.state).toBe('completed');
     expect(f.worker.acknowledge.mock.calls.map((c) => c[1])).toContain(body.prompt_id);
   }));
@@ -248,7 +252,7 @@ it('fails a deterministic local submit once without stopping the engine', () =>
     expect(sim.attempts()).toHaveLength(1);
   }));
 
-it('keeps checksum-valid undecodable output in saving until cancellation', () =>
+it('regenerates checksum-valid undecodable output behind the next job', () =>
   fixture(async (f) => {
     await f.ready();
     const sim = simulation(f);
@@ -262,6 +266,7 @@ it('keeps checksum-valid undecodable output in saving until cancellation', () =>
     };
     f.worker.submit.mockImplementationOnce((_w, body) => {
       const id = String(body.prompt_id);
+      sim.invalid.add(id);
       f.receipts.set(id, {
         submission: {},
         manifest: { state: 'completed', outputs: [output] },
@@ -271,15 +276,12 @@ it('keeps checksum-valid undecodable output in saving until cancellation', () =>
     });
     f.worker.download.mockImplementationOnce((_w, _id, _out, file) => writeFile(file, bytes));
     const id = await sim.enqueue('broken-png');
+    const next = await sim.enqueue('after-corrupt');
     await sim.step();
-    await sim.step(600001);
-    expect(sim.attempts()[0]?.state).toBe('saving');
-    expect(f.worker.acknowledge).not.toHaveBeenCalled();
-    expect(f.attempts(id)).toBe(1);
-    sim.cancel(id);
-    await sim.step();
+    expect(sim.attempts()[0]?.reason).toBe('output_invalid');
     expect(f.pool.assigned(id)).toBeNull();
-    sim.retry(id);
+    await sim.step();
+    expect(f.jobs.get(next)?.state).toBe('completed');
     await sim.step();
     expect(f.jobs.get(id)?.state).toBe('completed');
   }));

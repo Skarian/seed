@@ -255,11 +255,10 @@ export class LocalWorker {
     if (!assignment.held()) return;
     if (!status) {
       this.gate.defer(record.id, true);
-      await this.stopEngine();
-      return;
+      return this.stopEngine('worker_unreachable');
     }
     if (status.protocol_version !== 3) {
-      await this.stopEngine();
+      await this.stopEngine('worker_down');
       await this.localSetup?.start();
 
       assignment.update((value) =>
@@ -271,17 +270,12 @@ export class LocalWorker {
     const loading = status.state === 'preparing';
     this.preparingSince = loading ? (this.preparingSince ?? this.now()) : undefined;
     if (this.preparingSince !== undefined && this.now() - this.preparingSince >= 180000) {
-      await this.stopEngine();
+      await this.stopEngine('seed_stopped');
       if (starting) {
         this.gate.startFailed(record.id);
+        const message = 'The engine failed to start three times.';
         if (this.gate.down(record.id))
-          assignment.update((value) =>
-            local.attention(
-              value,
-              'local_runtime_failed',
-              'The engine failed to start three times.',
-            ),
-          );
+          assignment.update((value) => local.attention(value, 'local_runtime_failed', message));
       }
       return;
     }
@@ -298,7 +292,10 @@ export class LocalWorker {
     }
     assignment.update((value) => local.mirror(value, status, this.now()));
   }
-  async stopEngine() {
+  async stopEngine(reason?: string) {
+    const id = this.get()?.attempt_id;
+    if (id && reason)
+      this.db.prepare('UPDATE job_attempts SET reason=? WHERE id=?').run(reason, id);
     this.requireStopped(await this.runtime.stop());
     this.stopped();
   }

@@ -12,6 +12,7 @@ export class WorkerHttpError extends Error {
   }
 }
 export class TransferIntegrityError extends Error {}
+export class OutputChecksumError extends TransferIntegrityError {}
 /** Calls onIdle unless touch() is called again within the wait. */
 export function idleTimer(onIdle: () => void, ms = 30000) {
   let timer: ReturnType<typeof setTimeout> | undefined;

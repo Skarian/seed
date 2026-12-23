@@ -11,9 +11,10 @@ import { matches } from '../core/storage.js';
 import { PreparedReference } from '../library/prepare.js';
 import { parseSavedRequests } from '../requests/workflows.js';
 import { cancelIntent } from '../core/db.js';
-import { localExecutor } from '../pool/executors.js';
+import { outputMetadata } from './outputs.js';
+import { localExecutor, type ExecutionWorker } from '../pool/executors.js';
 import type { WorkerPool } from '../pool/pool.js';
-import { OutputManifest } from '../worker/contracts.js';
+import { OutputManifest, type WorkerOutput } from '../worker/contracts.js';
 
 /**
  * What a worker reported about one attempt. Older releases saved the worker's record
@@ -256,8 +257,8 @@ export class JobStore {
   }
   counts(job: Job) {
     const row = this.db
-      .prepare<[number, string], { attempts: number; crashes: number; last: number }>(
-        "SELECT count(*) attempts,count(*) FILTER(WHERE reason='engine_crashed' AND rowid>?) crashes,coalesce(max(rowid),0) last FROM job_attempts WHERE job_id=?",
+      .prepare<[number, string], { attempts: number; losses: number; last: number }>(
+        "SELECT count(*) attempts,count(*) FILTER(WHERE state='lost' AND coalesce(reason,'') NOT IN ('seed_restart','user_stopped','worker_gone','worker_down','worker_unreachable') AND rowid>?) losses,coalesce(max(rowid),0) last FROM job_attempts WHERE job_id=?",
       )
       .get(job.retry_after ?? 0, job.id);
     if (!row) throw Error('Attempt count unavailable.');
@@ -286,23 +287,34 @@ export class JobStore {
     message = 'The worker could not generate this output.',
   ) {
     const code = reason ?? 'unknown';
+    const cleanup = Number(
+      code === 'worker_unreachable' ||
+        (['running', 'submitted'].includes(a.state) &&
+          ['receipt_failed', 'submit_failed', 'probe_failed', 'cancel_failed', 'storage'].includes(
+            code,
+          )),
+    );
     this.db.transaction(() => {
       const end = ['lost', 'failed', 'cancelled', 'succeeded'].includes(state);
       const previous = a.state;
       transition(attempts, a, state);
       const changed = this.db
         .prepare(
-          `UPDATE job_attempts SET state=?,engine_session_id=?,reason=?,ended_at=?,cleanup=(? AND worker_id NOT LIKE 'local-%') WHERE id=? AND ended_at IS NULL`,
+          `UPDATE job_attempts SET state=?,engine_session_id=?,reason=?,ended_at=?,failure_since=NULL,retry_at=NULL,failures=0,cleanup=(? AND worker_id NOT LIKE 'local-%') WHERE id=? AND ended_at IS NULL`,
         )
         .run(
           state,
           a.engine_session_id,
           reason,
           end ? new Date(this.pool.now()).toISOString() : null,
-          Number(reason === 'worker_unreachable'),
+          cleanup,
           a.id,
         );
       if (!changed.changes) return;
+      a.failures = 0;
+      a.failure_since = null;
+      a.retry_at = null;
+      a.reason = reason;
       if (previous !== 'saving' && (end || state === 'saving'))
         this.pool.local?.idleAfterAttempt(a.worker_id);
       if (this.get(job.id)?.current_attempt_id !== a.id) return;
@@ -311,20 +323,27 @@ export class JobStore {
       if (this.cancelled(job.id) || state === 'cancelled') move(job, 'cancelled');
       else if (state === 'succeeded') move(job, 'completed');
       else if (state === 'lost' || state === 'failed') {
-        if (state === 'lost' && (reason !== 'engine_crashed' || this.counts(job).crashes <= 3))
-          return this.requeue(job);
+        if (state === 'lost' && this.counts(job).losses <= 3) return this.requeue(job);
         move(job, 'failed');
         job.error =
-          state === 'lost'
-            ? 'The engine crashed on this request 4 times; it is probably too heavy for this GPU.'
-            : message;
+          state === 'lost' ? 'Generation failed after four attempts. ' + message : message;
         job.failure = { code, message: job.error };
       }
       this.save(job);
     })();
   }
   /** Commit the Library entry, current attempt and job together. */
-  publish(job: Job, a: Attempt, id: string, kind: string, relative: string, metadata: object) {
+  publish(
+    job: Job,
+    a: Attempt,
+    id: string,
+    kind: string,
+    relative: string,
+    media: object,
+    w: ExecutionWorker,
+    output: WorkerOutput,
+  ) {
+    const metadata = { ...media, ...outputMetadata(job, w, output, a.id) };
     this.db.transaction(() => {
       if (!this.current(job) || this.cancelled(job.id)) return;
       this.db

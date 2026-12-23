@@ -67,15 +67,16 @@ export class Jobs {
     this.store.page(limit, cursor, mode);
   save = (job: Job) => this.store.save(job);
   isInFlight = (id: string) => this.store.isInFlight(id);
-  publicJob({ agent: _agent, retry_after: _after, queued_at: _queued, ...job }: Job) {
-    const { attempts, crashes } = this.store.counts(job);
+  publicJob(record: Job) {
+    const { attempts, losses } = this.store.counts(record);
+    const { agent: _agent, retry_after: _after, queued_at: _queued, ...job } = record;
     const {
       graph: _graph,
       receipt: _receipt,
       submission: _submission,
       ...worker
     } = job.worker ?? {};
-    return { ...job, worker, attempts, retries_left: Math.max(0, 3 - crashes) };
+    return { ...job, worker, attempts, retries_left: Math.max(0, 3 - losses) };
   }
   serialize<T>(fn: () => T | Promise<T>): Promise<T> {
     const next = this.chain.then(fn);
