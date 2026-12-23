@@ -80,11 +80,11 @@ export function useFollow(content: RefObject<HTMLElement | null>, signature: str
     toEnd(smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto');
   }
   const button = show && (
-    <div className="absolute inset-x-0 bottom-full -mb-6 flex justify-center bg-gradient-to-t from-canvas from-75% to-transparent pt-4 pb-2">
+    <div className="pointer-events-none absolute inset-x-0 bottom-full flex justify-center pb-2">
       <IconButton
         label="Scroll to bottom"
         variant="secondary"
-        className="size-11! animate-fade rounded-full! shadow-float"
+        className="pointer-events-auto size-11! animate-fade rounded-full! shadow-float"
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => resume(true)}
       >
