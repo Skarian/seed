@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
@@ -84,7 +85,7 @@ export const create = (installed: LocalInstallation, now: number): LocalWorkerRe
 /** Enables `record` on the installed runtime; a held job keeps its state and issue. */
 export function enable(record: LocalWorkerRecord, installed: LocalInstallation, alive: boolean) {
   if (record.id !== 'local-' + installed.gpu_uuid)
-    throw Error('This profile belongs to a different GPU. Review the local installation.');
+    throw new SeedError('This profile belongs to a different GPU. Review the local installation.');
   record.enabled = true;
   record.paused = false;
   delete record.quit_mode;
@@ -143,7 +144,7 @@ type LocalRow = { id: string; record: LocalWorkerRecord | null };
 /** The one local physical device recorded in `db`, or undefined when none is recorded. */
 export function read(db: Db): LocalRow | undefined {
   const rows = db.prepare<[], { id: string; snapshot_json: string }>(LOCAL_ROWS).all();
-  if (rows.length > 1) throw Error('More than one local physical device is recorded.');
+  if (rows.length > 1) throw new SeedError('More than one local physical device is recorded.');
   const [row] = rows;
   if (!row) return undefined;
   const record = parseJson(row.snapshot_json);

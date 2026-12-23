@@ -257,7 +257,12 @@ def create_app(
                 ):
                     raise ValueError("Engine restarted during probe")
             engine_session_id = str(uuid.UUID(session["engine_session_id"]))
-            terminal_error = confirmed.get("terminal_error") or session.get("terminal_error")
+            failure = confirmed.get("terminal_error") or session.get("terminal_error")
+            if failure:
+                terminal_error = {
+                    "job_id": failure.get("job_id"),
+                    "message": "The engine could not persist the terminal output record.",
+                }
             state = "busy" if queue["queue_running"] or queue["queue_pending"] else "ready"
             active = queue["queue_running"][0][1] if queue["queue_running"] else None
             event = confirmed.get("execution_activity") or {}

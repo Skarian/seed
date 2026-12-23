@@ -319,13 +319,13 @@ async def test_same_id_retry_during_original_validation_enqueues_only_once(tmp_p
 
 @pytest.mark.asyncio
 async def test_existing_acceptance_without_queue_entry_is_not_silently_reenqueued(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, caplog
 ):
     client, queue, calls, _ = await engine(tmp_path, monkeypatch)
     put = queue.put
 
     def failed_handoff(_item):
-        raise ValueError("Synthetic failure after durable acceptance")
+        raise ValueError("privateEngine7462")
 
     monkeypatch.setattr(queue, "put", failed_handoff)
     try:
@@ -333,6 +333,7 @@ async def test_existing_acceptance_without_queue_entry_is_not_silently_reenqueue
         body = request_for(job_id)
         response = await client.post("/studio/prompt", json=body, headers=HEADERS)
         assert response.status == 500 and (await response.json())["code"] == "worker_error"
+        assert "privateEngine7462" not in caplog.text + await response.text()
         directory = spool.job_directory(tmp_path / "volume", job_id)
         before = (directory / "submission.json").read_bytes()
         assert spool.read_record(directory)["submission"]["job_id"] == job_id
@@ -365,7 +366,7 @@ async def test_engine_invalid_graph_not_accepted_or_recorded(tmp_path, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize("result", ["success", "failure", "missing", "outside", "cancelled-late"])
 async def test_engine_terminal_manifest_requires_success_and_owned_output(
-    tmp_path, monkeypatch, result
+    tmp_path, monkeypatch, result, caplog
 ):
     client, queue, _, output = await engine(tmp_path, monkeypatch)
     try:
@@ -401,6 +402,7 @@ async def test_engine_terminal_manifest_requires_success_and_owned_output(
 
         queue.before_done = before_done
         queue.task_done(0, {"outputs": {"9": {"images": images}}}, status)
+        assert "Traceback" not in caplog.text
         record = spool.read_record(spool.job_directory(tmp_path / "volume", job_id))
         if result == "success":
             assert record["manifest"]["state"] == "completed"

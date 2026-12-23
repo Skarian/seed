@@ -12,6 +12,7 @@ import {
 } from '../../shared/reference-labels.js';
 import { defaultPreferences, resolutionFamily } from '../../shared/resolution.js';
 import { DEFAULT_VIDEO_DETAIL, DEFAULT_VIDEO_STEPS } from '../../shared/video-settings.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
 import { imageRequest } from '../requests/workflows.js';
@@ -82,7 +83,7 @@ function promptFor(context: RequestToolContext, args: ToolArguments, refs: Candi
       throw new ToolRequestError([
         {
           field: 'prompt',
-          message: `${label} no longer has the same input.`,
+          message: 'A prompt label no longer has the same input.',
           fix: 'Update the prompt together with the changed inputs.',
         },
       ]);
@@ -168,7 +169,7 @@ function checkArguments(
   for (const key of Object.keys(args))
     if (!allowed.includes(key))
       add(
-        key,
+        key === 'size' ? 'size' : 'request',
         'Unknown setting.',
         'Remove this field. Use flat setting names from the tool schema.',
       );
@@ -254,23 +255,23 @@ export function requestTools(
     /** The card an edit names. A started card, or one outside the open
      *  review, is the base of a new one, so it is not returned as the card to amend. */
     const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
-      if (current.epoch !== turn.epoch) throw Error('This run is no longer active.');
+      if (current.epoch !== turn.epoch) throw new SeedError('This run is no longer active.');
       if (operation === 'create') return {};
       const cards = allCards(current),
         named = cards.find((c) => c.id === requestId);
       if (!named)
-        throw Error(
+        throw new SeedError(
           `Request not found. Use one of these request_id values: ${cards.map((c) => c.id).join(', ') || 'none'}. A failed create has no request_id.`,
         );
       if (named.workflow !== workflow)
-        throw Error(
+        throw new SeedError(
           `This request is ${named.workflow}. Call use_workflow with ${named.workflow} to edit it, or create a new request in ${workflow}.`,
         );
       const revision = latest(named);
       const starting = revision.decision === 'approved' && !revision.start_error;
       if (!openGroup(current)?.cards.includes(named) || starting) return { base: named };
       if (snapshots.get(named.id) !== revision.number)
-        throw Error(
+        throw new SeedError(
           'Request changed after this agent started. Read the current request before editing; no changes were saved.',
         );
       return { card: named };

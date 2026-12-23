@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
-import { errorCode, parseJson, type StudioPaths } from './storage.js';
+import { failureClasses } from '../../shared/client-failure.js';
+import { parseJson, type StudioPaths } from './storage.js';
 import { credentialFields, storedCredentials } from './credential-store.js';
 import { acquisitionReport, isSnapshot, nextSnapshot, parseSnapshot } from './acquisitions.js';
 import type { RentalRecord } from '../worker/contracts.js';
@@ -73,9 +74,7 @@ export function sanitize(value: unknown, secrets?: string[], depth?: number): un
 export function sanitize(value: unknown, secrets: string[] = [], depth = 0): unknown {
   if (depth > 8) return '[depth limit]';
   if (value instanceof Error) {
-    const { name, message, stack, cause } = value;
-    const fields = { name, message, code: errorCode(value), stack, cause };
-    return sanitizeFields(fields, secrets, depth + 1);
+    return { name: failureClasses.find((name) => name === value.name) ?? 'Unknown' };
   }
   if (typeof value === 'string') return sanitizeText(value, secrets, depth);
   if (Array.isArray(value)) {
@@ -187,9 +186,9 @@ export class Diagnostics {
       const notFound =
         e.category === 'provider' && e.operation.startsWith('GET ') && cleaned.status === 404;
       if (e.worker_id && (e.level === 'error' || e.level === 'warn') && !notFound) {
-        const { status, response, error, message, files, capabilities } = cleaned;
+        const { status, error, message, failed_files, ready } = cleaned;
         // Timings/request IDs vary on each retry; fingerprint the actual failure instead.
-        const failure = JSON.stringify({ status, response, error, message, files, capabilities }),
+        const failure = JSON.stringify({ status, error, message, failed_files, ready }),
           signature = createHash('sha256')
             .update(e.operation + failure)
             .digest('hex');
@@ -211,7 +210,13 @@ export class Diagnostics {
     });
   }
   error(operation: string, error: unknown, context: Context = {}) {
-    this.event({ ...context, category: 'server', level: 'error', operation, data: { error } });
+    this.event({
+      ...context,
+      category: 'server',
+      level: 'error',
+      operation,
+      data: { error: error instanceof Error ? error : 'Unknown' },
+    });
   }
   private snapshot(worker_id: string) {
     const row = this.db

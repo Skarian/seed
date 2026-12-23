@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -94,7 +95,7 @@ export class Jobs {
   retrySave(id: string) {
     const job = this.open(id);
     if (!job?.recovery_blocked || !job.worker?.receipt)
-      throw Error('This output does not need saving again.');
+      throw new SeedError('This output does not need saving again.');
     job.recovery_blocked = false;
     job.error = null;
     this.save(job);
@@ -102,7 +103,8 @@ export class Jobs {
   }
   continueRequest(id: string) {
     const job = this.open(id);
-    if (!job || job.state !== 'blocked') throw Error('This request is not waiting for action.');
+    if (!job || job.state !== 'blocked')
+      throw new SeedError('This request is not waiting for action.');
     const batch = () => this.all().filter((j) => j.submission_id === job.submission_id);
     for (const item of batch())
       if (item.state === 'blocked') this.store.settle(item, 'queued', null);
@@ -113,7 +115,8 @@ export class Jobs {
   }
   async prepareSubmission(raw: unknown, key: string, source?: Job['source'], agent?: Job['agent']) {
     const request = imageRequest(raw);
-    if (!agent && !/^[\w-]{16,128}$/.test(key)) throw new Error('A submission key is required.');
+    if (!agent && !/^[\w-]{16,128}$/.test(key))
+      throw new SeedError('A submission key is required.');
     const body = JSON.stringify(request);
     const previous = this.db
       .prepare<[string], { id: string; body_json: string }>(
@@ -122,13 +125,15 @@ export class Jobs {
       .get(key);
     if (previous) {
       if (previous.body_json !== body)
-        throw new Error('This submission key belongs to different settings.');
+        throw new SeedError('This submission key belongs to different settings.');
       const jobs = () => this.all().filter((j) => j.submission_id === previous.id);
       return { commit: () => ({ submission_id: previous.id, jobs: jobs() }) };
     }
     const selected = this.loras.resolve(request.loras, loraRoute(request), request.mode);
     if (selected.some((l) => !sourceReady(l.source)))
-      throw Error('Reimport this LoRA in Admin so new workers can download its pinned source.');
+      throw new SeedError(
+        'Reimport this LoRA in Admin so new workers can download its pinned source.',
+      );
     const { prepared, inputs } = await this.prepareInputs(request);
     const submission_id = randomUUID(),
       now = new Date().toISOString();
@@ -180,7 +185,7 @@ export class Jobs {
     for (const ref of request.references ?? []) {
       const asset = this.media.get(ref.asset_id);
       if (!asset || (asset.metadata.mode ?? 'sfw') !== request.mode)
-        throw Error('This input is unavailable. Choose another image.');
+        throw new SeedError('This input is unavailable. Choose another image.');
       prepared.push(await prepareReference(this.media, ref, aspect, duration_seconds, size));
       const note = this.db
         .prepare<[string], { note: string }>('SELECT note FROM asset_notes WHERE id=?')
@@ -204,11 +209,11 @@ export class Jobs {
     })();
   }
   cancel(id: string) {
-    if (!this.open(id)) throw Error('Job not found.');
+    if (!this.open(id)) throw new SeedError('Job not found.');
     this.stopJobs([id]);
     void this.tick();
     const job = this.get(id);
-    if (!job) throw Error('Job not found.');
+    if (!job) throw new SeedError('Job not found.');
     return job;
   }
   private quitJobs(workerId?: string) {
@@ -348,6 +353,6 @@ function outputDimensions(request: GenerationRequest, prepared: PreparedReferenc
   if (request.workflow !== 'image-to-image')
     return resolveDimensions(request.workflow, request.output.size, request.output.aspect);
   const [source] = prepared;
-  if (!source?.width || !source.height) throw Error('A prepared source image is required.');
+  if (!source?.width || !source.height) throw new SeedError('A prepared source image is required.');
   return { width: source.width, height: source.height };
 }

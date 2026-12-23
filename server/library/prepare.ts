@@ -1,4 +1,5 @@
 // Turns a Library file into the exact input a generation graph loads.
+import { SeedError } from '../../shared/client-failure.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
@@ -56,15 +57,15 @@ export async function prepareReference(
 ): Promise<PreparedReference> {
   const qualify = process.env.SEED_QUALIFY_RESOLUTIONS === '1';
   if (!isResolutionSize(aspect === 'source' ? 'edit' : 'video', size, qualify))
-    throw Error('Choose a supported resolution.');
+    throw new SeedError('Choose a supported resolution.');
   const item = await media.describe(ref.asset_id);
   if (!item || (item.metadata.state ?? 'ready') !== 'ready' || item.kind !== ref.kind)
-    throw new Error('Wait for references to finish uploading.');
+    throw new SeedError('Wait for references to finish uploading.');
   const source = { ...item.metadata, file: media.original(item.relative_path) },
     folder = path.join(media.paths.data, 'media/prepared');
   mkdirSync(folder, { recursive: true });
   if (aspect === 'source') return prepareEditImage(ref, source, folder, size);
-  if (seconds === undefined) throw Error('Choose a video length.');
+  if (seconds === undefined) throw new SeedError('Choose a video length.');
   return prepareVideoInput(ref, source, folder, { aspect, seconds, size });
 }
 
@@ -75,7 +76,7 @@ async function prepareEditImage(
   folder: string,
   size: ResolutionSize,
 ): Promise<PreparedReference> {
-  if (ref.kind !== 'image') throw Error('Image editing accepts images only.');
+  if (ref.kind !== 'image') throw new SeedError('Image editing accepts images only.');
   const { width, height } = editDimensions(
     ...(await orientedSize(source.file)),
     ref.role === 'source' ? size : undefined,
@@ -127,7 +128,7 @@ async function prepareVideoInput(
     range.duration_seconds > 15 ||
     range.start_seconds + range.duration_seconds > Number(source.duration) + 0.01
   )
-    throw new Error('Choose a valid 2–15 second reference range.');
+    throw new SeedError('Choose a valid 2–15 second reference range.');
   const input = ['-ss', String(range.start_seconds), '-i', source.file];
   const wav = (duration: number) => (temporary: string) =>
     transcode([
@@ -155,7 +156,7 @@ async function prepareVideoInput(
   );
   const sound = { audio_filename: name + '-audio.wav' };
   if (ref.include_audio) {
-    if (!source.has_audio) throw new Error('This video has no audio track.');
+    if (!source.has_audio) throw new SeedError('This video has no audio track.');
     await produce(path.join(folder, sound.audio_filename), wav(frames / 24));
   }
   return {

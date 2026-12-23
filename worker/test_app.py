@@ -154,6 +154,7 @@ async def test_engine_restart_during_probe_never_reports_ready(tmp_path):
                 "workspace_id": workspace_id,
                 "protocol_version": 3,
                 "engine_session_id": next(replies),
+                "terminal_error": {"job_id": "fixture", "message": "privateSession7462"},
             }
         )
 
@@ -180,6 +181,7 @@ async def test_engine_restart_during_probe_never_reports_ready(tmp_path):
         for expected in sessions:
             result = await (await client.get("/worker/v1/status")).json()
             assert result["state"] == "ready" and result["engine_session_id"] == expected
+            assert "privateSession7462" not in json.dumps(result)
         result = await (await client.get("/worker/v1/status")).json()
         assert result["state"] == "preparing"
         assert result["engine_session_id"] is None

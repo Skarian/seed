@@ -33,7 +33,7 @@ function decode(text: string): { payload: unknown; malformed: boolean } {
   try {
     return { payload: text ? JSON.parse(text) : {}, malformed: false };
   } catch {
-    return { payload: { unparsed_text: text }, malformed: true };
+    return { payload: null, malformed: true };
   }
 }
 function failure(provider: Provider, status: number, payload: unknown, retry: string | null) {
@@ -57,7 +57,7 @@ export function providerApi(
     diagnostics?.registerSecret(key);
     const exchange_id = diagnosticId(),
       started = Date.now(),
-      [routePath, query] = route.split('?'),
+      [routePath] = route.split('?'),
       operation = method + ' ' + routePath;
     let status: number | undefined;
     try {
@@ -81,7 +81,7 @@ export function providerApi(
           provider,
           operation: 'container.startup_warning',
           level: 'warn',
-          data: { message: payload.instances.status_msg, exchange_id },
+          data: { message: 'The provider reported a container startup problem.', exchange_id },
         });
       diagnostics?.event({
         category: 'provider',
@@ -92,13 +92,8 @@ export function providerApi(
           exchange_id,
           status,
           duration_ms: Date.now() - started,
-          query,
-          request: body,
-          response: payload,
           response_bytes: Buffer.byteLength(text),
-          provider_request_id:
-            response.headers.get('x-request-id') ?? response.headers.get('request-id'),
-          retry_after: retry,
+          retry_after_ms: retryAfter(retry),
         },
       });
       if (status === 404 && method === 'GET') return null;
@@ -111,7 +106,12 @@ export function providerApi(
         provider,
         operation,
         level: 'error',
-        data: { exchange_id, status, duration_ms: Date.now() - started, error },
+        data: {
+          exchange_id,
+          status,
+          duration_ms: Date.now() - started,
+          error: error instanceof Error ? error : 'Unknown',
+        },
       });
       throw error;
     }

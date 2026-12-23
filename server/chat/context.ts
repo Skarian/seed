@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import {
   requestMentionPattern,
   type ChatCard,
@@ -31,7 +32,8 @@ export async function compactConversation(
   summarize: (input: string) => Promise<string>,
 ) {
   const start = previous?.through ?? 0;
-  if (start > history.length) throw Error('Conversation summary is inconsistent with its history.');
+  if (start > history.length)
+    throw new SeedError('Conversation summary is inconsistent with its history.');
   if (JSON.stringify(history.slice(start)).length <= 60000)
     return { summary: previous, recent: history.slice(start) };
   const through = Math.max(start, history.length - 8);
@@ -41,12 +43,14 @@ export async function compactConversation(
     earlier_messages: history.slice(start, through),
   });
   if (input.length > 200000)
-    throw Error(
+    throw new SeedError(
       'The earlier conversation exceeds the summarization budget. Start a new chat with the relevant assets.',
     );
   const text = (await summarize(input)).trim();
   if (!text || text.length > 16000)
-    throw Error('Conversation summary did not complete within its budget. Try sending again.');
+    throw new SeedError(
+      'Conversation summary did not complete within its budget. Try sending again.',
+    );
   return { summary: { through, text }, recent: history.slice(through) };
 }
 
@@ -77,7 +81,7 @@ export function mentionedRequests(chat: StoredChat, text: string) {
   const cards = allCards(chat);
   return [...text.matchAll(new RegExp(requestMentionPattern, 'g'))].map(([, , id]) => {
     const card = cards.find((c) => c.id === id);
-    if (!card) throw Error('A mentioned request is not in this chat.');
+    if (!card) throw new SeedError('A mentioned request is not in this chat.');
     return card;
   });
 }
@@ -112,7 +116,7 @@ function scopedInput(mention: Mention, assetId: string, scope?: Scope, explicit?
   if (inputId === undefined) return {};
   const ref = scope?.references.find((r) => r.id === inputId && r.asset_id === assetId);
   if (!ref || !scope)
-    throw Error(
+    throw new SeedError(
       'Mentioned input instance changed. Reinsert the reference from the current request.',
     );
   const { role, range, include_audio, framing } = ref;
@@ -130,19 +134,19 @@ function bindMention(
   scope: Scope | undefined,
 ): MentionBinding {
   const asset = assets.find((a) => a.id === mention.asset_id);
-  if (!asset?.kind) throw Error('A mentioned input is no longer available in this chat.');
+  if (!asset?.kind) throw new SeedError('A mentioned input is no longer available in this chat.');
   const [explicit, conflicting] = provided.filter((b) => b.token === mention.token);
-  if (conflicting) throw Error('This input mention has conflicting bindings.');
+  if (conflicting) throw new SeedError('This input mention has conflicting bindings.');
   if (
     explicit?.card_id !== undefined ||
     explicit?.revision !== undefined ||
     explicit?.input_settings !== undefined
   )
-    throw Error('Mention revision scope is assigned by the server.');
+    throw new SeedError('Mention revision scope is assigned by the server.');
   const audio =
     explicit?.channel === 'audio' || (/^Audio \d+$/.test(mention.label) && asset.kind === 'video');
   if (audio && asset.kind !== 'video')
-    throw Error(
+    throw new SeedError(
       'Soundtrack mentions require a video input. Audio files use their own input token.',
     );
   return {
@@ -164,7 +168,7 @@ export function bindChatMentions(
     bindings: MentionBinding[] = [];
   for (const value of provided)
     if (!mentions.some((m) => m.token === value.token && m.asset_id === value.asset_id))
-      throw Error('Input mention binding does not match the message.');
+      throw new SeedError('Input mention binding does not match the message.');
   for (const mention of mentions)
     if (!bindings.some((b) => b.token === mention.token))
       bindings.push(bindMention(mention, provided, assets, scope));
@@ -398,7 +402,7 @@ export function turnContext(
       })),
   });
   if (text.length > 400000)
-    throw Error(
+    throw new SeedError(
       'Current requests and attachments exceed the context budget. Start another chat with fewer assets.',
     );
   return text;

@@ -64,10 +64,11 @@ it('CLI setup, concurrent start, authenticated stop, restart and data preservati
     await run('stop');
     expect(readFileSync(original, 'utf8')).toBe('unique media');
     await run('service', 'stop');
-    writeFileSync(path.join(root, 'config/running.json'), JSON.stringify({ port: 'damaged' }));
+    writeFileSync(path.join(root, 'config/running.json'), 'privateControl7462');
     expect((await run('status')).stdout).toContain('seed is stopped.');
-    // Seed may still run, so the service stop fails, and its log keeps the stack.
-    await expect(run('service', 'stop')).rejects.toThrow(/running\.json is damaged[^]*\n\s+at /);
+    await expect(run('service', 'stop')).rejects.toMatchObject({
+      stderr: "Seed's control state running.json is damaged.\n",
+    });
   } finally {
     await run('stop');
   }

@@ -1,3 +1,4 @@
+import { SeedError } from '../shared/client-failure.js';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Mode } from '../shared/contracts/common.js';
@@ -288,17 +289,17 @@ async function loadBranch(search: string, mode: Mode) {
   const id = query.get('fromJob') ?? '';
   const read = (job: string, message: string) =>
     readJob(job).catch(() => {
-      throw new Error(message);
+      throw new SeedError(message);
     });
   const job = await read(id, 'Original request is no longer available.');
-  if (job.request.mode !== mode) throw new Error('This request is not available here.');
+  if (job.request.mode !== mode) throw new SeedError('This request is not available here.');
   const items = await referenceItems(job.request.references);
   const ids = query.get('outputs')?.split(',') ?? [id];
   const outputs = await Promise.all(
     ids.map((output) => read(output, 'An original output is no longer available.')),
   );
   if (outputs.some((output) => output.submission_id !== job.submission_id))
-    throw new Error('Choose outputs from one request.');
+    throw new SeedError('Choose outputs from one request.');
   const same = query.get('seed') !== 'new';
   const request: GenerationRequest = {
     ...job.request,

@@ -191,7 +191,11 @@ export class PoolWorkerDriver extends WorkerTransport<RentalRecord> implements W
         operation: 'preparation.failed',
         ...rental(w),
         level: 'error',
-        data: { error: prep.error, files: prep.files?.filter((f) => f.error), capabilities },
+        data: {
+          error: health.preparation.error,
+          failed_files: health.preparation.files.filter((f) => f.error).length,
+          ready: capabilities?.ready,
+        },
       });
     return health;
   }

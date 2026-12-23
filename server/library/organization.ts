@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -10,7 +11,7 @@ import type { AssetCollection, AssetOrganization } from '../../shared/contracts/
 
 import { metadataSql } from '../core/db.js';
 type Mode = AssetOrganization['mode'];
-export class OrganizationError extends Error {
+export class OrganizationError extends SeedError {
   readonly status: number;
   readonly code: string;
   constructor(status: number, code: string, message: string) {

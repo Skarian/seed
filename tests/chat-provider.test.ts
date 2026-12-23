@@ -179,7 +179,7 @@ it('explains rejected enum choices without changing original tool evidence', () 
     content: [
       {
         type: 'text',
-        text: 'Validation failed for tool "create_request":\n  - audio_output: must be equal to one of the allowed values',
+        text: 'Validation failed for tool "create_request":\n  - audio_output: must be equal to one of the allowed values\n\nReceived arguments:\nprivateChat7462',
       },
     ],
   };
@@ -190,6 +190,7 @@ it('explains rejected enum choices without changing original tool evidence', () 
       : [];
   expect(texts[1]).toContain('"enum":["generated","silent"]');
   expect(texts[1]).toContain('"saved":false');
+  expect(JSON.stringify(explained)).not.toContain('privateChat7462');
   expect(result.content).toHaveLength(1);
   expect(explainToolValidation([{ ...result, isError: false }], [tool])[0]).toEqual({
     ...result,

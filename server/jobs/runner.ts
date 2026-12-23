@@ -72,7 +72,8 @@ export class JobRunner {
     if (this.retained(job, error)) return this.store.save(job);
     if (localExecutor(worker) && worker.interrupted) {
       move(job, 'needs_attention');
-      job.error = error instanceof Error ? error.message : 'Local recovery needs attention.';
+      job.error =
+        'Local recovery needs attention. Check the worker card for This PC and retry recovery.';
     } else if (job.submission_pending) {
       move(job, 'needs_attention');
       job.error =
@@ -166,7 +167,10 @@ export class JobRunner {
     if (!manifest) return this.awaitManifest(job, w, driver, record, engineSession);
     if (this.engineStopped(job, w, manifest)) return;
     delete assignment(job).interruption;
-    assignment(job).receipt = record;
+    assignment(job).receipt = {
+      ...record,
+      manifest: { state: manifest.state, outputs: manifest.outputs },
+    };
     // Saved with the receipt, so that a completed output stays retained for Retry save.
     if (!manifest_digest) throw new TransferIntegrityError('Unexpected worker receipt.');
     // A cancelled job still acknowledges its receipt below, but never publishes an output.
@@ -235,7 +239,15 @@ export class JobRunner {
         operation: 'generation.failed',
         worker_id: w.id,
         level: 'error',
-        data: { job_id: job.id, error: manifest.error },
+        data: {
+          job_id: job.id,
+          error:
+            matches(OutputManifest.properties.error, manifest.error) &&
+            manifest.error &&
+            typeof manifest.error !== 'string'
+              ? manifest.error.code
+              : 'unknown',
+        },
       });
     job.error = failed
       ? 'The worker could not generate this output. Review the request or reconnect the worker.'

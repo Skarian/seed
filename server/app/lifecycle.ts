@@ -19,7 +19,7 @@ export function savedRunning(paths: StudioPaths) {
     if (errorCode(error) === 'ENOENT') return null;
     throw error;
   }
-  return parseJson(saved, Running, `Seed's control state ${stateFile(paths)} is damaged.`);
+  return parseJson(saved, Running, "Seed's control state running.json is damaged.");
 }
 /** The saved control state, or null when it is missing or damaged. */
 export function readRunning(paths: StudioPaths) {

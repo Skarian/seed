@@ -133,7 +133,7 @@ export function startSession(
       operation: 'ssh.stderr',
       ...rental(w),
       level: firstHostNotice ? 'info' : 'warn',
-      data: { message: text },
+      data: { bytes: chunk.length },
     });
     if (/HOST IDENTIFICATION HAS CHANGED|Host key verification failed/.test(text))
       started.error =

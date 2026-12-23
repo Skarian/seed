@@ -88,12 +88,7 @@ function preparedFiles(w: RentalRecord, prep: Prepared, files: (PreparedFile | u
       omitted: prep.omitted_paths?.includes(entry.path) ?? false,
       bytes: file?.bytes_done ?? 0,
       total: entry.size,
-      ...(file?.error
-        ? {
-            error:
-              typeof file.error === 'string' ? file.error : 'Download failed. Retry preparation.',
-          }
-        : {}),
+      ...(file?.error ? { error: 'Download failed. Retry preparation.' } : {}),
     };
   });
 }

@@ -1,4 +1,5 @@
 // Job records: their saved form, their states and how they are read and written.
+import { SeedError } from '../../shared/client-failure.js';
 import type Database from 'better-sqlite3';
 import { Type, type Static } from 'typebox';
 import { maybe, optional, type Mode } from '../../shared/contracts/common.js';
@@ -82,7 +83,7 @@ export const jobTransitions = {
 export const move = (job: Job, next: JobState) => transition(jobTransitions, job, next);
 export const executionId = (job: Job) => job.worker?.execution_id ?? job.id;
 export const assignment = (job: Job) => {
-  if (!job.worker) throw Error('This job has no worker assignment.');
+  if (!job.worker) throw new SeedError('This job has no worker assignment.');
   return job.worker;
 };
 export const terminal = ['completed', 'failed', 'cancelled'];
@@ -126,7 +127,7 @@ export class JobStore {
     return rows.flatMap(({ id, snapshot_json }) => {
       try {
         const job = parseSavedRequests(snapshot_json);
-        if (!matches(StoredJob, job)) throw Error('A saved job is damaged.');
+        if (!matches(StoredJob, job)) throw new SeedError('A saved job is damaged.');
         return [job];
       } catch {
         // The parse error can quote the saved text, which holds the prompt, so report only the id.
@@ -183,7 +184,7 @@ export class JobStore {
   /** Job `id` for a request that opens it; a damaged job is refused rather than reported missing. */
   open(id: string): Job | null {
     const { job, damaged } = this.lookup(id);
-    if (damaged) throw Error('This saved job is damaged and cannot be opened.');
+    if (damaged) throw new SeedError('This saved job is damaged and cannot be opened.');
     return job;
   }
   isInFlight(id: string) {
@@ -215,7 +216,7 @@ export class JobStore {
   save(job: Job) {
     const { job: latest, damaged } = this.lookup(job.id);
     // Only Seed writes jobs, so a damaged record is kept for review, never overwritten.
-    if (damaged) throw Error('This saved job is damaged and cannot be changed.');
+    if (damaged) throw new SeedError('This saved job is damaged and cannot be changed.');
     this.applyStop(job, latest);
     if (job.metrics && terminal.includes(job.state) && !job.metrics.terminal_at) {
       job.metrics.terminal_at = new Date().toISOString();

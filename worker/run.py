@@ -7,6 +7,7 @@ worker through a launch file it writes; nothing comes from an HTTP request.
 import argparse
 import asyncio
 import json
+import logging
 import os
 from contextlib import suppress
 from pathlib import Path
@@ -170,7 +171,7 @@ def services(config):
                     *launch_config(config),
                     cwd=config["source"],
                     env={**child_environment(), **({"SEED_ENGINE_TOKEN": token} if token else {})},
-                    stdout=log("engine.log"),
+                    stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.STDOUT,
                 )
                 children.append(process)
@@ -178,7 +179,7 @@ def services(config):
                 code = await process.wait()
                 app[PREPARATION].update(
                     phase="engine stopped",
-                    error={"message": "ComfyUI stopped. Inspect the private engine log."},
+                    error={"message": "ComfyUI stopped. Check the worker setup and retry."},
                 )
                 atomic(runtime / "engine-exit.json", {"exit_code": code})
             except OSError as exc:
@@ -208,6 +209,9 @@ def services(config):
 
 
 def main():
+    # aiohttp and asyncio can include request bytes and tracebacks in their own logs.
+    for name in ("aiohttp", "asyncio"):
+        logging.getLogger(name).setLevel(logging.CRITICAL + 1)
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path)
@@ -234,4 +238,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        raise SystemExit("Gateway stopped (" + type(exc).__name__ + ").") from None

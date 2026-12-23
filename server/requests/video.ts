@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { Value } from 'typebox/value';
 import { inputLabels } from '../../shared/reference-labels.js';
 import { GenerationRequest, InputReference } from '../../shared/contracts/generation.js';
@@ -7,7 +8,7 @@ import { isVideoDetail, isVideoSteps } from '../../shared/video-settings.js';
 export type RequestIssue = { field: string; message: string; fix?: string };
 type Fields = Record<string, unknown>;
 type Add = (field: string, message: string, fix?: string) => void;
-export class VideoRequestError extends Error {
+export class VideoRequestError extends SeedError {
   issues: RequestIssue[];
   constructor(issues: RequestIssue[]) {
     super(issues.map((i) => `${i.field}: ${i.message}${i.fix ? ' ' + i.fix : ''}`).join('\n'));
@@ -49,7 +50,7 @@ const clipSeconds = (r: Fields) =>
 const unknownFields = (add: Add, v: Fields, allowed: string, field: string) => {
   for (const k of Object.keys(v))
     if (!allowed.split(' ').includes(k))
-      add(field ? `${field}.${k}` : k, 'Unknown setting.', 'Remove this field.');
+      add(field || 'request', 'Unknown setting.', 'Use only these fields: ' + allowed + '.');
 };
 
 function checkOutput(add: Add, output: unknown) {

@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import * as api from '../../shared/contracts/chat.js';
 import { EmptyBody, ModeBody, type Deleted, IdParams } from '../../shared/contracts/common.js';
 import type { Chats } from './service.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { conflict, errorMessage } from '../core/http.js';
 /** Chat routes take the chat id, and card routes the card, from the path. */
 type Route<Body = unknown, Query = unknown> = {
@@ -51,7 +52,7 @@ export function registerChats(app: FastifyInstance, chats: Chats, configured: ()
         const { id } = request.params,
           body = request.body;
         if (body.job_ids && !body.job_ids.includes(id))
-          throw Error('Source output must be included.');
+          throw new SeedError('Source output must be included.');
         return chats.branch(body.job_ids ?? [id], body.fresh, body.draft);
       }),
   );

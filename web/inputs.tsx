@@ -1,9 +1,10 @@
+import { SeedError } from '../shared/client-failure.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Mode } from '../shared/contracts/common.js';
 import type { InputReference } from '../shared/contracts/generation.js';
 import { MAX_EDIT_IMAGES } from '../shared/workflows.js';
 import { displayLabels, promptBindings, remapReferences } from '../shared/reference-labels.js';
-import { api } from './api.js';
+import { api, errorText } from './api.js';
 import type { AssetNote } from '../shared/contracts/library.js';
 import { MediaThumb, content, inputThumbnail, inspect, upload } from './media-files.js';
 import { useMode } from './store.js';
@@ -68,7 +69,9 @@ function inputIssues(items: InputItem[]) {
         item.end - item.start < 2 ||
         item.end - item.start > 15)
     )
-      issues.push(`${item.name}: choose a 2–15 second range within the source.`);
+      issues.push(
+        `Input ${items.indexOf(item) + 1}: choose a 2–15 second range within the source.`,
+      );
   for (const kind of ['video', 'audio'] as const)
     if (seconds(items.filter((item) => item.kind === kind)) > 15)
       issues.push(`Choose at most 15 seconds of ${kind} across the selected clips.`);
@@ -84,7 +87,8 @@ function inputIssues(items: InputItem[]) {
   )
     issues.push('Choose at most 12 files and 3 audio clips, including video soundtracks.');
   for (const item of items)
-    if (item.upload === 'failed') issues.push(item.error ?? `${item.name}: the upload failed.`);
+    if (item.upload === 'failed')
+      issues.push(item.error ?? `Input ${items.indexOf(item) + 1}: the upload failed.`);
   return issues;
 }
 
@@ -125,7 +129,8 @@ function restore(workflow: InputWorkflow, mode: Mode): InputItem[] {
     return [];
   }
 }
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const message = (error: unknown) =>
+  errorText(error, 'Could not process this input. Choose the file again.');
 const forget = (item: InputItem) => item.url.startsWith('blob:') && URL.revokeObjectURL(item.url);
 
 /** Messages and note requests belong to the mode they were made in. */
@@ -196,8 +201,10 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       step({ type: 'ready', asset_id });
       return asset_id;
     } catch (error) {
-      step({ type: 'failed', error: `${item.name}: ${message(error)}` });
-      throw new Error(`${item.name}: ${message(error)}`, { cause: error });
+      const text =
+        'Input ' + (items(mode).findIndex((i) => i.id === item.id) + 1) + ': ' + message(error);
+      step({ type: 'failed', error: text });
+      throw new SeedError(text);
     }
   }
   /** Adds files one at a time within the limits, and asks for notes on files without one. */
@@ -207,19 +214,23 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
     const started = ++epoch;
     const errors: string[] = [];
     const notes: string[] = [];
-    const fail = (error: unknown) => void errors.push(message(error));
-    for (const source of sources) {
-      const item = await inspect(source).catch(fail);
+
+    for (const [index, source] of sources.entries()) {
+      const item = await inspect(source).catch((error: unknown) => {
+        errors.push('Selected file ' + (index + 1) + ': ' + message(error));
+      });
       if (!item) continue;
       const reason = epoch === started ? limitReason(items(mode), item, editing) : 'stale';
       if (reason) forget(item);
       if (reason === 'stale') break;
-      if (reason) errors.push(`${source.name}: ${reason}`);
+      if (reason) errors.push(`Selected file ${index + 1}: ${reason}`);
       if (reason) continue;
       write(mode, [...items(mode), item]);
       if (defer && item.file) notes.push(item.id);
       if (defer && item.file) continue;
-      const asset = item.asset_id ?? (await send(mode, item).catch(fail));
+      const asset =
+        item.asset_id ??
+        (await send(mode, item).catch((error: unknown) => void errors.push(message(error))));
       const note =
         asset &&
         (await api<AssetNote>(`/notes/${encodeURIComponent(asset)}`, ['note']).catch(

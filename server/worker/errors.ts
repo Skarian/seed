@@ -1,8 +1,9 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { isRecord } from '../core/storage.js';
 import type { PoolIssue, Provider } from '../../shared/contracts/pool.js';
 /** A bounded initial transport wait; retain evidence without declaring a fault. */
 export class WorkerStarting extends Error {}
-export class PoolError extends Error {
+export class PoolError extends SeedError {
   issue: PoolIssue;
   definitive: boolean;
   retryAfterMs?: number;
@@ -63,8 +64,7 @@ export function providerFailure(status: number, provider: Provider, detail?: unk
     .map((part) => (typeof part === 'string' || typeof part === 'number' ? String(part) : ''))
     .join(' ')
     .toLowerCase();
-  // Provider-specific replies can use 400/200 for business failures. Keep raw
-  // explanations in private diagnostics; user copy remains controlled.
+  // Provider-specific replies can use 400/200 for business failures. Classify them without retaining the response.
   const business = status === 400 || status === 200;
   const effective =
     business && /insufficient.*(fund|credit|balance)|balance.*(low|insufficient)/.test(reason)

@@ -1,3 +1,5 @@
+import { SeedError } from '../../shared/client-failure.js';
+import { errorMessage } from '../core/http.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { LocalSetupStatus } from '../../shared/contracts/pool.js';
 import { promisify } from 'node:util';
@@ -96,17 +98,18 @@ export class LocalSetup {
     };
   }
   async start() {
-    if (this.closing) throw Error('Seed is closing.');
-    if (process.platform !== 'win32') throw Error('Local workers currently require Windows.');
+    if (this.closing) throw new SeedError('Seed is closing.');
+    if (process.platform !== 'win32')
+      throw new SeedError('Local workers currently require Windows.');
     if (this.task || this.starting) return this.status();
     this.starting = true;
     try {
       const status = await this.status();
-      if (this.closing) throw Error('Seed is closing.');
+      if (this.closing) throw new SeedError('Seed is closing.');
       if (status.disk_free_bytes === undefined)
-        throw Error('Cannot determine free disk space for local setup.');
+        throw new SeedError('Cannot determine free disk space for local setup.');
       if (status.disk_free_bytes < status.required_additional_bytes)
-        throw Error(
+        throw new SeedError(
           `Local setup needs ${Math.ceil(status.required_additional_bytes / 1024 ** 3)} GiB more free space. Free disk space and resume setup.`,
         );
       await fs.mkdir(this.root, { recursive: true });
@@ -114,7 +117,7 @@ export class LocalSetup {
       await this.persist();
       this.task = (async () => {
         for (const mode of ['runtime', 'models']) {
-          if (this.closing) throw Error('Setup interrupted by shutdown.');
+          if (this.closing) throw new SeedError('Setup interrupted by shutdown.');
           this.progress.phase =
             mode === 'runtime' ? 'Installing native runtime' : 'Downloading and verifying models';
           await this.persist();
@@ -125,21 +128,19 @@ export class LocalSetup {
               env: { ...childEnvironment(), SEED_LOCAL_ROOT: this.root, SEED_SETUP_PARENT: parent },
             });
             this.child = child;
-            let stderr = '';
+
             child.stdin.on('error', () => {});
-            child.stderr.on('data', (chunk: Buffer) => {
-              stderr = (stderr + chunk.toString()).slice(-4000);
-            });
+            child.stderr.resume();
             child.stdout.resume();
             child.on('error', reject);
-            const failed = `Local ${mode} setup failed. Retry to resume verified downloads. `;
+            const failed = `Local ${mode} setup failed. Retry to resume verified downloads.`;
             child.on('exit', (code) => {
               if (this.child === child) this.child = undefined;
               if (code === 0) resolve();
-              else reject(Error(failed + stderr.slice(-500)));
+              else reject(new SeedError(failed));
             });
           });
-          if (this.closing) throw Error('Setup interrupted by shutdown.');
+          if (this.closing) throw new SeedError('Setup interrupted by shutdown.');
         }
         this.progress = { state: 'complete', phase: 'Ready to enable' };
       })()
@@ -147,7 +148,7 @@ export class LocalSetup {
           this.progress = {
             state: 'failed',
             phase: 'Setup needs attention',
-            error: error instanceof Error ? error.message : 'Setup failed.',
+            error: errorMessage(error, 'Local setup failed. Check disk space and retry.'),
           };
         })
         // The catch above settles the chain, so this always runs once setup ends.
@@ -168,7 +169,7 @@ export class LocalSetup {
   }
   async cleanup(kind: 'models' | 'runtime' | 'all') {
     if (this.task || this.starting || this.closing)
-      throw Error('Wait for setup to stop before removing local files.');
+      throw new SeedError('Wait for setup to stop before removing local files.');
     await fs.mkdir(this.root, { recursive: true });
     const release = await localLease(this.root);
     try {
@@ -188,7 +189,7 @@ export class LocalSetup {
             (await fs.lstat(target)).isSymbolicLink() ||
             path.resolve(await fs.realpath(target)).toLowerCase() !== target.toLowerCase()
           )
-            throw Error('Cleanup refuses a redirected path: ' + name);
+            throw new SeedError('Cleanup refuses a redirected path: ' + name);
         } catch (error) {
           if (errorCode(error) === 'ENOENT') continue;
           throw error;

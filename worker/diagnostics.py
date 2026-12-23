@@ -5,7 +5,6 @@ import json
 import re
 import sys
 import threading
-import traceback
 from pathlib import Path
 from urllib.parse import quote
 
@@ -49,15 +48,8 @@ def sanitize(value, secrets=(), depth=0):
     return sanitize(str(value), secrets, depth + 1)
 
 
-def error_details(error, secrets=()):
-    return sanitize(
-        {
-            "type": type(error).__name__,
-            "message": str(error),
-            "traceback": "".join(traceback.format_exception(error)),
-        },
-        secrets,
-    )
+def error_details(error):
+    return {"type": type(error).__name__}
 
 
 def write_event(runtime, operation, data, secrets=()):
@@ -84,41 +76,3 @@ def write_event(runtime, operation, data, secrets=()):
             flush=True,
         )
         return False
-
-
-async def capture_stderr(stream, runtime, secrets):
-    if stream is None:
-        return
-    buffer = b""
-    dropping = False
-    while True:
-        chunk = await stream.read(4096)
-        if not chunk:
-            break
-        buffer += chunk
-        while b"\n" in buffer:
-            line, buffer = buffer.split(b"\n", 1)
-            if not dropping and line.strip():
-                write_event(
-                    runtime,
-                    "download.stderr",
-                    {"message": line.decode("utf-8", errors="replace")},
-                    secrets,
-                )
-            dropping = False
-        if len(buffer) > 65536:
-            if not dropping:
-                write_event(
-                    runtime,
-                    "download.stderr.truncated",
-                    {"message": "A downloader diagnostic line exceeded 64 KB."},
-                )
-            buffer = b""
-            dropping = True
-    if buffer.strip() and not dropping:
-        write_event(
-            runtime,
-            "download.stderr",
-            {"message": buffer.decode("utf-8", errors="replace")},
-            secrets,
-        )

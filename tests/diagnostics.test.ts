@@ -1,6 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import { existsSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { createApp } from '../server/app/http.js';
 import { Diagnostics, sanitize, boundedText } from '../server/core/diagnostics.js';
 it('redacts nested JSON strings in the observed Vast SSH response shape', () => {
   const response = {
@@ -37,6 +38,62 @@ async function fixture(
     rmSync(root, { recursive: true, force: true });
   }
 }
+it('identifies invalid fields without echoing submitted text or file names', async () => {
+  const { root, paths } = tempStudio('private-http-');
+  const host = '127.0.0.1:4311';
+  const app = await createApp({ paths, port: 4311, webRoot: path.resolve('dist/web') });
+  try {
+    const marker = 'privateHttp7462';
+    const headers = { host, origin: 'http://' + host, 'idempotency-key': 'private-field-fixture' };
+    for (const [extra, field] of [
+      [{ note: marker.repeat(300) }, 'note'],
+      [{ loras: [{ name: marker }] }, 'LoRA'],
+    ] as const) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/jobs',
+        headers,
+        payload: {
+          workflow: 'text-to-image',
+          prompt: marker,
+          mode: 'sfw',
+          output: { aspect: '16:9', size: 'image-768' },
+          ...extra,
+        },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.body).toContain(field);
+      expect(response.body).not.toContain(marker);
+    }
+    const create = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/collections',
+        headers,
+        payload: { mode: 'sfw', name: marker },
+      });
+    expect((await create()).statusCode).toBe(201);
+    const duplicate = await create();
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.body).not.toContain(marker);
+    const upload = await app.inject({
+      method: 'POST',
+      url: '/api/v1/uploads',
+      headers: {
+        ...headers,
+        'tus-resumable': '1.0.0',
+        'upload-length': '1',
+        'upload-metadata': 'filename ' + Buffer.from(marker).toString('base64'),
+      },
+    });
+    expect(upload.statusCode).toBe(400);
+    expect(upload.body).not.toContain(marker);
+    expect(JSON.stringify(app.seedDiagnostics.events())).not.toContain(marker);
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 it('removes secrets recursively, from nested exceptions and URLs before persistence', () =>
   fixture(({ paths, db }) => {
     const key = 'example-private-key-123';
@@ -64,6 +121,12 @@ it('removes secrets recursively, from nested exceptions and URLs before persiste
         error: new Error('failure ' + key, { cause: new Error('token=unrecognized-value') }),
       },
     });
+    const marker = 'privateException7462';
+    d.error(
+      'test.error',
+      Object.assign(new Error(marker, { cause: Error(marker) }), { name: marker, code: marker }),
+    );
+    d.error('test.string', marker);
     const stored =
       JSON.stringify(db.prepare('SELECT * FROM diagnostic_events').all()) +
       JSON.stringify(db.prepare('SELECT * FROM acquisition_failures').all());
@@ -77,12 +140,13 @@ it('removes secrets recursively, from nested exceptions and URLs before persiste
       'anything',
       'unknown-private-environment',
       'unknown-quoted-secret',
+      marker,
     ])
       expect(stored).not.toContain(secret);
     expect(stored).toContain('failed with');
     expect(stored).toContain('REDACTED');
   }));
-it('captures real adapter error bodies and request correlation while keeping public errors controlled', () =>
+it('drops raw adapter error bodies and request correlation while keeping public errors controlled', () =>
   fixture(async ({ paths, db }) => {
     writeFileSync(
       path.join(paths.config, 'credentials.json'),
@@ -96,7 +160,7 @@ it('captures real adapter error bodies and request correlation while keeping pub
             new Response(
               JSON.stringify({
                 error: 'insufficient_funds',
-                msg: 'Insufficient account balance',
+                msg: 'Insufficient account balance private-provider-7462',
                 token: 'secret-test-credential',
               }),
               { status: 400, headers: { 'x-request-id': 'provider-trace-123' } },
@@ -110,15 +174,15 @@ it('captures real adapter error bodies and request correlation while keeping pub
       ),
     ).rejects.toMatchObject({ issue: { code: 'insufficient_funds' } });
     const details = d.details('worker-a');
-    const response = (data: unknown) =>
-      isRecord(data) && isRecord(data.response) ? data.response.msg : undefined;
-    expect(details.failures.map((f) => response(f.data))).toContain('Insufficient account balance');
+    expect(JSON.stringify(details)).not.toContain('private-provider-7462');
+    expect(JSON.stringify(details)).not.toContain('provider-trace-123');
     expect(
       details.events.some(
         (e) =>
           e.request_id === 'request-a' &&
           isRecord(e.data) &&
-          e.data.provider_request_id === 'provider-trace-123',
+          e.data.status === 400 &&
+          typeof e.data.exchange_id === 'string',
       ),
     ).toBe(true);
     expect(JSON.stringify(details)).not.toContain('secret-test-credential');

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
 import type { ChatAccounting } from '../../shared/contracts/chat.js';
+import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
 import {
   conversationMessages,
@@ -17,6 +18,7 @@ import {
   replyText,
   stepText,
   stopError,
+  toolFailure,
 } from './provider.js';
 import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
 import { turnTools } from './request-tools.js';
@@ -33,6 +35,8 @@ import {
 import { createReadInputTool, sampleInputs, selectedAssets } from './visual-context.js';
 
 import { ChatQueue } from './queue.js';
+const interrupted = 'The chat response was interrupted. Send a follow-up to continue.';
+const titleFailed = 'Could not generate a chat title. Rename the chat or retry.';
 type Turn = { id: string; epoch: number; runId: string; referenced: string[] };
 /** Closes a finished turn: its transcript, where its revisions sit, and its review. */
 function completeTurn(chat: StoredChat, runId: string, failed: boolean) {
@@ -86,7 +90,7 @@ export class ChatTurns {
         this.store.collectOutputs(current);
         this.start(current, key);
       } catch (error) {
-        current.error = errorMessage(error);
+        current.error = errorMessage(error, interrupted);
         this.store.save(current);
       }
     };
@@ -144,7 +148,10 @@ export class ChatTurns {
       try {
         this.generateTitle(chat.id, text, key);
       } catch (error) {
-        this.store.patch(chat.id, (current) => (current.title_error = errorMessage(error)));
+        this.store.patch(
+          chat.id,
+          (current) => (current.title_error = errorMessage(error, titleFailed)),
+        );
       }
     return true;
   }
@@ -165,14 +172,14 @@ export class ChatTurns {
           .replace(/^['"“”]+|['"“”]+$/g, '')
           .replace(/\s+/g, ' ')
           .slice(0, 70);
-        if (!title) throw Error('Title generation returned no title.');
+        if (!title) throw new SeedError('Title generation returned no title.');
         const chat = this.store.get(id);
         if (!chat.title_manual) {
           chat.title = title;
           this.store.save(chat);
         }
       } catch (error) {
-        this.store.patch(id, (chat) => (chat.title_error = errorMessage(error)));
+        this.store.patch(id, (chat) => (chat.title_error = errorMessage(error, titleFailed)));
       } finally {
         this.titles.delete(id);
       }
@@ -199,12 +206,12 @@ export class ChatTurns {
       const current = this.store.get(turn.id);
       if (current.epoch === turn.epoch) {
         runOf(current, turn.runId).state = 'failed';
+        current.error = errorMessage(error, interrupted);
         const message = current.messages.find((m) => m.id === turn.runId);
         if (message?.transcript) {
           finishTurn(message.transcript, 'failed');
-          message.transcript.error = errorMessage(error);
+          message.transcript.error = current.error;
         }
-        current.error = errorMessage(error);
         current.activity = 'idle';
         const pending = openGroup(current);
         if (pending?.cards.length) review(pending);
@@ -243,7 +250,7 @@ export class ChatTurns {
       });
       this.agents.set(turn.id, summarizer);
       await summarizer.prompt(input);
-      if (store.get(turn.id).epoch !== turn.epoch) throw Error('Stopped.');
+      if (store.get(turn.id).epoch !== turn.epoch) throw new SeedError('Stopped.');
       return finalText(summarizer, 'Conversation summarization did not complete.');
     });
     const afterSummary = store.get(turn.id);
@@ -353,9 +360,13 @@ export class ChatTurns {
     run.state = current.epoch !== turn.epoch ? 'stopped' : 'completed';
     // Image bytes stay in assets, not duplicated indefinitely in persisted runs.
     run.messages = agent.state.messages.map((m): AgentMessage =>
-      m.role === 'user' && typeof m.content !== 'string'
-        ? { ...m, content: m.content.filter((part) => part.type !== 'image') }
-        : m,
+      m.role === 'assistant' && m.errorMessage
+        ? { ...m, errorMessage: stopError(m) }
+        : m.role === 'toolResult' && m.isError
+          ? { ...m, content: [{ type: 'text', text: toolFailure }], details: undefined }
+          : m.role === 'user' && typeof m.content !== 'string'
+            ? { ...m, content: m.content.filter((part) => part.type !== 'image') }
+            : m,
     );
     if (current.epoch === turn.epoch) {
       const final = agent.state.messages.at(-1);
@@ -364,7 +375,7 @@ export class ChatTurns {
         ['error', 'aborted', 'length'].includes(final.stopReason)
       ) {
         this.store.save(current);
-        throw Error(stopError(final));
+        throw new SeedError(stopError(final));
       }
       const toolResults = agent.state.messages.filter((m) => m.role === 'toolResult');
       completeTurn(current, turn.runId, Boolean(toolResults.at(-1)?.isError));

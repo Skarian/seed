@@ -17,7 +17,8 @@ import sharp from 'sharp';
 import { Type, type Static } from 'typebox';
 import { ffmpegPath as ffmpeg, ffprobePath, fileDigest } from '../core/runtime.js';
 import type { Diagnostics } from '../core/diagnostics.js';
-import { conflict } from '../core/http.js';
+import { SeedError } from '../../shared/client-failure.js';
+import { conflict, errorMessage } from '../core/http.js';
 import { parseJson, type StudioPaths } from '../core/storage.js';
 const exec = promisify(execFile);
 /** Metadata stored in `assets.metadata_json`; verification and probing add fields. */
@@ -40,14 +41,14 @@ export function readAsset(db: Database.Database, id: string) {
 }
 export async function verifyMediaTools(encoder = ffmpeg, inspector = ffprobePath) {
   if (!encoder || !existsSync(encoder) || !existsSync(inspector))
-    throw new Error(
+    throw new SeedError(
       'FFmpeg or FFprobe is missing. Reinstall Seed with npm install scripts enabled.',
     );
   try {
     for (const file of [encoder, inspector])
       await exec(file, ['-version'], { windowsHide: true, timeout: 10000, maxBuffer: 65536 });
   } catch {
-    throw new Error(
+    throw new SeedError(
       'Seed media tools could not run. Repair the FFmpeg/FFprobe installation before starting.',
     );
   }
@@ -112,7 +113,7 @@ export async function orientedSize(file: string): Promise<[number, number]> {
   return (m.orientation ?? 0) >= 5 ? [m.height ?? 0, m.width ?? 0] : [m.width ?? 0, m.height ?? 0];
 }
 export async function transcode(args: string[]) {
-  if (!ffmpeg) throw new Error('FFmpeg is unavailable.');
+  if (!ffmpeg) throw new SeedError('FFmpeg is unavailable.');
   await exec(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args], {
     maxBuffer: 2 * 1024 * 1024,
     timeout: 300000,
@@ -121,7 +122,7 @@ export async function transcode(args: string[]) {
 }
 /** tus answers a thrown error with its `status_code` and `body`. */
 const uploadError = (status_code: number, body: string) =>
-  Object.assign(new Error(body), { status_code, body });
+  Object.assign(new SeedError(body), { status_code, body });
 const containerTypes: Record<string, (kind: string) => string> = {
   mov: (kind) => kind + '/mp4',
   webm: (kind) => kind + '/webm',
@@ -140,7 +141,7 @@ export async function verify(
     const info = await sharp(file, { limitInputPixels: false }).metadata();
     const format = info.format === 'heif' ? 'heic' : info.format;
     if (!info.width || !info.height || !/^(jpeg|png|webp|gif|avif|heic|tiff)$/.test(format))
-      throw Error('Undecodable image.');
+      throw new SeedError('Undecodable image.');
     const [width, height] = await orientedSize(file);
     return { width, height, mime_type: 'image/' + format };
   }
@@ -150,7 +151,7 @@ export async function verify(
     (kind === 'video' && !probed.has_video) ||
     (kind === 'audio' && !probed.has_audio)
   )
-    throw Error('Undecodable media.');
+    throw new SeedError('Undecodable media.');
   const formats = probed.format.split(','),
     container = Object.keys(containerTypes).find((f) => formats.includes(f));
   return {
@@ -217,7 +218,7 @@ export class Media {
   /** The path of a stored file. */
   original(relative: string) {
     const file = assetFile(this.paths.data, relative);
-    if (!file) throw new Error('Invalid input path');
+    if (!file) throw new SeedError('Invalid input path');
     return file;
   }
   register(app: FastifyInstance) {
@@ -228,6 +229,10 @@ export class Media {
       datastore: this.store,
       namingFunction: () => randomUUID(),
       disableTerminationForFinishedUploads: true,
+      onResponseError: (_req, error) => ({
+        status_code: 'status_code' in error ? error.status_code : 500,
+        body: errorMessage(error, 'Upload failed. Check the file and retry.'),
+      }),
       onUploadCreate: (req, upload) => {
         if ((req.headers.get('x-seed-mode') ?? 'sfw') !== (upload.metadata?.mode ?? 'sfw'))
           throw uploadError(400, 'Invalid upload mode.');

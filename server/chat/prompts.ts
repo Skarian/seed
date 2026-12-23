@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -121,7 +122,7 @@ export const chatTitlePrompt = (paths: StudioPaths) => readPrompt(paths, 'chat/t
 function promptFile(paths: StudioPaths, name: string) {
   const content = readPrompt(paths, name);
   if (!content.trim() || content.includes('\0') || content.length > 64000)
-    throw Error(`Repair prompting/${name} before sending another message.`);
+    throw new SeedError(`Repair prompting/${name} before sending another message.`);
   return { name, content };
 }
 /** How the agent picks a workflow. Only the active workflow's guide is loaded. */

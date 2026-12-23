@@ -1,3 +1,4 @@
+import { SeedError } from '../shared/client-failure.js';
 import { currentMode } from './store.js';
 import { useEffect } from 'react';
 import {
@@ -37,7 +38,7 @@ export function outputPoll(
 }
 
 /** A failed API call. `message` is the server's user-facing text when it sent one. */
-export class ApiError extends Error {
+export class ApiError extends SeedError {
   readonly status: number;
   readonly code: string | undefined;
   constructor(status: number, message: string, code?: string) {
@@ -128,7 +129,7 @@ export const readAsset = (id: string, signal?: AbortSignal) =>
 
 /** The message of a failed call, or a fallback. */
 export const errorText = (error: unknown, fallback = 'Something went wrong. Try again.') =>
-  error instanceof Error ? error.message : fallback;
+  error instanceof SeedError ? error.message : fallback;
 
 export const keys = {
   studio: ['studio'],

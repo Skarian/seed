@@ -269,9 +269,12 @@ it('records rejected and successful attempts separately with exact arguments and
   }));
 
 it('keeps a saved proposal reviewable when the model response times out', () =>
-  scripted(async ({ chats, queue }) => {
+  scripted(async ({ chats, queue, store }) => {
     let c = chats.create('sfw');
-    queue.push([{ operation: 'create', request }], new Error('Request timed out.'));
+    queue.push(
+      [{ operation: 'create', request }],
+      new Error('Request timed out. private-provider-7462'),
+    );
     chats.send(c.id, {
       version: c.version,
       text: 'Create a scene',
@@ -281,6 +284,7 @@ it('keeps a saved proposal reviewable when the model response times out', () =>
     c = await idle(chats, c.id);
     expect(c.error).toContain('timed out');
     expect(c.error).not.toContain('configuration');
+    expect(JSON.stringify(store.get(c.id))).not.toContain('private-provider-7462');
     expect(c.groups[0]!.state).toBe('reviewing');
     expect(c.groups[0]!.cards[0]!.revisions).toHaveLength(1);
   }));

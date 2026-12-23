@@ -155,6 +155,10 @@ def install(app, workspace, comfy_url, authenticated, preparation=None):
                     allow_redirects=False,
                 ) as result,
             ):
+                if result.status >= 400:
+                    return error(
+                        result.status, "engine_request_failed", "The engine rejected the request."
+                    )
                 chunks = []
                 size = 0
                 async for chunk in result.content.iter_chunked(65536):

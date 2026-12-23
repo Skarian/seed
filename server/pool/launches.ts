@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import editModels from '../../worker/models-edit.json' with { type: 'json' };
 import { hardwareProfile } from '../../shared/hardware.js';
 import type Database from 'better-sqlite3';
@@ -161,15 +162,15 @@ export class Launches {
         'SELECT snapshot_json FROM pool_offers WHERE id=?',
       )
       .get(id);
-    if (!row) throw Error('Refresh available GPUs before starting workers.');
+    if (!row) throw new SeedError('Refresh available GPUs before starting workers.');
     const quoted = parseJson(row.snapshot_json, QuotedOffer, 'Refresh available GPUs.');
     if (!quoted.offer.available || Date.parse(quoted.offer.expires_at) <= this.now())
-      throw Error('This quote expired. Refresh available GPUs.');
+      throw new SeedError('This quote expired. Refresh available GPUs.');
     return quoted;
   }
   /** Saves the rentals for an approved launch once per key. Returns false for a repeat. */
   async launch(input: LaunchRequest, key: string, save: (w: RentalRecord) => void) {
-    if (!/^[\w-]{16,128}$/.test(key)) throw Error('A launch key is required.');
+    if (!/^[\w-]{16,128}$/.test(key)) throw new SeedError('A launch key is required.');
     const launched = () =>
       this.db
         .prepare<[string], { body_json: string }>(
@@ -179,7 +180,8 @@ export class Launches {
     const body = JSON.stringify(input),
       prior = launched();
     if (prior) {
-      if (prior.body_json !== body) throw Error('This launch key belongs to another selection.');
+      if (prior.body_json !== body)
+        throw new SeedError('This launch key belongs to another selection.');
       return false;
     }
     let total = 0,
@@ -188,17 +190,18 @@ export class Launches {
       seen = new Set<string>(),
       launch = { id: randomUUID(), key, at: this.date() };
     for (const selection of input.selections) {
-      if (seen.has(selection.offer_id)) throw Error('Choose each offer only once.');
+      if (seen.has(selection.offer_id)) throw new SeedError('Choose each offer only once.');
       seen.add(selection.offer_id);
       const quoted = this.quote(selection.offer_id),
         { offer } = quoted;
-      if (selection.quantity > offer.max_quantity) throw Error('Choose an available quantity.');
+      if (selection.quantity > offer.max_quantity)
+        throw new SeedError('Choose an available quantity.');
       count += selection.quantity;
-      if (count > 16) throw Error('Start at most 16 workers at a time.');
+      if (count > 16) throw new SeedError('Start at most 16 workers at a time.');
       total += selection.quantity * offer.hourly;
       const release = this.release(offer.worker_class);
       if (release.image !== offer.image || release.disk_gb > offer.disk_gb)
-        throw Error('Worker release or adapter storage changed. Refresh available GPUs.');
+        throw new SeedError('Worker release or adapter storage changed. Refresh available GPUs.');
       await this.dependencies.worker.preflight(offer.worker_class);
       const sources = this.loras
         .manifestSources(offer.worker_class)
@@ -206,11 +209,11 @@ export class Launches {
       records.push(...rentalRecords(quoted, selection.quantity, release, sources, launch));
     }
     if (total > input.max_hourly + 0.000001)
-      throw Error('The hourly quote exceeds the approved amount. Refresh available GPUs.');
+      throw new SeedError('The hourly quote exceeds the approved amount. Refresh available GPUs.');
     this.db.transaction(() => {
       const duplicate = launched();
       if (duplicate) {
-        if (duplicate.body_json !== body) throw Error('Launch key conflict.');
+        if (duplicate.body_json !== body) throw new SeedError('Launch key conflict.');
         return;
       }
       this.db

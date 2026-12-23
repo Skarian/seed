@@ -1,3 +1,4 @@
+import { SeedError } from '../../shared/client-failure.js';
 import { spawn, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:net';
@@ -52,7 +53,7 @@ async function availablePort() {
   });
   const address = server.address();
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (typeof address !== 'object' || !address) throw Error('No local port is available.');
+  if (typeof address !== 'object' || !address) throw new SeedError('No local port is available.');
   return address.port;
 }
 /** Waits until the gateway answers; it refuses status to an unpaired caller with 401. */
@@ -69,13 +70,13 @@ async function awaitGateway(session: Session, origin: string, stderr: () => stri
     if (session.exited)
       throw (
         session.error ??
-        Error(
+        new SeedError(
           stderr().includes('already belongs')
             ? 'This GPU belongs to another Seed profile.'
             : 'The local worker could not start. Inspect its local log.',
         )
       );
-    if (Date.now() >= deadline) throw Error('The local worker did not start in time.');
+    if (Date.now() >= deadline) throw new SeedError('The local worker did not start in time.');
     await delay(100);
   }
 }
@@ -93,7 +94,7 @@ async function pairGateway(connection: WorkerConnection, origin: string, pairing
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw Error(failure);
+      throw new SeedError(failure);
     }
     return response;
   };
@@ -131,7 +132,7 @@ export class LocalRuntime {
       );
       const spec = engineSpec();
       if (!isRecord(value) || value.revision !== spec.revision)
-        throw Error('The local engine changed. Run setup again.');
+        throw new SeedError('The local engine changed. Run setup again.');
       if (
         !Value.Check(LocalInstallation, value) ||
         value.device_count !== 1 ||
@@ -140,9 +141,9 @@ export class LocalRuntime {
         value.aimdo !== spec.packages['comfy-aimdo'] ||
         !/^[\da-f-]{36}$/i.test(value.gpu_uuid)
       )
-        throw Error('Local runtime metadata does not match the release.');
+        throw new SeedError('Local runtime metadata does not match the release.');
       if ([value.python, value.base_python, value.source].some((file) => outside(this.root, file)))
-        throw Error('Local runtime path leaves its managed directory.');
+        throw new SeedError('Local runtime path leaves its managed directory.');
       const { stdout } = await execute(
         'nvidia-smi.exe',
         ['--query-gpu=uuid', '--format=csv,noheader'],
@@ -153,7 +154,7 @@ export class LocalRuntime {
         .split(/\r?\n/)
         .map((item) => item.trim().replace(/^GPU-/i, '').toLowerCase());
       if (devices.length !== 1 || devices[0] !== value.gpu_uuid.toLowerCase())
-        throw Error(
+        throw new SeedError(
           'The installed local runtime belongs to different GPU hardware. Run setup again.',
         );
       return value;
@@ -172,14 +173,14 @@ export class LocalRuntime {
     sources: LoraSourceManifest[],
     onProgress: (progress: AdapterProgress) => void,
   ) {
-    if (this.closing) throw Error('Local worker is closing.');
-    if (this.adapterTransfer) throw Error('A local LoRA download is already running.');
+    if (this.closing) throw new SeedError('Local worker is closing.');
+    if (this.adapterTransfer) throw new SeedError('A local LoRA download is already running.');
     const controller = new AbortController();
     const task = (async () => {
       const python = (await this.installation())?.base_python;
       controller.signal.throwIfAborted();
-      if (this.closing) throw Error('Local worker is closing.');
-      if (!python) throw Error('Set up the local runtime before downloading LoRAs.');
+      if (this.closing) throw new SeedError('Local worker is closing.');
+      if (!python) throw new SeedError('Set up the local runtime before downloading LoRAs.');
       return prepareLocalAdapters({
         python,
         workspace: this.workspace,
@@ -202,7 +203,7 @@ export class LocalRuntime {
     await this.adapterTransfer?.task.catch(() => {});
   }
   async start(recoverOnly = false): Promise<WorkerConnection> {
-    if (this.closing) throw Error('Local worker is closing.');
+    if (this.closing) throw new SeedError('Local worker is closing.');
     this.changing ??= this.launch(recoverOnly).finally(() => {
       this.changing = undefined;
     });
@@ -215,11 +216,12 @@ export class LocalRuntime {
       return running.connection;
     }
     if ((await this.stop()).outcome !== 'stopped')
-      throw Error('The local engine is still stopping.');
-    if (this.closing) throw Error('Local worker is closing.');
-    if (process.platform !== 'win32') throw Error('Local workers currently require Windows.');
+      throw new SeedError('The local engine is still stopping.');
+    if (this.closing) throw new SeedError('Local worker is closing.');
+    if (process.platform !== 'win32')
+      throw new SeedError('Local workers currently require Windows.');
     const installed = await this.installation();
-    if (!installed) throw Error('Set up this local worker first.');
+    if (!installed) throw new SeedError('Set up this local worker first.');
     this.release = await localLease(this.root);
     try {
       const { session, origin, pairingSecret, stderr } = await this.spawnEngine(
@@ -273,8 +275,8 @@ export class LocalRuntime {
       }),
       { flag: 'wx', mode: 0o600 },
     );
-    if (this.closing) throw Error('Local worker is closing.');
-    if (!ffmpeg) throw Error('This installation has no ffmpeg.');
+    if (this.closing) throw new SeedError('Local worker is closing.');
+    if (!ffmpeg) throw new SeedError('This installation has no ffmpeg.');
     const log = path.join(directory, 'gateway.log');
     const supervisor = ['-m', 'worker.local_supervisor', '--device-id', installed.gpu_uuid],
       options = ['--cwd', packageRoot, '--log', log, '--venv-python', installed.python],
@@ -313,11 +315,11 @@ export class LocalRuntime {
         const event = isRecord(value) && value.event;
         if (event === 'started') session.started = true;
         else if (event === 'gateway_exit' && !session.stop) {
-          session.error = Error('The local gateway stopped unexpectedly.');
+          session.error = new SeedError('The local gateway stopped unexpectedly.');
           void this.stop().catch(() => {});
         }
       } catch {
-        session.error = Error('Invalid local supervisor response.');
+        session.error = new SeedError('Invalid local supervisor response.');
       }
     });
     return { session, origin, pairingSecret, stderr: () => stderr };
@@ -325,7 +327,7 @@ export class LocalRuntime {
   connection() {
     const current = this.current;
     if (!current || current.exited || !current.paired || current.error)
-      throw current?.error ?? Error('Local worker is asleep or unavailable.');
+      throw current?.error ?? new SeedError('Local worker is asleep or unavailable.');
     return current.connection;
   }
   keepAwake(wanted: boolean) {

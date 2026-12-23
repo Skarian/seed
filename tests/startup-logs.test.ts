@@ -59,7 +59,11 @@ async function fixture(run: (f: ReturnType<typeof setup>) => Promise<void> | voi
     rmSync(f.root, { recursive: true, force: true });
   }
 }
-const result = { source: 'Vast startup', text: 'Downloading container layer', truncated: false };
+const result = {
+  source: 'Vast startup',
+  text: 'Downloading container layer privateBoot7462',
+  truncated: false,
+};
 const unused = () => Promise.reject(Error('Startup logs use only log collection.'));
 const driver = (collectStartupLogs: ProviderDriver['collectStartupLogs']): ProviderDriver => ({
   configured: () => true,
@@ -98,6 +102,7 @@ it('coalesces reads, throttles and serves cache without any new provider call', 
     await logs.collect(w, driver(collect));
     expect(logs.read(w.id)?.sections[0]?.text).toContain('container');
     expect(collect).toHaveBeenCalledOnce();
+    expect(JSON.stringify(logs.read(w.id))).not.toContain('privateBoot7462');
   }));
 for (const [label, change] of Object.entries<Partial<RentalRecord>>({
   handoff: { preparation },
@@ -163,7 +168,7 @@ it('retains provider evidence, preparation failure and retry through readiness/r
     advance();
     await restored.collect(w, driver(collect));
     expect(collect).not.toHaveBeenCalled();
-    expect(JSON.stringify(restored.read(w.id))).toContain('container layer');
+    expect(JSON.stringify(restored.read(w.id))).toContain('container startup activity');
   }));
 it('does not capture workers without a log record or expose old mixed diagnostic events', () =>
   fixture(async ({ logs, w, db }) => {
@@ -183,7 +188,7 @@ it('retains text on temporary errors and suspends auth failures until credential
     const collect = vi.fn(() => Promise.reject(new LogCollectionError('Access denied', true)));
     await logs.collect(w, driver(collect));
     expect(logs.read(w.id)?.availability).toBe('unavailable');
-    expect(JSON.stringify(logs.read(w.id))).toContain('container layer');
+    expect(JSON.stringify(logs.read(w.id))).toContain('container startup activity');
     advance();
     await logs.collect(w, driver(collect));
     expect(collect).toHaveBeenCalledOnce();
