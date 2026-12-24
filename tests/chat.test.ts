@@ -5,7 +5,7 @@ import { it, expect } from 'vitest';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { listAssets } from '../server/library/routes.js';
 import { isRecord } from '../server/core/storage.js';
-import { requestTools } from '../server/chat/request-tools.js';
+import { requestTools } from '../server/chat/request-actions.js';
 import {
   preserveChatLabels,
   validateChatReferences,

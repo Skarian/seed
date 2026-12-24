@@ -172,7 +172,7 @@ it('a follow-up after rejected create restores real images and the failed attemp
       const retry = await turn('Try again');
       expect(images(retry)).toHaveLength(1);
       const context = turnPayload(retry);
-      expect(context.images_in_order).toEqual(['person']);
+      expect(partText(retry)).toContain('Input input1:');
       expect(context.visual_evidence_in_order).toEqual([{ asset_id: 'person', type: 'image' }]);
       expect(context.last_attempt).toMatchObject(attempt);
       expect(JSON.stringify(context.last_attempt?.result)).toContain('size');
@@ -181,7 +181,7 @@ it('a follow-up after rejected create restores real images and the failed attemp
       expect(turnPayload(await turn('Please try once more')).last_attempt).toMatchObject(attempt);
       const settings = await turn('Set seed to 42');
       expect(images(settings)).toEqual([]);
-      expect(turnPayload(settings).images_in_order).toEqual([]);
+      expect(turnPayload(settings).visual_evidence_in_order).toEqual([]);
       expect(turnPayload(settings).assets.some((a) => a.id === 'person')).toBe(true);
       expect(turnPayload(settings).conversation.some((m) => m.text === 'Set seed to 42')).toBe(
         true,
@@ -212,7 +212,7 @@ it('does not resurrect an old failed request after a new attachment conversation
         chat = await idle(chats, chat.id);
       }
       const next = turnPayload(requests.at(-1)!);
-      expect(next.images_in_order).toEqual(['new']);
+      expect(next.visual_evidence_in_order).toEqual([{ asset_id: 'new', type: 'image' }]);
       expect(next.last_attempt).toBeUndefined();
     },
     rejectedFirst(requests, old),

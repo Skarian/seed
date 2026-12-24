@@ -128,10 +128,11 @@ it('one review holds requests from two workflows, and each is edited in its own'
       expect([still!.workflow, clip!.workflow]).toEqual(['text-to-image', 'text-to-video']);
       expect(c.groups[0]!.cards.map((card) => card.revisions[0]!.request.count)).toEqual([5, 3]);
       expect(c.groups).toHaveLength(1);
-      const refused = JSON.stringify(requests.at(-1)!.messages);
-      expect(refused).toContain('This request is text-to-image');
-      expect(refused).not.toContain('or create a new request');
-      expect(still!.revisions).toHaveLength(1);
+      expect(still?.revisions.at(-1)).toMatchObject({
+        number: 2,
+        request: { workflow: 'text-to-image', prompt: 'A red fox in deep snow.' },
+      });
+      expect(clip?.revisions).toHaveLength(1);
     },
     script(requests, [
       call('create_request', { prompt: 'A red fox in snow.' }),
@@ -140,7 +141,7 @@ it('one review holds requests from two workflows, and each is edited in its own'
       () =>
         toolCalls([
           {
-            id: 'wrong-workflow',
+            id: 'edit-still',
             name: 'edit_request',
             args: { request_id: stillId(), prompt: 'A red fox in deep snow.' },
           },
@@ -185,7 +186,7 @@ it.each([false, true])('keeps image edit feedback in its workflow (queued: %s)',
       });
       c = await idle(chats, c.id);
       expect(store.get(c.id).runs.at(-1)?.workflow).toBe('image-to-image');
-      expect(names(requests.at(-1))).not.toContain('use_workflow');
+      expect(names(requests.at(-1))).toContain('use_workflow');
       expect(c.groups[0]?.cards[1]?.revisions.at(-1)).toMatchObject({
         number: 2,
         request: { workflow: 'image-to-image' },

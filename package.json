@@ -14,6 +14,7 @@
     "dev": "npm run build && npm start",
     "diagnose": "node scripts/diagnose.ts",
     "test": "vitest run",
+    "bench:chat": "vitest run --config bench/vitest.config.ts",
     "check:publication": "node scripts/check-publication.ts",
     "prepack": "npm run build",
     "format": "prettier --write . && uvx ruff format worker scripts",

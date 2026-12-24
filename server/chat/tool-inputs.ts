@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { Type, type Static } from 'typebox';
 import { optional, type Mode } from '../../shared/contracts/common.js';
-import { promptBindings, type LabelInput } from '../../shared/reference-labels.js';
+import { isVideoWorkflow } from '../../shared/workflows.js';
+import { videoDetail, videoSteps } from '../../shared/video-settings.js';
+import {
+  promptBindings,
+  promptReferencePattern,
+  type LabelInput,
+} from '../../shared/reference-labels.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import type { InputReference } from '../../shared/contracts/generation.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
-import type { ReferenceMode } from './prompts.js';
+import { referenceMode, type ReferenceMode } from './prompts.js';
 export type ToolAsset = Pick<InputReference, 'asset_id' | 'kind'> & {
   handle: string;
   duration_seconds?: number;
@@ -55,7 +61,9 @@ export function compileStablePrompt(
 ): string {
   const labels = promptBindings(refs),
     issues: RequestIssue[] = [];
-  if (/<(?:Picture|Video|Audio)\s+\d+>/.test(prompt))
+  // Guides teach these labels, so one that names a supplied input is already compiled.
+  const known = new Set(labels.values());
+  if ((prompt.match(/<(?:Picture|Video|Audio)\s+\d+>/g) ?? []).some((label) => !known.has(label)))
     issues.push({
       field: 'prompt',
       message: 'Use supplied [[input_handle]] tokens instead of numbered provider labels.',
@@ -82,7 +90,11 @@ export function compileStablePrompt(
       clips.length > 1 && clipLabels.every(Boolean)
         ? `the source video shared by ${clipLabels.slice(0, -1).join(', ')} and ${clipLabels.at(-1)}`
         : undefined;
-    const label = labels.get(handle) ?? audioAlias ?? sourceGroup;
+    // An existing input keeps its id, which can differ from its source's handle in this turn.
+    const source = assets.find((a) => a.handle === handle)?.asset_id;
+    const [same, other] = refs.filter((r) => r.asset_id === source && r.kind !== 'video');
+    const alias = same && !other ? labels.get(same.id ?? same.asset_id) : undefined;
+    const label = labels.get(handle) ?? audioAlias ?? sourceGroup ?? alias;
     if (!label) {
       const valid = [...labels.keys()].map((id) => `[[${id}]]`).join(', ');
       const disabledSoundtrack =
@@ -275,3 +287,42 @@ export const normalizeSourceIds = (prompt: string, refs: Candidate[]) =>
       ? token
       : `[[${match.id}${soundtrack ? ':audio' : ''}]]`;
   });
+
+/** Agent snapshots mirror the flat tool fields; canonical requests remain persisted unchanged. */
+export function agentRequest(request: GenerationRequest, assets: ToolAsset[] = []) {
+  const bindings = new Map(
+    [...promptBindings(request.references ?? [])].map(([id, label]) => [label, '[[' + id + ']]']),
+  );
+  return {
+    prompt:
+      referenceMode() === 'stable'
+        ? request.prompt.replace(promptReferencePattern, (label) => bindings.get(label) ?? label)
+        : request.prompt,
+    batch_size: request.count,
+    seed: request.seed,
+    aspect_ratio: request.output.aspect,
+    loras: request.loras ?? [],
+    ...(request.note ? { note: request.note } : {}),
+    ...(request.mode === 'nsfw' ? { mode: request.mode } : {}),
+    ...(isVideoWorkflow(request.workflow)
+      ? {
+          duration_seconds: request.output.duration_seconds,
+          audio_output: request.audio?.output,
+          steps: videoSteps(request),
+          detail: videoDetail(request),
+        }
+      : {}),
+    ...(request.references
+      ? {
+          inputs: request.references.map((ref) => ({
+            id: ref.id,
+            asset: assets.find((a) => a.asset_id === ref.asset_id)?.handle ?? ref.asset_id,
+            role: ref.role,
+            ...(ref.framing ? { framing: ref.framing } : {}),
+            ...ref.range,
+            ...(ref.kind === 'video' ? { include_audio: Boolean(ref.include_audio) } : {}),
+          })),
+        }
+      : {}),
+  };
+}

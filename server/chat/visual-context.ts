@@ -7,9 +7,13 @@ import { Type } from 'typebox';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import { ffmpegPath as ffmpeg } from '../core/runtime.js';
-import type { ChatCard, ChatMessage } from '../../shared/contracts/chat.js';
+import {
+  requestMentionPattern,
+  type ChatCard,
+  type ChatMessage,
+} from '../../shared/contracts/chat.js';
 import { assetIds, latest, type ChatStore, type StoredChat } from './store.js';
-import { settingsOnlyMessage } from './context.js';
+import { requestOutputs, settingsOnlyMessage } from './context.js';
 import type { ToolAsset } from './tool-inputs.js';
 const exec = promisify(execFile);
 const maxImages = 12;
@@ -269,11 +273,13 @@ export function selectedAssets(
   const assets = [...new Set(batch.flatMap((m) => m.assets))];
   const mentioned = batch.flatMap((m) => m.mention_bindings?.map((b) => b.asset_id) ?? []);
   const text = batch.map((m) => m.text).join('\n');
-  const settingsOnly = settingsOnlyMessage(text);
+  const settingsOnly = settingsOnlyMessage(
+    text.replace(new RegExp(requestMentionPattern, 'g'), ''),
+  );
   const cards = requests.length ? requests : (recent ?? []);
   const inherited = settingsOnly ? [] : cards.flatMap((c) => assetIds(latest(c).request));
   const priorInputs =
-    recent && !assets.length && !inherited.length && !settingsOnly
+    recent && !requests.length && !assets.length && !inherited.length && !settingsOnly
       ? (chat.messages.filter((m) => m.role === 'user' && m.assets.length).at(-1)?.assets ?? [])
       : [];
   const referenced = [...assets, ...mentioned];
@@ -282,7 +288,22 @@ export function selectedAssets(
   store.assertAssets(chat, selected);
   if (selected.filter((asset) => store.jobs.media.get(asset)?.kind === 'image').length > 9)
     throw new SeedError('Choose at most nine images for this message.');
-  return { selected, referenced, assets, text };
+  const jobs = settingsOnly || !cards.length ? [] : store.chatJobs(chat);
+  const results = cards.flatMap((card) =>
+    requestOutputs(card, jobs).map((asset, index, outputs) => ({
+      asset,
+      request: card.id,
+      number: index + 1,
+      total: outputs.length,
+    })),
+  );
+  return {
+    selected: [...new Set([...selected, ...results.map((r) => r.asset)])],
+    referenced,
+    assets,
+    text,
+    results,
+  };
 }
 
 export function sampleInputs(store: ChatStore, selected: string[], contextCards: ChatCard[]) {
@@ -299,4 +320,27 @@ export function sampleInputs(store: ChatStore, selected: string[], contextCards:
     selected.map((assetId) => store.jobs.media.get(assetId)).filter((asset) => asset !== null),
     ranges,
   );
+}
+/** Each picture after a line that says what it is. */
+export function labelled(
+  visual: Awaited<ReturnType<typeof sampleInputs>>,
+  results: ReturnType<typeof selectedAssets>['results'],
+  assets: ToolAsset[],
+) {
+  return visual.images.flatMap((image, i) => {
+    const seen = visual.evidence[i];
+    const handle = assets.find((a) => a.asset_id === seen?.asset_id)?.handle ?? '';
+    const result = results.find((r) => r.asset === seen?.asset_id);
+    const what = result
+      ? `Finished result ${result.number} of ${result.total} of request ${result.request} (${handle})`
+      : `Input ${handle}`;
+    const time = seen?.timestamp_seconds;
+    return [
+      {
+        type: 'text' as const,
+        text: `${what}${time === undefined ? '' : `, frame at ${time.toFixed(1)}s`}:`,
+      },
+      image,
+    ];
+  });
 }

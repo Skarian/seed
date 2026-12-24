@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
-import type { ChatAccounting } from '../../shared/contracts/chat.js';
+import type { Agent } from '@earendil-works/pi-agent-core';
 import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
 import {
@@ -18,10 +17,12 @@ import {
   replyText,
   stepText,
   stopError,
-  toolFailure,
+  storedMessages,
+  type ReportUsage,
 } from './provider.js';
 import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
-import { turnTools } from './request-tools.js';
+import { promptCheck } from './prompt-check.js';
+import { turnTools } from './request-actions.js';
 import {
   allCards,
   moveGroup,
@@ -32,7 +33,7 @@ import {
   type ChatStore,
   type StoredChat,
 } from './store.js';
-import { createReadInputTool, sampleInputs, selectedAssets } from './visual-context.js';
+import { labelled, createReadInputTool, sampleInputs, selectedAssets } from './visual-context.js';
 
 import { ChatQueue } from './queue.js';
 const interrupted = 'The chat response was interrupted. Send a follow-up to continue.';
@@ -41,8 +42,8 @@ type Turn = {
   id: string;
   epoch: number;
   runId: string;
-  feedback: boolean;
   referenced: string[];
+  results: ReturnType<typeof selectedAssets>['results'];
   failures: Map<string, string>;
 };
 /** Closes a finished turn: its transcript, where its revisions sit, and its review. */
@@ -143,8 +144,14 @@ export class ChatTurns {
     });
     this.store.save(chat);
     const failures = new Map<string, string>();
-    const feedback = !command && requests.length > 0;
-    const turn = { id, epoch, runId, referenced, failures, feedback };
+    const turn = {
+      id,
+      epoch,
+      runId,
+      referenced,
+      failures,
+      results: inputs.results,
+    };
     const contextIds = contextCards.map((c) => c.id);
     const task = this.run(turn, key, selected, contextIds).finally(() => {
       this.tasks.delete(chat.id);
@@ -196,19 +203,26 @@ export class ChatTurns {
   }
   private async run(turn: Turn, key: string, selected: string[], contextCardIds: string[]) {
     try {
-      // Each provider response reports cumulative usage under one id.
-      const account = (value: ChatAccounting) =>
+      // All model calls in a run are sequential, including the prompt checks.
+      const account: ReportUsage = (value, update) =>
         this.store.patch(turn.id, (c) => {
           const list = runOf(c, turn.runId).accounting;
-          const prior = value.id ? list.findIndex((v) => v.id === value.id) : -1;
-          list.splice(prior < 0 ? list.length : prior, 1, value);
+          if (update) list[list.length - 1] = value;
+          else list.push(value);
         });
       const prepared = await this.prepare(turn, key, selected, contextCardIds, account);
       if (!prepared) return;
       const { agent, context, images } = prepared;
       this.agents.set(turn.id, agent);
       this.record(agent, turn);
-      await agent.prompt('Conversation and application context (data):\n' + context, images);
+      await agent.prompt({
+        role: 'user',
+        timestamp: Date.now(),
+        content: [
+          { type: 'text', text: 'Conversation and application context (data):\n' + context },
+          ...images,
+        ],
+      });
       this.finish(agent, turn);
     } catch (error) {
       const current = this.store.get(turn.id);
@@ -233,11 +247,12 @@ export class ChatTurns {
     key: string,
     selected: string[],
     contextCardIds: string[],
-    account: (value: ChatAccounting) => void,
+    account: ReportUsage,
   ) {
     const { store } = this,
       chat = store.get(turn.id);
     const { prompt: snapshot, workflow } = runOf(chat, turn.runId);
+    const provider = { apiKey: key, fetch: this.transport, onAccounting: account };
     const contextCards = allCards(chat).filter((c) => contextCardIds.includes(c.id));
     const visual = await sampleInputs(store, selected, contextCards);
     if (store.get(turn.id).epoch !== turn.epoch) return undefined;
@@ -247,14 +262,13 @@ export class ChatTurns {
       chat.messages.filter((m) => m.id !== turn.runId),
       toolAssets,
       contextCards,
+      allCards(chat),
     );
     const compact = await compactConversation(history, chat.summary, async (input) => {
       const summarizer = createChatAgent({
-        apiKey: key,
+        ...provider,
         systemPrompt: snapshot.summarySystem,
         reasoning: false,
-        fetch: this.transport,
-        onAccounting: account,
       });
       this.agents.set(turn.id, summarizer);
       await summarizer.prompt(input);
@@ -277,6 +291,7 @@ export class ChatTurns {
     });
     const tools = turnTools(store, turn, toolAssets, {
       workflow: workflow ?? undefined,
+      check: promptCheck(store, provider, turn.runId),
       readInput: createReadInputTool({
         data: store.paths.data,
         assets: toolAssets,
@@ -284,19 +299,17 @@ export class ChatTurns {
       }),
     });
     const agent = createChatAgent({
-      apiKey: key,
+      ...provider,
       systemPrompt: snapshot.system,
       tools,
       beforeStep: (active) => this.steer(turn, active, toolAssets),
       reasoning: chat.reasoning,
-      fetch: this.transport,
-      onAccounting: account,
     });
     if (afterSummary.queued?.length) {
       await this.steer(turn, agent, toolAssets);
       if (store.get(turn.id).epoch !== turn.epoch) return undefined;
     }
-    return { agent, context, images: visual.images };
+    return { agent, context, images: labelled(visual, turn.results, toolAssets) };
   }
   private async steer(
     turn: Turn,
@@ -333,7 +346,7 @@ export class ChatTurns {
     agent.steer({
       role: 'user',
       timestamp: Date.now(),
-      content: [{ type: 'text', text }, ...visual.images],
+      content: [{ type: 'text', text }, ...labelled(visual, [], tools)],
     });
     current.queued?.splice(0, batch.length);
     const transcript = current.messages.at(-1)?.transcript;
@@ -365,20 +378,7 @@ export class ChatTurns {
     const current = this.store.get(turn.id),
       run = runOf(current, turn.runId);
     run.state = current.epoch !== turn.epoch ? 'stopped' : 'completed';
-    // Image bytes stay in assets, not duplicated indefinitely in persisted runs.
-    run.messages = agent.state.messages.map((m): AgentMessage =>
-      m.role === 'assistant' && m.errorMessage
-        ? { ...m, errorMessage: stopError(m) }
-        : m.role === 'toolResult' && m.isError
-          ? {
-              ...m,
-              content: [{ type: 'text', text: turn.failures.get(m.toolCallId) ?? toolFailure }],
-              details: undefined,
-            }
-          : m.role === 'user' && typeof m.content !== 'string'
-            ? { ...m, content: m.content.filter((part) => part.type !== 'image') }
-            : m,
-    );
+    run.messages = storedMessages(agent, turn.failures);
     if (current.epoch === turn.epoch) {
       const final = agent.state.messages.at(-1);
       if (

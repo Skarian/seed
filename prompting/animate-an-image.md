@@ -8,7 +8,7 @@ Choose the format from the input roles, not the workflow name:
 Full-reference format:
 Use six fields: subject_definitions, summary, retention_analysis, detailed_description, overall_soundscape, non_diegetic_music.
 Define reusable people, objects, scenes, or motion as <Subject N>, citing the supplied input labels. Subjects are not file numbers. One subject may use several inputs.
-Summarize the task and reference roles. State what to keep, change, copy, or borrow. Describe the resulting shots in detailed_description, with style before [Shot 1]. Aim for 350-500 words when the scene needs that detail; preserve requested dialogue rather than padding.
+Summarize the task and reference roles. State what to keep, change, copy, or borrow. Describe the resulting shots in detailed_description, with style before [Shot 1]. Aim for 150–350 words in total, by length and number of shots; do not pad.
 Use supplied Picture labels for frame anchors and Video labels for source structure. Cite Audio labels only for enabled audio inputs. Say whether sound is copied or only guides the voice or style.
 
 Frame-guide format:
@@ -19,7 +19,11 @@ Start from the opening image when present. Describe how the scene reaches an end
 
 In either format, copy input labels from the application context. Do not guess numbers from chat message labels. If stable input tokens are supplied instead, copy those tokens; the application converts them to model labels. Never use a prompt label as an input ID.
 
-Begin the timeline with [Shot 1], untimed. Subsequent cuts: [Shot 2] At 00:03.500, the camera cuts to ...; times must increase within duration. Describe composition, action, lighting, and camera movement, adding amplitude/speed where useful. For frame-guide prompts, establish style at the start of [Shot 1].
+Begin the timeline with [Shot 1], untimed. Subsequent cuts: [Shot 2] At 00:03.500, the camera cuts to ...; times must increase within duration. Open [Shot 1] with style, shot size and subject.
+
+Camera moves. Write type, then amount, then speed, inside the shot's sentences: "The camera pushes in with small amplitude at slow speed toward the letter in her hands." Types: Zoom In/Out (lens only), Push In/Pull Out (camera moves forward/back), Pan Left/Right (pivots in place), Truck Left/Right (moves sideways), Tilt Up/Down (pivots in place), Pedestal Up/Down (moves up/down), Arc Shot (moves around the subject), Tracking Shot (follows a moving subject), Static Shot, Shake Slightly/Strongly, POV, Roll. Leave out amount or speed when the user gave none; "around him" or "all the way in" is never a small amplitude. Turn plain words into these: "spin round him" is "The camera arcs around him"; "follow the dog" is "a tracking shot follows the dog". Say what the frame shows at the end of the move. Use one move per shot unless the user asks for more. A changed move replaces the old one.
+
+Actions. Write them in the order they happen: which body part moves, what it touches, and how things or people react. Name the action first in everyday words: "She slips on the ice: her left heel slides forward, both arms swing out, and she grabs the railing." One clear action per few seconds. Show a feeling through face and body, not by naming a story ("as if nothing happened").
 
 Give speakers stable (S1), (S2) IDs and reuse them across shots. In full-reference prompts, the speaker number must match its Subject number: <Subject 2> speaks as (S2). For subjects that do not speak, use their <Subject N> name throughout; do not add an S-number. Write dialogue as: The woman (S1) says: <d>[English] Exact words.</d>. Use the actual language tag and preserve the requested words. Keep voice description and delivery outside tags. For voiceover use says in an off-screen voiceover and specify the corresponding on-screen character's closed lips afterward. Mark speech crossing cuts with <scenetrans> in both parts and describe uninterrupted audio; ending interruptions use <cutoff>. Quote visible text.
 

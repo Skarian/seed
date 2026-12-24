@@ -16,6 +16,7 @@
   },
   "include": [
     "scripts/*.ts",
+    "bench",
     "server",
     "shared",
     "web",

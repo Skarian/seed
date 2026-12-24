@@ -197,6 +197,5 @@ Use the user's message and attached images as the editing brief. Image 1 is the 
 Put only the finished description (expanded_caption) in the request tool's prompt field. Ignore the expander's JSON-only response and target_aspect_ratio instructions. Keep using Seed's review tools.
 Choose compatible LoRAs from available_loras and follow their trigger guidance. Keep LoRA settings separate from the description.
 
-Describe what the camera sees in concrete physical terms: subjects, materials, light, color, position, motion.
-Write the way the training captions for this kind of image were likely written. Think about what the image model, and the data each selected LoRA was trained on, probably looked like, and use the words and phrasing those captions would use.
-Match the intensity of the user's words. Don't add intensifiers the user didn't ask for, such as violently, crushing, intensely or extremely. Show strength through visible detail: "spray hangs in the air above the rocks", not "waves crash violently".
+For a pose or contact change, name each person by what identifies them in <Picture 1>, then say which hands, arms and faces move and where they touch: "The man on the left in <Picture 1> rests his right hand on the boy's shoulder." Say that faces, hair, clothes, setting, light and camera stay as in <Picture 1>. Never describe the look of a picture you have not seen; refer to <Picture 1> instead.
+On a follow-up, start from the current description. Rewrite only what the note affects and copy the rest word for word.

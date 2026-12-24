@@ -1,9 +1,7 @@
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { ChatCard } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
-import { workflowIds, type WorkflowId } from '../../shared/studio.js';
-import { isVideoWorkflow, loraRoute, usesInputs } from '../../shared/workflows.js';
+import { isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import {
   inputLabels,
   promptBindings,
@@ -12,16 +10,11 @@ import {
 } from '../../shared/reference-labels.js';
 import { defaultPreferences, resolutionFamily } from '../../shared/resolution.js';
 import { DEFAULT_VIDEO_DETAIL, DEFAULT_VIDEO_STEPS } from '../../shared/video-settings.js';
-import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
 import { VideoRequestError, type RequestIssue } from '../requests/video.js';
 import { imageRequest } from '../requests/workflows.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
-import type { AgentTool } from '@earendil-works/pi-agent-core';
-import type { TSchema } from 'typebox';
-import { agentRequest, loraCatalog } from './context.js';
-import { referenceMode, requestToolSchemas, workflowGuide, workflowSection } from './prompts.js';
-import { addCard, allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
+import { requestToolSchemas } from './prompts.js';
 import {
   compileStablePrompt,
   normalizeSourceIds,
@@ -31,7 +24,6 @@ import {
   type Candidate,
   type InputContext,
   type RequestToolContext,
-  type ToolAsset,
 } from './tool-inputs.js';
 
 /** The field issues an error carries, or one request-level issue. */
@@ -43,6 +35,7 @@ export const issuesOf = (error: unknown): RequestIssue[] =>
  * prompts.ts so that unknown keys and invalid values come back as field issues with fixes:
  * `checkArguments` reports keys, and `imageRequest` each other setting under its own field. */
 const ToolArguments = Type.Object({
+  plan: optional.string,
   request_id: optional.string,
   prompt: optional.string,
   inputs: Type.Optional(Type.Array(ToolInput)),
@@ -50,8 +43,11 @@ const ToolArguments = Type.Object({
 type ToolArguments = Static<typeof ToolArguments>;
 /** Checks a request tool call's arguments. The tool schema is stricter, so a model call fails
  * here only when it bypassed that schema. */
-function toolArguments(raw: unknown): ToolArguments {
-  if (Value.Check(ToolArguments, raw)) return raw;
+export function toolArguments(raw: unknown): ToolArguments {
+  if (Value.Check(ToolArguments, raw)) {
+    const { plan: _plan, ...settings } = raw;
+    return settings;
+  }
   throw new ToolRequestError(
     Value.Errors(ToolArguments, raw).map((error) => ({
       field:
@@ -73,6 +69,14 @@ function promptFor(context: RequestToolContext, args: ToolArguments, refs: Candi
     args.prompt !== undefined
   )
     return compileStablePrompt(normalizeSourceIds(prompt, refs), refs, context.assets);
+  if (!usesInputs(context.workflow) && /\[\[|<(?:Picture|Video|Audio)\s+\d+>/.test(prompt))
+    throw new ToolRequestError([
+      {
+        field: 'prompt',
+        message: `${context.workflow} takes no inputs, so it cannot use an existing picture, video or audio.`,
+        fix: 'To change an existing request, use edit_request with its request_id. To start from an existing picture, call use_workflow with image-to-image or reference-to-video, then create_request.',
+      },
+    ]);
   if (!context.previous || args.prompt !== undefined || args.inputs === undefined) return prompt;
   const before = promptBindings(context.previous.references ?? []),
     after = promptBindings(refs),
@@ -187,7 +191,10 @@ function checkArguments(
 /** Build and validate the entire candidate before callers save anything. Does not mutate context. */
 export const prepareToolRequest = (context: RequestToolContext, raw: unknown) =>
   prepareRequest(context, toolArguments(raw));
-function prepareRequest(context: RequestToolContext, args: ToolArguments): GenerationRequest {
+export function prepareRequest(
+  context: RequestToolContext,
+  args: ToolArguments,
+): GenerationRequest {
   const settings: Record<string, unknown> = args,
     issues: RequestIssue[] = [];
   const add: InputContext['add'] = (field, message, fix) => {
@@ -235,189 +242,4 @@ export function requestToolResultError(error: unknown, operation: 'create' | 'ed
         ? 'Correct these fields and retry create_request. No request was created.'
         : 'Correct these fields and retry edit_request. The request is unchanged.',
   };
-}
-/** The create_request and edit_request tools of one turn, for whichever workflow is active.
- *  A saved card is recorded at once. */
-export function requestTools(
-  store: ChatStore,
-  turn: { id: string; epoch: number; runId: string; failures?: Map<string, string> },
-  assets: ToolAsset[],
-) {
-  const initial = store.get(turn.id),
-    snapshots = new Map(allCards(initial).map((c) => [c.id, latest(c).number]));
-  const built = new Map<WorkflowId, ReturnType<typeof workflowTools>>();
-  function workflowTools(workflow: WorkflowId) {
-    const schemas = requestToolSchemas(
-      workflow,
-      initial.mode,
-      store.eligibleLoras(initial.mode, workflow).length > 0,
-    );
-    /** The card an edit names. A started card, or one outside the open
-     *  review, is the base of a new one, so it is not returned as the card to amend. */
-    const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
-      if (current.epoch !== turn.epoch) throw new SeedError('This run is no longer active.');
-      if (operation === 'create') return {};
-      const cards = allCards(current),
-        named = cards.find((c) => c.id === requestId);
-      if (!named)
-        throw new SeedError(
-          `Request not found. Use one of these request_id values: ${cards.map((c) => c.id).join(', ') || 'none'}. A failed create has no request_id.`,
-        );
-      if (named.workflow !== workflow)
-        throw new SeedError(
-          `This request is ${named.workflow}. It can only be edited in that workflow.`,
-        );
-      const revision = latest(named);
-      const starting = revision.decision === 'approved' && !revision.start_error;
-      if (!openGroup(current)?.cards.includes(named) || starting) return { base: named };
-      if (snapshots.get(named.id) !== revision.number)
-        throw new SeedError(
-          'Request changed after this agent started. Read the current request before editing; no changes were saved.',
-        );
-      return { card: named };
-    };
-    /** The request a change starts from. One made from another request gets a new seed, unless
-     *  the change sets one. */
-    const previousOf = (card?: ChatCard, base?: ChatCard) => {
-      if (card) return latest(card).request;
-      if (!base) return undefined;
-      const request = structuredClone(latest(base).request);
-      delete request.resolved_seeds;
-      return { ...request, seed: 'random' as const };
-    };
-    const save = (operation: 'create' | 'edit', raw: unknown) => {
-      const current = store.get(turn.id),
-        args = toolArguments(raw),
-        { card, base } = edited(current, operation, args.request_id);
-      const request = prepareRequest(
-        {
-          workflow,
-          mode: current.mode,
-          assets,
-          previous: previousOf(card, base),
-          referenceMode: referenceMode(),
-        },
-        args,
-      );
-      const prior = operation === 'create' && allCards(current).at(-1);
-      if (prior && !Object.hasOwn(args, 'loras')) {
-        const route = loraRoute(request),
-          catalog = store.eligibleLoras(request.mode, workflow);
-        request.loras = latest(prior).request.loras?.filter(({ id, revision }) =>
-          catalog.some(
-            (entry) => entry.route === route && entry.id === id && entry.revision === revision,
-          ),
-        );
-      }
-      store.checkRequest(current, request, 'Input is not attached to this chat.');
-      if (card) store.amend(current, card, request);
-      const saved =
-        card ??
-        addCard(current, 'assembling', {
-          workflow,
-          ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
-          revisions: [store.revision(current, request, 1)],
-        });
-      latest(saved).run_id = turn.runId;
-      snapshots.set(saved.id, latest(saved).number);
-      store.save(current);
-      return {
-        ok: true,
-        saved: true,
-        request_id: saved.id,
-        revision: latest(saved).number,
-        request: agentRequest(request, assets),
-        reference_labels: Object.fromEntries(inputLabels(request.references ?? [])),
-      };
-    };
-    return (['create', 'edit'] as const).map((operation) => ({
-      name: operation + '_request',
-      label: operation === 'create' ? 'Create request' : 'Edit request',
-      description:
-        operation === 'create'
-          ? 'Prepare one new request for user review. Does not generate media.'
-          : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
-      parameters: schemas[operation],
-      execute: (call: string, raw: unknown) => {
-        try {
-          const result = save(operation, raw);
-          return Promise.resolve({
-            content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-            details: result,
-          });
-        } catch (error) {
-          const message = JSON.stringify(requestToolResultError(error, operation));
-          turn.failures?.set(call, message);
-          return Promise.reject(new SeedError(message, { cause: error }));
-        }
-      },
-    }));
-  }
-  return (workflow: WorkflowId) => {
-    const tools = built.get(workflow) ?? workflowTools(workflow);
-    built.set(workflow, tools);
-    return tools;
-  };
-}
-const UseWorkflow = Type.Object(
-  {
-    workflow: Type.Enum(workflowIds, {
-      description: `The workflow id to make active: one of ${workflowIds.join(', ')}.`,
-    }),
-  },
-  { additionalProperties: false },
-);
-/** The tools of one turn: use_workflow, and the active workflow's request tools. Reading video
- *  inputs belongs to Reference to video. */
-export function turnTools(
-  store: ChatStore,
-  turn: {
-    id: string;
-    epoch: number;
-    runId: string;
-    failures?: Map<string, string>;
-    feedback: boolean;
-  },
-  assets: ToolAsset[],
-  options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object> },
-) {
-  let active = options.workflow;
-  const video = (a: ToolAsset) => a.kind === 'video';
-  const forWorkflow = requestTools(store, turn, assets);
-  const { mode } = store.get(turn.id);
-  // Calls can share a reply with use_workflow. Offer both tools and check the active workflow at execution.
-  const use = {
-    name: 'use_workflow',
-    label: 'Use workflow',
-    description:
-      "Load a workflow's guide and make it active, so create_request and edit_request work in it. Call it alone, before preparing or editing a request in a workflow that is not active, and read its result first: it lists that workflow's request settings.",
-    parameters: UseWorkflow,
-    execute: (_call: string, raw: unknown) => {
-      if (!Value.Check(UseWorkflow, raw))
-        return Promise.reject(new SeedError('Choose a workflow.'));
-      const { workflow } = raw;
-      active = workflow;
-      const loras = JSON.stringify(loraCatalog(store.eligibleLoras(mode, workflow)));
-      const guide = workflowGuide(store.paths, workflow).content;
-      const text = `${workflowSection(workflow, guide)}\n\navailable_loras: ${loras}`;
-      return Promise.resolve({ content: [{ type: 'text' as const, text }], details: { workflow } });
-    },
-  };
-  const request = (name: string): AgentTool<TSchema, object> => {
-    const tool = () => active && forWorkflow(active).find((t) => t.name === name);
-    const idle = { name, label: name, description: 'Call use_workflow first.' };
-    return {
-      ...(tool() || { ...idle, parameters: Type.Object({}) }),
-      execute: (call: string, raw: unknown) =>
-        tool()?.execute(call, raw) ??
-        Promise.reject(new SeedError('No workflow is active. Call use_workflow first.')),
-    };
-  };
-
-  return (): AgentTool<TSchema, object>[] => [
-    ...(turn.feedback ? [] : [use]),
-    request('create_request'),
-    request('edit_request'),
-    ...(active === 'reference-to-video' && assets.some(video) ? [options.readInput] : []),
-  ];
 }

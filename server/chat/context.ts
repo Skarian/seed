@@ -10,18 +10,9 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { chatMentions } from '../../shared/chat-mentions.js';
 import { optional } from '../../shared/contracts/common.js';
-import {
-  displayLabels,
-  displayPrompt,
-  inputLabels,
-  promptBindings,
-  promptReferencePattern,
-} from '../../shared/reference-labels.js';
-import { isVideoWorkflow } from '../../shared/workflows.js';
-import { videoDetail, videoSteps } from '../../shared/video-settings.js';
-import type { GenerationRequest } from '../../shared/contracts/generation.js';
+import { displayLabels, displayPrompt, inputLabels } from '../../shared/reference-labels.js';
 import { referenceMode } from './prompts.js';
-import type { ToolAsset } from './tool-inputs.js';
+import { agentRequest, type ToolAsset } from './tool-inputs.js';
 import { allCards, latest, openGroup, runOf, type ChatStore, type StoredChat } from './store.js';
 import type { visualContext } from './visual-context.js';
 
@@ -89,14 +80,22 @@ export function conversationMessages(
   messages: ChatMessage[],
   assets: ToolAsset[],
   cards: ChatCard[],
+  all: ChatCard[] = [],
 ) {
   const scopes = cards.map(requestScope);
+  /** The requests a reply prepared or changed, since its words rarely say which. */
+  const prepared = (id: string) =>
+    all.flatMap((c) => (c.revisions.some((r) => r.run_id === id) ? [c.id] : []));
   return messages
     .filter((m) => m.role !== 'event')
-    .map((m) => ({
-      role: m.role,
-      ...agentMentionContext(m.text, m.mention_bindings, assets, scopes),
-    }));
+    .map((m) => {
+      const ids = m.role === 'assistant' ? prepared(m.id) : [];
+      return {
+        role: m.role,
+        ...agentMentionContext(m.text, m.mention_bindings, assets, scopes),
+        ...(ids.length ? { request_ids: ids } : {}),
+      };
+    });
 }
 type Scope = ReturnType<typeof requestScope>;
 /** The request input a mention names: its explicit id, or the one input with its numbered label. */
@@ -223,44 +222,6 @@ export function agentMentionContext(
   return { text: agentText, ...(resolved.length ? { mention_bindings: resolved } : {}) };
 }
 
-/** Agent snapshots mirror the flat tool fields; canonical requests remain persisted unchanged. */
-export function agentRequest(request: GenerationRequest, assets: ToolAsset[] = []) {
-  const bindings = new Map(
-    [...promptBindings(request.references ?? [])].map(([id, label]) => [label, '[[' + id + ']]']),
-  );
-  return {
-    prompt:
-      referenceMode() === 'stable'
-        ? request.prompt.replace(promptReferencePattern, (label) => bindings.get(label) ?? label)
-        : request.prompt,
-    batch_size: request.count,
-    seed: request.seed,
-    aspect_ratio: request.output.aspect,
-    loras: request.loras ?? [],
-    ...(request.note ? { note: request.note } : {}),
-    ...(request.mode === 'nsfw' ? { mode: request.mode } : {}),
-    ...(isVideoWorkflow(request.workflow)
-      ? {
-          duration_seconds: request.output.duration_seconds,
-          audio_output: request.audio?.output,
-          steps: videoSteps(request),
-          detail: videoDetail(request),
-        }
-      : {}),
-    ...(request.references
-      ? {
-          inputs: request.references.map((ref) => ({
-            id: ref.id,
-            asset: assets.find((a) => a.asset_id === ref.asset_id)?.handle ?? ref.asset_id,
-            role: ref.role,
-            ...(ref.framing ? { framing: ref.framing } : {}),
-            ...ref.range,
-            ...(ref.kind === 'video' ? { include_audio: Boolean(ref.include_audio) } : {}),
-          })),
-        }
-      : {}),
-  };
-}
 /** The latest request tool call of the turns since the attachments changed. */
 function priorAttempt(chat: StoredChat, runId: string): TurnStep | undefined {
   const current = runOf(chat, runId);
@@ -325,6 +286,10 @@ export const toolAssetsOf = (manifest: Manifest) =>
         ]
       : [],
   );
+/** Job order is the result order on the request card. */
+export function requestOutputs(card: ChatCard, jobs: ReturnType<ChatStore['chatJobs']>) {
+  return latest(card).job_ids.flatMap((id) => jobs.find((j) => j.id === id)?.outputs ?? []);
+}
 /** Everything a turn's agent is told about the chat, its attachments and its requests. */
 export function turnContext(
   chat: StoredChat,
@@ -340,6 +305,23 @@ export function turnContext(
   },
 ) {
   const { manifest, toolAssets, visual } = parts;
+  const cards = allCards(chat);
+  const shown = new Set([...parts.contextCardIds, ...cards.slice(-8).map((c) => c.id)]);
+  const newer = new Map(cards.map((c) => [c.based_on?.card_id, c.id]));
+  const message = parts.compact.recent
+    .slice(parts.compact.recent.map((m) => m.role).lastIndexOf('assistant') + 1)
+    .map((m) => m.text)
+    .join('\n');
+  const chosen = mentionedRequests(chat, message);
+  const results = new Map(cards.map((card) => [card.id, requestOutputs(card, parts.jobs)]));
+  const madeBy = new Map(
+    cards.flatMap((card) =>
+      (results.get(card.id) ?? []).map(
+        (id, index) => [id, { request_id: card.id, result: index + 1 }] as const,
+      ),
+    ),
+  );
+  const handles = new Map(toolAssets.map((a) => [a.asset_id, a.handle]));
   const defaultLabels = inputLabels(
     toolAssets.map((a) => ({ ...a, id: a.handle, role: 'reference' })),
   );
@@ -361,17 +343,16 @@ export function turnContext(
           }
         : {}),
       prompt_token: '[[' + a.handle + ']]',
+      made_by: madeBy.get(a.asset_id) ?? 'uploaded',
       name: manifest.find((m) => m.id === a.asset_id)?.name,
     })),
-    images_in_order: visual.evidence.filter((e) => e.type === 'image').map((e) => e.asset_id),
     visual_evidence_in_order: visual.evidence,
-    video_evidence_note:
-      'Video images are sampled frames, not a full video. Audio has not been supplied. Do not claim to hear audio.',
-    unavailable_images: visual.unavailable,
+    pictures:
+      'The pictures after this text are labeled. A finished result shows what came out; its prompt says what was asked for, and the two can differ. When the user reports a problem, look for it in the results and find the words that caused it. If you cannot see the problem, believe the user. If the prompt already asked for what is missing, sending the same words again will not fix it: say it more plainly, earlier and with a definite place, and remove what competes with it. Results of one request differ from each other, so "the second one" is result 2. Do not write accidental details of a result into the prompt unless the user likes them. Do not review results the user did not ask about. Video pictures are single frames; motion between them and sound are not shown.',
     unavailable_inputs: visual.unavailable_inputs,
     request_context: chat.groups.flatMap((g) =>
       g.cards
-        .filter((c) => parts.contextCardIds.includes(c.id))
+        .filter((c) => shown.has(c.id))
         .map((c) => ({
           id: c.id,
           state: g.state,
@@ -396,10 +377,31 @@ export function turnContext(
         decision: latest(c).decision,
         jobs: parts.jobs
           .filter((j) => latest(c).job_ids.includes(j.id))
-          .map(({ id, state, outputs }) => ({ id, state, outputs })),
+          .map(({ id, state }) => ({ id, state })),
+        status: latest(c).job_ids.length
+          ? 'already started: Approve is gone; to run it again, call edit_request with its batch_size'
+          : latest(c).decision === 'undecided'
+            ? 'waiting for the user to press Approve'
+            : latest(c).decision,
+        results: results.get(c.id)?.map((id) => handles.get(id) ?? id),
         ...(c.based_on ? { based_on: c.based_on.card_id } : {}),
+        ...(chosen.includes(c) ? { mentioned: true } : { newer_version: newer.get(c.id) }),
         prompt_start: latest(c).request.prompt.slice(0, 120),
       })),
+    // Last, beside the user's words: the exact versions they chose.
+    ...(chosen.length
+      ? {
+          feedback: {
+            user_message: message,
+            on_requests: chosen.map((c) => ({
+              request_id: c.id,
+              workflow: c.workflow,
+              request: agentRequest(latest(c).request, toolAssets),
+            })),
+            how: "The user chose these exact versions, even if newer ones exist. For a change, call edit_request with this request_id. It keeps this version's settings and makes a new request. Start from the prompt above and change only what user_message asks. Newer versions have changes the user does not want here, unless user_message asks for them.",
+          },
+        }
+      : {}),
   });
   if (text.length > 400000)
     throw new SeedError(
