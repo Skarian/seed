@@ -61,7 +61,6 @@ export const partText = (body: ProviderBody, role = 'user') =>
     .join('');
 export const images = (body: ProviderBody) => parts(body).filter((p) => p.type === 'image_url');
 const TurnPayload = Type.Object({
-  images_in_order: Type.Array(Type.String()),
   visual_evidence_in_order: Type.Array(Type.Unknown()),
   last_attempt: Type.Optional(Type.Object({ result: Type.Unknown() })),
   assets: Type.Array(Type.Object({ id: Type.String() })),
@@ -75,7 +74,7 @@ const TurnPayload = Type.Object({
 });
 /** The application context a chat turn sends after its first line. */
 export function turnPayload(body: ProviderBody): Static<typeof TurnPayload> {
-  const text = partText(body);
+  const text = parts(body)[0]?.text ?? '';
   const value: unknown = JSON.parse(text.slice(text.indexOf('\n') + 1));
   if (!Value.Check(TurnPayload, value)) throw Error('Unexpected turn context.');
   return value;
@@ -118,7 +117,8 @@ export type Studio = {
 /** Runs `run` against a fresh studio whose chat provider answers with `respond`. */
 export async function withChats(
   run: (studio: Studio) => void | Promise<void>,
-  respond: (body: ProviderBody) => Response | Promise<Response> = () => sse({ content: 'Ready.' }),
+  respond: (body: ProviderBody, signal?: AbortSignal | null) => Response | Promise<Response> = () =>
+    sse({ content: 'Ready.' }),
 ) {
   const { root, paths } = tempStudio('chat-');
   writeFileSync(
@@ -129,7 +129,7 @@ export async function withChats(
     jobs = new Jobs(db, paths, fakePool(db, paths).pool);
   // A thrown response becomes the failed provider call.
   const chats = new Chats(db, paths, jobs, (_url, init) =>
-    Promise.resolve().then(() => respond(providerBody(init))),
+    Promise.resolve().then(() => respond(providerBody(init), init?.signal)),
   );
   try {
     await run({ root, paths, db, jobs, chats, store: new ChatStore(db, paths, jobs) });
@@ -216,6 +216,7 @@ export function scripted(run: (studio: ScriptedStudio) => void | Promise<void>) 
         titleRequests.push(body);
         return sse({ content: 'Quiet Mountain Landscape' });
       }
+      if (!body.tools?.length) return sse({ content: 'Keep draft' });
       requests.push(body);
       const ops = queue.shift();
       if (ops instanceof Error) throw ops;

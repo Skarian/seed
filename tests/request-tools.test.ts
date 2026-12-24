@@ -1,11 +1,8 @@
 // The request tool adapter: flat tool settings, inputs and resolution ownership.
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { validateToolCall } from '@earendil-works/pi-ai';
-import {
-  prepareToolRequest,
-  requestToolResultError,
-  requestTools,
-} from '../server/chat/request-tools.js';
+import { prepareToolRequest, requestToolResultError } from '../server/chat/request-tools.js';
+import { requestTools } from '../server/chat/request-actions.js';
 import { loraEntry } from './local-fixture.js';
 import { requestToolRules, requestToolSchemas } from '../server/chat/prompts.js';
 import { ToolRequestError } from '../server/chat/tool-inputs.js';

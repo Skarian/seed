@@ -29,11 +29,10 @@ const model: Model<'openai-completions'> = {
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? { ...value } : {};
 
+// A response may report usage several times, sometimes before it supplies an id.
+export type ReportUsage = (value: ChatAccounting, update: boolean) => void;
 /** Observe accounting while forwarding the original SSE bytes without buffering the response. */
-function accountingFetch(
-  transport: typeof fetch,
-  report: (value: ChatAccounting) => void,
-): typeof fetch {
+function accountingFetch(transport: typeof fetch, report: ReportUsage): typeof fetch {
   return async (input, init) => {
     const response = await transport(input, init);
     if (!response.body || !response.ok) return response;
@@ -71,8 +70,8 @@ function accountingFetch(
         }
         const encoded = JSON.stringify(value);
         if (encoded !== lastReport) {
+          report({ ...value }, Boolean(lastReport));
           lastReport = encoded;
-          report({ ...value });
         }
       } catch {
         /* The provider adapter handles malformed protocol content. */
@@ -116,6 +115,12 @@ export function explainToolValidation(
     if (!text.startsWith('Validation failed for tool ')) return message;
     const schema: unknown = tools.find((t) => t.name === message.toolName)?.parameters;
     if (!schema) return message;
+    const call = messages
+      .flatMap((m) => (m.role === 'assistant' ? m.content : []))
+      .find((part) => part.type === 'toolCall' && part.id === message.toolCallId);
+    const unknown = Object.keys(call?.type === 'toolCall' ? record(call.arguments) : {}).filter(
+      (key) => !(key in record(record(schema).properties)),
+    );
     const fields = [...new Set([...text.matchAll(/^  - ([^:]+):/gm)].map((m) => m[1] ?? ''))];
     const expected = fields.map((field) => {
       let node: unknown = schema;
@@ -126,7 +131,15 @@ export function explainToolValidation(
         node = /^\d+$/.test(part) ? record(node).items : record(record(node).properties)[part];
       return {
         field: node || field === 'size' ? field : 'request',
-        ...(node ? { expected: node } : { message: 'Use only properties in the tool schema.' }),
+        ...(node
+          ? { expected: node }
+          : {
+              message: unknown.includes('inputs')
+                ? 'This workflow takes no inputs. To use an existing picture, video or audio, call use_workflow with image-to-image or reference-to-video first.'
+                : unknown.length
+                  ? `Remove ${unknown.join(', ')}: not a setting. Sections of the prompt belong inside the prompt text.`
+                  : 'Use only properties in the tool schema.',
+            }),
       };
     });
     return {
@@ -156,7 +169,7 @@ export function createChatAgent(options: {
   reasoning?: boolean;
   maxTokens?: number;
   fetch?: typeof fetch;
-  onAccounting?: (value: ChatAccounting) => void;
+  onAccounting?: ReportUsage;
 }) {
   if (!options.apiKey.trim())
     throw new SeedError('Add your OpenRouter key in Admin → Credentials.');
@@ -216,7 +229,7 @@ function displayResult(value: unknown): unknown {
   }
   return value;
 }
-export const toolFailure = 'Tool failed. Check the tool arguments and retry.';
+const toolFailure = 'Tool failed. Check the tool arguments and retry.';
 export function recordTurnEvent(
   turn: TurnTranscript,
   event: AgentEvent,
@@ -308,4 +321,21 @@ export function stopError(final: { stopReason: string; errorMessage?: string }) 
   if (/\b(408|504)\b|timed out|timeout/i.test(reason))
     return 'The model response timed out. Saved request changes are preserved; send a follow-up to continue.';
   return 'The model response was interrupted. Send a follow-up to continue.';
+}
+
+export function storedMessages(agent: Agent, failures: Map<string, string>) {
+  // Image bytes stay in assets, not duplicated indefinitely in persisted runs.
+  return agent.state.messages.map((m): AgentMessage =>
+    m.role === 'assistant' && m.errorMessage
+      ? { ...m, errorMessage: stopError(m) }
+      : m.role === 'toolResult' && m.isError
+        ? {
+            ...m,
+            content: [{ type: 'text', text: failures.get(m.toolCallId) ?? toolFailure }],
+            details: undefined,
+          }
+        : m.role === 'user' && typeof m.content !== 'string'
+          ? { ...m, content: m.content.filter((part) => part.type !== 'image') }
+          : m,
+  );
 }

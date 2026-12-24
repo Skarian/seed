@@ -48,12 +48,13 @@ describe('stable prompt experiment', () => {
     ).toBe('End at the ending-frame guide.');
     expect(compileStablePrompt('[[image1]]', [refs[0]!])).toBe('<Picture 1>');
   });
-  it('rejects raw provider labels, missing tokens, and malformed tokens', () => {
+  it('accepts supplied provider labels and rejects unknown or malformed tokens', () => {
     const rejected = thrown(ToolRequestError, () =>
       compileStablePrompt('[[privateToken7462]]', previous().references!),
     );
     expect(rejected.message).not.toContain('privateToken7462');
-    for (const prompt of ['<Picture 1>', '[[missing]]', '[[image1]'])
+    expect(compileStablePrompt('<Picture 1>', previous().references ?? [])).toBe('<Picture 1>');
+    for (const prompt of ['<Picture 2>', '[[missing]]', '[[image1]'])
       expect(() => compileStablePrompt(prompt, previous().references!)).toThrow(ToolRequestError);
   });
   it('rejects a shared source token after naming clips and reports only actual instance tokens', () => {

@@ -173,6 +173,7 @@ export function fakeChat() {
     const body = JSON.parse(init.body) as ChatBody;
     if (JSON.stringify(body.messages[0]).includes('Generate a concise chat title'))
       return sse({ content: 'Mountain lake' });
+    if (!body.tools?.length) return sse({ content: 'Keep draft' });
     bodies.push(body);
     const next = reply(body);
     if (next === 'until stopped')

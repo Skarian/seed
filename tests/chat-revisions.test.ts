@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { it, expect } from 'vitest';
-import { requestTools } from '../server/chat/request-tools.js';
+import { requestTools } from '../server/chat/request-actions.js';
 import { addImage, drafted, idle, request, scripted } from './chat-fixture.js';
 
 it('Edit request on one output keeps the request quantity; a new edit request uses the default', () =>
