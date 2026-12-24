@@ -293,7 +293,7 @@ export function createRestModel(asset: Asset, input: Shape) {
   fitTissue(asset, vertices, heads, s);
   asset.fairAreola(vertices, 60);
   shapeSkin(asset.form, vertices, s);
-  asset.fairAreola(vertices, 14);
+  asset.fairAreola(vertices, 40);
   const rest: Matrix4[] = [],
     inverse: Matrix4[] = [],
     reference: Matrix4[] = [],

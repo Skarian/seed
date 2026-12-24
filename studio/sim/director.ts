@@ -146,7 +146,7 @@ export function direct(asset: Asset, shape: Shape, clips: Clips, cue: Cue, contr
     }
     const loose = limp || down > 0;
     power = loose ? 0 : Math.min(held ? 0.4 : 1, power + dt / 0.9);
-    live.control.tone = tune.tone * (0.06 + 0.94 * power);
+    live.control.tone = tune.tone * (0.02 + 0.98 * power);
     live.control.assist = tune.assist * power;
     live.control.grab = held;
     live.step(goal(time, blend), dt, Math.max(2, Math.ceil(detail * tune.speed)));
