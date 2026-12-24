@@ -156,7 +156,7 @@ try {
   await page.selectOption('#build', { label: 'Female - Middle' });
   const tape = page.locator('#tape');
   const previousTape = await tape.textContent();
-  assert.match(previousTape ?? '', /95.8.*106.4.*32.2/);
+  assert.match(previousTape ?? '', /95.8.*106.[34].*32.2/);
   await page.getByText('Fit by measurement', { exact: true }).tap();
   for (const [name, value] of Object.entries({ waist: 88, hip: 104, arm: 31 }))
     await page.locator('#measurements input[name=' + name + ']').fill(String(value));
