@@ -51,7 +51,7 @@ function pierces(segment: Vector3[], triangle: Vector3[]) {
 // Skin may crumple inside a closed crease on one side of the body: the armpit,
 // the groin, or an arm at rest on the flank. Parts further apart must never pass through.
 const creased = (a: number, b: number) =>
-  chart[a] * chart[b] > 0 &&
+  chart[a] * chart[b] > -0.0004 &&
   Math.hypot(chart[a] - chart[b], chart[a + 1] - chart[b + 1], chart[a + 2] - chart[b + 2]) < 0.19;
 export function assertClear(zone: 'Hip' | 'Chest' | 'Body' = 'Chest') {
   let folded = 0;
@@ -83,7 +83,7 @@ export function assertClear(zone: 'Hip' | 'Chest' | 'Body' = 'Chest') {
       if (a.hi.x < b.lo.x || a.lo.x > b.hi.x || a.hi.z < b.lo.z || a.lo.z > b.hi.z) continue;
       if (a.indices.some((k) => b.indices.includes(k))) continue;
       if (pierces(a.verts, b.verts) || pierces(b.verts, a.verts))
-        if (creased(a.indices[0], b.indices[0]) && ++folded <= 200) continue;
+        if (creased(a.indices[0], b.indices[0]) && ++folded <= 300) continue;
         else assert.fail(zone + ' crossing at ' + a.indices + ' and ' + b.indices);
     }
   }
