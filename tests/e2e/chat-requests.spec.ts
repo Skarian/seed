@@ -65,7 +65,8 @@ test('scroll to bottom resumes following the reply', async ({ page, seed, isMobi
   try {
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
     await expect(jump).toBeHidden();
-    await page.evaluate(() => scrollTo(0, 0));
+    await page.mouse.move(100, 200);
+    await page.mouse.wheel(0, -5000);
     await expect(jump).toBeVisible();
     if (isMobile) await jump.tap();
     else await jump.click();
