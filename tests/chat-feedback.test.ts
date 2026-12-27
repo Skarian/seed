@@ -121,7 +121,7 @@ function requiredTurn(turns: ProviderBody[], index: number) {
   return turn;
 }
 
-it('includes the first trigger of a selected LoRA once', () => {
+it('includes the first trigger of a selected LoRA once, when it fits', () => {
   let index = 0;
   return withChats(
     async ({ chats, paths }) => {
@@ -138,6 +138,7 @@ it('includes the first trigger of a selected LoRA once', () => {
       expect(allCards(done).map((card) => latest(card).request.prompt)).toEqual([
         'inkstyle, Landscape.',
         'INKSTYLE, a river.',
+        'x'.repeat(5000),
       ]);
     },
     (body) => {
@@ -153,7 +154,7 @@ it('includes the first trigger of a selected LoRA once', () => {
             },
           },
         ]);
-      if (index === 2) return toolCalls([create('INKSTYLE, a river.')]);
+      if (index === 2) return toolCalls([create('INKSTYLE, a river.'), create('x'.repeat(5000))]);
       return answer('Done');
     },
   );

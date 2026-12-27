@@ -211,15 +211,15 @@ export function requestTools(
       confirmChange(current, workflow, card ?? base, args, request);
 
       store.checkRequest(current, request, 'Input is not attached to this chat.');
-      // A LoRA does nothing without its trigger words.
+      // A LoRA does nothing without its trigger words. A prompt with no room for them still runs.
       if (workflow === 'text-to-image' && args.prompt !== undefined && request.prompt !== before) {
         const triggers = store
           .eligibleLoras(request.mode, workflow)
           .filter((l) => request.loras?.some((selection) => selection.id === l.id))
           .flatMap((l) => (l.trigger_words ?? []).slice(0, 1))
           .filter((word) => !request.prompt.toLowerCase().includes(word.toLowerCase()));
-        request.prompt = [...triggers, request.prompt].join(', ');
-        store.checkRequest(current, request, 'Input is not attached to this chat.');
+        const prompt = [...triggers, request.prompt].join(', ');
+        if (prompt.length <= 5000) request.prompt = prompt;
       }
       if (card) store.amend(current, card, request);
       const saved =
