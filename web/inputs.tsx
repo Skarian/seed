@@ -203,7 +203,8 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       throw new SeedError(text);
     }
   }
-  /** Adds files one at a time within the limits, and asks for notes on files without one. */
+  /** Adds files one at a time within the limits, and asks what an audio file without a note is:
+   *  the agent sees pictures and video, but cannot listen. */
   async function add(mode: Mode, sources: InputSource[], ask: boolean) {
     if (state.busy) return;
     set({ busy: true });
@@ -222,13 +223,16 @@ function inputStore(workflow: InputWorkflow, defer: boolean) {
       if (reason) errors.push(`${source.name}: ${reason}`);
       if (reason) continue;
       write(mode, [...items(mode), item]);
-      if (defer && item.file) notes.push(item.id);
-      if (defer && item.file) continue;
+      if (defer && item.file) {
+        if (item.kind === 'audio') notes.push(item.id);
+        continue;
+      }
       const asset =
         item.asset_id ??
         (await send(mode, item).catch((error: unknown) => void errors.push(message(error))));
       const note =
         asset &&
+        item.kind === 'audio' &&
         (await api<AssetNote>(`/notes/${encodeURIComponent(asset)}`, ['note']).catch(
           () => undefined,
         ));

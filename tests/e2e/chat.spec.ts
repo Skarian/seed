@@ -150,7 +150,7 @@ test.describe('while a request is generating', () => {
         : 'deliver pending messages together after the turn ends',
       async ({ page, seed }) => {
         const { wait, release } = gate();
-        seed.chat.say(steer ? { workflow: 'text-to-image', wait } : { text: 'First reply', wait }, {
+        seed.chat.say(steer ? { guide: true, wait } : { text: 'First reply', wait }, {
           text: 'Batch reply',
         });
         const before = seed.chat.bodies.length;

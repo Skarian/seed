@@ -74,7 +74,7 @@ function promptFor(context: RequestToolContext, args: ToolArguments, refs: Candi
       {
         field: 'prompt',
         message: `${context.workflow} takes no inputs, so it cannot use an existing picture, video or audio.`,
-        fix: 'To change an existing request, use edit_request with its request_id. To start from an existing picture, call use_workflow with image-to-image or reference-to-video, then create_request.',
+        fix: 'To change an existing request, use edit_request with its request_id. To start from an existing picture, send the same create_request with workflow image-to-image and inputs [{"asset": its handle, "role": "source"}], or with workflow reference-to-video for a video.',
       },
     ]);
   if (!context.previous || args.prompt !== undefined || args.inputs === undefined) return prompt;
@@ -174,7 +174,7 @@ function checkArguments(
     if (!allowed.includes(key))
       add(
         key === 'size' ? 'size' : 'request',
-        'Unknown setting.',
+        `Unknown setting for ${context.workflow}.`,
         'Remove this field. Use flat setting names from the tool schema.',
       );
   if (args.request_id !== undefined && !context.previous)

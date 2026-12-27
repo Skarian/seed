@@ -2,21 +2,15 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { reviewLimit, type ChatCard } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
+import { isRecord } from '../core/storage.js';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import { isVideoWorkflow, loraRoute } from '../../shared/workflows.js';
-import { inputLabels } from '../../shared/reference-labels.js';
 import { SeedError } from '../../shared/client-failure.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { TSchema } from 'typebox';
-import { loraCatalog, mentionedRequests } from './context.js';
-import {
-  editSchema,
-  referenceMode,
-  requestToolSchemas,
-  workflowGuide,
-  workflowSection,
-} from './prompts.js';
+import { fullRequest, mentionedRequests } from './context.js';
+import { chatToolSchemas, editGuide, referenceMode } from './prompts.js';
 import { addCard, allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
 import { agentRequest, ToolRequestError, type ToolAsset } from './tool-inputs.js';
 import { toolArguments, prepareRequest, requestToolResultError } from './request-tools.js';
@@ -53,6 +47,17 @@ function defaulted(request: GenerationRequest, args: object) {
   return Object.entries(values)
     .filter(([key, value]) => value !== undefined && !Object.hasOwn(args, key))
     .map(([key, value]) => `${key} ${value}`);
+}
+/** A LoRA does nothing without its trigger words. A prompt with no room for them still runs. */
+function addTriggers(store: ChatStore, request: GenerationRequest) {
+  if (request.workflow !== 'text-to-image') return;
+  const triggers = store
+    .eligibleLoras(request.mode, request.workflow)
+    .filter((l) => request.loras?.some((selection) => selection.id === l.id))
+    .flatMap((l) => (l.trigger_words ?? []).slice(0, 1))
+    .filter((word) => !request.prompt.toLowerCase().includes(word.toLowerCase()));
+  const prompt = [...triggers, request.prompt].join(', ');
+  if (prompt.length <= 5000) request.prompt = prompt;
 }
 function changeGuard(runId: string) {
   /** Requests whose dropped thing was already questioned, once each. */
@@ -121,175 +126,156 @@ function changeGuard(runId: string) {
     }
   };
 }
-/** The create_request and edit_request tools of one turn, for whichever workflow is active.
- *  A saved card is recorded at once. */
-export function requestTools(
+type Operation = 'create' | 'edit';
+/** Checks and saves the requests that one turn's calls make. A saved card is recorded at once. */
+export function requestSaver(
   store: ChatStore,
   turn: { id: string; epoch: number; runId: string; failures?: Map<string, string> },
   assets: ToolAsset[],
 ) {
-  const initial = store.get(turn.id),
-    snapshots = new Map(allCards(initial).map((c) => [c.id, latest(c).number]));
   const confirmChange = changeGuard(turn.runId);
-  const built = new Map<WorkflowId, ReturnType<typeof workflowTools>>();
-  function workflowTools(workflow: WorkflowId) {
-    const schemas = requestToolSchemas(
-      workflow,
-      initial.mode,
-      store.eligibleLoras(initial.mode, workflow).length > 0,
-    );
-    /** The card an edit names. A started card, or one outside the open
-     *  review, is the base of a new one, so it is not returned as the card to amend. */
-    const edited = (current: StoredChat, operation: 'create' | 'edit', requestId?: string) => {
-      if (current.epoch !== turn.epoch) throw new SeedError('This run is no longer active.');
-      const group = openGroup(current);
-      const checkRoom = () => {
-        const limit = reviewLimit(group);
-        if (limit) throw new SeedError(limit);
-      };
-      if (operation === 'create') {
-        checkRoom();
-        return {};
-      }
-      const cards = allCards(current),
-        named = cards.find((c) => c.id === requestId);
-      if (!named)
-        throw new SeedError(
-          `Request not found. Use one of these request_id values: ${cards.map((c) => c.id).join(', ') || 'none'}. A failed create has no request_id.`,
-        );
-      if (named.workflow !== workflow)
-        throw new SeedError(
-          `This request is ${named.workflow}. It can only be edited in that workflow.`,
-        );
-      const revision = latest(named);
-      const starting = revision.decision === 'approved' && !revision.start_error;
-      if (!group?.cards.includes(named) || starting) {
-        checkRoom();
-        return { base: named };
-      }
-      if (snapshots.get(named.id) !== revision.number)
-        throw new SeedError(
-          'Request changed after this agent started. Read the current request before editing; no changes were saved.',
-        );
-      return { card: named };
+  /** The card an edit names. A started card, or one outside the open
+   *  review, is the base of a new one, so it is not returned as the card to amend. */
+  const edited = (
+    current: StoredChat,
+    operation: Operation,
+    workflow: WorkflowId,
+    requestId?: string,
+  ) => {
+    if (current.epoch !== turn.epoch) throw new SeedError('This run is no longer active.');
+    const group = openGroup(current);
+    const checkRoom = () => {
+      const limit = reviewLimit(group);
+      if (limit) throw new SeedError(limit);
     };
-    /** The request a change starts from. One made from another request gets a new seed, unless
-     *  the change sets one. */
-    const previousOf = (card?: ChatCard, base?: ChatCard) => {
-      if (card) return latest(card).request;
-      if (!base) return undefined;
-      const request = structuredClone(latest(base).request);
-      delete request.resolved_seeds;
-      return { ...request, seed: 'random' as const };
-    };
-    const save = (operation: 'create' | 'edit', raw: unknown) => {
-      const args = toolArguments(raw);
-      const current = store.get(turn.id),
-        { card, base } = edited(current, operation, args.request_id);
-      const previous = previousOf(card, base);
-      const request = prepareRequest(
-        {
-          workflow,
-          mode: current.mode,
-          assets,
-          previous,
-          referenceMode: referenceMode(),
-        },
-        args,
+    if (operation === 'create') {
+      checkRoom();
+      return {};
+    }
+    const cards = allCards(current),
+      named = cards.find((c) => c.id === requestId);
+    if (!named)
+      throw new SeedError(
+        `Request not found. Use one of these request_id values: ${cards.map((c) => c.id).join(', ') || 'none'}. A failed create has no request_id.`,
       );
-      const before = previous?.prompt;
-      const prior = operation === 'create' && allCards(current).at(-1);
-      if (prior && !Object.hasOwn(args, 'loras')) {
-        const route = loraRoute(request),
-          catalog = store.eligibleLoras(request.mode, workflow);
-        request.loras = latest(prior).request.loras?.filter(({ id, revision }) =>
-          catalog.some(
-            (entry) => entry.route === route && entry.id === id && entry.revision === revision,
-          ),
-        );
-      }
-      confirmChange(current, workflow, card ?? base, args, request);
-
-      store.checkRequest(current, request, 'Input is not attached to this chat.');
-      // A LoRA does nothing without its trigger words. A prompt with no room for them still runs.
-      if (workflow === 'text-to-image' && args.prompt !== undefined && request.prompt !== before) {
-        const triggers = store
-          .eligibleLoras(request.mode, workflow)
-          .filter((l) => request.loras?.some((selection) => selection.id === l.id))
-          .flatMap((l) => (l.trigger_words ?? []).slice(0, 1))
-          .filter((word) => !request.prompt.toLowerCase().includes(word.toLowerCase()));
-        const prompt = [...triggers, request.prompt].join(', ');
-        if (prompt.length <= 5000) request.prompt = prompt;
-      }
-      if (card) store.amend(current, card, request);
-      const saved =
-        card ??
-        addCard(current, 'assembling', {
-          workflow,
-          ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
-          revisions: [store.revision(current, request, 1)],
-        });
-      latest(saved).run_id = turn.runId;
-      snapshots.set(saved.id, latest(saved).number);
-      store.save(current);
-      const unset = operation === 'create' ? defaulted(request, args) : [];
-      return {
-        ok: true,
-        saved: true,
-        kind: `${isVideoWorkflow(workflow) ? 'video' : 'image'} (${workflow})`,
-        ...(unset.length
-          ? {
-              defaults_used: unset.join(', '),
-              check:
-                'If the user asked for a different value for any of these, fix it now with edit_request. Describe the request to the user only as saved here.',
-            }
-          : {}),
-        request_id: saved.id,
-        revision: latest(saved).number,
-        request: agentRequest(request, assets),
-        reference_labels: Object.fromEntries(inputLabels(request.references ?? [])),
-      };
-    };
-    return (['create', 'edit'] as const).map((operation) => ({
-      name: operation + '_request',
-      label: operation === 'create' ? 'Create request' : 'Edit request',
-      description:
-        operation === 'create'
-          ? 'Prepare one new request for user review. Does not generate media.'
-          : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
-      parameters: schemas[operation],
-      execute: (call: string, raw: unknown) => {
-        try {
-          const result = save(operation, raw);
-          return Promise.resolve({
-            content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-            details: result,
-          });
-        } catch (error) {
-          const message = JSON.stringify(requestToolResultError(error, operation));
-          turn.failures?.set(call, message);
-          return Promise.reject(new SeedError(message, { cause: error }));
-        }
+    if (named.workflow !== workflow)
+      throw new SeedError(
+        `This request is ${named.workflow}. It can only be edited in that workflow.`,
+      );
+    const revision = latest(named);
+    const starting = revision.decision === 'approved' && !revision.start_error;
+    if (!group?.cards.includes(named) || starting) {
+      checkRoom();
+      return { base: named };
+    }
+    return { card: named };
+  };
+  /** The request a change starts from. One made from another request gets a new seed, unless
+   *  the change sets one. */
+  const previousOf = (card?: ChatCard, base?: ChatCard) => {
+    if (card) return latest(card).request;
+    if (!base) return undefined;
+    const request = structuredClone(latest(base).request);
+    delete request.resolved_seeds;
+    return { ...request, seed: 'random' as const };
+  };
+  const save = (operation: Operation, workflow: WorkflowId, raw: unknown) => {
+    const args = toolArguments(raw);
+    const current = store.get(turn.id),
+      { card, base } = edited(current, operation, workflow, args.request_id);
+    const previous = previousOf(card, base);
+    const request = prepareRequest(
+      {
+        workflow,
+        mode: current.mode,
+        assets,
+        previous,
+        referenceMode: referenceMode(),
       },
-    }));
-  }
-  return (workflow: WorkflowId) => {
-    const tools = built.get(workflow) ?? workflowTools(workflow);
-    built.set(workflow, tools);
-    return tools;
+      args,
+    );
+    const before = previous?.prompt;
+    const prior = operation === 'create' && allCards(current).at(-1);
+    if (prior && !Object.hasOwn(args, 'loras')) {
+      const route = loraRoute(request),
+        catalog = store.eligibleLoras(request.mode, workflow);
+      request.loras = latest(prior).request.loras?.filter(({ id, revision }) =>
+        catalog.some(
+          (entry) => entry.route === route && entry.id === id && entry.revision === revision,
+        ),
+      );
+    }
+    confirmChange(current, workflow, card ?? base, args, request);
+
+    store.checkRequest(current, request, 'Input is not attached to this chat.');
+    if (args.prompt !== undefined && request.prompt !== before) addTriggers(store, request);
+    if (card) store.amend(current, card, request);
+    const saved =
+      card ??
+      addCard(current, 'assembling', {
+        workflow,
+        ...(base ? { based_on: { card_id: base.id, revision: latest(base).number } } : {}),
+        revisions: [store.revision(current, request, 1)],
+      });
+    latest(saved).run_id = turn.runId;
+    store.save(current);
+    const unset = operation === 'create' ? defaulted(request, args) : [];
+    return {
+      ok: true,
+      saved: true,
+      kind: `${isVideoWorkflow(workflow) ? 'video' : 'image'} (${workflow})`,
+      ...(unset.length
+        ? {
+            defaults_used: unset.join(', '),
+            check:
+              'If the user asked for a different value for any of these, fix it now with edit_request. Describe the request to the user only as saved here.',
+          }
+        : {}),
+      request_id: saved.id,
+      revision: latest(saved).number,
+      // Only what the app changed: the call itself has the rest.
+      ...(args.prompt !== undefined && agentRequest(request, assets).prompt !== args.prompt
+        ? { prompt: agentRequest(request, assets).prompt }
+        : {}),
+      ...(args.inputs ? { input_ids: request.references?.map((ref) => ref.id) } : {}),
+    };
+  };
+  return (call: string, operation: Operation, workflow: WorkflowId, raw: unknown) => {
+    try {
+      return save(operation, workflow, raw);
+    } catch (error) {
+      const message = JSON.stringify(requestToolResultError(error, operation));
+      turn.failures?.set(call, message);
+      throw new SeedError(message, { cause: error });
+    }
   };
 }
-const EditTarget = Type.Object({ request_id: optional.string, prompt: optional.string });
-const UseWorkflow = Type.Object(
-  {
-    workflow: Type.Enum(workflowIds, {
-      description: `The workflow id to make active: one of ${workflowIds.join(', ')}.`,
-    }),
-  },
-  { additionalProperties: false },
-);
-/** The tools of one turn: use_workflow, and the active workflow's request tools. Reading video
- *  inputs belongs to Reference to video. */
+/** What each call must say before the workflow's own tool checks the rest. */
+const CallTarget = Type.Object({
+  workflow: Type.Optional(Type.Enum(workflowIds)),
+  request_id: optional.string,
+  prompt: optional.string,
+  reply: optional.string,
+});
+const RequestId = Type.Object({ request_id: Type.String() }, { additionalProperties: false });
+/** What the agent has read, besides what this turn's messages show it. */
+export type Known = {
+  /** The latest revision it read or wrote of each request. */
+  revisions: Map<string, number>;
+  editGuide: boolean;
+};
+/** The pictures of an edit. Without a list they are the ones a new prompt names, the source first.
+ *  A single picture is always the source. */
+function editInputs(given: unknown, prompt = ''): unknown[] {
+  const listed: unknown[] = Array.isArray(given) ? given : [];
+  const named = [...new Set(Array.from(prompt.matchAll(/\[\[([^[\]]+)\]\]/g), (m) => m[1]))];
+  const inputs = listed.length
+    ? listed
+    : named.map((asset, index) => ({ asset, role: index ? 'reference' : 'source' }));
+  const [only, second] = inputs;
+  return isRecord(only) && !second ? [{ ...only, role: 'source' }] : inputs;
+}
+/** The tools of one turn. They are the same in every turn, so the provider can reuse its work. */
 export function turnTools(
   store: ChatStore,
   turn: {
@@ -299,72 +285,122 @@ export function turnTools(
     failures?: Map<string, string>;
   },
   assets: ToolAsset[],
-  options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object> },
+  options: { known: Known; readInput: AgentTool<TSchema, object> },
 ) {
-  let active = options.workflow;
-  const forWorkflow = requestTools(store, turn, assets);
+  const save = requestSaver(store, turn, assets);
   const { mode } = store.get(turn.id);
-  const loaded = new Set([options.workflow]);
-  const guideText = (workflow: WorkflowId) => {
-    loaded.add(workflow);
-    active = workflow;
-    const loras = JSON.stringify(loraCatalog(store.eligibleLoras(mode, workflow)));
-    return `${workflowSection(workflow, workflowGuide(store.paths, workflow).content)}\n\navailable_loras: ${loras}`;
+  const { known } = options;
+  // A call cannot use what an earlier call of the same reply returned: the model wrote both first.
+  let unread: Array<() => void> = [];
+  /** The closing message of each call that saved, or an empty text. */
+  const saved = new Map<string, string>();
+  const schemas = chatToolSchemas(
+    mode,
+    workflowIds.some((workflow) => store.eligibleLoras(mode, workflow).length > 0),
+  );
+  const said = (text: string) =>
+    Promise.resolve({ content: [{ type: 'text' as const, text }], details: {} });
+  const readGuide = () => {
+    unread.push(() => (known.editGuide = true));
+    return editGuide(store.paths);
   };
-  // Calls can share a reply with use_workflow. Offer both tools and check the active workflow at execution.
-  const use = {
-    name: 'use_workflow',
-    label: 'Use workflow',
-    description:
-      "Load a workflow's guide and make it active, so create_request works in it. Call it alone, before preparing a new request in a workflow that is not active, and read its result first: it lists that workflow's request settings.",
-    parameters: UseWorkflow,
-    execute: (_call: string, raw: unknown) => {
-      if (!Value.Check(UseWorkflow, raw))
-        return Promise.reject(new SeedError('Choose a workflow.'));
-      const { workflow } = raw;
-      const text = guideText(workflow);
-      return Promise.resolve({ content: [{ type: 'text' as const, text }], details: { workflow } });
-    },
+  const card = (id?: string) => allCards(store.get(turn.id)).find((c) => c.id === id);
+  const read = (request: ChatCard) => {
+    unread.push(() => known.revisions.set(request.id, latest(request).number));
+    return JSON.stringify(fullRequest(request, assets));
   };
-  const create = (): AgentTool<TSchema, object> => {
-    const name = 'create_request';
-    const tool = () => active && forWorkflow(active).find((t) => t.name === name);
-    const idle = { name, label: name, description: 'Call use_workflow first.' };
-    return {
-      ...(tool() || { ...idle, parameters: Type.Object({}) }),
+  /** A call without a closing message still saves, and the agent then writes its reply. An edit
+   *  often repeats the workflow, which its request already has. */
+  const prepareCreate = (raw: unknown): Record<string, unknown> => ({
+    reply: '',
+    ...(isRecord(raw) ? raw : {}),
+  });
+  const prepareEdit = (raw: unknown) => {
+    const { workflow: _workflow, ...args } = prepareCreate(raw);
+    return args;
+  };
+  const run = (operation: Operation, call: string, raw: unknown) => {
+    const { workflow, reply, ...target } = Value.Check(CallTarget, raw) ? raw : {};
+    const base = operation === 'edit' ? card(target.request_id) : undefined;
+    const active = base?.workflow ?? workflow ?? 'text-to-image';
+    if (target.prompt !== undefined) {
+      const missing = [
+        ...(base && known.revisions.get(base.id) !== latest(base).number
+          ? ['You have not read the current version of this request. It is: ' + read(base)]
+          : []),
+        ...(active === 'image-to-image' && !known.editGuide ? [readGuide()] : []),
+      ];
+      if (missing.length)
+        return said(
+          `Not saved yet. Read this, then send the call again with a prompt that follows it.\n\n${missing.join('\n\n')}`,
+        );
+    }
+    const { reply: _reply, workflow: _workflow, ...settings } = isRecord(raw) ? raw : {};
+    if (active === 'image-to-image') {
+      // The result has the shape of its source.
+      delete settings.aspect_ratio;
+      const inputs = editInputs(
+        settings.inputs,
+        operation === 'create' ? target.prompt : undefined,
+      );
+      if (inputs.length) settings.inputs = inputs;
+    }
+    const result = save(call, operation, active, settings);
+    known.revisions.set(result.request_id, result.revision);
+    saved.set(call, reply?.trim() ?? '');
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], details: result };
+  };
+  const tools: AgentTool<TSchema, object>[] = [
+    {
+      name: 'create_request',
+      label: 'Create request',
+      description: 'Prepare one new request for user review. Does not generate media.',
+      parameters: schemas.create,
+      prepareArguments: prepareCreate,
       execute: (call: string, raw: unknown) =>
-        tool()?.execute(call, raw) ??
-        Promise.reject(new SeedError('No workflow is active. Call use_workflow first.')),
-    };
-  };
-  // An edit runs in its own request's workflow, whichever one is active.
-  const edit: AgentTool<TSchema, object> = {
-    name: 'edit_request',
-    label: 'Edit request',
-    description:
-      'Change a request, in its own workflow. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
-    parameters: editSchema(mode),
-    execute: (call: string, raw: unknown) => {
-      const { request_id: id, prompt } = Value.Check(EditTarget, raw) ? raw : {};
-      const card = allCards(store.get(turn.id)).find((c) => c.id === id);
-      const workflow = card?.workflow ?? active ?? 'text-to-image';
-      if (card && prompt !== undefined && !loaded.has(workflow)) {
-        const text = `Not saved yet. This request is ${workflow}. Its guide and current settings follow. Rewrite its current prompt with only the requested change, then call edit_request again.\n\ncurrent_request: ${JSON.stringify(agentRequest(latest(card).request, assets))}\n\n${guideText(workflow)}`;
-        return Promise.resolve({
-          content: [{ type: 'text' as const, text }],
-          details: { workflow },
-        });
-      }
-      const tool = forWorkflow(workflow).find((t) => t.name === 'edit_request');
-      return tool?.execute(call, raw) ?? Promise.reject(new SeedError('Request not found.'));
+        Promise.resolve().then(() => run('create', call, raw)),
     },
-  };
-  return (): AgentTool<TSchema, object>[] => [
-    use,
-    create(),
-    edit,
-    ...(active === 'reference-to-video' && assets.some((a) => a.kind === 'video')
-      ? [options.readInput]
-      : []),
+    {
+      name: 'edit_request',
+      label: 'Edit request',
+      description:
+        'Change a request, in its own workflow. Copy request_id from the current state. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
+      parameters: schemas.edit,
+      prepareArguments: prepareEdit,
+      execute: (call: string, raw: unknown) => Promise.resolve().then(() => run('edit', call, raw)),
+    },
+    {
+      name: 'read_request',
+      label: 'Read request',
+      description:
+        'Read the current prompt and settings of a request that is not in full_requests. Copy its id from the requests list.',
+      parameters: RequestId,
+      execute: (_call: string, raw: unknown) => {
+        const found = Value.Check(RequestId, raw) ? card(raw.request_id) : undefined;
+        return found ? said(read(found)) : Promise.reject(new SeedError('Request not found.'));
+      },
+    },
+    {
+      name: 'load_edit_guide',
+      label: 'Load editing guide',
+      description:
+        'Load the prompt guide for image-to-image. Call it once, before writing the first image-to-image prompt, unless the guide is already in this conversation.',
+      parameters: Type.Object({}, { additionalProperties: false }),
+      execute: () => said(known.editGuide ? 'Already in this conversation.' : readGuide()),
+    },
+    options.readInput,
   ];
+  return {
+    tools,
+    /** Before each model call: it now reads what the last calls returned. */
+    nextStep() {
+      for (const learn of unread) learn();
+      unread = [];
+    },
+    /** The closing message, when every one of these calls saved. */
+    closing: (calls: string[]) =>
+      calls.every((call) => saved.has(call))
+        ? calls.flatMap((call) => saved.get(call) || []).at(-1)
+        : undefined,
+  };
 }

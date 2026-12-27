@@ -153,10 +153,6 @@ for (const route of ['image', 'edit'] as const)
       await page.getByRole('button', { name: 'Gallery' }).click();
       await page.getByRole('button', { name: 'Select Saved 1' }).click();
       await page.getByRole('button', { name: 'Select (1)' }).click();
-      await page
-        .getByRole('dialog', { name: 'Describe assets' })
-        .getByRole('button', { name: 'Save', exact: true })
-        .click();
     }
     await expect(loras.getByRole('checkbox', { name: /Watercolor study/ })).toBeChecked();
     await expect(loras.getByRole('spinbutton')).toHaveValue('1.2');

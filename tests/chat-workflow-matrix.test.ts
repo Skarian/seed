@@ -3,7 +3,6 @@ import { imageRequest, seeds } from '../server/requests/workflows.js';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { preserveChatLabels, validateChatReferences } from '../server/chat/store.js';
 import { inputLabels } from '../shared/reference-labels.js';
-import { settingsOnlyMessage } from '../server/chat/context.js';
 import type { InputReference } from '../shared/contracts/generation.js';
 
 const image: GenerationRequest = {
@@ -183,24 +182,7 @@ describe('reference labels and modifications', () => {
   });
 });
 
-describe('settings modifications and visual context', () => {
-  it.each([
-    'Set seed to 44',
-    'Please change the count to 3.',
-    'Make 2 outputs',
-    'Change aspect ratio to 9:16',
-  ])('omits image bytes only for clear settings: %s', (text) =>
-    expect(settingsOnlyMessage(text)).toBe(true),
-  );
-  it.each([
-    'Make it warmer',
-    'Set seed to 44 and make the fox larger',
-    'Make 2 outputs with different lighting',
-    'Use the same image but change the camera angle',
-    'Change the background to a forest',
-  ])('keeps image context for visual or mixed instructions: %s', (text) =>
-    expect(settingsOnlyMessage(text)).toBe(false),
-  );
+describe('seeds', () => {
   it.each([image, video, reference([picture('first', 'first_frame')])])(
     'preserves explicit per-output seeds for $workflow',
     (request) => {

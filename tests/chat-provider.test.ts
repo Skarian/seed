@@ -80,14 +80,14 @@ describe('Seed Pi/OpenRouter integration', () => {
     });
   });
 
-  it('replays images and tool results while exposing exactly one workflow tool', async () => {
+  it('replays images and tool results while exposing the given tools', async () => {
     const requests: ProviderBody[] = [];
     let executions = 0;
     const agent = createChatAgent({
       apiKey: 'fake',
       systemPrompt: 'Workflow guide',
       reasoning: true,
-      tools: () => [
+      tools: [
         {
           name: 'prepare_video',
           label: 'Video',

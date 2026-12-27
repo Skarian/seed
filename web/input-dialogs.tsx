@@ -173,7 +173,7 @@ export function InputPreview(props: { inputs: Inputs; id: string; onClose: () =>
   );
 }
 
-/** "Describe assets": an optional note for each new input. Saves only changed notes; a file not
+/** "Describe audio": an optional note for each new audio file. Saves only changed notes; a file not
  *  uploaded yet keeps its note until it is. */
 function NotesDialog({ inputs }: { inputs: Inputs }) {
   const rows = inputs.items.filter((item) => inputs.notes.includes(item.id));
@@ -210,7 +210,7 @@ function NotesDialog({ inputs }: { inputs: Inputs }) {
   }
   return (
     <Dialog
-      title="Describe assets"
+      title="Describe audio"
       onClose={() => !busy && inputs.dismissNotes()}
       footer={
         <Button variant="primary" disabled={busy || !ready} onClick={() => void submit()}>

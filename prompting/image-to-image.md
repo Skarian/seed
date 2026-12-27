@@ -193,7 +193,7 @@ Output only the required two-field JSON object.
 # Seed application rules added to the original MiniMax H3 Image guide
 
 If no source image is available, ask for one. Never invent files. Include only the references the edit needs.
-Use the user's message and attached images as the editing brief. Image 1 is the source and sets the output shape. Seed compiles Image N to <Picture N> using the supplied input mapping.
+Use the user's message and attached images as the editing brief. Image 1 is the source and sets the output shape. The tool call needs these images in its inputs, the source first: "inputs": [{"asset": "input1", "role": "source"}, {"asset": "input2", "role": "reference"}]. In the prompt field, write [[input1]] where this guide writes <Picture 1>, and [[input2]] where it writes <Picture 2>. Seed turns them into the numbered labels.
 Put only the finished description (expanded_caption) in the request tool's prompt field. Ignore the expander's JSON-only response and target_aspect_ratio instructions. Keep using Seed's review tools.
 Choose compatible LoRAs from available_loras and follow their trigger guidance. Keep LoRA settings separate from the description.
 

@@ -4,15 +4,13 @@ import path from 'node:path';
 import { it, expect } from 'vitest';
 import type { GenerationRequest } from '../shared/contracts/generation.js';
 import { listAssets } from '../server/library/routes.js';
-import { isRecord } from '../server/core/storage.js';
-import { requestTools } from '../server/chat/request-actions.js';
+import { requestSaver } from '../server/chat/request-actions.js';
 import {
   preserveChatLabels,
   validateChatReferences,
   type ChatUpdate,
 } from '../server/chat/store.js';
 import { initializeChatPrompts, chatPromptSnapshot } from '../server/chat/prompts.js';
-import { compactConversation, settingsOnlyMessage } from '../server/chat/context.js';
 import {
   drafted,
   flatRequest,
@@ -30,10 +28,10 @@ it('shipped prompt copies are editable, preserved and loaded next run', () =>
   withChats(({ paths }) => {
     const directory = initializeChatPrompts(paths),
       file = path.join(directory, 'chat/standard.md');
-    const first = chatPromptSnapshot(paths, 'sfw', 'text-to-image');
+    const first = chatPromptSnapshot(paths, 'sfw');
     writeFileSync(file, 'My custom instructions');
     initializeChatPrompts(paths);
-    const next = chatPromptSnapshot(paths, 'sfw', 'text-to-image');
+    const next = chatPromptSnapshot(paths, 'sfw');
     expect(readFileSync(file, 'utf8')).toBe('My custom instructions');
     expect(next.hash).not.toBe(first.hash);
     expect(next.system).toContain('My custom instructions');
@@ -104,45 +102,6 @@ it('reference reordering preserves meaning and removal needs prompt correction',
   ).toBe('<Picture 2> beside <Picture 1>');
   const removed = preserveChatLabels(previous, { ...previous, references: references.slice(1) });
   expect(() => validateChatReferences(removed)).toThrow('missing reference');
-});
-
-it('compacts older dialogue while retaining recent turns and the original history', async () => {
-  const history = Array.from({ length: 20 }, (_, i) => ({
-    role: i % 2 ? 'assistant' : 'user',
-    text: String(i) + ': ' + 'x'.repeat(4000),
-  }));
-  const inputs: string[] = [];
-  const result = await compactConversation(history, undefined, (input) => {
-    inputs.push(input);
-    return Promise.resolve(
-      'Owner wants a blue landscape; approval must come from application state.',
-    );
-  });
-  expect(inputs).toHaveLength(1);
-  expect(inputs[0]).toContain('earlier_messages');
-  expect(result.summary?.through).toBe(12);
-  expect(result.recent).toEqual(history.slice(12));
-  expect(history).toHaveLength(20);
-  await compactConversation(history, result.summary, () =>
-    Promise.reject(Error('Should reuse summary')),
-  );
-});
-
-it('only skips images for unambiguous settings changes', () => {
-  for (const text of [
-    'Set seed to 42',
-    'Please change the output count to 3.',
-    'Generate 2 variations',
-    'Change aspect ratio to 9:16',
-  ])
-    expect(settingsOnlyMessage(text)).toBe(true);
-  for (const text of [
-    'Set seed to 42 and add fog',
-    'Make it brighter',
-    'What was in that picture?',
-    'Generate 2 variations of the face',
-  ])
-    expect(settingsOnlyMessage(text)).toBe(false);
 });
 
 it('generates a title in a separate tool-free call from only the first message', () =>
@@ -229,8 +188,7 @@ it('keeps Seed field guidance in tool results without reflecting the submitted i
     const result = studio.store
       .get(chat.id)
       .runs.at(-1)
-      ?.messages.filter(isRecord)
-      .find((m) => m.role === 'toolResult');
+      ?.history?.find((m) => m.role === 'toolResult');
     for (const value of [step?.result, result?.content]) {
       expect(JSON.stringify(value)).toContain('Request not found');
       expect(JSON.stringify(value)).not.toContain(marker);
@@ -256,7 +214,6 @@ it('surfaces rejected tool calls even when the model falsely claims success', ()
       expect(tool.function.parameters.properties).not.toHaveProperty('size');
     const { properties } = tools.find((t) => t.function.name === 'create_request')!.function
       .parameters;
-    expect(properties).not.toHaveProperty('duration_seconds');
     expect(properties.seed?.pattern).toContain('random');
   }));
 
@@ -277,8 +234,8 @@ it('records rejected and successful attempts separately with exact arguments and
     expect(turn.state).toBe('completed');
     expect(Date.parse(turn.ended_at!)).toBeGreaterThanOrEqual(Date.parse(turn.started_at));
     expect(tools.map((s) => s.state)).toEqual(['failed', 'succeeded']);
-    expect(tools[0]!.input).toEqual(flatRequest(invalid));
-    expect(tools[1]!.input).toEqual(flatRequest(request));
+    expect(tools[0]!.input).toMatchObject(flatRequest(invalid));
+    expect(tools[1]!.input).toMatchObject(flatRequest(request));
     expect(tools.every((s) => s.ended_at && s.result)).toBe(true);
     expect(c.messages.filter((m) => m.role === 'assistant')).toHaveLength(1);
     expect(c.messages.some((m) => m.text.includes('A request tool failed'))).toBe(false);
@@ -308,16 +265,18 @@ it('keeps a saved proposal reviewable when the model response times out', () =>
   }));
 
 it('a failed stream observer cannot turn a committed request into a failed tool save', () =>
-  withChats(async ({ chats, store }) => {
+  withChats(({ chats, store }) => {
     let chat = chats.create('sfw');
     chat = chats.settings(chat.id, chat.version, { title: 'Save fixture' });
     const turn = { id: chat.id, epoch: chat.epoch, runId: 'test-run' };
-    const [create] = requestTools(store, turn, [])('text-to-image');
+    const save = requestSaver(store, turn, []);
     const unsubscribe = store.subscribe(chat.id, () => {
       throw Error('Stream consumer disconnected');
     });
-    const result = await create!.execute('save-once', { prompt: 'A red fox in a forest.' });
+    const result = save('save-once', 'create', 'text-to-image', {
+      prompt: 'A red fox in a forest.',
+    });
     unsubscribe();
     expect(chats.view(chat.id).groups.flatMap((g) => g.cards)).toHaveLength(1);
-    expect(result.details).toMatchObject({ ok: true, saved: true, revision: 1 });
+    expect(result).toMatchObject({ ok: true, saved: true, revision: 1 });
   }));

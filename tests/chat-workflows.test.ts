@@ -1,4 +1,4 @@
-// The agent chooses each request's workflow, loading one workflow guide at a time.
+// The agent names each request's workflow. Its instructions and tools stay the same in a chat.
 import { expect, it } from 'vitest';
 import {
   addImage,
@@ -8,13 +8,11 @@ import {
   toolCalls,
   withChats,
   type ProviderBody,
+  type Studio,
 } from './chat-fixture.js';
 
 const names = (body: ProviderBody | undefined) =>
   body?.tools?.map((tool) => tool.function.name) ?? [];
-const createSchema = (body: ProviderBody | undefined) =>
-  body?.tools?.find((tool) => tool.function.name === 'create_request')?.function.parameters
-    .properties ?? {};
 /** Answers the agent's model calls in order, then replies in text. */
 function script(requests: ProviderBody[], replies: Array<() => Response>) {
   return (body: ProviderBody) => {
@@ -28,187 +26,222 @@ const call = (name: string, args: unknown) => () =>
   toolCalls([{ id: `${name}-${Math.random()}`, name, args }]);
 const videoGuide = 'Write a video prompt for MiniMax H3';
 const imageGuide = 'Write the Prompt field for Krea 2 Turbo';
+const editGuide = 'Prompt guide for image-to-image';
+const still = { workflow: 'text-to-image', prompt: 'A red fox in snow.' };
+const clip = { workflow: 'text-to-video', prompt: 'A red fox trots through snow.' };
+/** Sends a message and waits for the agent. */
+async function say({ chats }: Studio, id: string, text: string, assets: string[] = []) {
+  chats.send(id, { version: chats.view(id).version, text, assets });
+  const chat = await idle(chats, id);
+  expect(chat.error).toBeNull();
+  return chat;
+}
 
-it('starts with no workflow, and use_workflow loads one guide and switches the request tools', () => {
+it('sends the same instructions and tools in every call, and only adds to the conversation', () => {
   const requests: ProviderBody[] = [];
   return withChats(
-    async ({ chats }) => {
-      const c = chats.create('sfw');
-      chats.send(c.id, { version: c.version, text: 'Waves crashing on a lighthouse', assets: [] });
-      const done = await idle(chats, c.id);
-      expect(done.error).toBeNull();
-      const [first, second] = requests;
-      // No guide or request schema is loaded until the agent picks a workflow.
-      expect(names(first)).toEqual(['use_workflow', 'create_request', 'edit_request']);
-      expect(createSchema(first)).toEqual({});
-      expect(partText(first!, 'system')).toContain('Workflows. Choose one');
-      expect(partText(first!, 'system')).not.toContain(videoGuide);
-      expect(partText(first!, 'system')).not.toContain(imageGuide);
-      // The guide arrives as the tool result, and the next call offers that workflow's tools.
-      expect(names(second)).toEqual(['use_workflow', 'create_request', 'edit_request']);
-      expect(createSchema(second)).toHaveProperty('duration_seconds');
-      expect(partText(second!, 'toolResult') + JSON.stringify(second!.messages)).toContain(
-        videoGuide,
-      );
-      expect(JSON.stringify(second!.messages)).not.toContain(imageGuide);
-      expect(done.groups[0]!.cards.map((card) => card.workflow)).toEqual(['text-to-video']);
+    async (studio) => {
+      const { id } = studio.chats.create('sfw');
+      await say(studio, id, 'A fox');
+      await say(studio, id, 'Now a video of it');
+      await say(studio, id, 'Thanks');
+      const [first, ...rest] = requests;
+      expect.assert(first);
+      expect(names(first)).toEqual([
+        'create_request',
+        'edit_request',
+        'read_request',
+        'load_edit_guide',
+        'read_input',
+      ]);
+      for (const guide of [imageGuide, videoGuide])
+        expect(partText(first, 'system')).toContain(guide);
+      expect(partText(first, 'system')).not.toContain(editGuide);
+      expect(rest).toHaveLength(2);
+      for (const later of rest) {
+        expect(later.messages[0]).toEqual(first.messages[0]);
+        expect(later.tools).toEqual(first.tools);
+      }
+      const [, last] = rest;
+      expect.assert(last);
+      // What the user said, the calls and their results are all still there, in order.
+      expect(last.messages.map((m) => m.role)).toEqual([
+        'system',
+        'user',
+        'assistant',
+        'tool',
+        'user',
+        'assistant',
+        'tool',
+        'user',
+      ]);
+      expect(JSON.stringify(last.messages.slice(0, 7))).toContain(clip.prompt);
     },
     script(requests, [
-      call('use_workflow', { workflow: 'text-to-video' }),
-      call('create_request', { prompt: 'Waves crash against a lighthouse at dusk.' }),
+      call('create_request', { ...still, reply: 'A fox is ready.' }),
+      call('create_request', { ...clip, reply: 'The video is ready.' }),
     ]),
   );
 });
 
-it('a request made in the same reply as use_workflow is saved in the new workflow', () => {
+it('ends the turn with the reply of the last call, and one review holds both workflows', () => {
   const requests: ProviderBody[] = [];
   return withChats(
-    async ({ chats }) => {
-      const c = chats.create('sfw');
-      chats.send(c.id, {
-        version: c.version,
-        text: 'A video of waves',
-        assets: [],
-        workflow: 'text-to-image',
-      });
-      const done = await idle(chats, c.id);
-      expect(done.groups[0]!.cards.map((card) => card.workflow)).toEqual(['text-to-video']);
+    async (studio) => {
+      const { id } = studio.chats.create('sfw');
+      const chat = await say(studio, id, 'A still and a clip of a fox');
+      expect(requests).toHaveLength(1);
+      expect(chat.messages.at(-1)).toMatchObject({ role: 'assistant', text: 'Both are ready.' });
+      expect(chat.groups).toHaveLength(1);
+      const cards = chat.groups[0]?.cards ?? [];
+      expect(cards.map((c) => [c.workflow, c.revisions[0]?.request.count])).toEqual([
+        ['text-to-image', 5],
+        ['text-to-video', 3],
+      ]);
     },
     script(requests, [
       () =>
         toolCalls([
-          { id: 'use', name: 'use_workflow', args: { workflow: 'text-to-video' } },
-          { id: 'make', name: 'create_request', args: { prompt: 'Waves at dusk.' } },
+          { id: 'one', name: 'create_request', args: still },
+          { id: 'two', name: 'create_request', args: { ...clip, reply: 'Both are ready.' } },
         ]),
     ]),
   );
 });
 
-it('a slash command starts the message in its workflow with that guide loaded', () => {
+it('goes on when a call fails, and never leaves a saved request without a reply', () => {
   const requests: ProviderBody[] = [];
   return withChats(
-    async ({ chats }) => {
-      const c = chats.create('sfw');
-      chats.send(c.id, {
-        version: c.version,
-        text: '/text-to-image a red kite',
-        assets: [],
-        workflow: 'text-to-image',
-      });
-      const done = await idle(chats, c.id);
-      expect(names(requests[0])).toEqual(['use_workflow', 'create_request', 'edit_request']);
-      expect(createSchema(requests[0])).not.toHaveProperty('duration_seconds');
-      expect(partText(requests[0]!, 'system')).toContain(imageGuide);
-      expect(partText(requests[0]!, 'system')).not.toContain(videoGuide);
-      expect(done.groups[0]!.cards[0]!.workflow).toBe('text-to-image');
-      // The command applies to that message only: the chat keeps no workflow of its own.
-      expect(done).not.toHaveProperty('workflow');
-    },
-    script(requests, [call('create_request', { prompt: 'A red kite over green hills.' })]),
-  );
-});
-
-it('one review holds requests from two workflows, and each is edited in its own', () => {
-  const requests: ProviderBody[] = [];
-  /** The still's id, read when the agent asks to edit it. */
-  let stillId = () => '';
-  return withChats(
-    async ({ chats }) => {
-      let c = chats.create('sfw');
-      stillId = () => chats.view(c.id).groups[0]?.cards[0]?.id ?? '';
-      chats.send(c.id, {
-        version: c.version,
-        text: 'A still and a clip of a fox',
-        assets: [],
-        workflow: 'text-to-image',
-      });
-      c = await idle(chats, c.id);
-      expect(c.error).toBeNull();
-      const [still, clip] = c.groups[0]!.cards;
-      expect([still!.workflow, clip!.workflow]).toEqual(['text-to-image', 'text-to-video']);
-      expect(c.groups[0]!.cards.map((card) => card.revisions[0]!.request.count)).toEqual([5, 3]);
-      expect(c.groups).toHaveLength(1);
-      expect(still?.revisions.at(-1)).toMatchObject({
-        number: 2,
-        request: { workflow: 'text-to-image', prompt: 'A red fox in deep snow.' },
-      });
-      expect(clip?.revisions).toHaveLength(1);
+    async (studio) => {
+      const { id } = studio.chats.create('sfw');
+      const chat = await say(studio, id, 'Two foxes');
+      expect(requests).toHaveLength(3);
+      expect(chat.messages.at(-1)?.text).toBe('Ready for you to review.');
+      expect(chat.messages.at(-1)?.transcript?.state).toBe('completed');
     },
     script(requests, [
-      call('create_request', { prompt: 'A red fox in snow.' }),
-      call('use_workflow', { workflow: 'text-to-video' }),
-      call('create_request', { prompt: 'A red fox trots through snow.' }),
       () =>
         toolCalls([
-          {
-            id: 'edit-still',
-            name: 'edit_request',
-            args: { request_id: stillId(), prompt: 'A red fox in deep snow.' },
-          },
+          { id: 'bad', name: 'create_request', args: { ...still, seed: 'fox' } },
+          { id: 'good', name: 'create_request', args: { ...clip, reply: 'Both are ready.' } },
         ]),
+      call('create_request', still),
+      () => sse({ content: '' }),
     ]),
   );
 });
 
-it.each([false, true])('keeps image edit feedback in its workflow (queued: %s)', (queued) => {
+it('gives the edit guide once, and takes a missing picture list from the prompt', () => {
   const requests: ProviderBody[] = [];
-  const video = { workflow: 'reference-to-video' as const };
-  const inputs = [{ asset: 'input1' }];
-  let id = '';
+  return withChats(
+    async (studio) => {
+      await addImage(studio, 'lake');
+      await addImage(studio, 'boat');
+      const { id } = studio.chats.create('sfw');
+      let chat = await say(studio, id, 'Put the boat on the lake', ['lake', 'boat']);
+      expect(chat.groups[0]?.cards[0]?.revisions[0]?.request.references).toMatchObject([
+        { asset_id: 'lake', role: 'source' },
+        { asset_id: 'boat', role: 'reference' },
+      ]);
+      chat = await say(studio, id, 'Darker');
+      expect(chat.groups[0]?.cards[0]).toMatchObject({
+        workflow: 'image-to-image',
+        revisions: [{ number: 1 }, { number: 2 }],
+      });
+      expect(requests).toHaveLength(2);
+      for (const body of requests) expect(partText(body).split(editGuide)).toHaveLength(2);
+    },
+    script(requests, [
+      call('create_request', {
+        workflow: 'image-to-image',
+        prompt: 'The lake of [[input1]] with the boat of [[input2]].',
+        reply: 'Ready.',
+      }),
+      () =>
+        call('edit_request', {
+          request_id: requestId(requests),
+          prompt: 'The lake of [[input1]] with the boat of [[input2]] at night.',
+          reply: 'Darker now.',
+        })(),
+    ]),
+  );
+});
+/** The id of the first request in the newest state of the chat. */
+const requestId = (requests: ProviderBody[]) =>
+  /"requests":\[\{"id":"([^"]+)"/.exec(
+    partText(requests.at(-1)!).split('Current state').at(-1)!,
+  )?.[1];
+
+it('asks the agent to read an edit guide or an old request before it writes the prompt', () => {
+  const requests: ProviderBody[] = [];
+  let first = '';
   return withChats(
     async (studio) => {
       const { chats, store } = studio;
-      await addImage(studio, 'lake');
-      let c = chats.create('sfw');
-      chats.send(c.id, {
-        version: c.version,
-        text: 'Animate and edit',
-        assets: ['lake'],
-        ...video,
+      const { id } = chats.create('sfw');
+      let chat = await say(studio, id, 'A fox');
+      first = chat.groups[0]?.cards[0]?.id ?? '';
+      await chats.decide(id, first, 1, 'approved');
+      // As after a restart: the conversation has no calls, only words.
+      const saved = store.get(id);
+      for (const run of saved.runs) delete run.history;
+      store.save(saved);
+      chat = await say(studio, id, 'A dog');
+      const dog = chat.groups.at(-1)?.cards[0]?.id ?? '';
+      await chats.decide(id, dog, 1, 'approved');
+      chat = await say(studio, id, 'The fox again, but at night');
+      expect(partText(requests.at(-1)!, 'tool')).toContain('Not saved yet');
+      expect(chat.groups.at(-1)?.cards[0]).toMatchObject({
+        based_on: { card_id: first },
+        revisions: [{ request: { prompt: 'A red fox in snow at night.' } }],
       });
-      c = await idle(chats, c.id);
-      const cards = c.groups[0]?.cards;
-      expect(cards?.map((card) => card.workflow)).toEqual(['reference-to-video', 'image-to-image']);
-      const image = cards?.[1];
-      expect.assert(image);
-      id = image.id;
-      if (queued)
-        c = chats.send(c.id, {
-          version: c.version,
-          text: 'Discuss the clip',
-          assets: [],
-          ...video,
-        });
-      chats.send(c.id, {
-        version: c.version,
-        text: `[Request 2](request:${id}) Make it darker`,
-        assets: [],
-      });
-      c = await idle(chats, c.id);
-      expect(store.get(c.id).runs.at(-1)?.workflow).toBe('image-to-image');
-      expect(names(requests.at(-1))).toContain('use_workflow');
-      expect(c.groups[0]?.cards[1]?.revisions.at(-1)).toMatchObject({
-        number: 2,
-        request: { workflow: 'image-to-image' },
-      });
-      chats.send(c.id, {
-        version: c.version,
-        text: `/reference-to-video [Request 2](request:${id}) Animate this`,
-        assets: [],
-        ...video,
-      });
-      await idle(chats, c.id);
-      expect(store.get(c.id).runs.at(-1)?.workflow).toBe(video.workflow);
-      expect(names(requests.at(-1))).toContain('use_workflow');
     },
     script(requests, [
-      call('create_request', { prompt: 'Animate [[input1]]', inputs }),
-      call('use_workflow', { workflow: 'image-to-image' }),
-      call('create_request', { prompt: 'Add mist', inputs }),
-      () => sse({ content: 'Ready' }),
-      ...(queued ? [() => sse({ content: 'A clip' })] : []),
-      call('use_workflow', video),
-      () => call('edit_request', { request_id: id, prompt: 'Darker mist' })(),
+      call('create_request', { ...still, reply: 'Ready.' }),
+      call('create_request', { ...still, prompt: 'A dog.', reply: 'Ready.' }),
+      ...[1, 2].map(
+        () => () =>
+          call('edit_request', {
+            request_id: first,
+            prompt: 'A red fox in snow at night.',
+            reply: 'Ready.',
+          })(),
+      ),
     ]),
+  );
+});
+
+it('summarizes the older part of a long conversation and keeps the recent part word for word', () => {
+  const requests: ProviderBody[] = [],
+    summaries: ProviderBody[] = [];
+  let summary = '';
+  const long = (n: number) => `Message ${n}. ` + 'x'.repeat(15_000);
+  return withChats(
+    async (studio) => {
+      const { id } = studio.chats.create('sfw');
+      for (let n = 1; n <= 16; n++) await say(studio, id, long(n));
+      expect(summaries).toHaveLength(0);
+      // A failed summary leaves the whole conversation in place.
+      await say(studio, id, long(17));
+      expect(partText(requests.at(-1)!)).toContain('Message 1.');
+      summary = 'The user wants ink drawings.';
+      await say(studio, id, 'And now?');
+      const sent = partText(requests.at(-1)!);
+      expect(sent).toContain(summary);
+      expect(sent).not.toContain('Message 1.');
+      expect(sent).toContain('Message 17.');
+      expect(partText(summaries.at(-1)!)).toContain('Message 1.');
+      await say(studio, id, 'Thanks');
+      expect(summaries).toHaveLength(2);
+      expect(partText(requests.at(-1)!)).toContain(summary);
+      expect(studio.chats.view(id).messages.filter((m) => m.role === 'user')).toHaveLength(19);
+    },
+    (body) => {
+      if (JSON.stringify(body.messages[0]).includes('Summarize the earlier Seed conversation')) {
+        summaries.push(body);
+        return sse({ content: summary });
+      }
+      return script(requests, [])(body);
+    },
   );
 });

@@ -60,25 +60,6 @@ export const partText = (body: ProviderBody, role = 'user') =>
     .map((p) => p.text ?? '')
     .join('');
 export const images = (body: ProviderBody) => parts(body).filter((p) => p.type === 'image_url');
-const TurnPayload = Type.Object({
-  visual_evidence_in_order: Type.Array(Type.Unknown()),
-  last_attempt: Type.Optional(Type.Object({ result: Type.Unknown() })),
-  assets: Type.Array(Type.Object({ id: Type.String() })),
-  conversation: Type.Array(
-    Type.Object({
-      role: Type.String(),
-      text: Type.String(),
-      mention_bindings: Type.Optional(Type.Array(Type.Object({ source_handle: optional.string }))),
-    }),
-  ),
-});
-/** The application context a chat turn sends after its first line. */
-export function turnPayload(body: ProviderBody): Static<typeof TurnPayload> {
-  const text = parts(body)[0]?.text ?? '';
-  const value: unknown = JSON.parse(text.slice(text.indexOf('\n') + 1));
-  if (!Value.Check(TurnPayload, value)) throw Error('Unexpected turn context.');
-  return value;
-}
 /** One streamed provider chunk. */
 export const sse = (delta: object, finish = 'stop', id?: string) =>
   new Response(
@@ -232,7 +213,7 @@ export function scripted(run: (studio: ScriptedStudio) => void | Promise<void>) 
           name: op.operation === 'create' ? 'create_request' : 'edit_request',
           args:
             op.operation === 'create'
-              ? flatRequest(op.request)
+              ? { workflow: 'text-to-image', ...flatRequest(op.request) }
               : { request_id: op.request_id, ...flatRequest(op.changes) },
         })),
         id,

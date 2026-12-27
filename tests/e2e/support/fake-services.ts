@@ -3,14 +3,14 @@ import { createHash, randomUUID } from 'node:crypto';
 
 type ChatBody = {
   messages: Array<{ role: string; content?: unknown }>;
-  tools?: Array<{ function?: { name?: string; parameters?: unknown } }>;
 };
-/** One assistant step: plain text, a create_request tool call with these arguments, a
- *  use_workflow call, or a reply that never comes, so the chat thinks until it is stopped. */
+/** One assistant step: plain text, a create_request tool call with these arguments (Text to
+ *  image unless they say otherwise), a load_edit_guide call, or a reply that never comes, so
+ *  the chat thinks until it is stopped. */
 export type ChatReply =
   | { text: string; reasoning?: string; wait?: Promise<void> }
   | { request: Record<string, unknown>; wait?: Promise<void> }
-  | { workflow: string; wait?: Promise<void> }
+  | { guide: true; wait?: Promise<void> }
   | 'until stopped';
 
 /** A one-tensor LoRA file in the given family's key layout. */
@@ -139,22 +139,16 @@ export function fakeChat() {
   const queue: ChatReply[] = [];
   const bodies: ChatBody[] = [];
   const reply = (body: ChatBody): ChatReply => {
-    const tool = body.tools?.find((t) => t.function?.name === 'create_request');
-    // Before a request with no workflow active (create_request has no settings yet), it picks
-    // Text to image, as the assistant would for a scene.
-    const [next] = queue;
-    const inactive = !JSON.stringify(tool?.function?.parameters ?? {}).includes('"prompt"');
-    if (inactive && (!next || (typeof next === 'object' && 'request' in next)))
-      return { workflow: 'text-to-image' };
     const queued = queue.shift();
     if (queued) return queued;
-    const last = body.messages.at(-1);
-    if (last?.role === 'tool' && !JSON.stringify(last).includes('Active workflow'))
+    if (body.messages.at(-1)?.role === 'tool')
       return { text: 'I prepared the request. Review it when you are ready.' };
-    const edit = JSON.stringify(tool?.function?.parameters ?? {}).includes('"source"');
+    const said = body.messages.filter((m) => m.role === 'user').at(-1);
+    const edit = JSON.stringify(said).includes('/image-to-image');
     return {
       request: edit
         ? {
+            workflow: 'image-to-image',
             prompt: 'Make the sky in [[input1]] pink; keep the landscape.',
             inputs: [{ asset: 'input1', role: 'source' }],
             seed: '42',
@@ -184,9 +178,11 @@ export function fakeChat() {
     if ('wait' in next) await next.wait;
     if ('text' in next) return sse({ reasoning: next.reasoning, content: next.text });
     const [name, args] =
-      'workflow' in next
-        ? ['use_workflow', { workflow: next.workflow }]
-        : [next.request.request_id ? 'edit_request' : 'create_request', next.request];
+      'guide' in next
+        ? ['load_edit_guide', {}]
+        : next.request.request_id
+          ? ['edit_request', next.request]
+          : ['create_request', { workflow: 'text-to-image', ...next.request }];
     return sse({
       tool_calls: [
         {

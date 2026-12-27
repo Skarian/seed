@@ -26,8 +26,7 @@ it('starts each approved request at once, submits it once and closes the settled
     });
     chat = await idle(chats, chat.id);
     expect(chat.error).toBeNull();
-    // use_workflow, create_request and edit_request.
-    expect(requests.every((r) => r.tools?.length === 3)).toBe(true);
+    expect(requests.every((r) => r.tools?.length === 5)).toBe(true);
     expect(chat.groups[0]!.after_message_id).toBe(
       chat.messages.filter((m) => m.role === 'user').at(-1)!.id,
     );
@@ -407,7 +406,7 @@ it('reports current job states each turn and leaves jobs alone on Stop and delet
       c = await idle(chats, c.id);
       const body = requests.at(-1);
       if (!body) throw Error('Missing provider request');
-      expect(partText(body)).toContain(JSON.stringify({ id: job.id, state }));
+      expect(partText(body)).toContain(`"results":["${state}"]`);
     }
     job.state = 'running';
     jobs.save(job);

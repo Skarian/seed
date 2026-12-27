@@ -2,7 +2,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { validateToolCall } from '@earendil-works/pi-ai';
 import { prepareToolRequest, requestToolResultError } from '../server/chat/request-tools.js';
-import { requestTools } from '../server/chat/request-actions.js';
+import { requestSaver } from '../server/chat/request-actions.js';
 import { loraEntry } from './local-fixture.js';
 import { requestToolRules, requestToolSchemas } from '../server/chat/prompts.js';
 import { ToolRequestError } from '../server/chat/tool-inputs.js';
@@ -206,7 +206,7 @@ describe('Chat resolution ownership', () => {
         ).toThrow('size: Unknown setting');
       }
       expect(original).toEqual(copy);
-      expect(requestToolRules('stable', workflow)).toContain('Never send size in a tool call');
+      expect(requestToolRules('stable')).toContain('Never send size in a tool call');
     }
   });
   it('uses fixed creation sizes even when candidate resolutions are enabled', () => {
@@ -258,27 +258,25 @@ describe('Chat resolution ownership', () => {
   });
   it('rejects tool size before persisting a revision and preserves a manual size on a correctly targeted edit', async () => {
     vi.stubEnv('SEED_QUALIFY_RESOLUTIONS', '1');
-    await withChats(async ({ chats, paths, store }) => {
+    await withChats(({ chats, paths, store }) => {
       writeFileSync(
         path.join(paths.config, 'generate-preferences.json'),
         JSON.stringify({ image: '2mp', video: '480p' }),
       );
       for (const workflow of ['text-to-image', 'text-to-video'] as const) {
         const image = workflow === 'text-to-image';
-        let chat = chats.create('sfw');
-        const tools = () =>
-          requestTools(
-            store,
-            { id: chat.id, epoch: chat.epoch, runId: 'fixture-run' },
-            [],
-          )(workflow);
-        const [create] = tools();
-        await expect(
-          create!.execute('bad-create', { prompt: 'A scene.', size: image ? 'image-768' : '768p' }),
-        ).rejects.toThrow('Unknown setting');
+        const chat = chats.create('sfw');
+        const turn = { id: chat.id, epoch: chat.epoch, runId: 'fixture-run' };
+        const save = requestSaver(store, turn, []);
+        expect(() =>
+          save('bad-create', 'create', workflow, {
+            prompt: 'A scene.',
+            size: image ? 'image-768' : '768p',
+          }),
+        ).toThrow('Unknown setting');
         expect(chats.view(chat.id).groups).toHaveLength(0);
-        const result = await create!.execute('create', { prompt: 'A scene.' });
-        expect(result.details.request).not.toHaveProperty('size');
+        const result = save('create', 'create', workflow, { prompt: 'A scene.' });
+        expect(result).not.toHaveProperty('size');
         let card = chats.view(chat.id).groups[0]!.cards[0]!;
         const { request } = card.revisions[0]!;
         expect(request.output.size).toBe(image ? 'image-768' : '768p');
@@ -291,16 +289,15 @@ describe('Chat resolution ownership', () => {
         });
         card = chats.view(chat.id).groups[0]!.cards[0]!;
         const before = structuredClone(card);
-        const [, edit] = tools();
-        await expect(
-          edit!.execute('bad-edit', {
+        expect(() =>
+          save('bad-edit', 'edit', workflow, {
             request_id: card.id,
             prompt: 'Rejected prompt.',
             size: request.output.size,
           }),
-        ).rejects.toThrow('Unknown setting');
+        ).toThrow('Unknown setting');
         expect(chats.view(chat.id).groups[0]!.cards[0]).toEqual(before);
-        const edited = await edit!.execute('edit', {
+        const edited = save('edit', 'edit', workflow, {
           request_id: card.id,
           prompt: 'A misty scene.',
         });
@@ -310,7 +307,7 @@ describe('Chat resolution ownership', () => {
           prompt: 'A misty scene.',
           output: { size: image ? '2mp' : '480p' },
         });
-        expect(edited.details.request).not.toHaveProperty('size');
+        expect(edited).not.toHaveProperty('size');
       }
     });
   });

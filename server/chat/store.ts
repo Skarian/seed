@@ -1,6 +1,7 @@
 import { SeedError } from '../../shared/client-failure.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import type { Message } from '@earendil-works/pi-ai';
 import { Type, type Static } from 'typebox';
 import { Compile } from 'typebox/compile';
 import { transition, type Transitions } from '../core/states.js';
@@ -10,13 +11,12 @@ import {
   reviewLimit,
   ChatAccounting,
   ChatView,
-  Workflow,
   type ChatCard,
   type ChatGroup,
   type ChatMessage,
   type ChatRevision,
 } from '../../shared/contracts/chat.js';
-import { Nullable, optional, type Mode } from '../../shared/contracts/common.js';
+import { optional, type Mode } from '../../shared/contracts/common.js';
 import { inputLabels, promptBindings, remapReferences } from '../../shared/reference-labels.js';
 import type { WorkflowId } from '../../shared/studio.js';
 import type { StudioPaths } from '../core/storage.js';
@@ -26,17 +26,17 @@ import type { Jobs } from '../jobs/jobs.js';
 import { finishTurn } from './provider.js';
 
 const Summary = Type.Object({ through: Type.Number(), text: Type.String() });
-/** One agent turn: its prompt snapshot, cost and final agent messages. */
+/** Seed alone writes these, in the agent library's own format. */
+const SavedMessage = Type.Unsafe<Message>(
+  Type.Object({ role: Type.Enum(['user', 'assistant', 'toolResult']) }),
+);
+/** One agent turn: its cost, and what it adds to the conversation. */
 const ChatRun = Type.Object({
   id: Type.String(),
-  /** The workflow the turn started in. */
-  workflow: Type.Optional(Nullable(Workflow)),
-  source_assets: Type.Optional(Type.Array(Type.String())),
-  prompt: Type.Object({ system: Type.String(), summarySystem: Type.String() }),
   accounting: Type.Array(ChatAccounting),
-  messages: Type.Array(Type.Unknown()),
+  /** Missing in turns saved before conversations were kept. */
+  history: Type.Optional(Type.Array(SavedMessage)),
   state: Type.String(),
-  summary: Type.Optional(Summary),
 });
 /** A chat as saved in `chats.body_json`: the view plus its turns and title bookkeeping. */
 const StoredChat = Type.Object({
@@ -305,7 +305,7 @@ export class ChatStore {
       if (!chat.assets.includes(ref.asset_id)) throw new SeedError(unattached);
     this.assertAssets(chat, assetIds(request));
   }
-  contextAssets(chat: StoredChat, extra: string[] = [], referenced: string[] = []) {
+  contextAssets(chat: StoredChat, extra: string[] = []) {
     const note = this.db.prepare<[string], { note: string }>(
       'SELECT note FROM asset_notes WHERE id=?',
     );
@@ -313,7 +313,7 @@ export class ChatStore {
       const found = this.jobs.media.get(id);
       const asset = (found?.metadata.mode ?? 'sfw') === chat.mode ? found : undefined;
       const metadata = asset && { ...asset.metadata };
-      if (metadata && !referenced.includes(id)) delete metadata.prompt;
+      delete metadata?.prompt;
       return {
         id,
         name: asset?.name ?? 'Missing media',

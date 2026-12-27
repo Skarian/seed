@@ -17,16 +17,14 @@ import {
 const composer = (page: Page) => page.getByRole('combobox', { name: 'Chat message' });
 const welcome = 'What shall we create today?';
 
-/** Attaches the fixture image from this device and dismisses the note dialog. */
+/** Attaches the fixture image from this device. */
 async function attachImage(page: Page) {
   const { image } = await fixtureMedia();
   await page.getByRole('button', { name: 'Add attachments' }).click();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('menuitem', { name: 'Add files' }).click();
   await (await chooser).setFiles(image);
-  const notes = page.getByRole('dialog', { name: 'Describe assets' });
-  await notes.getByRole('button', { name: 'Save' }).click();
-  await expect(notes).toBeHidden();
+  await expect(page.getByRole('list', { name: 'Attachments' }).locator('img')).toBeVisible();
 }
 
 /** Puts the caret at the end of a one-line editor: End on a keyboard, a tap there on a phone. */
@@ -100,7 +98,7 @@ test('steer up to an edit and wait for Update before delivering the rest', async
   const turn = gate(),
     next = gate();
   seed.chat.say(
-    { workflow: 'text-to-image', wait: turn.wait },
+    { guide: true, wait: turn.wait },
     { text: 'First reply', wait: next.wait },
     { text: 'Updated reply' },
   );
@@ -124,7 +122,7 @@ test('steer up to an edit and wait for Update before delivering the rest', async
       .locator('section')
       .filter({ has: page.getByRole('button', { name: /^Working/ }) })
       .last();
-    await expect(work).toHaveText(/use_workflow[\s\S]*More mist/);
+    await expect(work).toHaveText(/load_edit_guide[\s\S]*More mist/);
   } finally {
     turn.release();
     next.release();
@@ -144,7 +142,7 @@ test('steer up to an edit and wait for Update before delivering the rest', async
     .first()
     .click();
   await expect(page.locator('section').filter({ hasText: 'More mist' }).last()).toHaveText(
-    /use_workflow[\s\S]*More mist/,
+    /load_edit_guide[\s\S]*More mist/,
   );
 });
 
@@ -358,10 +356,6 @@ test('mention inputs in a message and in a request, then branch it with the same
   await page
     .getByRole('dialog', { name: 'Add input' })
     .getByRole('button', { name: /^Add / })
-    .click();
-  await page
-    .getByRole('dialog', { name: 'Describe assets' })
-    .getByRole('button', { name: 'Save' })
     .click();
   await expect(
     review.getByText('Edit the prompt to replace or remove its missing reference.'),
