@@ -26,6 +26,16 @@ export const routeFamily: Record<LoraRoute, LoraFamily> = {
   fl: 'h3',
   ref: 'h3',
 };
+/** The catalogue entry a selection uses for `route`. A LoRA mapped to both video workflows has an
+ *  entry for each, so a selection of one stands for the other. */
+export function loraFor<L extends Pick<Lora, 'id' | 'revision' | 'route' | 'group_id'>>(
+  selection: { id: string; revision: string },
+  loras: L[],
+  route: LoraRoute,
+) {
+  const own = loras.find((l) => l.id === selection.id && l.revision === selection.revision);
+  return own && loras.find((l) => l.route === route && (l === own || l.group_id === own.group_id));
+}
 export const loraWorker = (route: LoraRoute) => (routeFamily[route] === 'h3' ? 'video' : 'image');
 export function familyRoutes(family: LoraFamily): LoraRoute[] {
   return LoraRoute.enum.filter((route) => routeFamily[route] === family);

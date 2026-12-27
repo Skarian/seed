@@ -323,16 +323,8 @@ export class ChatStore {
       };
     });
   }
-  eligibleLoras(mode: Mode, workflow: WorkflowId | null) {
-    return this.jobs.loras
-      .list(mode)
-      .filter(
-        (l) =>
-          l.source_status === 'ready' &&
-          workflow &&
-          (l.route === loraRoute({ workflow }) ||
-            (workflow === 'reference-to-video' && l.route === 'fl')),
-      );
+  readyLoras(mode: Mode) {
+    return this.jobs.loras.list(mode).filter((l) => l.source_status === 'ready');
   }
   /** A request edited in the review card. The route schema requires an object. */
   request(

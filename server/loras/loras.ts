@@ -92,6 +92,7 @@ export class Loras {
       .filter((entry) => active(entry) && (mode !== 'sfw' || entry.availability !== 'spicy'))
       .map((entry) => ({
         ...entry,
+        group_id: loraGroupId(entry),
         source_status: sourceReady(entry.source) ? ('ready' as const) : ('needs_source' as const),
         enabled: entry.enabled !== false,
         availability: entry.availability ?? 'all',
@@ -135,6 +136,7 @@ export class Loras {
         files: entries.map((e) => ({
           id: e.id,
           name: e.filename ?? 'Imported adapter',
+          revision: e.revision,
           route: e.route,
           compatibility: e.compatibility,
           source_status: sourceReady(e.source) ? 'ready' : 'needs_source',

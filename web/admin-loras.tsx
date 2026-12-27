@@ -23,6 +23,28 @@ import { Badge, Button, Checkbox, Empty, Notice, cx, icons, toast } from './ui.j
 // Admin → LoRAs: the catalogue of the current mode, and each LoRA's card and editor.
 
 const catalogKey = (mode: Mode) => [...keys.loras, 'admin', mode];
+// A file mapped to both video workflows has an entry for each, and one row in the editor. Rows go
+// by revision, which those entries share.
+const entriesOf = (group: LoraGroup, revision: string) =>
+  group.files.filter((file) => file.revision === revision);
+const fileRows = (group: LoraGroup) =>
+  [...new Map(group.files.map((file) => [file.revision, file.name]))].map(([id, name]) => ({
+    id,
+    name,
+  }));
+const savedMapping = (group: LoraGroup): Mapping =>
+  Object.fromEntries(
+    group.files.map(({ revision }) => [
+      revision,
+      entriesOf(group, revision).map((file) => file.route),
+    ]),
+  );
+const mappedEntries = (group: LoraGroup, mapping: Mapping) =>
+  mapped(mapping).flatMap(({ id: revision, route }) => {
+    const entries = entriesOf(group, revision);
+    const entry = entries.find((file) => file.route === route) ?? entries[0];
+    return entry ? [{ id: entry.id, route }] : [];
+  });
 /** A LoRA's summary, or its editor: guidance, file mapping and whether it is offered. */
 function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
   const { group } = props;
@@ -36,7 +58,11 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
     mutationFn: () =>
       api<object>(`/admin/loras/${encodeURIComponent(group.id)}`, [], {
         method: 'PATCH',
-        body: { ...guidance(details), enabled, files: mapped(mapping) },
+        body: {
+          ...guidance(details),
+          enabled,
+          files: mappedEntries(group, mapping),
+        },
       }),
     onSuccess: () => {
       setEditing(false);
@@ -47,11 +73,10 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
     save.reset();
     setDetails(group);
     setEnabled(group.enabled);
-    setMapping(Object.fromEntries(group.files.map((file) => [file.id, file.route])));
+    setMapping(savedMapping(group));
     setEditing(!editing);
   };
   const verified = group.files.filter((file) => file.compatibility === 'verified').length;
-  const needsSource = group.files.some((file) => file.source_status === 'needs_source');
   return (
     <article className={cx(card, 'grid gap-4 p-4 sm:p-5')}>
       <header className="flex flex-wrap items-start gap-3">
@@ -88,7 +113,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
             <GuidanceFields value={details} onChange={setDetails} />
             <FileMappings
               family={group.family}
-              files={group.files}
+              files={fileRows(group)}
               value={mapping}
               onChange={setMapping}
             />
@@ -126,7 +151,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
           <p className={cx('whitespace-pre-wrap', group.description ? 'text-fg' : 'text-subtle')}>
             {group.description || 'Add a description to help Chat choose this LoRA.'}
           </p>
-          {needsSource && (
+          {group.files.some((file) => file.source_status === 'needs_source') && (
             <Notice role="status">
               This older import needs a pinned Civitai source. Choose source files to reimport it
               before starting a new worker.

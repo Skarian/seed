@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Mode } from '../shared/contracts/common.js';
 import type { GenerationRequest, LoraSelection } from '../shared/contracts/generation.js';
 import type { LoraEntry as Lora, LoraRoute } from '../shared/contracts/loras.js';
-import { loraWorker } from '../shared/loras.js';
+import { loraFor, loraWorker } from '../shared/loras.js';
 import { keys, read, usePool } from './api.js';
 import { navigate } from './router.js';
 import { useStore } from './store.js';
@@ -130,8 +130,8 @@ function LoraOption(props: {
   );
 }
 
-/** Up to three LoRAs for the request's route. Choices that no longer fit the route, or whose
- *  revision changed, are dropped without asking. */
+/** Up to three LoRAs for the request's route. A choice made for one video workflow follows
+ *  the inputs to the other. Ones that do not fit, or whose revision changed, are dropped. */
 export function LoraPicker(props: {
   mode: Mode;
   route: LoraRoute;
@@ -142,14 +142,17 @@ export function LoraPicker(props: {
   const loras = useLoras(props.mode);
   const offered = loras.data?.filter((lora) => lora.route === route);
   const kept =
-    offered &&
-    value.filter((pick) =>
-      offered.some((lora) => lora.id === pick.id && lora.revision === pick.revision),
-    );
-  const dropped = !!kept && kept.length !== value.length;
+    loras.data &&
+    value.flatMap((pick) => {
+      const lora = loraFor(pick, loras.data, route);
+      if (!lora) return [];
+      return lora.id === pick.id ? pick : { ...pick, id: lora.id, revision: lora.revision };
+    });
+  const changed =
+    !!kept && (kept.length !== value.length || kept.some((pick, index) => pick !== value[index]));
   useEffect(() => {
-    if (dropped && kept) onChange(kept);
-  }, [dropped, kept, onChange]);
+    if (changed && kept) onChange(kept);
+  }, [changed, kept, onChange]);
   const note = 'text-sm text-subtle';
   return (
     <fieldset className="col-span-2 grid gap-2">
