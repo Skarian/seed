@@ -4,7 +4,8 @@ import type { Message } from '@earendil-works/pi-ai';
 import type { ChatMessage } from '../../shared/contracts/chat.js';
 import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
-import { loraCatalog, mentionedRequests, relevantRequests, toolAssetsOf } from './context.js';
+import { mentionedRequests, relevantRequests, toolAssetsOf } from './context.js';
+import { loraCatalog } from './loras.js';
 import { chatHistory } from './history.js';
 import {
   createChatAgent,

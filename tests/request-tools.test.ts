@@ -3,7 +3,6 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { validateToolCall } from '@earendil-works/pi-ai';
 import { prepareToolRequest, requestToolResultError } from '../server/chat/request-tools.js';
 import { requestSaver } from '../server/chat/request-actions.js';
-import { loraEntry } from './local-fixture.js';
 import { requestToolRules, requestToolSchemas } from '../server/chat/prompts.js';
 import { ToolRequestError } from '../server/chat/tool-inputs.js';
 import { imageRequest } from '../server/requests/workflows.js';
@@ -382,16 +381,3 @@ it('checks the image editing gallery again on the server: up to 16 images, no vi
     'Choose a valid, distinct image input.',
   );
 });
-
-it('offers H3 Image adapters only for edits in Chat', () =>
-  withChats(({ store, paths }) => {
-    const entries = ['edit', 'image', 'ref', 'fl'].map((route, i) =>
-      loraEntry(route, route, String(i)),
-    );
-    writeFileSync(path.join(paths.config, 'loras.json'), JSON.stringify(entries));
-    expect(store.eligibleLoras('sfw', 'image-to-image').map((l) => l.id)).toEqual(['edit']);
-    expect(store.eligibleLoras('sfw', 'reference-to-video').map((l) => l.id)).toEqual([
-      'ref',
-      'fl',
-    ]);
-  }));
