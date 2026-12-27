@@ -21,7 +21,6 @@ import {
   type ReportUsage,
 } from './provider.js';
 import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
-import { promptCheck } from './prompt-check.js';
 import { turnTools } from './request-actions.js';
 import {
   allCards,
@@ -203,7 +202,7 @@ export class ChatTurns {
   }
   private async run(turn: Turn, key: string, selected: string[], contextCardIds: string[]) {
     try {
-      // All model calls in a run are sequential, including the prompt checks.
+      // All model calls in a run are sequential.
       const account: ReportUsage = (value, update) =>
         this.store.patch(turn.id, (c) => {
           const list = runOf(c, turn.runId).accounting;
@@ -291,7 +290,6 @@ export class ChatTurns {
     });
     const tools = turnTools(store, turn, toolAssets, {
       workflow: workflow ?? undefined,
-      check: promptCheck(store, provider, turn.runId),
       readInput: createReadInputTool({
         data: store.paths.data,
         assets: toolAssets,

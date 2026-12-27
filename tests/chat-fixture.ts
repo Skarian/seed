@@ -216,7 +216,6 @@ export function scripted(run: (studio: ScriptedStudio) => void | Promise<void>) 
         titleRequests.push(body);
         return sse({ content: 'Quiet Mountain Landscape' });
       }
-      if (!body.tools?.length) return sse({ content: 'Keep draft' });
       requests.push(body);
       const ops = queue.shift();
       if (ops instanceof Error) throw ops;

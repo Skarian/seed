@@ -9,7 +9,6 @@ import { SeedError } from '../../shared/client-failure.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { TSchema } from 'typebox';
-import { absentThing, type PromptCheck } from './prompt-check.js';
 import { loraCatalog, mentionedRequests } from './context.js';
 import {
   editSchema,
@@ -21,6 +20,28 @@ import {
 import { addCard, allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
 import { agentRequest, ToolRequestError, type ToolAsset } from './tool-inputs.js';
 import { toolArguments, prepareRequest, requestToolResultError } from './request-tools.js';
+/** Compared by stem, so "stirs" still counts as "stirring". */
+const stems = (text: string) =>
+  (
+    text
+      .toLowerCase()
+      .replace(/<[^>]+>|\[\[[^\]]+\]\]/g, ' ')
+      .match(/[a-z0-9]{3,}/g) ?? []
+  )
+    .filter(
+      (w) => !/^(the|and|with|his|her|its|their|from|into|over|both|for|are|has|have)$/.test(w),
+    )
+    .map((w) => w.slice(0, 5));
+/** A thing the user says is not there, which the prompt asked for (and a new one drops). */
+function absentThing(said: string, before: string, after = '') {
+  const [, thing] =
+    /\b(?:there(?:'s|’s| is| are|s) no|(?:can'?t|can’t|don'?t|don’t) see (?:the|a|any|his|her|their)?|where(?:'s|’s|s| is| are| did) (?:the|his|her|their)?|missing (?:the|a|his|her|their)?)\s*((?:\w+\s?){1,3})/i.exec(
+      said,
+    ) ?? [];
+  const had = new Set(stems(before)),
+    has = new Set(stems(after));
+  return thing?.match(/\w+/g)?.find((word) => stems(word).some((s) => had.has(s) && !has.has(s)));
+}
 /** Settings a new request took from defaults because the call left them out. */
 function defaulted(request: GenerationRequest, args: object) {
   const values = {
@@ -106,7 +127,6 @@ export function requestTools(
   store: ChatStore,
   turn: { id: string; epoch: number; runId: string; failures?: Map<string, string> },
   assets: ToolAsset[],
-  check?: PromptCheck,
 ) {
   const initial = store.get(turn.id),
     snapshots = new Map(allCards(initial).map((c) => [c.id, latest(c).number]));
@@ -162,9 +182,9 @@ export function requestTools(
       delete request.resolved_seeds;
       return { ...request, seed: 'random' as const };
     };
-    const save = async (operation: 'create' | 'edit', raw: unknown, signal?: AbortSignal) => {
+    const save = (operation: 'create' | 'edit', raw: unknown) => {
       const args = toolArguments(raw);
-      let current = store.get(turn.id),
+      const current = store.get(turn.id),
         { card, base } = edited(current, operation, args.request_id);
       const previous = previousOf(card, base);
       const request = prepareRequest(
@@ -191,13 +211,14 @@ export function requestTools(
       confirmChange(current, workflow, card ?? base, args, request);
 
       store.checkRequest(current, request, 'Input is not attached to this chat.');
-      if (check && args.prompt !== undefined && request.prompt !== before) {
-        const checked = await check(current, request, before, signal);
-        if (checked !== before) request.prompt = checked;
-        // The chat can change while the prompt is checked.
-        signal?.throwIfAborted();
-        current = store.get(turn.id);
-        ({ card, base } = edited(current, operation, args.request_id));
+      // A LoRA does nothing without its trigger words.
+      if (workflow === 'text-to-image' && args.prompt !== undefined && request.prompt !== before) {
+        const triggers = store
+          .eligibleLoras(request.mode, workflow)
+          .filter((l) => request.loras?.some((selection) => selection.id === l.id))
+          .flatMap((l) => (l.trigger_words ?? []).slice(0, 1))
+          .filter((word) => !request.prompt.toLowerCase().includes(word.toLowerCase()));
+        request.prompt = [...triggers, request.prompt].join(', ');
         store.checkRequest(current, request, 'Input is not attached to this chat.');
       }
       if (card) store.amend(current, card, request);
@@ -237,17 +258,17 @@ export function requestTools(
           ? 'Prepare one new request for user review. Does not generate media.'
           : 'Change a request. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
       parameters: schemas[operation],
-      execute: async (call: string, raw: unknown, signal?: AbortSignal) => {
+      execute: (call: string, raw: unknown) => {
         try {
-          const result = await save(operation, raw, signal);
-          return {
+          const result = save(operation, raw);
+          return Promise.resolve({
             content: [{ type: 'text' as const, text: JSON.stringify(result) }],
             details: result,
-          };
+          });
         } catch (error) {
           const message = JSON.stringify(requestToolResultError(error, operation));
           turn.failures?.set(call, message);
-          throw new SeedError(message, { cause: error });
+          return Promise.reject(new SeedError(message, { cause: error }));
         }
       },
     }));
@@ -278,10 +299,10 @@ export function turnTools(
     failures?: Map<string, string>;
   },
   assets: ToolAsset[],
-  options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object>; check: PromptCheck },
+  options: { workflow?: WorkflowId; readInput: AgentTool<TSchema, object> },
 ) {
   let active = options.workflow;
-  const forWorkflow = requestTools(store, turn, assets, options.check);
+  const forWorkflow = requestTools(store, turn, assets);
   const { mode } = store.get(turn.id);
   const loaded = new Set([options.workflow]);
   const guideText = (workflow: WorkflowId) => {
@@ -311,8 +332,8 @@ export function turnTools(
     const idle = { name, label: name, description: 'Call use_workflow first.' };
     return {
       ...(tool() || { ...idle, parameters: Type.Object({}) }),
-      execute: (call: string, raw: unknown, signal?: AbortSignal) =>
-        tool()?.execute(call, raw, signal) ??
+      execute: (call: string, raw: unknown) =>
+        tool()?.execute(call, raw) ??
         Promise.reject(new SeedError('No workflow is active. Call use_workflow first.')),
     };
   };
@@ -323,7 +344,7 @@ export function turnTools(
     description:
       'Change a request, in its own workflow. Copy request_id from context. Send only changed fields; all omitted fields stay unchanged. A started request, or one outside the current review, stays as it is: the change becomes a new request based on it, with a new seed unless you set one.',
     parameters: editSchema(mode),
-    execute: (call: string, raw: unknown, signal?: AbortSignal) => {
+    execute: (call: string, raw: unknown) => {
       const { request_id: id, prompt } = Value.Check(EditTarget, raw) ? raw : {};
       const card = allCards(store.get(turn.id)).find((c) => c.id === id);
       const workflow = card?.workflow ?? active ?? 'text-to-image';
@@ -335,9 +356,7 @@ export function turnTools(
         });
       }
       const tool = forWorkflow(workflow).find((t) => t.name === 'edit_request');
-      return (
-        tool?.execute(call, raw, signal) ?? Promise.reject(new SeedError('Request not found.'))
-      );
+      return tool?.execute(call, raw) ?? Promise.reject(new SeedError('Request not found.'));
     },
   };
   return (): AgentTool<TSchema, object>[] => [
