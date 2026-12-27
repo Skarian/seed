@@ -68,12 +68,8 @@ async function run(name: string, rep: number) {
     },
     async (body: ProviderBody, signal) => {
       if (!f) throw Error('Missing flow');
-      const checking = /last pair of eyes|dropped by accident/.test(
-        JSON.stringify(body.messages[0]),
-      );
-      if (!body.tools?.length && !checking) return sse({ content: 'Title' });
-      if (checking && !f.live) return sse({ content: 'skip' });
-      if (!checking && !f.live) return (f.script.shift() ?? (() => sse({ content: 'Ready.' })))();
+      if (!body.tools?.length) return sse({ content: 'Title' });
+      if (!f.live) return (f.script.shift() ?? (() => sse({ content: 'Ready.' })))();
       f.calls++;
       for (let tries = 0; ; tries++) {
         const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {

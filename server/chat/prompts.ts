@@ -21,8 +21,6 @@ const chatWorkflows: Record<WorkflowId, string> = {
 const names = [
   'chat/base.md',
   'chat/writing.md',
-  'chat/check.md',
-  'chat/restore.md',
   'chat/standard.md',
   'chat/spicy.md',
   'chat/summarize.md',
@@ -121,16 +119,7 @@ export function chatPromptSnapshot(
   return { system, summarySystem, files: contents, version, hash };
 }
 
-export const restoreSystem = (paths: StudioPaths) => promptFile(paths, 'chat/restore.md').content;
 export const chatTitlePrompt = (paths: StudioPaths) => readPrompt(paths, 'chat/title.md');
-
-/** The instructions for the pass that corrects a drafted prompt before it is saved. */
-export const checkSystem = (paths: StudioPaths, workflow: WorkflowId) =>
-  [
-    promptFile(paths, 'chat/check.md').content,
-    'HOW GOOD PROMPTS ARE WRITTEN:\n' + promptFile(paths, 'chat/writing.md').content,
-    'THE GUIDE FOR THIS KIND OF PROMPT:\n' + workflowGuide(paths, workflow).content,
-  ].join('\n\n');
 
 /** An editable prompt file, refused when it is empty, binary or too long. */
 function promptFile(paths: StudioPaths, name: string) {
