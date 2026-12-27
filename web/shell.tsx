@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import * as Drawer from '@radix-ui/react-dialog';
 import { useStudio } from './api.js';
 import { reopenDrawer, useStore } from './store.js';
-import { useLongPress } from './overlays.js';
+import { useLongPress } from './long-press.js';
 import { resolveValue, useToaster } from 'react-hot-toast/headless';
 import { useMediaQuery, Spinner, Badge, CheckIcon, IconButton, cx, icons } from './ui.js';
 import { ActivityDialog } from './activity.js';
@@ -16,7 +16,7 @@ import { workflowNames } from './format.js';
 
 import { Library, LibraryNav } from './library.js';
 import { WorkerToasts, WorkersDialog, WorkersStatus } from './workers.js';
-import { navigate, useRoute, type Route } from './router.js';
+import { navigate, useHistoryEntry, useRoute, type Route } from './router.js';
 
 /** Keeps sheets and toasts above the on-screen keyboard. */
 function useViewportHeight() {
@@ -263,6 +263,7 @@ export function Shell() {
   const drawer = drawerState.open && drawerState.wide === wide;
   const setDrawer = (open: boolean) => setDrawerState({ open, wide });
   const toggle = useRef<HTMLButtonElement>(null);
+  useHistoryEntry(() => setDrawer(false), !wide && drawer);
   const workersOpen = useStore((state) => state.workers.open);
   const activityOpen = useStore((state) => state.activityOpen);
   useViewportHeight();

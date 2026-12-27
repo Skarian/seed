@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   useNote,
   useOrganizing,
@@ -8,66 +8,7 @@ import {
 } from './library-api.js';
 import { Button, Field, Notice, TextArea, toast } from './ui.js';
 
-// A saved file's star and note, and history entries for overlays.
-
-const historyKey = 'seedMediaPreviews';
-const stack = (): string[] => {
-  const state: unknown = history.state;
-  const value = state && typeof state === 'object' && historyKey in state ? state[historyKey] : [];
-  return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
-};
-let entries = 0;
-/** One history entry per open overlay, so Back closes the topmost one and stays on the page.
- *  Returns the close function: it steps back, then runs `after` once the entry is gone. */
-export function useHistoryEntry(onClose: () => void, enabled = true) {
-  const callback = useRef(onClose);
-  useEffect(() => {
-    callback.current = onClose;
-  });
-  const [id] = useState(() => `${Date.now()}-${++entries}`);
-  const entry = useRef({ registered: false, mounted: false });
-  const after = useRef<() => void>(undefined);
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const current = entry.current;
-    current.mounted = true;
-    if (!current.registered) {
-      const state: unknown = history.state;
-      const kept = state && typeof state === 'object' ? state : {};
-      history.pushState({ ...kept, [historyKey]: [...stack(), id] }, '');
-      current.registered = true;
-    }
-    const pop = () => {
-      if (stack().includes(id)) return;
-      current.registered = false;
-      // Taken first: `after` may navigate, which dispatches popstate again.
-      const then = after.current;
-      after.current = undefined;
-      callback.current();
-      then?.();
-    };
-    addEventListener('popstate', pop);
-    return () => {
-      current.mounted = false;
-      removeEventListener('popstate', pop);
-      // StrictMode re-runs the effect at once; only a real unmount takes the entry back.
-      queueMicrotask(() => {
-        if (current.mounted) return;
-        current.registered = false;
-        if (stack().at(-1) === id) history.back();
-      });
-    };
-  }, [id, enabled]);
-  return (then?: () => void) => {
-    if (stack().at(-1) === id) {
-      after.current = then;
-      history.back();
-    } else {
-      callback.current();
-      then?.();
-    }
-  };
-}
+// A saved file's star and note.
 
 export function useFavoriteAction(id: string, saved?: boolean) {
   const favorite = usePendingFavorite(id) ?? saved;

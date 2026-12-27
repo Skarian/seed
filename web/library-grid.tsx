@@ -5,7 +5,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import type { LibraryAsset } from '../shared/contracts/library.js';
 import { appendedTo } from './library-api.js';
 import { thumbnail } from './media-files.js';
-import { useLongPress } from './overlays.js';
+import { useLongPress } from './long-press.js';
 import { CheckIcon, Spinner, cx, icons } from './ui.js';
 const JumpPreviews = React.createContext<
   { ids: Set<string>; images: Record<string, string> | undefined } | undefined

@@ -9,13 +9,13 @@ import { readJob } from './api.js';
 import { remembered } from './chat-api.js';
 import { BranchMenu, jobText, requestJobState } from './jobs.js';
 import { workflowNames } from './format.js';
-import { navigate, useRoute } from './router.js';
+import { navigate, useHistoryEntry, useRoute } from './router.js';
 import { Stage, useSwipe } from './media-stage.js';
 import { Menu, type MenuEntry } from './overlays.js';
 import { useAsset } from './library-api.js';
 import { content } from './media-files.js';
 import { DeleteAsset, AssetCollections } from './collections.js';
-import { useHistoryEntry, useFavoriteAction } from './organize.js';
+import { useFavoriteAction } from './organize.js';
 import { useMode, useStore } from './store.js';
 import { Button, useMediaQuery, CloseIcon, icons } from './ui.js';
 import {
@@ -243,22 +243,18 @@ function useViewer({ media: given, assetId, job: source, controls, nav }: Previe
   return { asset, job, media, panels, change, video, bindVideo };
 }
 
-function useViewerHistory(onClose: () => void, details: boolean, onDismiss: () => void) {
-  const narrow = useMediaQuery('(width < 640px)');
-  const sheet = narrow && details;
-  const leave = useHistoryEntry(onClose);
-  const dismiss = useHistoryEntry(onDismiss, sheet);
-  const close = (after?: () => void) => (sheet ? dismiss(() => leave(after)) : leave(after));
-  return { sheet, dismiss, close };
-}
-
-/** The full-screen viewer used everywhere. It owns a history entry, so Back closes it. */
+/** The full-screen viewer used everywhere. */
 export function MediaPreview(props: PreviewProps) {
   const viewer = useViewer(props);
   const { job, media, panels, change, video } = viewer;
-  const { close, dismiss, sheet } = useViewerHistory(props.onClose, panels.note, () =>
-    change({ note: false }),
-  );
+  const sheet = useMediaQuery('(width < 640px)') && panels.note;
+  const dismiss = () => change({ note: false });
+  const close = (then?: () => void) => {
+    props.onClose();
+    then?.();
+  };
+  useHistoryEntry(props.onClose);
+  useHistoryEntry(dismiss, sheet);
   const dialog = useRef<HTMLDivElement>(null);
   // Opened without a Radix trigger, so focus goes back to the opener by hand.
   const [opener] = useState(() =>
@@ -321,7 +317,7 @@ export function MediaPreview(props: PreviewProps) {
                   type="button"
                   className="absolute inset-0"
                   aria-label="Dismiss details and view media"
-                  onClick={() => dismiss()}
+                  onClick={dismiss}
                 />
               )}
               {nav && <Arrows nav={nav} />}

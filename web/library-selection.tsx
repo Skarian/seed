@@ -17,6 +17,7 @@ import type {
   LibraryAsset,
 } from '../shared/contracts/library.js';
 import { useMode, useStore } from './store.js';
+import { useHistoryEntry } from './router.js';
 import { plural } from './format.js';
 import { content } from './media-files.js';
 function dayBounds(date: string) {
@@ -138,13 +139,14 @@ export function useLibrarySelection(filter: LibraryFilter) {
         e.key === 'Escape' &&
         !dialog &&
         !busy &&
-        !document.querySelector('[role=dialog],[role=alertdialog]')
+        !document.querySelector('[role=dialog],[role=alertdialog],[role=menu]')
       )
         clear();
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [dialog, busy, clear]);
+  useHistoryEntry(() => !busy && clear(), selecting);
   const update = (action: SelectionRequest['action'], extra: Partial<SelectionRequest> = {}) => {
     if (busy) return;
     setSelecting(true);
