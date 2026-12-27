@@ -15,7 +15,6 @@ import {
   useSetCollection,
   type LibraryFilter,
 } from './library-api.js';
-import { useHistoryEntry } from './organize.js';
 import { Confirm, Dialog } from './overlays.js';
 import {
   Button,
@@ -84,7 +83,6 @@ export function Filters(props: {
 
 /** "Add to collection": tick the collections this file belongs to, or create one. */
 export function AssetCollections({ id, onClose }: { id: string; onClose: () => void }) {
-  const close = useHistoryEntry(onClose);
   const asset = useAsset(id);
   const collections = useCollections();
   const set = useSetCollection(id);
@@ -102,7 +100,7 @@ export function AssetCollections({ id, onClose }: { id: string; onClose: () => v
       set.mutate({ collection: collection.id, included: true });
   };
   return (
-    <Dialog sheet="bottom" title="Add to collection" size="sm" onClose={() => close()}>
+    <Dialog sheet="bottom" title="Add to collection" size="sm" onClose={onClose}>
       {failure ? (
         <Notice
           tone="danger"

@@ -4,6 +4,8 @@ import * as Primitive from '@radix-ui/react-dialog';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import * as Context from '@radix-ui/react-context-menu';
 import * as RadixPopover from '@radix-ui/react-popover';
+import { useLongPress } from './long-press.js';
+import { useHistoryEntry } from './router.js';
 import { Button, CheckIcon, CloseIcon, IconButton, cx } from './ui.js';
 
 const sizes = { sm: 'max-w-[420px]', md: 'sm:max-w-[560px]', lg: 'sm:max-w-[760px]' };
@@ -66,6 +68,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
   );
   const descriptionId = useId();
   const fade = useScrollFade();
+  useHistoryEntry(onClose);
   return (
     <Primitive.Root open onOpenChange={(open) => !open && onClose()}>
       <Primitive.Portal>
@@ -205,6 +208,16 @@ export type MenuEntry = {
   disabled?: boolean;
 };
 type MenuItem = typeof Dropdown.Item;
+/** Inside a menu or popover: Back closes it the way Escape does. */
+function CloseOnBack() {
+  const inside = useRef<HTMLSpanElement>(null);
+  useHistoryEntry(() =>
+    inside.current?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  return <span ref={inside} hidden />;
+}
 const floating =
   'z-50 min-w-48 animate-pop rounded-md border border-line bg-surface p-1 text-fg shadow-float outline-none';
 function menuItems(entries: MenuEntry[], Item: MenuItem) {
@@ -249,52 +262,12 @@ export function Menu(props: {
           sideOffset={6}
           className={cx(floating, props.dark && 'viewer-menu')}
         >
+          <CloseOnBack />
           {menuItems(props.items, Dropdown.Item)}
         </Dropdown.Content>
       </Dropdown.Portal>
     </Dropdown.Root>
   );
-}
-
-/** A press held for `delay` ms. `held` stays true until the next press so the click is skipped. */
-export function useLongPress(delay: number, onLongPress: (x: number, y: number) => void) {
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const origin = useRef({ x: 0, y: 0 });
-  const held = useRef(false);
-  const cancel = () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const start = (x: number, y: number) => {
-    cancel();
-    held.current = false;
-    origin.current = { x, y };
-    timer.current = setTimeout(() => {
-      timer.current = undefined;
-      held.current = true;
-      onLongPress(x, y);
-    }, delay);
-  };
-  const handlers = {
-    onPointerMove: (event: React.PointerEvent) => {
-      const moved = Math.hypot(event.clientX - origin.current.x, event.clientY - origin.current.y);
-      if (moved > 10) cancel();
-    },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    onPointerLeave: cancel,
-    onBlur: cancel,
-    onClickCapture: (event: React.MouseEvent) => {
-      if (!held.current) return;
-      event.preventDefault();
-      event.stopPropagation();
-    },
-  };
-  const reset = () => {
-    held.current = false;
-  };
-  return { start, cancel, reset, held, handlers };
 }
 
 /** Right click, a touch long-press, the ContextMenu key or Shift+F10 open the menu. */
@@ -346,6 +319,7 @@ export function ContextMenu(props: {
       </Context.Trigger>
       <Context.Portal>
         <Context.Content className={floating}>
+          <CloseOnBack />
           {menuItems(props.items, Context.Item)}
         </Context.Content>
       </Context.Portal>
@@ -362,19 +336,19 @@ export function Popover(props: {
   hover?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const pinned = useRef(false);
+  const [pinned, setPinned] = useState(false);
   const content = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const point = (on: boolean) => (event: React.PointerEvent) => {
-    if (!props.hover || event.pointerType !== 'mouse' || pinned.current) return;
+    if (!props.hover || event.pointerType !== 'mouse' || pinned) return;
     clearTimeout(timer.current);
     if (on) setOpen(true);
     else timer.current = setTimeout(() => setOpen(false), 150);
   };
   const change = (next: boolean) => {
-    if (next) pinned.current = true;
+    if (next) setPinned(true);
     setOpen(next);
   };
   return (
@@ -385,9 +359,9 @@ export function Popover(props: {
         onPointerEnter={point(true)}
         onPointerLeave={point(false)}
         onClick={(event) => {
-          if (!open || pinned.current) return;
+          if (!open || pinned) return;
           event.preventDefault(); // Shown by hover: the click keeps it and takes focus into it.
-          pinned.current = true;
+          setPinned(true);
           content.current?.focus();
         }}
       >
@@ -401,16 +375,17 @@ export function Popover(props: {
           sideOffset={6}
           onPointerEnter={point(true)}
           onPointerLeave={point(false)}
-          onOpenAutoFocus={(event) => pinned.current || event.preventDefault()}
+          onOpenAutoFocus={(event) => pinned || event.preventDefault()}
           onCloseAutoFocus={(event) => {
             // Hover never moved focus. When pinned, return it to the trigger by hand: Radix
             // skips that once the trigger was clicked while hover had the popover open.
             event.preventDefault();
-            if (pinned.current) trigger.current?.focus();
-            pinned.current = false;
+            if (pinned) trigger.current?.focus();
+            setPinned(false);
           }}
           className={cx(floating, 'w-72 p-3 text-sm')}
         >
+          {pinned && <CloseOnBack />}
           {props.children}
         </RadixPopover.Content>
       </RadixPopover.Portal>

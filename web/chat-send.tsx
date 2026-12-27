@@ -227,6 +227,7 @@ export function Actions(props: {
       )}
       {(stop || stopping) && !send.busy ? (
         <IconButton
+          key="stop" // Not reused for Resume, which would then take the dialog's returned focus.
           label={stopping ? 'Stopping…' : 'Stop'}
           disabled={stopping}
           className={circle}

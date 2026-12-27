@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setNonce } from 'get-nonce';
 import type { ClientFailure } from '../shared/contracts/admin.js';
 import { clientFailure } from './client-failure.js';
+import { watchHistory } from './router.js';
 import { Shell } from './shell.js';
 import './styles.css';
 
@@ -69,6 +70,8 @@ class Recovery extends Component<{ children: ReactNode }, { failed: boolean }> {
     );
   }
 }
+
+watchHistory();
 
 // Polls are the retry: a failed read shows its state until the next interval succeeds.
 const client = new QueryClient({
