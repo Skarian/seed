@@ -1,6 +1,7 @@
 import type { Mode } from '../../shared/contracts/common.js';
-import type { GenerationRequest } from '../../shared/contracts/generation.js';
+import type { GenerationRequest, LoraSelection } from '../../shared/contracts/generation.js';
 import type { LoraRoute } from '../../shared/contracts/loras.js';
+import { loraFor } from '../../shared/loras.js';
 import { loraRoute } from '../../shared/workflows.js';
 import type { ChatStore } from './store.js';
 import { ToolRequestError } from './tool-inputs.js';
@@ -13,19 +14,27 @@ const loraUses: Record<LoraRoute, string> = {
   ref: 'reference-to-video with at least one input of role reference',
 };
 /** Every LoRA of a chat, with the requests that can use it. */
-export const loraCatalog = (store: ChatStore, mode: Mode) =>
-  store.readyLoras(mode).map((l) => ({
-    id: l.id,
-    revision: l.revision,
-    name: l.name,
-    works_in: loraUses[l.route],
-    version: l.version,
-    description: l.description ?? '',
-    trigger_words: l.trigger_words ?? [],
-    default_scale: l.default_scale,
-    min_scale: l.min_scale,
-    max_scale: l.max_scale,
-  }));
+export function loraCatalog(store: ChatStore, mode: Mode) {
+  const ready = store.readyLoras(mode);
+  return ready.flatMap((l) => {
+    const entries = ready.filter((other) => other.group_id === l.group_id);
+    if (entries[0] !== l) return [];
+    return {
+      id: l.id,
+      revision: l.revision,
+      // A saved request can hold the entry for its own kind of inputs.
+      ...(entries.length > 1 ? { also_shown_as: entries.slice(1).map(({ id }) => id) } : {}),
+      name: l.name,
+      works_in: entries.map(({ route }) => loraUses[route]),
+      version: l.version,
+      description: l.description ?? '',
+      trigger_words: l.trigger_words ?? [],
+      default_scale: l.default_scale,
+      min_scale: l.min_scale,
+      max_scale: l.max_scale,
+    };
+  });
+}
 /** A LoRA does nothing without its trigger words. A prompt with no room for them still runs. */
 export function addTriggers(store: ChatStore, request: GenerationRequest) {
   if (request.workflow !== 'text-to-image') return;
@@ -37,39 +46,44 @@ export function addTriggers(store: ChatStore, request: GenerationRequest) {
   const prompt = [...triggers, request.prompt].join(', ');
   if (prompt.length <= 5000) request.prompt = prompt;
 }
-/** Keeps the LoRAs that fit the request, or refuses ones the call chose that do not. Returns the
- *  names of those an edit left behind. */
+/** Gives each selected LoRA its entry for the request's inputs. Refuses ones the call chose that
+ *  do not fit, and otherwise leaves them out and returns their names. */
 export function fitLoras(store: ChatStore, request: GenerationRequest, chosen: boolean) {
   const ready = store.readyLoras(request.mode),
     route = loraRoute(request),
-    fitting = ready.filter((l) => l.route === route);
-  const fits = ({ id, revision }: { id: string; revision: string }) =>
-    fitting.some((l) => l.id === id && l.revision === revision);
-  const unfit = (request.loras ?? [])
-    .filter((selection) => !fits(selection))
-    .map(({ id }) => ready.find((l) => l.id === id) ?? { id, name: id, route: undefined });
-  if (!unfit.length) return [];
-  if (!chosen) {
-    request.loras = request.loras?.filter(fits);
-    return unfit.map((l) => l.name);
+    fitted = new Map<string, LoraSelection>(),
+    unfit: string[] = [],
+    reasons: string[] = [];
+  for (const selection of request.loras ?? []) {
+    const entry = loraFor(selection, ready, route);
+    if (entry) {
+      fitted.set(entry.id, { ...selection, id: entry.id, revision: entry.revision });
+      continue;
+    }
+    const known = ready.find((l) => l.id === selection.id);
+    unfit.push(known?.name ?? selection.id);
+    reasons.push(
+      !known
+        ? `${selection.id} is not in available_loras.`
+        : known.revision !== selection.revision
+          ? `${known.name} has revision ${known.revision}.`
+          : `${known.name} does not work in this request.`,
+    );
   }
-  const usable = fitting.map(({ id, revision, name }) => ({ id, revision, name }));
-  throw new ToolRequestError([
-    {
-      field: 'loras',
-      message:
-        unfit
-          .map((l) =>
-            !l.route
-              ? `${l.id} is not in available_loras.`
-              : l.route === route
-                ? `${l.name} (${l.id}) has another revision.`
-                : `${l.name} (${l.id}) works in ${loraUses[l.route]}.`,
-          )
-          .join(' ') + ` This request needs LoRAs for ${loraUses[route]}.`,
-      fix: usable.length
-        ? `Use only these, if they suit the request, and leave out the rest: ${JSON.stringify(usable)}`
-        : 'No LoRA fits this request. Send loras as [] and tell the user.',
-    },
-  ]);
+  if (unfit.length && chosen) {
+    const usable = ready
+      .filter((l) => l.route === route)
+      .map(({ id, revision, name }) => ({ id, revision, name }));
+    throw new ToolRequestError([
+      {
+        field: 'loras',
+        message: `${reasons.join(' ')} This request needs LoRAs for ${loraUses[route]}.`,
+        fix: usable.length
+          ? `Use only these, if they suit the request, and leave out the rest: ${JSON.stringify(usable)}`
+          : 'No LoRA fits this request. Send loras as [] and tell the user.',
+      },
+    ]);
+  }
+  if (request.loras) request.loras = [...fitted.values()];
+  return unfit;
 }

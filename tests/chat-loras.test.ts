@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { loraCatalog } from '../server/chat/loras.js';
 import { requestSaver } from '../server/chat/request-actions.js';
 import { allCards, latest } from '../server/chat/store.js';
-import { withChats } from './chat-fixture.js';
+import { addImage, withChats } from './chat-fixture.js';
 import { loraEntry } from './local-fixture.js';
 
 it('says which requests each LoRA works in, and refuses one that does not fit', () =>
@@ -14,10 +14,10 @@ it('says which requests each LoRA works in, and refuses one that does not fit', 
     );
     writeFileSync(path.join(paths.config, 'loras.json'), JSON.stringify(entries));
     expect(loraCatalog(store, 'sfw').map((l) => [l.id, l.works_in])).toEqual([
-      ['edit', 'image-to-image'],
-      ['image', 'text-to-image'],
-      ['ref', expect.stringContaining('role reference')],
-      ['fl', expect.stringContaining('text-to-video')],
+      ['edit', ['image-to-image']],
+      ['image', ['text-to-image']],
+      ['ref', [expect.stringContaining('role reference')]],
+      ['fl', [expect.stringContaining('text-to-video')]],
     ]);
     const chat = chats.create('sfw');
     const save = requestSaver(store, { id: chat.id, epoch: chat.epoch, runId: 'run' }, []);
@@ -30,7 +30,7 @@ it('says which requests each LoRA works in, and refuses one that does not fit', 
         prompt: 'A synthetic lake.',
         loras: ids.map(pick),
       });
-    expect(() => create('ref')).toThrow(/works in reference-to-video.*\bfl\b/);
+    expect(() => create('ref')).toThrow(/LoRA ref does not work in this request.*LoRA fl/);
     expect(() => create('invented')).toThrow('invented is not in available_loras.');
     expect(create('fl')).toMatchObject({ saved: true });
     // A selection that stops fitting is left out of an edit, which says so.
@@ -47,4 +47,42 @@ it('says which requests each LoRA works in, and refuses one that does not fit', 
     });
     expect(edited.loras_removed).toContain('fl');
     expect(latest(allCards(store.get(chat.id))[0]!).request.loras).toEqual([]);
+  }));
+
+it('offers a LoRA for both video workflows once, and uses the entry that fits the inputs', () =>
+  withChats(async (studio) => {
+    const { chats, store, paths } = studio;
+    const entries = ['fl', 'ref'].map((route) => ({
+      ...loraEntry(route, route, 'a'),
+      group_id: 'both',
+    }));
+    writeFileSync(path.join(paths.config, 'loras.json'), JSON.stringify(entries));
+    expect(loraCatalog(store, 'sfw')).toMatchObject([
+      {
+        id: 'fl',
+        also_shown_as: ['ref'],
+        works_in: [expect.stringContaining('text-to-video'), expect.stringContaining('role')],
+      },
+    ]);
+    await addImage(studio, 'scene');
+    const chat = chats.create('sfw');
+    store.save({ ...store.get(chat.id), assets: ['scene'] });
+    const save = requestSaver(store, { id: chat.id, epoch: chat.epoch, runId: 'run' }, [
+      { handle: 'input1', kind: 'image', asset_id: 'scene' },
+    ]);
+    const inputs = (role: string) => [{ asset: 'input1', role }];
+    save('call', 'create', 'reference-to-video', {
+      prompt: 'A synthetic lake.',
+      inputs: inputs('first_frame'),
+      loras: [{ id: 'ref', revision: 'a'.repeat(64), scale: 0.7 }],
+    });
+    const card = () => allCards(store.get(chat.id))[0]!;
+    expect(latest(card()).request.loras).toMatchObject([{ id: 'fl', scale: 0.7 }]);
+    const edited = save('call', 'edit', 'reference-to-video', {
+      request_id: card().id,
+      prompt: 'The lake in [[input1]].',
+      inputs: inputs('reference'),
+    });
+    expect(edited).not.toHaveProperty('loras_removed');
+    expect(latest(card()).request.loras).toMatchObject([{ id: 'ref', scale: 0.7 }]);
   }));

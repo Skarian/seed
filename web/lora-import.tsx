@@ -43,9 +43,10 @@ export function submitted(client: QueryClient, message: string) {
   void client.invalidateQueries({ queryKey: keys.studio });
 }
 
-export type Mapping = Record<string, LoraRoute | ''>;
+export type Mapping = Record<string, LoraRoute[]>;
 type FileRow = { id: string | number; name: string; size_bytes?: number; supported?: boolean };
-/** One file per workflow: a route taken by another file is disabled in the others. */
+/** One file per workflow, but a file can serve both video workflows. A route taken by another
+ *  file is disabled in the others. */
 export function FileMappings(props: {
   family: LoraFamily;
   files: FileRow[];
@@ -53,6 +54,8 @@ export function FileMappings(props: {
   onChange: (value: Mapping) => void;
 }) {
   const { value } = props;
+  const routes = familyRoutes(props.family);
+  const choices = routes.length > 1 ? [...routes.map((route) => [route]), routes] : [routes];
   if (!props.files.length)
     return <p className="text-sm text-muted">No adapter files in this version.</p>;
   return (
@@ -83,23 +86,25 @@ export function FileMappings(props: {
           <Select
             aria-label={`Workflow mapping for ${file.name}`}
             disabled={file.supported === false}
-            value={value[file.id] ?? ''}
+            value={(value[file.id] ?? []).join()}
             onChange={(event) => {
-              const routes = familyRoutes(props.family);
-              const route = routes.find((item) => item === event.target.value) ?? '';
-              props.onChange({ ...value, [String(file.id)]: route });
+              const choice = choices.find((item) => item.join() === event.target.value) ?? [];
+              props.onChange({ ...value, [String(file.id)]: choice });
             }}
           >
             <option value="">Skip</option>
-            {familyRoutes(props.family).map((route) => (
+            {choices.map((choice) => (
               <option
-                key={route}
-                value={route}
+                key={choice.join()}
+                value={choice.join()}
                 disabled={Object.entries(value).some(
-                  ([id, used]) => id !== String(file.id) && used === route,
+                  ([id, used]) =>
+                    id !== String(file.id) && used.some((route) => choice.includes(route)),
                 )}
               >
-                {loraWorkflowLabels[route]}
+                {choice[1]
+                  ? 'Both video workflows'
+                  : choice.map((route) => loraWorkflowLabels[route])}
               </option>
             ))}
           </Select>
@@ -109,7 +114,7 @@ export function FileMappings(props: {
   );
 }
 export const mapped = (mapping: Mapping) =>
-  Object.entries(mapping).flatMap(([id, route]) => (route ? [{ id, route }] : []));
+  Object.entries(mapping).flatMap(([id, routes]) => routes.map((route) => ({ id, route })));
 
 /** Name, guidance for Chat, default strength (0–4 in steps of 0.1) and trigger words. */
 export function GuidanceFields(props: {

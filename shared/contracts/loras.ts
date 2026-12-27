@@ -53,6 +53,7 @@ export type Lora = Static<typeof Lora>;
 /** GET `/loras`: the active mappings a request may select. */
 export const LoraEntry = Type.Object({
   ...Lora.properties,
+  group_id: Type.String(),
   source_status: Type.Enum(['ready', 'needs_source']),
   enabled: Type.Boolean(),
   availability: Availability,
@@ -73,6 +74,8 @@ export const LoraGroup = Type.Object({
     Type.Object({
       id: Type.String(),
       name: Type.String(),
+      /** The same for each workflow one file is mapped to. */
+      revision: Type.String(),
       route: LoraRoute,
       compatibility: Compatibility,
       source_status: Type.Enum(['ready', 'needs_source']),
