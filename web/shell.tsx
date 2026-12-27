@@ -309,8 +309,9 @@ export function Shell() {
               aria-describedby={undefined}
               onCloseAutoFocus={(event) => {
                 event.preventDefault();
-                // A chat's Rename or Delete dialog, opened from the drawer, keeps the focus.
-                if (!useStore.getState().chatDialog) toggle.current?.focus();
+                // A dialog opened from the drawer, or New chat's message box, keeps the focus.
+                if (!useStore.getState().chatDialog && document.activeElement === document.body)
+                  toggle.current?.focus();
               }}
               className="fixed inset-y-0 left-0 z-40 w-[min(300px,84vw)] animate-slide border-r border-line shadow-float outline-none"
             >

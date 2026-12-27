@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 export type AdminSection = 'credentials' | 'loras' | 'access';
 export type Route =
@@ -105,9 +105,10 @@ export function useHistoryEntry(onClose: () => void, enabled = true) {
   useEffect(() => {
     callback.current = onClose;
   });
-  const [id] = useState(() => `${Date.now()}-${++overlays}`);
   useEffect(() => {
     if (!enabled) return undefined;
+    // New each time, so an overlay that reopens is not taken for its closed entry.
+    const id = `${Date.now()}-${++overlays}`;
     open.set(id, () => callback.current());
     settled(() => enter(id));
     return () => {
@@ -115,7 +116,7 @@ export function useHistoryEntry(onClose: () => void, enabled = true) {
       // Later, so that an overlay opening in the same update can take over the entry.
       queueMicrotask(leaveClosed);
     };
-  }, [id, enabled]);
+  }, [enabled]);
 }
 
 export function navigate(to: string, options: { replace?: boolean } = {}) {

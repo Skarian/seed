@@ -194,3 +194,18 @@ test('a reload with a dialog open leaves no extra step', async ({ page }) => {
   await page.goBack();
   await expect(page).toHaveURL(admin);
 });
+
+test('the sidebar stays open when reopened as it closes @phone', async ({ page }) => {
+  await from(page, 'Library');
+  const drawer = await sidebar(page);
+  await page.evaluate(async () => {
+    const press = (name: string) =>
+      document.querySelector<HTMLElement>(`[aria-label="${name}"]`)?.click();
+    press('Close sidebar');
+    await Promise.resolve();
+    press('Toggle sidebar');
+  });
+  await expect(drawer.getByRole('button', { name: 'Close sidebar' })).toBeVisible();
+  await page.waitForTimeout(200); // Past the step back that closing started.
+  await unwind(page, drawer);
+});
