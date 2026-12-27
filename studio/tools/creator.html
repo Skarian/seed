@@ -1,0 +1,777 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Forma / Character Lab</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #101517;
+        color: #f4f3ee;
+        font:
+          15px system-ui,
+          sans-serif;
+        --gold: #a3f1d8;
+        --line: #354346;
+        --sub: #adb3b6;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button,
+      select {
+        border: 1px solid var(--line);
+        background: none;
+        padding: 9px 14px;
+        border-radius: 5px;
+        font-weight: 550;
+      }
+      button:hover,
+      button.active {
+        color: var(--gold);
+        border-color: var(--gold);
+      }
+      .solid {
+        background: var(--gold);
+        color: #191a1c;
+        border: 0;
+      }
+      .solid:hover {
+        color: #141619;
+        background: #d3fff2;
+      }
+      header,
+      nav,
+      footer,
+      .row,
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      header {
+        padding: 15px 24px;
+        border-bottom: 1px solid var(--line);
+      }
+      header strong {
+        letter-spacing: 4px;
+        font-size: 19px;
+      }
+      header i {
+        width: 18px;
+        height: 20px;
+        background: linear-gradient(0deg, var(--gold) 42%, transparent 42% 55%, var(--gold) 55%);
+        transform: skew(-23deg);
+      }
+      small,
+      .micro,
+      output {
+        font:
+          600 12px ui-monospace,
+          Consolas,
+          monospace;
+        letter-spacing: 1.3px;
+        text-transform: uppercase;
+        color: var(--sub);
+      }
+      header small {
+        border-left: 1px solid #555;
+        padding-left: 18px;
+        margin-left: 8px;
+      }
+      #save {
+        margin-left: auto;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 355px;
+        flex: 1;
+        min-height: 0;
+      }
+      article {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      .bar {
+        padding: 13px 20px;
+        justify-content: space-between;
+      }
+      #name {
+        font-size: 22px;
+        font-weight: 650;
+        letter-spacing: -0.6px;
+      }
+      #id,
+      output {
+        color: var(--gold);
+      }
+      #stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        background: #e9e8e4;
+        display: flex;
+        overflow: hidden;
+        color: #393d42;
+      }
+      #stage > div {
+        position: relative;
+        flex: 1;
+        overflow: hidden;
+      }
+      #ref {
+        background: white;
+        border-right: 1px solid #c8c7c4;
+      }
+      #stage small {
+        position: absolute;
+        top: 12px;
+        left: 16px;
+        color: #63696e;
+        font-size: 11px;
+        pointer-events: none;
+      }
+      #render {
+        background: radial-gradient(ellipse at center, #fcfbf9, #d7d7d4);
+      }
+      #render canvas {
+        position: absolute;
+        touch-action: none;
+        cursor: grab;
+      }
+      #cut {
+        position: absolute;
+        overflow: hidden;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+      }
+      img {
+        position: absolute;
+        user-select: none;
+        pointer-events: none;
+      }
+      #stage.overlay #render {
+        position: absolute;
+        inset: 0;
+        background: none;
+        opacity: 0.51;
+      }
+      #stage.overlay #ref {
+        border: none;
+      }
+      #stage.overlay #render small {
+        left: auto;
+        right: 12px;
+      }
+      .bar a {
+        color: var(--sub);
+        font-size: 13px;
+      }
+      footer {
+        padding: 12px 20px;
+        justify-content: space-between;
+      }
+      #strip {
+        display: flex;
+        gap: 7px;
+        padding: 0 20px 18px;
+        overflow-x: auto;
+      }
+      #strip button {
+        flex: 1;
+        min-width: 54px;
+        height: 82px;
+        position: relative;
+        overflow: hidden;
+        background: #eae9e7;
+        border: 2px solid transparent;
+        opacity: 0.68;
+      }
+      #strip button.active,
+      #strip button:hover {
+        opacity: 1;
+        border-color: var(--gold);
+      }
+      #strip span {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        font: 11px monospace;
+        background: #141618;
+        color: white;
+        padding: 3px 5px;
+      }
+      #strip .active span {
+        color: #17191b;
+        background: var(--gold);
+      }
+      aside {
+        min-height: 0;
+        overflow: auto;
+        background: #192124;
+        border-left: 1px solid var(--line);
+        padding: 22px;
+        scrollbar-width: thin;
+      }
+      h2 {
+        margin: 0;
+        font-size: 21px;
+        letter-spacing: -0.5px;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .row button {
+        font-size: 13px;
+      }
+      #sliders label {
+        display: grid;
+        grid-template-columns: 95px 1fr 42px;
+        align-items: center;
+        min-height: 36px;
+        font-size: 14px;
+        gap: 6px;
+      }
+      input {
+        width: 100%;
+        margin: 0;
+        min-width: 0;
+        accent-color: var(--gold);
+        height: 21px;
+      }
+      output {
+        text-align: right;
+        letter-spacing: 0;
+      }
+      h3 {
+        border-top: 1px solid #404346;
+        padding-top: 11px;
+        margin: 11px 0 4px;
+      }
+      .metric {
+        padding: 10px 0 0;
+        margin-top: 12px;
+        border-top: 1px solid #404346;
+      }
+      .scores {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .scores small {
+        font-size: 10px;
+        letter-spacing: 0.5px;
+      }
+      .scores .row {
+        gap: 5px;
+      }
+      .metric:first-of-type {
+        padding-bottom: 0;
+      }
+      .metric b {
+        font: 16px monospace;
+        color: #e8eee9;
+      }
+      p {
+        font-size: 13px;
+        color: #bec3c6;
+        line-height: 1.45;
+        margin: 8px 0 0;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: #171a1d;
+        color: #a3f1d8;
+        font-size: 20px;
+      }
+      #sheet {
+        font-size: 13px;
+      }
+      #stage.solo #ref {
+        display: none;
+      }
+      #stage.solo #render {
+        opacity: 1;
+        background: radial-gradient(ellipse at center, #fcfbf9, #d7d7d4);
+      }
+      @media (max-width: 1050px) {
+        main {
+          grid-template-columns: minmax(0, 1fr) 305px;
+        }
+        aside {
+          padding: 14px;
+        }
+        button {
+          padding: 8px 10px;
+        }
+        nav {
+          gap: 5px;
+        }
+        .bar,
+        footer {
+          padding: 10px;
+        }
+        #strip {
+          padding: 0 10px 10px;
+        }
+        #strip button {
+          height: 65px;
+          min-width: 44px;
+        }
+        #hint {
+          display: none;
+        }
+      }
+      @media (max-width: 790px) {
+        header {
+          padding: 8px 12px;
+        }
+        header small,
+        #id {
+          display: none;
+        }
+        main {
+          display: flex;
+          flex-direction: column;
+        }
+        article {
+          height: 62%;
+          flex-shrink: 0;
+        }
+        aside {
+          flex: 1;
+          padding: 12px 18px;
+        }
+        #strip button {
+          height: 44px;
+          min-width: 42px;
+        }
+        #strip {
+          gap: 4px;
+          padding-bottom: 6px;
+        }
+        button {
+          font-size: 12px;
+          padding: 7px;
+        }
+        #name {
+          font-size: 17px;
+        }
+        #stage small {
+          font-size: 9px;
+          left: 6px;
+          top: 5px;
+        }
+        .bar,
+        footer {
+          padding: 6px 10px;
+        }
+        #sliders label {
+          min-height: 43px;
+        }
+        .bar nav {
+          gap: 3px;
+        }
+        .bar a {
+          font-size: 11px;
+        }
+      }
+      body {
+        color-scheme: dark;
+      }
+      #stage.solo #render,
+      #stage #render {
+        background: radial-gradient(ellipse at 53% 44%, #526469 0%, #29353b 60%, #162025);
+      }
+      #stage.overlay #render {
+        background: none;
+      }
+      #render::before {
+        content: '';
+        position: absolute;
+        bottom: 2%;
+        height: 5%;
+        left: 25%;
+        right: 25%;
+        background: radial-gradient(ellipse, #070b0d8f, transparent 70%);
+        pointer-events: none;
+      }
+      .overlay #render::before {
+        display: none;
+      }
+      #stage #render small {
+        color: #d1e4e4;
+      }
+      #sample {
+        font-size: 10px;
+        color: var(--sub);
+        letter-spacing: 1px;
+      }
+      .tools {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 9px 20px;
+        background: #1c262a;
+        border-bottom: 1px solid var(--line);
+      }
+      .tools > * {
+        font-size: 13px;
+        min-width: 0;
+      }
+      .tools select,
+      .tools button {
+        padding: 8px;
+        background: #141b1e;
+      }
+      .tools a {
+        color: var(--gold);
+        text-decoration: none;
+        white-space: nowrap;
+        margin-left: auto;
+        font-weight: 600;
+      }
+      #zoom {
+        max-width: 115px;
+      }
+      #tabs {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0;
+        margin: 20px 0 12px;
+        background: #101719;
+        border-radius: 8px;
+        padding: 4px;
+      }
+      #tabs:has([data-zone='4']:not([hidden])) {
+        grid-template-columns: repeat(5, 1fr);
+      }
+      #tabs button {
+        border: 0;
+        font-size: 13px;
+        padding: 10px 0;
+        color: #c2ced0;
+      }
+      #tabs button.active {
+        background: #304845;
+        color: var(--gold);
+      }
+      #sliders label {
+        grid-template-columns: 1fr auto;
+        gap: 4px;
+        min-height: 68px;
+        font-size: 15px;
+        padding-top: 10px;
+      }
+      #sliders input {
+        grid-row: 2;
+        grid-column: 1/-1;
+        appearance: none;
+        height: 28px;
+        background: linear-gradient(90deg, var(--gold) var(--fill), #3a494e var(--fill)) center/100%
+          3px no-repeat;
+      }
+      #sliders input::-webkit-slider-thumb {
+        appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #e1fff6;
+        box-shadow: 0 0 0 4px #a3f1d825;
+      }
+      #sliders input:active::-webkit-slider-thumb {
+        box-shadow: 0 0 0 7px #a3f1d837;
+      }
+      output {
+        font-size: 14px;
+      }
+      #strip {
+        scrollbar-width: thin;
+        scrollbar-color: #465659 #151a1e;
+      }
+      #strip button {
+        max-width: 94px;
+        border-radius: 8px;
+      }
+      .scores .row {
+        flex-direction: column;
+        align-items: start;
+      }
+      .scores b {
+        font-size: 24px;
+        font-weight: 500;
+      }
+      @media (max-width: 790px) {
+        #sample {
+          display: none;
+        }
+        .tools {
+          padding: 4px 8px;
+          gap: 5px;
+        }
+        .tools > * {
+          font-size: 12px;
+        }
+        .tools button,
+        .tools select {
+          padding: 6px;
+        }
+        #zoom {
+          flex: 1;
+          max-width: 85px;
+        }
+        #tabs {
+          margin: 8px 0 4px;
+          position: sticky;
+          top: 0;
+          z-index: 3;
+        }
+        #sliders label {
+          min-height: 56px;
+        }
+        #strip button {
+          min-width: 42px;
+          max-width: 49px;
+        }
+        article {
+          height: 63%;
+        }
+        #name {
+          font-size: 15px;
+        }
+        .bar button {
+          padding: 8px 5px;
+        }
+        .bar {
+          padding: 5px 8px;
+        }
+      }
+      @media (max-width: 790px) and (max-height: 700px) {
+        article {
+          height: 65%;
+        }
+        header {
+          padding: 3px 8px;
+        }
+        #strip button {
+          height: 36px;
+        }
+        #strip span {
+          display: none;
+        }
+        aside {
+          padding: 6px 12px;
+        }
+      }
+      @media (orientation: landscape) and (max-height: 550px) {
+        main {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 260px;
+        }
+        header small,
+        #sample,
+        #hint,
+        #strip span {
+          display: none;
+        }
+        article {
+          height: 100%;
+        }
+        #strip button {
+          height: 33px;
+          min-width: 34px;
+        }
+        footer,
+        .bar,
+        .tools {
+          padding: 4px 8px;
+        }
+        .bar button,
+        footer button,
+        .tools button,
+        .tools select {
+          padding: 4px;
+          font-size: 12px;
+        }
+        #name {
+          font-size: 15px;
+        }
+        #id {
+          display: none;
+        }
+      }
+      #lighting {
+        position: absolute;
+        bottom: 8px;
+        right: 8px;
+        z-index: 2;
+        font-size: 12px;
+        min-height: 36px;
+        background: #12202cdb;
+        color: #ecf6fa;
+        border: 1px solid #ffffff40;
+        border-radius: 9px;
+        padding: 6px 10px;
+      }
+
+      #cast,
+      #compare {
+        display: none;
+      }
+      .review .bar .row {
+        display: none;
+      }
+      .review #cast,
+      .review #compare {
+        display: block;
+        min-width: 0;
+        font-size: 14px;
+        padding: 7px 9px;
+      }
+      .review #cast {
+        color: var(--gold);
+        max-width: 43%;
+      }
+      .review #compare {
+        touch-action: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      #compare:active {
+        background: var(--gold);
+        color: #101820;
+      }
+      .review #hint {
+        display: none;
+      }
+      @media (max-width: 790px) {
+        .review footer {
+          padding: 4px;
+          gap: 4px;
+        }
+        .review footer button,
+        .review #compare {
+          font-size: 12px;
+          padding: 7px 5px;
+        }
+        .review #cast {
+          padding: 5px;
+          font-size: 13px;
+          flex: 1;
+        }
+        .review .bar {
+          gap: 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <i></i><strong>FORMA</strong><small>Character atelier</small
+      ><button id="save" class="solid">Export study ↗</button>
+    </header>
+    <main>
+      <article>
+        <div class="bar">
+          <select id="cast" aria-label="All characters"></select>
+          <div class="row">
+            <small id="id"></small><span id="name"></span><small id="sample"></small>
+          </div>
+          <nav>
+            <select hidden id="angle" aria-label="Camera angle">
+              <option value="0">Front</option>
+              <option value="3">Front 45&deg;</option>
+              <option value="1">Side</option>
+              <option value="4">Rear 45&deg;</option>
+              <option value="2">Back</option></select
+            ><button data-view="0">Front</button><button data-view="1">Side</button
+            ><button data-view="2">Back</button><button id="overlay">Overlay</button
+            ><button id="solo">3D</button>
+          </nav>
+        </div>
+        <section id="stage">
+          <div id="ref">
+            <div id="cut"><img id="photo" alt="Swimwear reference" /></div>
+            <small>Reference</small>
+          </div>
+          <div id="render">
+            <button id="lighting" aria-pressed="true" title="Toggle soft and hard lighting">
+              Soft light</button
+            ><small>Sculpt</small>
+          </div>
+        </section>
+        <div class="tools">
+          <select id="pose" aria-label="Preview pose">
+            <option value="">Standing</option></select
+          ><select id="finish" aria-label="Sculpt finish">
+            <option value="b6bfc5">Platinum</option>
+            <option value="c79971">Bronze</option>
+            <option value="798e9d">Slate</option>
+            <option value="e4d9c8">Porcelain</option></select
+          ><button id="spin">Orbit</button
+          ><input type="range" min="1" max="3" step=".01" value="1" id="zoom" aria-label="Zoom" /><a
+            id="motion"
+            target="_blank"
+            rel="noopener"
+            >Motion &#8599;</a
+          >
+        </div>
+        <footer>
+          <nav><button id="women">Women</button><button id="men">Men</button></nav>
+          <button id="compare">Hold original</button
+          ><small id="hint">Tap to focus &#183; Drag to orbit</small
+          ><button id="sheet">Full sheet ↗</button>
+        </footer>
+        <div id="strip"></div>
+      </article>
+      <aside>
+        <div class="row">
+          <h2>Sculpt</h2>
+          <button id="base">Neutral</button><button id="reset">Restore fit</button>
+        </div>
+
+        <nav id="tabs">
+          <button data-zone="0" class="active">Build</button><button data-zone="1">Upper</button
+          ><button data-zone="4">Bust</button><button data-zone="2">Core</button
+          ><button data-zone="3">Legs</button>
+        </nav>
+        <div id="sliders"></div>
+        <div class="metric">
+          <div class="scores">
+            <div class="row"><small>Front + side</small><b id="fit"></b></div>
+            <div class="row"><small>Back</small><b id="back"></b></div>
+          </div>
+        </div>
+
+        <div class="metric">
+          <p>
+            Standing measurements as a share of height. Smaller errors are better. Heights are
+            estimates. Motion uses the saved fit and current support.
+          </p>
+          <p>
+            Tap a region to zoom in. Drag to rotate or pan vertically. Pinch to zoom. Double-tap a
+            label to reset its dial.
+          </p>
+        </div>
+      </aside>
+    </main>
+    <div id="loading">Preparing the lineup…</div>
+  </body>
+</html>
