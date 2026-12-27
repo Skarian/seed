@@ -350,6 +350,7 @@ export class ChatTurns {
     current.assets = [...new Set([...current.assets, ...chat.assets])];
     agent.steer(message.live);
     this.sent(turn, message, batchAssets(batch));
+    runOf(current, turn.runId).history?.push(message.kept);
     current.queued?.splice(0, batch.length);
     const transcript = current.messages.at(-1)?.transcript;
     for (const sent of batch)

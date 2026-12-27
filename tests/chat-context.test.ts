@@ -245,11 +245,14 @@ it('accepts UI mention bindings over HTTP, retains history and resolves source t
 
 it('steers with a new attachment and its input handle before the next model call', async () => {
   const calls: ProviderBody[] = [];
-  let follow = () => {};
+  let follow = () => {},
+    save = () => {},
+    saved = '';
   await withChats(
     async (studio) => {
       const chat = await referenceChat(studio, ['lake']);
       const { chats } = studio;
+      save = () => (saved = JSON.stringify(studio.store.get(chat.id).runs[0]?.history));
       follow = () =>
         chats.send(chat.id, {
           version: chats.view(chat.id).version,
@@ -263,9 +266,12 @@ it('steers with a new attachment and its input handle before the next model call
       if (!second) throw Error('Missing second model call');
       expect(images(second)).toHaveLength(1);
       expect(partText(second)).toContain('Use [[input1]]');
+      // Saved while the turn still ran, so a restart would not lose it.
+      expect(saved).toContain('Use [[input1]]');
     },
     (body) => {
       calls.push(body);
+      save();
       if (calls.length > 1) return sse({ content: 'Done' });
       follow();
       return toolCalls([{ id: 'guide', name: 'load_edit_guide', args: {} }]);
