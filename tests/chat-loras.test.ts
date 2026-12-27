@@ -46,7 +46,7 @@ it('says which requests each LoRA works in, and refuses one that does not fit', 
       duration_seconds: 6,
     });
     expect(edited.loras_removed).toContain('fl');
-    expect(latest(allCards(store.get(chat.id))[0]!).request.loras).toEqual([]);
+    expect(allCards(store.get(chat.id)).map((c) => latest(c).request.loras)).toEqual([[]]);
   }));
 
 it('offers a LoRA for both video workflows once, and uses the entry that fits the inputs', () =>
@@ -76,13 +76,15 @@ it('offers a LoRA for both video workflows once, and uses the entry that fits th
       inputs: inputs('first_frame'),
       loras: [{ id: 'ref', revision: 'a'.repeat(64), scale: 0.7 }],
     });
-    const card = () => allCards(store.get(chat.id))[0]!;
-    expect(latest(card()).request.loras).toMatchObject([{ id: 'fl', scale: 0.7 }]);
+    const loras = () => allCards(store.get(chat.id)).map((c) => latest(c).request.loras);
+    expect(loras()).toMatchObject([[{ id: 'fl', scale: 0.7 }]]);
+    const card = allCards(store.get(chat.id))[0];
+    expect.assert(card);
     const edited = save('call', 'edit', 'reference-to-video', {
-      request_id: card().id,
+      request_id: card.id,
       prompt: 'The lake in [[input1]].',
       inputs: inputs('reference'),
     });
     expect(edited).not.toHaveProperty('loras_removed');
-    expect(latest(card()).request.loras).toMatchObject([{ id: 'ref', scale: 0.7 }]);
+    expect(loras()).toMatchObject([[{ id: 'ref', scale: 0.7 }]]);
   }));
