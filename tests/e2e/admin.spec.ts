@@ -54,10 +54,20 @@ test('import a Civitai LoRA, edit it and delete it', async ({ page }) => {
   const card = page.locator('article').filter({ hasText: 'Tonal study' });
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(card.getByText('Strength 0.6')).toBeVisible();
-  await card.getByRole('button', { name: 'Edit' }).click();
+  // One file can serve both video workflows, and then keeps one row in the editor.
+  const workflows = card.getByRole('list', { name: 'Supported workflows' });
+  const edit = card.getByRole('button', { name: 'Edit' });
+  await edit.click();
+  await card.getByRole('combobox', { name: /tone-b/ }).selectOption({ label: 'Skip' });
+  await card.getByRole('combobox', { name: /tone-a/ }).selectOption('Both video workflows');
+  await card.getByRole('button', { name: 'Apply' }).click();
+  await expect(workflows).toHaveText('Text / frame-guided videoReference video');
+  await edit.click();
+  await expect(card.getByRole('combobox')).toHaveCount(1);
+  await expect(card.getByRole('combobox', { name: /tone-a/ })).toHaveValue('fl,ref');
   await card.getByLabel('Enabled for Generate and Chat').uncheck();
   await card.getByRole('button', { name: 'Apply' }).click();
-  await expect(page.getByText('LoRA update started')).toBeVisible();
+  await expect(page.getByText('LoRA update started').first()).toBeVisible();
   await expect(card.getByText('Disabled', { exact: true })).toBeVisible({ timeout: 15_000 });
 
   await card.getByRole('button', { name: 'Delete' }).click();

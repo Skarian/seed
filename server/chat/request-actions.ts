@@ -4,13 +4,14 @@ import { reviewLimit, type ChatCard } from '../../shared/contracts/chat.js';
 import { optional } from '../../shared/contracts/common.js';
 import { isRecord } from '../core/storage.js';
 import { workflowIds, type WorkflowId } from '../../shared/studio.js';
-import { isVideoWorkflow, loraRoute } from '../../shared/workflows.js';
+import { isVideoWorkflow } from '../../shared/workflows.js';
 import { SeedError } from '../../shared/client-failure.js';
 import type { GenerationRequest } from '../../shared/contracts/generation.js';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { TSchema } from 'typebox';
 import { fullRequest, mentionedRequests } from './context.js';
 import { chatToolSchemas, editGuide, referenceMode } from './prompts.js';
+import { addTriggers, fitLoras } from './loras.js';
 import { addCard, allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
 import { agentRequest, ToolRequestError, type ToolAsset } from './tool-inputs.js';
 import { toolArguments, prepareRequest, requestToolResultError } from './request-tools.js';
@@ -47,17 +48,6 @@ function defaulted(request: GenerationRequest, args: object) {
   return Object.entries(values)
     .filter(([key, value]) => value !== undefined && !Object.hasOwn(args, key))
     .map(([key, value]) => `${key} ${value}`);
-}
-/** A LoRA does nothing without its trigger words. A prompt with no room for them still runs. */
-function addTriggers(store: ChatStore, request: GenerationRequest) {
-  if (request.workflow !== 'text-to-image') return;
-  const triggers = store
-    .eligibleLoras(request.mode, request.workflow)
-    .filter((l) => request.loras?.some((selection) => selection.id === l.id))
-    .flatMap((l) => (l.trigger_words ?? []).slice(0, 1))
-    .filter((word) => !request.prompt.toLowerCase().includes(word.toLowerCase()));
-  const prompt = [...triggers, request.prompt].join(', ');
-  if (prompt.length <= 5000) request.prompt = prompt;
 }
 function changeGuard(runId: string) {
   /** Requests whose dropped thing was already questioned, once each. */
@@ -196,15 +186,9 @@ export function requestSaver(
     );
     const before = previous?.prompt;
     const prior = operation === 'create' && allCards(current).at(-1);
-    if (prior && !Object.hasOwn(args, 'loras')) {
-      const route = loraRoute(request),
-        catalog = store.eligibleLoras(request.mode, workflow);
-      request.loras = latest(prior).request.loras?.filter(({ id, revision }) =>
-        catalog.some(
-          (entry) => entry.route === route && entry.id === id && entry.revision === revision,
-        ),
-      );
-    }
+    const chosen = Object.hasOwn(args, 'loras');
+    if (prior && !chosen) request.loras = latest(prior).request.loras;
+    const dropped = fitLoras(store, request, chosen);
     confirmChange(current, workflow, card ?? base, args, request);
 
     store.checkRequest(current, request, 'Input is not attached to this chat.');
@@ -233,6 +217,9 @@ export function requestSaver(
         : {}),
       request_id: saved.id,
       revision: latest(saved).number,
+      ...(previous && dropped.length
+        ? { loras_removed: `${dropped.join(', ')}: not available for this request. Tell the user.` }
+        : {}),
       // Only what the app changed: the call itself has the rest.
       ...(args.prompt !== undefined && agentRequest(request, assets).prompt !== args.prompt
         ? { prompt: agentRequest(request, assets).prompt }
@@ -294,10 +281,7 @@ export function turnTools(
   let unread: Array<() => void> = [];
   /** The closing message of each call that saved, or an empty text. */
   const saved = new Map<string, string>();
-  const schemas = chatToolSchemas(
-    mode,
-    workflowIds.some((workflow) => store.eligibleLoras(mode, workflow).length > 0),
-  );
+  const schemas = chatToolSchemas(mode, store.readyLoras(mode).length > 0);
   const said = (text: string) =>
     Promise.resolve({ content: [{ type: 'text' as const, text }], details: {} });
   const readGuide = () => {

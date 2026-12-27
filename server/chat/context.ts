@@ -6,7 +6,6 @@ import {
   type ChatMessage,
   type MentionBinding,
 } from '../../shared/contracts/chat.js';
-import type { Mode } from '../../shared/contracts/common.js';
 import { chatMentions } from '../../shared/chat-mentions.js';
 import {
   displayLabels,
@@ -14,7 +13,6 @@ import {
   inputLabels,
   promptReferencePattern,
 } from '../../shared/reference-labels.js';
-import { workflowIds } from '../../shared/studio.js';
 import { isVideoWorkflow } from '../../shared/workflows.js';
 import { agentRequest, type ToolAsset } from './tool-inputs.js';
 import { allCards, latest, openGroup, type ChatStore, type StoredChat } from './store.js';
@@ -160,31 +158,6 @@ export function agentText(
   }, text);
 }
 
-const loraUses: Record<string, string> = {
-  image: 'Krea images',
-  fl: 'Text to video and first/last-frame guides',
-};
-/** Every LoRA of a chat, with the workflows that can use it. */
-export function loraCatalog(store: ChatStore, mode: Mode) {
-  const loras = new Map(
-    workflowIds.flatMap((workflow) => store.eligibleLoras(mode, workflow)).map((l) => [l.id, l]),
-  );
-  return [...loras.values()].map((l) => ({
-    id: l.id,
-    revision: l.revision,
-    name: l.name,
-    version: l.version,
-    description: l.description ?? '',
-    trigger_words: l.trigger_words ?? [],
-    default_scale: l.default_scale,
-    min_scale: l.min_scale,
-    max_scale: l.max_scale,
-    workflows: workflowIds.filter((workflow) =>
-      store.eligibleLoras(mode, workflow).some((other) => other.id === l.id),
-    ),
-    compatible_with: loraUses[l.route] ?? 'General image/video/audio references',
-  }));
-}
 type Manifest = ReturnType<ChatStore['contextAssets']>;
 export const toolAssetsOf = (manifest: Manifest) =>
   manifest.flatMap((a, index): ToolAsset[] =>
