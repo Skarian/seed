@@ -1,7 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { it, expect } from 'vitest';
-import { requestTools } from '../server/chat/request-actions.js';
+import { requestSaver } from '../server/chat/request-actions.js';
+import { allCards } from '../server/chat/store.js';
 import { addImage, drafted, idle, request, scripted } from './chat-fixture.js';
 
 it('Edit request on one output keeps the request quantity; a new edit request uses the default', () =>
@@ -24,19 +25,17 @@ it('Edit request on one output keeps the request quantity; a new edit request us
     const current = store.get(chat.id);
     store.collectOutputs(current);
     store.save(current);
-    const tools = requestTools(store, { id: chat.id, epoch: chat.epoch, runId: 'edit' }, [
+    const save = requestSaver(store, { id: chat.id, epoch: chat.epoch, runId: 'edit' }, [
       { handle: 'input1', kind: 'image', asset_id: 'scene' },
     ]);
-    const [blank] = tools('text-to-image');
-    expect.assert(blank);
-    expect((await blank.execute('new', { prompt: 'A lake' })).details.request.batch_size).toBe(5);
+    const newest = () => allCards(store.get(chat.id)).at(-1)?.revisions[0]?.request.count;
+    save('new', 'create', 'text-to-image', { prompt: 'A lake' });
+    expect(newest()).toBe(5);
     const args = { prompt: 'Add mist', inputs: [{ asset: 'input1' }] };
-    const [create] = tools('image-to-image');
-    expect.assert(create);
-    expect((await create.execute('edit', args)).details.request.batch_size).toBe(5);
-    expect(
-      (await create.execute('override', { ...args, batch_size: 1 })).details.request.batch_size,
-    ).toBe(1);
+    save('edit', 'create', 'image-to-image', args);
+    expect(newest()).toBe(5);
+    save('override', 'create', 'image-to-image', { ...args, batch_size: 1 });
+    expect(newest()).toBe(1);
   }));
 
 it('restoring an old revision keeps prior copies and requires new approval', () =>

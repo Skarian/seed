@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   chatPromptSnapshot,
+  editGuide,
   initializeChatPrompts,
   CHAT_PROMPT_VERSION,
 } from '../server/chat/prompts.js';
@@ -32,7 +33,7 @@ it('upgrades a recorded old default but preserves an edited guide', () => {
   initializeChatPrompts(paths);
   initializeChatPrompts(paths);
   expect(readFileSync(file, 'utf8')).toBe(custom);
-  expect(chatPromptSnapshot(paths, 'sfw', 'reference-to-video').system).toContain(custom);
+  expect(chatPromptSnapshot(paths, 'sfw').system).toContain(custom);
 });
 
 it('does not replace unknown local prompts when migration metadata is damaged', () => {
@@ -43,14 +44,14 @@ it('does not replace unknown local prompts when migration metadata is damaged', 
   writeFileSync(path.join(directory, '.seed-defaults.json'), '{broken');
   initializeChatPrompts(paths);
   expect(readFileSync(file, 'utf8')).toBe('A customized starting-image guide');
-  const snapshot = chatPromptSnapshot(paths, 'sfw', 'reference-to-video');
+  const snapshot = chatPromptSnapshot(paths, 'sfw');
   expect(snapshot.system).toContain('Only images can be first or last frames');
   expect(snapshot.system).toContain('correct the reported field and create again');
 });
 
 it('hashes the effective system and changes when editable instructions change', () => {
   const paths = fixture(),
-    first = chatPromptSnapshot(paths, 'sfw', 'text-to-image');
+    first = chatPromptSnapshot(paths, 'sfw');
   const expected = createHash('sha256')
     .update(
       JSON.stringify({
@@ -65,7 +66,7 @@ it('hashes the effective system and changes when editable instructions change', 
     path.join(paths.config, 'prompting', 'chat/standard.md'),
     'Custom creative direction',
   );
-  expect(chatPromptSnapshot(paths, 'sfw', 'text-to-image').hash).not.toBe(first.hash);
+  expect(chatPromptSnapshot(paths, 'sfw').hash).not.toBe(first.hash);
 });
 
 it('makes request-editor resolution ownership an authoritative application rule', () => {
@@ -75,26 +76,19 @@ it('makes request-editor resolution ownership an authoritative application rule'
     path.join(paths.config, 'prompting', 'chat/standard.md'),
     'Local instructions: always send size when preparing a request.',
   );
-  for (const workflow of [
-    'text-to-image',
-    'image-to-image',
-    'text-to-video',
-    'reference-to-video',
-  ] as const) {
-    const snapshot = chatPromptSnapshot(paths, 'sfw', workflow);
-    const rules = snapshot.system.split(
-      'Current application rules (these take precedence over conflicting editable guidance):',
-    )[1]!;
-    expect(rules).toContain('Never send size in a tool call');
-    expect(rules).toContain('independently of remembered Generate selections');
-    expect(rules).toContain('Editing a request preserves its manual resolution');
-    expect(snapshot.version).toBe(CHAT_PROMPT_VERSION);
-  }
+  const snapshot = chatPromptSnapshot(paths, 'sfw');
+  const rules = snapshot.system.split(
+    'Current application rules (these take precedence over conflicting editable guidance):',
+  )[1]!;
+  expect(rules).toContain('Never send size in a tool call');
+  expect(rules).toContain('independently of remembered Generate selections');
+  expect(rules).toContain('Editing a request preserves its manual resolution');
+  expect(snapshot.version).toBe(CHAT_PROMPT_VERSION);
 });
 
 it('loads the shared base guide before the mode guide', () => {
   const paths = fixture(),
-    system = chatPromptSnapshot(paths, 'sfw', 'text-to-image').system;
+    system = chatPromptSnapshot(paths, 'sfw').system;
   const base = system.indexOf("You are the user's creative partner in Seed"),
     mode = system.indexOf('This is a Standard chat.');
   expect(base).toBe(0);
@@ -110,10 +104,7 @@ it('keeps the pinned MiniMax guide intact and scoped to edits', () => {
   expect(hash(guide.split('\n# Seed application rules')[0] ?? '')).toBe(
     'c5695dbfc07a9e65555cef67d92467c613371cc2039b96f057022246a30a57b2',
   );
-  const edit = chatPromptSnapshot(paths, 'sfw', 'image-to-image');
-  expect(edit.system).toContain('Put only the finished description');
-  expect(edit.system).toContain('[[input_handle]]');
-  expect(chatPromptSnapshot(paths, 'sfw', 'text-to-image').system).not.toContain(
-    'expanded_caption',
-  );
+  expect(editGuide(paths)).toContain('Put only the finished description');
+  expect(editGuide(paths)).toContain('[[input1]]');
+  expect(chatPromptSnapshot(paths, 'sfw').system).not.toContain('expanded_caption');
 });

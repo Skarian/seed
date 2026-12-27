@@ -1,14 +1,15 @@
 import { displayMentions } from '../shared/chat-mentions.js';
 import { expect, it } from 'vitest';
-import { bindChatMentions, agentMentionContext } from '../server/chat/context.js';
+import { bindChatMentions, agentText } from '../server/chat/context.js';
+import type { ToolAsset } from '../server/chat/tool-inputs.js';
 import type { InputReference } from '../shared/contracts/generation.js';
-const assets = [
+const assets: Array<{ id: string; kind: ToolAsset['kind'] }> = [
   { id: 'a', kind: 'image' },
   { id: 'b', kind: 'image' },
   { id: 'v', kind: 'video' },
   { id: 's', kind: 'audio' },
 ];
-const handles = assets.map((asset, index) => ({
+const handles = assets.map((asset, index): ToolAsset => ({
   asset_id: asset.id,
   handle: 'input' + (index + 1),
   kind: asset.kind,
@@ -35,7 +36,7 @@ const scope = { card_id: 'card', revision: 2, references: refs };
 it('resolves source identity rather than displayed numbering', () => {
   const text = 'Move [Picture 1](asset:b) toward [Picture 2](asset:a).';
   const stored = bindChatMentions(text, undefined, assets);
-  expect(agentMentionContext(text, stored, handles).text).toBe(
+  expect(agentText({ text, mention_bindings: stored }, handles)).toBe(
     'Move [[input2]] toward [[input1]].',
   );
   expect(text).toContain('[Picture 1](asset:b)');
@@ -54,8 +55,10 @@ it('maps old and new image mentions to the same request input', () => {
 });
 it('distinguishes a standalone audio source from a video soundtrack', () => {
   const text = 'Use [Audio 1](asset:s) and [Audio 2](asset:v).';
-  const result = agentMentionContext(text, bindChatMentions(text, undefined, assets), handles);
-  expect(result.text).toBe('Use [[input4]] and [[input3:audio]].');
+  const mention_bindings = bindChatMentions(text, undefined, assets);
+  expect(agentText({ text, mention_bindings }, handles)).toBe(
+    'Use [[input4]] and [[input3:audio]].',
+  );
 });
 it('binds separate clips and their soundtrack channels immutably to a revision', () => {
   const text = 'Match [Video 2](asset:v), using [Audio 1](asset:v).';
@@ -78,27 +81,12 @@ it('binds separate clips and their soundtrack channels immutably to a revision',
     duration_seconds: 2,
     include_audio: true,
   });
-  refs.reverse();
-  try {
-    expect(agentMentionContext(text, bindings, handles, [scope]).text).toBe(
-      'Match [[late]], using [[early:audio]].',
-    );
-  } finally {
-    refs.reverse();
-  }
-  const historical = agentMentionContext(text, bindings, handles, [{ ...scope, revision: 3 }]);
-  expect(historical.text).toBe('Match [[input3]], using [[input3:audio]].');
-  expect(historical.mention_bindings![0]).toMatchObject({
-    input_id: 'late',
-    historical_instance: true,
-    input_settings: { start_seconds: 4, duration_seconds: 2 },
-  });
+  expect(agentText({ text, mention_bindings: bindings }, handles)).toBe(
+    'Match [[input3]], using [[input3:audio]].',
+  );
 });
-it('legacy history resolves sources without inventing current clip bindings', () => {
-  const result = agentMentionContext('Old [Video 2](asset:v)', undefined, handles);
-  expect(result.text).toBe('Old [[input3]]');
-  expect(result.mention_bindings![0]!.input_id).toBeUndefined();
-});
+it('reads the mentions of old messages that saved no bindings', () =>
+  expect(agentText({ text: 'Old [Video 2](asset:v)' }, handles)).toBe('Old [[input3]]'));
 it('rejects unavailable media, mismatched claims, foreign instances and client revision scope', () => {
   expect(() => bindChatMentions('[Picture 1](asset:missing)', undefined, assets)).toThrow(
     'no longer',
@@ -138,10 +126,12 @@ it('never treats standalone audio as a video soundtrack even when explicitly req
 });
 it('marks deleted historical mentions unavailable instead of pointing to a new source', () => {
   expect(
-    agentMentionContext(
-      '[Picture 1](asset:a)',
-      [{ token: '[Picture 1](asset:a)', asset_id: 'a' }],
+    agentText(
+      {
+        text: '[Picture 1](asset:a)',
+        mention_bindings: [{ token: '[Picture 1](asset:a)', asset_id: 'a' }],
+      },
       handles.filter((a) => a.asset_id !== 'a'),
-    ).text,
+    ),
   ).toBe('[Input no longer available]');
 });

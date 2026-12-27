@@ -48,10 +48,6 @@ test('pick up to 16 images for editing across filters, then replace the draft', 
   await expect(tile('Saved 15')).toBeDisabled();
   await picker.getByRole('button', { name: 'Select (16)' }).click();
   await expect(picker).toBeHidden();
-  await page
-    .getByRole('dialog', { name: 'Describe assets' })
-    .getByRole('button', { name: 'Save', exact: true })
-    .click();
   const inputs = page.getByRole('region', { name: 'Images for editing' });
   const chosen = inputs.getByRole('button', { name: /^Preview Saved/ });
   await expect(chosen).toHaveCount(16);
@@ -99,9 +95,6 @@ test('guide a video with an uploaded reference image', async ({ page, seed }) =>
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Add references' }).click();
   await (await chooser).setFiles(image);
-  const notes = page.getByRole('dialog', { name: 'Describe assets' });
-  await notes.getByRole('textbox', { name: 'Asset note' }).fill('A calm green valley');
-  await notes.getByRole('button', { name: 'Save' }).click();
 
   await prompt(page).click();
   await page.getByRole('button', { name: 'Image 1' }).click();
@@ -138,10 +131,6 @@ test('ask Chat to edit an image from the Library', async ({ page, seed }) => {
   const picker = page.getByRole('dialog', { name: 'Choose from gallery' });
   await picker.getByRole('button', { name: 'Select Generated image' }).click();
   await picker.getByRole('button', { name: 'Select (1)' }).click();
-  await page
-    .getByRole('dialog', { name: 'Describe assets' })
-    .getByRole('button', { name: 'Save' })
-    .click();
 
   const files = page.getByRole('list', { name: 'Attachments' });
   expect(await files.getByText('×').boundingBox()).toMatchObject({ width: 20, height: 20 });

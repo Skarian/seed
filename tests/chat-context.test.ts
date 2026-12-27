@@ -11,7 +11,6 @@ import {
   scripted,
   sse,
   toolCalls,
-  turnPayload,
   withChats,
   type ProviderBody,
   type Studio,
@@ -23,17 +22,7 @@ async function referenceChat(studio: Studio, ids: string[]) {
   const c = studio.chats.create('sfw');
   return studio.chats.settings(c.id, c.version, { title: 'Context fixture' });
 }
-/** The provider answers the first turn with this rejected create, then replies. */
-function rejectedFirst(requests: ProviderBody[], args: unknown) {
-  return (body: ProviderBody) => {
-    requests.push(body);
-    return requests.length === 1
-      ? toolCalls([{ id: 'rejected-create', name: 'create_request', args }])
-      : sse({ content: 'I could not save the request.' });
-  };
-}
-
-it('reattaches request images on follow-ups, deduplicates them, and retains settings without images', () =>
+it('keeps an attached picture in the conversation once, and shows an old request again each turn', () =>
   scripted(async (studio) => {
     const { chats, db, requests, store } = studio;
     let c = await referenceChat(studio, ['reference']);
@@ -81,17 +70,18 @@ it('reattaches request images on follow-ups, deduplicates them, and retains sett
     expect(c.asset_manifest[0]?.note).toBe('Keep the crop wide');
     expect(partText(last())).toContain('Amber reeds in the foreground');
     expect(partText(last())).toContain('Keep the crop wide');
-    expect(partText(last())).toContain('Green scene');
     expect(partText(last())).toContain('first_frame');
-    chats.send(c.id, { version: c.version, text: 'Make the background darker', assets: [] });
-    c = await idle(chats, c.id);
-    expect(images(last())).toHaveLength(1);
-    expect(partText(last())).not.toContain('Amber reeds in the foreground');
-    chats.send(c.id, { version: c.version, text: 'Set seed to 42', assets: [] });
-    c = await idle(chats, c.id);
-    expect(images(last())).toHaveLength(0);
-    expect(partText(last())).toContain('Green scene');
-    expect(partText(last())).toContain('A quiet landscape');
+    const attached = 'Attached file: ';
+    for (const text of ['Make the background darker', 'Set seed to 42']) {
+      chats.send(c.id, { version: c.version, text, assets: [] });
+      c = await idle(chats, c.id);
+      expect(images(last())).toHaveLength(1);
+      expect(partText(last()).split(attached)).toHaveLength(2);
+      expect(partText(last())).toContain('Add mist to the scene');
+      expect(partText(last())).toContain('A quiet landscape');
+      // Only the newest message carries the state of the chat.
+      expect(partText(last()).split('Current state of the chat')).toHaveLength(2);
+    }
   }));
 
 it('a mentioned request brings only its own images, not those of the latest review', () =>
@@ -138,84 +128,43 @@ it('a mentioned request brings only its own images, not those of the latest revi
     expect(images(requests.at(-1)!)).toHaveLength(1);
   }));
 
-it('a follow-up after rejected create restores real images and the failed attempt, while settings-only keeps the context without images', () => {
+it('remembers a rejected call, its reason and the picture in later messages', () => {
   const requests: ProviderBody[] = [];
   const invalid = {
+    workflow: 'reference-to-video',
     prompt: 'privateChat7462 [[input1]]',
     size: '720p',
     inputs: [{ asset: 'input1' }],
   };
-  const attempt = { tool: 'create_request', input: invalid, saved: false };
   return withChats(
     async (studio) => {
       const { chats } = studio;
       let chat = await referenceChat(studio, ['person']);
       const turn = async (text: string, assets: string[] = []) => {
-        const index = requests.length;
-        chats.send(chat.id, {
-          version: chat.version,
-          text,
-          assets,
-          workflow: 'reference-to-video',
-        });
+        chats.send(chat.id, { version: chat.version, text, assets });
         chat = await idle(chats, chat.id);
-        return requests[index]!;
+        return requests.at(-1)!;
       };
-      const first = await turn('Animate the person waving', ['person']);
+      await turn('Animate the person waving', ['person']);
       expect(chat.groups.flatMap((g) => g.cards)).toEqual([]);
       expect(
         chat.messages
           .at(-1)
           ?.transcript?.steps.some((s) => s.kind === 'tool' && s.state === 'failed'),
       ).toBe(true);
-      expect(images(first)).toHaveLength(1);
       const retry = await turn('Try again');
       expect(images(retry)).toHaveLength(1);
-      const context = turnPayload(retry);
       expect(partText(retry)).toContain('Input input1:');
-      expect(context.visual_evidence_in_order).toEqual([{ asset_id: 'person', type: 'image' }]);
-      expect(context.last_attempt).toMatchObject(attempt);
-      expect(JSON.stringify(context.last_attempt?.result)).toContain('size');
-      expect(JSON.stringify(context.last_attempt?.result)).not.toContain('privateChat7462');
-      expect(chat.groups.flatMap((g) => g.cards)).toEqual([]);
-      expect(turnPayload(await turn('Please try once more')).last_attempt).toMatchObject(attempt);
-      const settings = await turn('Set seed to 42');
-      expect(images(settings)).toEqual([]);
-      expect(turnPayload(settings).visual_evidence_in_order).toEqual([]);
-      expect(turnPayload(settings).assets.some((a) => a.id === 'person')).toBe(true);
-      expect(turnPayload(settings).conversation.some((m) => m.text === 'Set seed to 42')).toBe(
-        true,
-      );
+      expect(partText(retry, 'tool')).toContain('size');
+      expect(partText(retry, 'tool')).not.toContain('privateChat7462');
+      expect(partText(retry, 'assistant')).toContain('I could not save the request.');
     },
-    rejectedFirst(requests, invalid),
-  );
-});
-
-it('does not resurrect an old failed request after a new attachment conversation boundary', () => {
-  const requests: ProviderBody[] = [];
-  const old = { prompt: 'Old photo.', size: '720p', inputs: [{ asset: 'input1' }] };
-  return withChats(
-    async (studio) => {
-      const { chats } = studio;
-      let chat = await referenceChat(studio, ['old', 'new']);
-      for (const [text, assets] of [
-        ['Animate this old photo.', ['old']],
-        ['Different idea. Look at this new photo and wait for my scene.', ['new']],
-        ['Now animate that new photo with a gentle camera push.', []],
-      ] as const) {
-        chats.send(chat.id, {
-          version: chat.version,
-          text,
-          assets: [...assets],
-          workflow: 'reference-to-video',
-        });
-        chat = await idle(chats, chat.id);
-      }
-      const next = turnPayload(requests.at(-1)!);
-      expect(next.visual_evidence_in_order).toEqual([{ asset_id: 'new', type: 'image' }]);
-      expect(next.last_attempt).toBeUndefined();
+    (body) => {
+      requests.push(body);
+      return requests.length === 1
+        ? toolCalls([{ id: 'rejected-create', name: 'create_request', args: invalid }])
+        : sse({ content: 'I could not save the request.' });
     },
-    rejectedFirst(requests, old),
   );
 });
 
@@ -281,9 +230,7 @@ it('accepts UI mention bindings over HTTP, retains history and resolves source t
         expect(user?.text).toBe(text);
         expect(user?.mention_bindings?.map((b) => b.asset_id)).toEqual(['second', 'first']);
         const provider = requests.at(-1)!;
-        const sent = turnPayload(provider).conversation.find((m) => m.role === 'user');
-        expect(sent?.text).toBe('Move [[input2]] toward [[input1]].');
-        expect(sent?.mention_bindings?.map((b) => b.source_handle)).toEqual(['input2', 'input1']);
+        expect(partText(provider)).toContain('Move [[input2]] toward [[input1]].');
         expect(images(provider)).toHaveLength(2);
       } finally {
         await app.close();
@@ -298,11 +245,14 @@ it('accepts UI mention bindings over HTTP, retains history and resolves source t
 
 it('steers with a new attachment and its input handle before the next model call', async () => {
   const calls: ProviderBody[] = [];
-  let follow = () => {};
+  let follow = () => {},
+    save = () => {},
+    saved = '';
   await withChats(
     async (studio) => {
       const chat = await referenceChat(studio, ['lake']);
       const { chats } = studio;
+      save = () => (saved = JSON.stringify(studio.store.get(chat.id).runs[0]?.history));
       follow = () =>
         chats.send(chat.id, {
           version: chats.view(chat.id).version,
@@ -316,14 +266,15 @@ it('steers with a new attachment and its input handle before the next model call
       if (!second) throw Error('Missing second model call');
       expect(images(second)).toHaveLength(1);
       expect(partText(second)).toContain('Use [[input1]]');
+      // Saved while the turn still ran, so a restart would not lose it.
+      expect(saved).toContain('Use [[input1]]');
     },
     (body) => {
       calls.push(body);
+      save();
       if (calls.length > 1) return sse({ content: 'Done' });
       follow();
-      return toolCalls([
-        { id: 'workflow', name: 'use_workflow', args: { workflow: 'image-to-image' } },
-      ]);
+      return toolCalls([{ id: 'guide', name: 'load_edit_guide', args: {} }]);
     },
   );
 });

@@ -18,7 +18,11 @@ import {
 } from './chat-fixture.js';
 
 const answer = (content: string, id?: string) => sse({ content }, 'stop', id);
-const create = (prompt: string) => ({ id: prompt, name: 'create_request', args: { prompt } });
+const create = (prompt: string) => ({
+  id: prompt,
+  name: 'create_request',
+  args: { workflow: 'text-to-image', prompt },
+});
 it('keeps a large reply ordered and accounts for each call once', () => {
   let calls = 0;
   return withChats(
@@ -149,6 +153,7 @@ it('includes the first trigger of a selected LoRA once, when it fits', () => {
             id: 'ink',
             name: 'create_request',
             args: {
+              workflow: 'text-to-image',
               prompt: 'Landscape.',
               loras: [{ id: 'ink', revision: 'a'.repeat(64), scale: 1 }],
             },
@@ -160,47 +165,36 @@ it('includes the first trigger of a selected LoRA once, when it fits', () => {
   );
 });
 
-it('labels each discussed result in card order and shares the twelve-picture budget', () =>
+it('labels each discussed result in card order and shows sixteen pictures at most', () =>
   scripted(async (studio) => {
     const { chats, jobs, requests } = studio;
-    let c = await drafted(studio, 'Many pictures', [
-      { operation: 'create', request: { ...request, count: 13 } },
-    ]);
-    const first = allCards(c)[0];
-    expect.assert(first);
-    c = await chats.decide(c.id, first.id, 1, 'approved');
-    const approved = allCards(c)[0];
-    expect.assert(approved);
-    for (const [i, id] of latest(approved).job_ids.entries()) {
+    const nine = { operation: 'create' as const, request: { ...request, count: 9 } };
+    let c = await drafted(studio, 'Many pictures', [nine, nine]);
+    for (const card of allCards(c)) c = await chats.decide(c.id, card.id, 1, 'approved');
+    const cards = allCards(c);
+    for (const id of cards.flatMap((card) => latest(card).job_ids)) {
       const job = jobs.get(id);
       expect.assert(job);
-      const asset = 'output-' + i;
-      await addImage(studio, asset);
-      jobs.save({ ...job, state: 'completed', outputs: [asset] });
+      await addImage(studio, 'output-' + id);
+      jobs.save({ ...job, state: 'completed', outputs: ['output-' + id] });
     }
     chats.send(c.id, {
       version: c.version,
-      text: '[Request 1](request:' + first.id + ') Check the results',
+      text: cards.map((card, i) => `[Request ${i + 1}](request:${card.id})`).join(' or '),
       assets: [],
     });
     c = await idle(chats, c.id);
     const body = requests.at(-1);
     expect.assert(body);
-    expect(images(body)).toHaveLength(12);
-    const content = body.messages.find((m) => m.role === 'user')?.content;
+    expect(images(body)).toHaveLength(16);
+    const content = body.messages.filter((m) => m.role === 'user').at(-1)?.content;
     expect.assert(Array.isArray(content));
-    for (let i = 0; i < 12; i++) {
-      expect(content[2 * i + 1]?.text).toContain(
-        'Finished result ' + (i + 1) + ' of 13 of request ' + first.id + ' (input' + (i + 1) + ')',
-      );
-      expect(content[2 * i + 2]?.type).toBe('image_url');
-    }
+    for (const card of cards)
+      for (let i = 1; i <= 9; i++) {
+        const label = `Finished result ${i} of 9 of request ${card.id} (`;
+        const at = content.findIndex((part) => part.text?.startsWith(label));
+        // Both requests lose only their last picture.
+        expect(at >= 0 && content[at + 1]?.type).toBe(i < 9 && 'image_url');
+      }
     expect(partText(body)).toContain('"reason":"visual_budget"');
-    chats.send(c.id, {
-      version: c.version,
-      text: '[Request 1](request:' + first.id + ') Set seed to 42',
-      assets: [],
-    });
-    await idle(chats, c.id);
-    expect(images(requiredTurn(requests, requests.length - 1))).toHaveLength(0);
   }));

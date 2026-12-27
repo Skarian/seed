@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { Agent } from '@earendil-works/pi-agent-core';
+import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
+import type { Message } from '@earendil-works/pi-ai';
+import type { ChatMessage } from '../../shared/contracts/chat.js';
 import { SeedError } from '../../shared/client-failure.js';
 import { errorMessage } from '../core/http.js';
-import {
-  conversationMessages,
-  compactConversation,
-  toolAssetsOf,
-  turnContext,
-  mentionedRequests,
-} from './context.js';
+import { loraCatalog, mentionedRequests, relevantRequests, toolAssetsOf } from './context.js';
+import { chatHistory } from './history.js';
 import {
   createChatAgent,
   finalText,
@@ -20,10 +17,11 @@ import {
   storedMessages,
   type ReportUsage,
 } from './provider.js';
-import { chatPromptSnapshot, chatTitlePrompt } from './prompts.js';
-import { turnTools } from './request-actions.js';
+import { chatPromptSnapshot, chatTitlePrompt, editGuide } from './prompts.js';
+import { turnTools, type Known } from './request-actions.js';
 import {
   allCards,
+  latest,
   moveGroup,
   now,
   openGroup,
@@ -32,8 +30,9 @@ import {
   type ChatStore,
   type StoredChat,
 } from './store.js';
-import { labelled, createReadInputTool, sampleInputs, selectedAssets } from './visual-context.js';
+import { createReadInputTool, userMessage } from './visual-context.js';
 
+import type { ToolAsset } from './tool-inputs.js';
 import { ChatQueue } from './queue.js';
 const interrupted = 'The chat response was interrupted. Send a follow-up to continue.';
 const titleFailed = 'Could not generate a chat title. Rename the chat or retry.';
@@ -41,14 +40,29 @@ type Turn = {
   id: string;
   epoch: number;
   runId: string;
-  referenced: string[];
-  results: ReturnType<typeof selectedAssets>['results'];
+  batch: ChatMessage[];
+  prompts: ReturnType<typeof chatPromptSnapshot>;
+  /** Requests to show the agent in full, and those among them the user chose. */
+  cards: string[];
+  mentioned: string[];
   failures: Map<string, string>;
+  /** The version to keep of each user message sent. */
+  kept: Map<AgentMessage, Message>;
+  seen: Set<string>;
+  /** The closing message, when the last tool call carried it. */
+  closing?: string;
 };
+const batchAssets = (batch: ChatMessage[]) => [...new Set(batch.flatMap((m) => m.assets))];
 /** Closes a finished turn: its transcript, where its revisions sit, and its review. */
-function completeTurn(chat: StoredChat, runId: string, failed: boolean) {
+function completeTurn(chat: StoredChat, { runId, closing }: Turn, failed: boolean) {
   const message = chat.messages.find((m) => m.id === runId);
+  const saved = allCards(chat).some((c) => latest(c).run_id === runId);
   if (message?.transcript) {
+    const { steps } = message.transcript;
+    // The agent sometimes saves a request and then says nothing.
+    const text =
+      closing ?? (saved && !failed && !replyText(steps).trim() ? 'Ready for you to review.' : '');
+    if (text) steps.push({ id: 'closing', kind: 'text', text, started_at: now(), ended_at: now() });
     finishTurn(message.transcript, failed ? 'failed' : 'completed');
     message.text = replyText(message.transcript.steps);
     message.reasoning_text = stepText(message.transcript.steps, 'reasoning');
@@ -104,14 +118,15 @@ export class ChatTurns {
     const batch = this.queue.ready(chat, next);
     if (!batch[0]) return false;
     const group = openGroup(chat);
-    const recent = (group ?? chat.groups.at(-1))?.cards ?? [];
-    const requests = mentionedRequests(chat, batch[0].text);
-    const contextCards = [...new Set([...recent, ...requests])];
-    const command = batch[0].workflow;
-    const workflow = command ?? (requests.at(-1) ?? recent.at(-1))?.workflow;
-    const inputs = selectedAssets(this.store, chat, batch, requests, recent);
-    const { text, assets, selected, referenced } = inputs;
-    const snapshot = chatPromptSnapshot(this.store.paths, chat.mode, workflow ?? null);
+    const mentioned = mentionedRequests(chat, batch[0].text);
+    const cards = relevantRequests(chat, mentioned);
+    const assets = batchAssets(batch);
+    this.store.assertAssets(chat, assets);
+    const prompts = chatPromptSnapshot(
+      this.store.paths,
+      chat.mode,
+      loraCatalog(this.store, chat.mode),
+    );
     const needsTitle = !chat.messages.some((m) => m.role === 'user') && !chat.title_manual;
     chat.assets = [...new Set([...chat.assets, ...assets])];
     chat.messages.push(...batch);
@@ -124,15 +139,7 @@ export class ChatTurns {
     chat.partial_reasoning = '';
     chat.version++;
     const runId = randomUUID();
-    chat.runs.push({
-      id: runId,
-      workflow,
-      source_assets: assets,
-      prompt: snapshot,
-      accounting: [],
-      messages: [],
-      state: 'running',
-    });
+    chat.runs.push({ id: runId, accounting: [], state: 'running' });
     chat.messages.push({
       id: runId,
       role: 'assistant',
@@ -142,17 +149,19 @@ export class ChatTurns {
       transcript: { started_at: now(), state: 'running', steps: [] },
     });
     this.store.save(chat);
-    const failures = new Map<string, string>();
-    const turn = {
+    const turn: Turn = {
       id,
       epoch,
       runId,
-      referenced,
-      failures,
-      results: inputs.results,
+      batch,
+      prompts,
+      cards: cards.map((c) => c.id),
+      mentioned: mentioned.map((c) => c.id),
+      failures: new Map(),
+      kept: new Map(),
+      seen: new Set(),
     };
-    const contextIds = contextCards.map((c) => c.id);
-    const task = this.run(turn, key, selected, contextIds).finally(() => {
+    const task = this.run(turn, key).finally(() => {
       this.tasks.delete(chat.id);
       this.agents.delete(chat.id);
       next();
@@ -160,7 +169,7 @@ export class ChatTurns {
     this.tasks.set(chat.id, task);
     if (needsTitle)
       try {
-        this.generateTitle(chat.id, text, key);
+        this.generateTitle(chat.id, batch.map((m) => m.text).join('\n'), key);
       } catch (error) {
         this.store.patch(
           chat.id,
@@ -200,7 +209,7 @@ export class ChatTurns {
     })();
     this.titles.set(id, { agent, task });
   }
-  private async run(turn: Turn, key: string, selected: string[], contextCardIds: string[]) {
+  private async run(turn: Turn, key: string) {
     try {
       // All model calls in a run are sequential.
       const account: ReportUsage = (value, update) =>
@@ -209,20 +218,14 @@ export class ChatTurns {
           if (update) list[list.length - 1] = value;
           else list.push(value);
         });
-      const prepared = await this.prepare(turn, key, selected, contextCardIds, account);
+      const prepared = await this.prepare(turn, key, account);
       if (!prepared) return;
-      const { agent, context, images } = prepared;
+      const { agent, message, tools } = prepared;
+      const from = agent.state.messages.length;
       this.agents.set(turn.id, agent);
       this.record(agent, turn);
-      await agent.prompt({
-        role: 'user',
-        timestamp: Date.now(),
-        content: [
-          { type: 'text', text: 'Conversation and application context (data):\n' + context },
-          ...images,
-        ],
-      });
-      this.finish(agent, turn);
+      await agent.prompt(message);
+      this.finish(agent, turn, storedMessages(agent, tools, from, turn.kept));
     } catch (error) {
       const current = this.store.get(turn.id);
       if (current.epoch === turn.epoch) {
@@ -240,120 +243,125 @@ export class ChatTurns {
       this.store.save(current);
     }
   }
-  /** Samples the attachments, compacts the conversation and builds the turn's context. */
-  private async prepare(
-    turn: Turn,
-    key: string,
-    selected: string[],
-    contextCardIds: string[],
-    account: ReportUsage,
-  ) {
+  /** Rebuilds the conversation, summarizing it when it is long, and adds the user's message. */
+  private async prepare(turn: Turn, key: string, account: ReportUsage) {
     const { store } = this,
+      { prompts } = turn,
       chat = store.get(turn.id);
-    const { prompt: snapshot, workflow } = runOf(chat, turn.runId);
     const provider = { apiKey: key, fetch: this.transport, onAccounting: account };
-    const contextCards = allCards(chat).filter((c) => contextCardIds.includes(c.id));
-    const visual = await sampleInputs(store, selected, contextCards);
-    if (store.get(turn.id).epoch !== turn.epoch) return undefined;
-    const manifest = store.contextAssets(chat, [], turn.referenced);
-    const toolAssets = toolAssetsOf(manifest);
-    const history = conversationMessages(
-      chat.messages.filter((m) => m.id !== turn.runId),
-      toolAssets,
-      contextCards,
-      allCards(chat),
-    );
-    const compact = await compactConversation(history, chat.summary, async (input) => {
+    const stopped = () => store.get(turn.id).epoch !== turn.epoch;
+    const manifest = store.contextAssets(chat);
+    const assets = toolAssetsOf(manifest);
+    const history = await chatHistory(store, chat, turn.runId, assets, async (input) => {
       const summarizer = createChatAgent({
         ...provider,
-        systemPrompt: snapshot.summarySystem,
+        systemPrompt: prompts.summarySystem,
         reasoning: false,
       });
       this.agents.set(turn.id, summarizer);
       await summarizer.prompt(input);
-      if (store.get(turn.id).epoch !== turn.epoch) throw new SeedError('Stopped.');
-      return finalText(summarizer, 'Conversation summarization did not complete.');
+      const final = summarizer.state.messages.at(-1);
+      return final?.role === 'assistant' && final.stopReason === 'stop'
+        ? finalText(summarizer, 'Conversation summarization did not complete.').trim()
+        : '';
     });
-    const afterSummary = store.get(turn.id);
-    if (afterSummary.epoch !== turn.epoch) return undefined;
-    afterSummary.summary = compact.summary;
-    runOf(afterSummary, turn.runId).summary = compact.summary;
-    store.save(afterSummary);
-    const context = turnContext(chat, turn.runId, {
+    if (stopped()) return undefined;
+    turn.seen = history.seen;
+    const cards = turn.cards.flatMap((id) => allCards(chat).find((c) => c.id === id) ?? []);
+    // A new picture is usually there to be edited. Waiting for the agent to ask costs a step.
+    const command = turn.batch[0]?.workflow;
+    const editing = command
+      ? command === 'image-to-image'
+      : cards.some((c) => c.workflow === 'image-to-image') ||
+        batchAssets(turn.batch).some((id) => manifest.find((m) => m.id === id)?.kind === 'image');
+    const needsGuide = !history.hasEditGuide && editing;
+    const message = await userMessage(store, chat, turn.batch, {
       manifest,
-      toolAssets,
-      loras: workflow ? store.eligibleLoras(chat.mode, workflow) : [],
-      visual,
-      compact,
-      contextCardIds,
-      jobs: store.chatJobs(chat),
+      assets,
+      seen: turn.seen,
+      cards,
+      mentioned: cards.filter((c) => turn.mentioned.includes(c.id)),
+      ...(needsGuide ? { guide: editGuide(store.paths) } : {}),
     });
-    const tools = turnTools(store, turn, toolAssets, {
-      workflow: workflow ?? undefined,
+    const current = store.get(turn.id);
+    if (current.epoch !== turn.epoch) return undefined;
+    current.summary = history.summary;
+    // Kept now as well, so a restart does not lose the attached files.
+    runOf(current, turn.runId).history = [message.kept];
+    store.save(current);
+    const known: Known = {
+      revisions: new Map([
+        ...allCards(chat).flatMap((c) =>
+          history.runs.has(latest(c).run_id) ? [[c.id, latest(c).number] as const] : [],
+        ),
+        ...message.read.map((r) => [r.id, r.revision] as const),
+      ]),
+      editGuide: history.hasEditGuide || needsGuide,
+    };
+    const kit = turnTools(store, turn, assets, {
+      known,
       readInput: createReadInputTool({
         data: store.paths.data,
-        assets: toolAssets,
+        assets,
         getAsset: (assetId) => store.jobs.media.get(assetId) ?? undefined,
       }),
     });
     const agent = createChatAgent({
       ...provider,
-      systemPrompt: snapshot.system,
-      tools,
-      beforeStep: (active) => this.steer(turn, active, toolAssets),
+      systemPrompt: prompts.system,
+      messages: history.messages,
+      tools: kit.tools,
+      beforeStep: async (active) => {
+        kit.nextStep();
+        await this.steer(turn, active, assets);
+      },
+      finished: ({ content }) => {
+        const calls = content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : []));
+        turn.closing = calls.length ? kit.closing(calls) : undefined;
+        return Boolean(turn.closing);
+      },
       reasoning: chat.reasoning,
     });
-    if (afterSummary.queued?.length) {
-      await this.steer(turn, agent, toolAssets);
-      if (store.get(turn.id).epoch !== turn.epoch) return undefined;
+    this.sent(turn, message, batchAssets(turn.batch));
+    if (current.queued?.length) {
+      await this.steer(turn, agent, assets);
+      if (stopped()) return undefined;
     }
-    return { agent, context, images: labelled(visual, turn.results, toolAssets) };
+    return { agent, message: message.live, tools: kit.tools };
   }
-  private async steer(
-    turn: Turn,
-    agent: Agent,
-    tools: ReturnType<typeof toolAssetsOf>,
-  ): Promise<void> {
+  /** Adds the messages the user sent while the agent works. */
+  private async steer(turn: Turn, agent: Agent, assets: ToolAsset[]): Promise<void> {
     const { store } = this;
     const chat = store.get(turn.id),
       batch = this.queue.ready(chat);
     if (!batch.length || chat.epoch !== turn.epoch) return;
-    const { selected, assets, referenced } = selectedAssets(store, chat, batch, []);
-    const visual = await sampleInputs(store, selected, []);
+    chat.assets = [...new Set([...chat.assets, ...batchAssets(batch)])];
+    const manifest = store.contextAssets(chat);
+    // Existing tool closures share this array. Keep earlier handles in place.
+    assets.splice(0, assets.length, ...toolAssetsOf(manifest));
+    const message = await userMessage(store, chat, batch, { manifest, assets, seen: turn.seen });
     const current = store.get(turn.id);
     if (current.epoch !== turn.epoch) return;
     const ready = this.queue.ready(current);
     if (batch.some((m, i) => ready[i]?.id !== m.id)) {
-      await this.steer(turn, agent, tools);
+      await this.steer(turn, agent, assets);
       return;
     }
-    current.assets = [...new Set([...current.assets, ...assets])];
-    const manifest = store.contextAssets(current, [], referenced);
-    // Existing tool closures share this array. Keep earlier handles in place.
-    tools.splice(0, tools.length, ...toolAssetsOf(manifest));
-    const recent = conversationMessages(batch, tools, []);
-    const context = turnContext(current, turn.runId, {
-      manifest,
-      toolAssets: tools,
-      visual,
-      compact: { recent, summary: undefined },
-      contextCardIds: [],
-      jobs: store.chatJobs(current),
-    });
-    const text = 'New user messages (data):\n' + context;
-    agent.steer({
-      role: 'user',
-      timestamp: Date.now(),
-      content: [{ type: 'text', text }, ...labelled(visual, [], tools)],
-    });
+    current.assets = [...new Set([...current.assets, ...chat.assets])];
+    agent.steer(message.live);
+    this.sent(turn, message, batchAssets(batch));
+    runOf(current, turn.runId).history?.push(message.kept);
     current.queued?.splice(0, batch.length);
     const transcript = current.messages.at(-1)?.transcript;
-    for (const message of batch)
-      transcript?.steps.push({ kind: 'user', id: message.id, started_at: now() });
+    for (const sent of batch)
+      transcript?.steps.push({ kind: 'user', id: sent.id, started_at: now() });
     current.messages.splice(-1, 0, ...batch);
-    runOf(current, turn.runId).source_assets?.push(...assets);
     current.version++;
     store.save(current);
+  }
+  private sent(turn: Turn, message: Awaited<ReturnType<typeof userMessage>>, assets: string[]) {
+    turn.kept.set(message.live, message.kept);
+    for (const id of assets) turn.seen.add(id);
   }
   private record(agent: Agent, turn: Turn) {
     let lastUpdate = 0,
@@ -372,11 +380,11 @@ export class ChatTurns {
       lastUpdate = Date.now();
     });
   }
-  private finish(agent: Agent, turn: Turn) {
+  private finish(agent: Agent, turn: Turn, history: Message[]) {
     const current = this.store.get(turn.id),
       run = runOf(current, turn.runId);
     run.state = current.epoch !== turn.epoch ? 'stopped' : 'completed';
-    run.messages = storedMessages(agent, turn.failures);
+    run.history = history;
     if (current.epoch === turn.epoch) {
       const final = agent.state.messages.at(-1);
       if (
@@ -387,7 +395,7 @@ export class ChatTurns {
         throw new SeedError(stopError(final));
       }
       const toolResults = agent.state.messages.filter((m) => m.role === 'toolResult');
-      completeTurn(current, turn.runId, Boolean(toolResults.at(-1)?.isError));
+      completeTurn(current, turn, Boolean(toolResults.at(-1)?.isError));
     }
     this.store.save(current);
   }

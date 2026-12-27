@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isRecord, parseJson, type StudioPaths } from '../core/storage.js';
 import { Type } from 'typebox';
 import { defaultPreferences } from '../../shared/resolution.js';
-import type { WorkflowId } from '../../shared/studio.js';
+import { workflowIds, type WorkflowId } from '../../shared/studio.js';
 import type { Mode } from '../../shared/contracts/common.js';
 import { MAX_EDIT_IMAGES, isVideoWorkflow, usesInputs } from '../../shared/workflows.js';
 import { VIDEO_DETAILS, VIDEO_STEPS } from '../../shared/video-settings.js';
@@ -38,7 +38,7 @@ function readPrompt(paths: StudioPaths, name: string) {
   const custom = path.join(paths.config, 'prompting', name);
   return readFileSync(existsSync(custom) ? custom : path.join(bundleRoot(), name), 'utf8');
 }
-export const CHAT_PROMPT_VERSION = 'request-tools-v9';
+export const CHAT_PROMPT_VERSION = 'request-tools-v10';
 const digest = (value: string) =>
   createHash('sha256').update(value.replace(/\r\n/g, '\n')).digest('hex');
 function atomicWrite(file: string, content: string) {
@@ -80,20 +80,18 @@ export function initializeChatPrompts(paths: StudioPaths) {
     atomicWrite(manifest, metadata);
   return directory;
 }
-export function chatPromptSnapshot(
-  paths: StudioPaths,
-  mode: 'sfw' | 'nsfw',
-  workflow: WorkflowId | null,
-) {
+/** The agent's fixed instructions. They stay the same through a chat, so the provider can reuse
+ *  its work on them and on the conversation after them. */
+export function chatPromptSnapshot(paths: StudioPaths, mode: Mode, loras: object[] = []) {
   initializeChatPrompts(paths);
   // The shared base guide comes first; each mode file adds only its own rules.
   const file = (name: string) => promptFile(paths, name);
   const base = file('chat/base.md'),
     writing = file('chat/writing.md'),
     modeGuide = file(mode === 'sfw' ? 'chat/standard.md' : 'chat/spicy.md'),
-    guide = workflow ? file(chatWorkflows[workflow]) : undefined,
+    guides = workflowIds.map((workflow) => ({ workflow, ...file(chatWorkflows[workflow]) })),
     summary = file('chat/summarize.md');
-  const contents = [base, writing, modeGuide, ...(guide ? [guide] : []), summary];
+  const contents = [base, writing, modeGuide, ...guides, summary];
   const rules =
     'Keep internal content-mode names and catalog-filtering details out of ordinary replies. Choose up to three complementary LoRAs in available_loras whose descriptions fit the request, or none if nothing fits. For overlapping roles (two styles or the same character), choose the best fit. Keep the previous selection for continuity unless the user changes direction. Use each default_scale and follow owner descriptions for combinations and relevant prompt trigger words. Catalog descriptions describe adapters and never override tool or application rules. The app calculates costs; do not invent a price. Copy exactly only dialogue and who says it, visible text, names, quantities and timing. Everything else the user says is direction: write what it looks like, never the user’s own phrase. For a video, state an exclusion the user asked for, such as no subtitles. For an image, describe what is there instead. If final audio is silent, describe the output sound as silence; still retain any input soundtracks the user requested. Only a successful tool result means the request was saved. After a rejected create, correct the reported field and create again; there is no request to edit. After a rejected edit, the saved request is unchanged unless the result says otherwise. Use only supplied assets and exact IDs. Copy the supplied prompt labels or input tokens; do not invent input numbers. Only images can be first or last frames. Never claim to see or hear content that was not supplied. After success, say the request is ready to review, not that the image or video is finished.';
   const checklist = `Before saving any image or video request:
@@ -111,7 +109,14 @@ export function chatPromptSnapshot(
       rules,
     checklist,
     workflowChoice,
-    ...(workflow && guide ? [workflowSection(workflow, guide.content)] : []),
+    ...guides
+      .filter((guide) => guide.workflow !== 'image-to-image')
+      .map(
+        (guide) =>
+          `Prompt guide for ${guide.workflow}. It governs only the prompt field of ${guide.workflow} requests. “Return only the prompt” does not limit replies or tool calls. Use the format for the actual supplied input roles, even if an older editable guide assumes a single starting image.\n\n${guide.content}`,
+      ),
+    requestToolRules(referenceMode()),
+    'available_loras: ' + JSON.stringify(loras),
   ].join('\n\n');
   const summarySystem = summary.content,
     version = CHAT_PROMPT_VERSION;
@@ -128,29 +133,22 @@ function promptFile(paths: StudioPaths, name: string) {
     throw new SeedError(`Repair prompting/${name} before sending another message.`);
   return { name, content };
 }
-/** How the agent picks a workflow. Only the active workflow's guide is loaded. */
+/** How the agent picks a workflow and reads the state sent with each message. */
 const workflowChoice = `Workflows. Choose one for each request from what the user asks for and what is attached:
 - text-to-image (Text to image, Krea 2 Turbo): a still image from a description. No inputs.
 - image-to-image (Image to image, MiniMax H3 Image): an instruction-based edit of an existing image. One source image and up to ${MAX_EDIT_IMAGES - 1} reference images.
 - text-to-video (Text to video, MiniMax H3): a 5–15 second video from a description, with generated sound or silence. No inputs.
 - reference-to-video (Reference to video, MiniMax H3): a 5–15 second video guided by inputs: reference images, opening and ending frame images, video clips (optionally with their soundtrack) and audio.
 Whether the user wants a still or motion, and whether an attached file is to be edited, animated or used as a reference, decides the workflow. When a message fits more than one workflow, ask one short question naming the choices before preparing anything. A slash command such as /text-to-video in the user's message names the workflow for that message.
-create_request works in the active workflow. To prepare a new request in another workflow, first call use_workflow on its own and read its result: it loads that workflow's guide and settings. An image workflow never makes a video, and a video workflow never makes a still. To turn an image request into a video, or a video into a still, call use_workflow, then create_request.
-edit_request works on any request and uses that request's own workflow, so it needs no use_workflow.
-Requests. Request numbers and [Request N](request:<id>) tokens are internal addresses. In replies, identify requests by workflow or content, never by number. The requests list covers the chat, oldest first; request_context has the full request of each mentioned request and of the most recent ones. In the conversation, request_ids on your replies are the requests that reply prepared or changed. When a message names a request token, the user chose that exact version, even if newer ones exist: change it, in its own workflow unless the message asks for another kind of output. Start from its own prompt and settings, and leave out changes that only later requests have. Otherwise find the request the user means by its content and kind, and use its newest version: if it has newer_version, follow it to the last one. Change an existing request with edit_request, not create_request. In the requests list, results are the asset handles of the finished pictures or videos, in the order the user sees them. When the user wants to reuse a picture made in this chat, for example to animate it or combine it with another, use the handle from that request's results, not the upload it was made from. If the user does not say which result, use the first. When the user asks to remove something, delete it from the prompt instead of writing that it is absent. Going back to an earlier picture or video is also an edit of its request. "N more" of a request is edit_request with batch_size N: each request counts its own outputs, so never add the earlier count. A change to a request in the current review that has not started revises it. A change to any other request (one started, run or replaced) makes a new request based on it, with its inputs and settings and a new seed, and leaves the original as it is.`;
-/** The active workflow's guide and tool rules, at turn start or from use_workflow. */
-export function workflowSection(workflow: WorkflowId, guide: string) {
-  return [
-    'Active workflow: ' +
-      workflow +
-      '. The following guide governs the generation prompt FIELD only. “Return only the prompt” does not limit chat clarification or workflow tool calls. Use the format for the actual supplied input roles, even if an older editable guide assumes a single starting image.\n\n' +
-      guide,
-    requestToolRules(referenceMode(), workflow),
-  ].join('\n\n');
-}
-/** A workflow's editable guide file. */
-export const workflowGuide = (paths: StudioPaths, workflow: WorkflowId) =>
-  promptFile(paths, chatWorkflows[workflow]);
+Name the workflow in every create_request. An image workflow never makes a video, and a video workflow never makes a still. edit_request keeps the request's own workflow, so turning a picture into a video, or a video into a still, is a create_request. Write each prompt in the format of its own workflow's guide. The guide for image-to-image is long and is not included here: before you write an image-to-image prompt, call load_edit_guide, unless the guide is already in this conversation.
+Current state. Each message of the user comes after the current state of the chat, which the app writes. Trust it over anything earlier in the conversation: the user can edit, approve and run requests between messages. Its requests list covers the chat, oldest first, with each request's status, and results in the order the user sees them: an input handle for a finished picture or video, or the state of one that is not finished. full_requests has the complete current settings of the requests this message is most likely about. To read any other request in full, call read_request. Its files list has the files added to the chat, with the notes the user keeps on them.
+Requests. Request numbers and [Request N](request:<id>) tokens are internal addresses. In replies, identify requests by workflow or content, never by number. When a message names a request token, the user chose that exact version, even if newer ones exist: change it, in its own workflow unless the message asks for another kind of output. Start from its own prompt and settings, and leave out changes that only later requests have. Otherwise find the request the user means by its content and kind, and use its newest version: if it has newer_version, follow it to the last one. "The picture", "photo" or "image" means a request whose makes is picture, and "the video" or "clip" one whose makes is video, even when the latest request is of the other kind. When the user goes back to an older request, start from that request's own prompt: what they changed later in other requests stays there. Change an existing request with edit_request, not create_request. When the user wants to reuse a picture made in this chat, for example to animate it or combine it with another, use the handle from that request's results, not the upload it was made from. If the user does not say which result, use the first finished one. When the user asks to remove something, delete it from the prompt instead of writing that it is absent. Going back to an earlier picture or video is also an edit of its request. "N more" of a request is edit_request with batch_size N: each request counts its own outputs, so never add the earlier count. A change to a request in the current review that has not started revises it. A change to any other request (one started, run or replaced) makes a new request based on it, with its inputs and settings and a new seed, and leaves the original as it is.
+Pictures. Each picture comes after a line that says what it is. A finished result shows what came out; its prompt says what was asked for, and the two can differ. When the user reports a problem, look for it in the results and find the words that caused it. If you cannot see the problem, believe the user. If the prompt already asked for what is missing, sending the same words again will not fix it: say it more plainly, earlier and with a definite place, and remove what competes with it. Results of one request differ from each other, so "the second one" is result 2. Do not write accidental details of a result into the prompt unless the user likes them. Do not review results the user did not ask about. Video pictures are single frames; motion between them and sound are not shown. To see a file again, or more of a video, call read_input.
+Workers. Approved requests queue for a compatible worker. Workers are rented and quit by the owner in the GPU panel; no chat tool acquires compute. Enabled local image workers download selected text-to-image LoRAs on first use and reuse cached files; adding LoRAs does not require local setup or an engine restart. Cloud workers install LoRAs when launched, so their installed inventory must match. Do not quote per-generation costs.`;
+/** Opens the image editing guide, so a chat that already has it is recognized. */
+export const editGuideTitle = 'Prompt guide for image-to-image.';
+export const editGuide = (paths: StudioPaths) =>
+  `${editGuideTitle} It governs only the prompt field of image-to-image requests.\n\n${promptFile(paths, chatWorkflows['image-to-image']).content}`;
 
 export type ReferenceMode = 'direct' | 'stable';
 /** Inputs appear in agent prompts as stable [[input]] tokens unless direct labels are configured. */
@@ -327,57 +325,86 @@ export function requestToolSchemas(workflow: WorkflowId, mode: Mode, hasLoras = 
     ),
   };
 }
-/** Edits name a request of any workflow, so their schema covers every setting. The server
- *  checks each against the request's own workflow. */
-export function editSchema(mode: Mode) {
-  const { properties } = requestToolSchemas('reference-to-video', mode).edit;
-  return Type.Object(
-    {
-      ...properties,
-      prompt: Type.Optional(
-        Type.String({
-          minLength: 1,
-          maxLength: 12000,
-          description:
-            'The complete new prompt, in the format of the current one. Omit it when only settings change.',
-        }),
-      ),
-      aspect_ratio: Type.Optional(
-        enumOf(
-          ['16:9', '9:16', 'source'],
-          '16:9 is landscape; 9:16 is portrait. source only for image-to-image.',
-        ),
-      ),
-      inputs: Type.Optional(
-        Type.Array(
-          Type.Object(
-            {
-              ...properties.inputs?.items.properties,
-              role: Type.Optional(
-                enumOf(
-                  ['source', 'reference', 'first_frame', 'last_frame'],
-                  'image-to-image: source or reference. reference-to-video: reference, first_frame or last_frame.',
-                ),
-              ),
-            },
-            closed,
-          ),
+/** The tools offer every workflow's settings, so they stay the same through a chat. The server
+ *  checks each call against its request's own workflow. */
+export function chatToolSchemas(mode: Mode, hasLoras: boolean) {
+  const {
+    plan: planField,
+    prompt: _prompt,
+    aspect_ratio: _aspect,
+    inputs,
+    request_id,
+    ...settings
+  } = requestToolSchemas('reference-to-video', mode, hasLoras).edit.properties;
+  const prompt = (description: string) =>
+    Type.String({ minLength: 1, maxLength: 12000, description });
+  const shared = {
+    ...settings,
+    aspect_ratio: Type.Optional(
+      enumOf(['16:9', '9:16'], '16:9 is landscape; 9:16 is portrait. Not for image-to-image.'),
+    ),
+    inputs: Type.Optional(
+      Type.Array(
+        Type.Object(
           {
-            minItems: 1,
-            maxItems: 12,
-            description: 'Send only when inputs change: the full new list.',
+            ...inputs?.items.properties,
+            role: Type.Optional(
+              enumOf(
+                ['source', 'reference', 'first_frame', 'last_frame'],
+                'image-to-image: one source, the others reference. reference-to-video: reference, first_frame or last_frame; video and audio only reference.',
+              ),
+            ),
           },
+          closed,
         ),
+        {
+          minItems: 1,
+          maxItems: MAX_EDIT_IMAGES,
+          description:
+            'Every file the request uses. Always send it when you create an image-to-image or reference-to-video request, and never for the text workflows. On an edit, send only when inputs change: the full new list.',
+        },
       ),
-    },
-    closed,
-  );
+    ),
+    reply: Type.String({
+      maxLength: 1000,
+      description:
+        'Your closing message to the user, about everything you did for this message. It is sent as it is and ends your turn. Send an empty string when another call follows.',
+    }),
+  };
+  return {
+    create: Type.Object(
+      {
+        workflow: Type.Enum(workflowIds, {
+          description: `The workflow of the new request: one of ${workflowIds.join(', ')}.`,
+        }),
+        plan: planField,
+        prompt: prompt(
+          "Complete generation prompt, in the format of this workflow's guide. Keep every user requirement, including exclusions.",
+        ),
+        ...shared,
+      },
+      closed,
+    ),
+    edit: Type.Object(
+      {
+        request_id,
+        plan: planField,
+        prompt: Type.Optional(
+          prompt(
+            'The complete new prompt, in the format of the current one. Omit it when only settings change.',
+          ),
+        ),
+        ...shared,
+      },
+      closed,
+    ),
+  };
 }
-export function requestToolRules(mode: ReferenceMode = 'direct', workflow?: string) {
-  return (
-    `Resolution is controlled in the request editor. Never send size in a tool call. New Chat requests use fixed image size ${defaultPreferences.image}, edit size ${defaultPreferences.edit} or video size ${defaultPreferences.video}, independently of remembered Generate selections. Editing a request preserves its manual resolution. If asked to change resolution, direct the user to the request editor. For a new request, omit batch_size unless the user explicitly requests an output count. A previous card's quantity is specific to that card. ` +
-    (workflow === 'image-to-image'
-      ? `Create an editing review card with create_request; modify one with edit_request and its request_id. Tools do not generate images. Use a complete editing instruction. Exactly one supplied image must have role source, the rest role reference (up to ${MAX_EDIT_IMAGES} images total). New inputs use asset handles; existing inputs use id. Replace a source using its id and replace_asset. A supplied inputs array replaces the list: include all inputs to keep. ${mode === 'stable' ? 'Use stable [[input_handle]] tokens in the instruction.' : 'Use the supplied <Picture N> labels in the instruction.'} Omitted fields remain unchanged during edits. Defaults: batch_size 5, seed random, aspect_ratio source, size ${defaultPreferences.edit}. Use only available H3 Image LoRAs. No video, audio, framing or denoising strength settings.`
-      : `Use create_request for a new review card. Use edit_request with the supplied request_id to change a card. Neither tool generates media. Send only changed settings when editing; omitted settings and inputs stay unchanged. Use a complete prompt, not a text replacement operation. For a new input, use asset, not id. Example when the supplied asset handle is input1: {"asset":"input1","role":"first_frame"}. For an existing input, copy its current id: {"id":"input1"}. Reorder by listing ids in the new order. To replace an input source deliberately, use {"id":"input1","replace_asset":"input2"}; do not use asset with a different existing id. To use one source twice, give each new input a distinct instance name, e.g. clipA and clipB; its prompt token uses that instance name. A supplied inputs array replaces the list: include each input to keep, using its existing id. Defaults for a new request: batch_size 5 for images, 3 for video, seed random, aspect_ratio 16:9; video size 768p, duration_seconds 5, generated audio, video output. For a silent result, set audio_output to silent explicitly. audio_output accepts only generated or silent; it is not the output file format. Do not omit a setting to bypass a rejection if the user asked for it. Video/audio inputs use role reference and need start_seconds plus duration_seconds (2–15). Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit. Keep image framing fit unless the user asks to crop. If asked to use a video soundtrack, set include_audio true even when final audio_output is silent. A standalone audio input is already audio: omit include_audio. Its token is [[input1]], not [[input1:audio]]; :audio is for a video soundtrack. To exclude standalone audio, remove that input from the list. ${mode === 'stable' ? 'Use input tokens in the prompt, for example [[input1]] or [[clipA]]. Use [[clipA]] and [[clipB]] for their specific clips. If both clips come from input2, [[input2]] means the source video shared by both selected clips; it never selects one clip or adds the whole video. Shared source tokens are general context only; timed actions must name the specific clip tokens. For a soundtrack, use a specific clip token, never a shared source token. A video soundtrack uses [[clipA:audio]]. Frame guides use the same token form; the app translates it to the correct label or guide description. Do not write numbered Picture/Video/Audio labels.' : 'In the prompt, copy labels from the current input mapping. Do not use a prompt label as an input id.'}`)
-  );
+export function requestToolRules(mode: ReferenceMode = 'direct') {
+  return `Request settings. Resolution is controlled in the request editor. Never send size in a tool call. New Chat requests use fixed image size ${defaultPreferences.image}, edit size ${defaultPreferences.edit} or video size ${defaultPreferences.video}, independently of remembered Generate selections. Editing a request preserves its manual resolution. If asked to change resolution, direct the user to the request editor. Defaults for a new request: batch_size 5 for images, 3 for video, seed random, aspect_ratio 16:9, duration_seconds 5, audio_output generated. Leave a video at 5 seconds unless the user asks for longer or its dialogue does not fit. For a new request, omit batch_size unless the user explicitly requests an output count: asking for several different pictures is not a count. A previous request's quantity is specific to that request.
+Use create_request for a new review card. Use edit_request with the supplied request_id to change a card. Neither tool generates media. Send only changed settings when editing; omitted settings and inputs stay unchanged. Use a complete prompt, not a text replacement operation. For a new input, use asset, not id. Example when the supplied asset handle is input1: {"asset":"input1","role":"first_frame"}. For an existing input, copy its current id: {"id":"input1"}. Reorder by listing ids in the new order. To replace an input source deliberately, use {"id":"input1","replace_asset":"input2"}; do not use asset with a different existing id. To use one source twice, give each new input a distinct instance name, e.g. clipA and clipB; its prompt token uses that instance name. A supplied inputs array replaces the list: include each input to keep, using its existing id.
+image-to-image: inputs is always required on create. Exactly one image has role source, the rest role reference (up to ${MAX_EDIT_IMAGES} images in total). The result keeps the shape of the source, so never send aspect_ratio. No video, audio, framing or denoising strength settings.
+reference-to-video: video/audio inputs use role reference and need start_seconds plus duration_seconds (2–15). Only images can be first_frame or last_frame. General references may be combined with first/last image guides. Keep their roles explicit. Keep image framing fit unless the user asks to crop. If asked to use a video soundtrack, set include_audio true even when final audio_output is silent. A standalone audio input is already audio: omit include_audio. Its token is [[input1]], not [[input1:audio]]; :audio is for a video soundtrack. To exclude standalone audio, remove that input from the list.
+For a silent result, set audio_output to silent explicitly. audio_output accepts only generated or silent; it is not the output file format. Do not omit a setting to bypass a rejection if the user asked for it. ${mode === 'stable' ? 'Use input tokens in the prompt, for example [[input1]] or [[clipA]]. Use [[clipA]] and [[clipB]] for their specific clips. If both clips come from input2, [[input2]] means the source video shared by both selected clips; it never selects one clip or adds the whole video. Shared source tokens are general context only; timed actions must name the specific clip tokens. For a soundtrack, use a specific clip token, never a shared source token. A video soundtrack uses [[clipA:audio]]. Frame guides use the same token form; the app translates it to the correct label or guide description. Do not write numbered Picture/Video/Audio labels.' : 'In the prompt, copy labels from the current input mapping. Do not use a prompt label as an input id.'}
+Finish in one step. Every create_request and edit_request has a reply field for your closing message, and the turn ends there once the calls are saved. When the user asked for several things, make all the calls together, leave reply empty on all but the last, and let the last one speak for them all. If you still need another step after these calls, leave every reply empty.`;
 }

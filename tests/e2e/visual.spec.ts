@@ -45,10 +45,6 @@ test('Generate, sidebar, Library and the shot editor', async ({ page, seed }) =>
   await page.getByRole('button', { name: 'Gallery' }).click();
   for (const i of [1, 2, 3]) await page.getByRole('button', { name: 'Select Saved ' + i }).click();
   await page.getByRole('button', { name: 'Select (3)' }).click();
-  await page
-    .getByRole('dialog', { name: 'Describe assets' })
-    .getByRole('button', { name: 'Save', exact: true })
-    .click();
   const editor = prompt(page);
   await expect(editor.locator('[contenteditable=false]')).toHaveCount(3);
   await editor.scrollIntoViewIfNeeded();
@@ -64,10 +60,10 @@ test('seven mixed references', async ({ page, seed }) => {
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Add references' }).click();
   await (await chooser).setFiles([image, clip, image, audio, image, clip, image]);
-  await page
-    .getByRole('dialog', { name: 'Describe assets' })
-    .getByRole('button', { name: 'Save', exact: true })
-    .click();
+  // The agent sees the other files, but cannot listen.
+  const notes = page.getByRole('dialog', { name: 'Describe audio' });
+  await notes.getByRole('textbox', { name: 'Asset note' }).fill('Station bells');
+  await notes.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Preview / })).toHaveCount(7);
   const references = page.getByRole('region', { name: 'Video references' });
   for (const name of ['Image 1', 'Video 1', 'Audio 1'])

@@ -5,7 +5,7 @@ import {
   type AgentTool,
   type AgentMessage,
 } from '@earendil-works/pi-agent-core';
-import type { Model } from '@earendil-works/pi-ai';
+import type { AssistantMessage, Message, Model } from '@earendil-works/pi-ai';
 import { streamSimple } from '@earendil-works/pi-ai/api/openai-completions';
 import type { ChatAccounting, TurnStep, TurnTranscript } from '../../shared/contracts/chat.js';
 
@@ -135,7 +135,7 @@ export function explainToolValidation(
           ? { expected: node }
           : {
               message: unknown.includes('inputs')
-                ? 'This workflow takes no inputs. To use an existing picture, video or audio, call use_workflow with image-to-image or reference-to-video first.'
+                ? 'This workflow takes no inputs. To use an existing picture, video or audio, create an image-to-image or reference-to-video request.'
                 : unknown.length
                   ? `Remove ${unknown.join(', ')}: not a setting. Sections of the prompt belong inside the prompt text.`
                   : 'Use only properties in the tool schema.',
@@ -160,11 +160,49 @@ export function explainToolValidation(
   });
 }
 
+/** A stopped or failed turn leaves a user message without a reply. The next one continues it. */
+function joinUserMessages(messages: AgentMessage[]) {
+  const joined: AgentMessage[] = [];
+  for (const message of messages) {
+    const last = joined.at(-1);
+    if (message.role === 'user' && last?.role === 'user')
+      joined.splice(-1, 1, {
+        ...message,
+        content: [last, message].flatMap(({ content }) =>
+          typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content,
+        ),
+      });
+    else joined.push(message);
+  }
+  return joined;
+}
+/** A reply known only by its text, as a message of the conversation. */
+export const spoken = (text: string): AssistantMessage => ({
+  role: 'assistant',
+  content: [{ type: 'text', text }],
+  api: model.api,
+  provider: model.provider,
+  model: model.id,
+  usage: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  },
+  stopReason: 'stop',
+  timestamp: 0,
+});
+
 export function createChatAgent(options: {
   apiKey: string;
   systemPrompt: string;
-  /** The tools for each model call, read again before every call. */
-  tools?: () => AgentTool[];
+  /** The conversation before this turn. */
+  messages?: Message[];
+  tools?: AgentTool[];
+  /** Whether the latest tool calls finished the user's request, so no reply is needed. */
+  finished?: (message: AssistantMessage) => boolean;
   beforeStep?: (agent: Agent) => Promise<void>;
   reasoning?: boolean;
   maxTokens?: number;
@@ -175,22 +213,23 @@ export function createChatAgent(options: {
     throw new SeedError('Add your OpenRouter key in Admin → Credentials.');
   let turns = 0;
   const limit = 8;
-  const tools = options.tools ?? (() => []);
+  const { tools = [] } = options;
   const agent: Agent = new Agent({
     initialState: {
       model,
       systemPrompt: options.systemPrompt,
-      messages: [],
-      tools: tools(),
+      messages: options.messages ?? [],
+      tools,
       thinkingLevel: options.reasoning ? 'medium' : 'off',
     },
     toolExecution: 'sequential',
-    // A tool such as use_workflow can change which tools the next call offers.
-    prepareNextTurnWithContext: async ({ context }) => {
+    prepareNextTurnWithContext: async () => {
       if (turns < limit) await options.beforeStep?.(agent);
-      return { context: { ...context, tools: tools() } };
+      return undefined;
     },
-    transformContext: (messages) => Promise.resolve(explainToolValidation(messages, tools())),
+    shouldStopAfterTurn: ({ message }) => options.finished?.(message) ?? false,
+    transformContext: (messages) =>
+      Promise.resolve(joinUserMessages(explainToolValidation(messages, tools))),
     streamFn: (_model, context, streamOptions) => {
       if (++turns > limit)
         throw new SeedError('Agent turn limit reached. Send another message to continue.');
@@ -323,19 +362,23 @@ export function stopError(final: { stopReason: string; errorMessage?: string }) 
   return 'The model response was interrupted. Send a follow-up to continue.';
 }
 
-export function storedMessages(agent: Agent, failures: Map<string, string>) {
-  // Image bytes stay in assets, not duplicated indefinitely in persisted runs.
-  return agent.state.messages.map((m): AgentMessage =>
-    m.role === 'assistant' && m.errorMessage
-      ? { ...m, errorMessage: stopError(m) }
-      : m.role === 'toolResult' && m.isError
-        ? {
-            ...m,
-            content: [{ type: 'text', text: failures.get(m.toolCallId) ?? toolFailure }],
-            details: undefined,
-          }
-        : m.role === 'user' && typeof m.content !== 'string'
-          ? { ...m, content: m.content.filter((part) => part.type !== 'image') }
-          : m,
-  );
+/** What this turn adds to the conversation, as later turns send it again. */
+export function storedMessages(
+  agent: Agent,
+  tools: AgentTool[],
+  from: number,
+  /** The version to keep of each user message sent. */
+  kept: ReadonlyMap<AgentMessage, Message>,
+): Message[] {
+  return explainToolValidation(agent.state.messages, tools)
+    .slice(from)
+    .flatMap((m): Message[] => {
+      if (m.role === 'user') return [kept.get(m) ?? m];
+      if (m.role === 'toolResult')
+        return [
+          { ...m, content: m.content.filter((part) => part.type === 'text'), details: undefined },
+        ];
+      if (m.role !== 'assistant' || ['error', 'aborted'].includes(m.stopReason)) return [];
+      return [{ ...m, content: m.content.filter((part) => part.type !== 'thinking') }];
+    });
 }
