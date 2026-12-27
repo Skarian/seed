@@ -68,6 +68,7 @@ describe('Seed Pi/OpenRouter integration', () => {
       order: ['parasail'],
       allow_fallbacks: true,
       require_parameters: true,
+      zdr: true,
     });
     expect(accounting.at(-1)).toEqual({
       id: 'gen-test',
