@@ -247,7 +247,13 @@ export function createChatAgent(options: {
           body.max_tokens = body.max_completion_tokens ?? 8192;
           delete body.max_completion_tokens;
           delete body.store;
-          body.provider = { order: ['parasail'], allow_fallbacks: true, require_parameters: true };
+          // zdr: only companies that do not keep the conversation.
+          body.provider = {
+            order: ['parasail'],
+            allow_fallbacks: true,
+            require_parameters: true,
+            zdr: true,
+          };
           body.reasoning = { enabled: options.reasoning ?? false };
           delete body.reasoning_effort;
           body.stream_options = { include_usage: true };
