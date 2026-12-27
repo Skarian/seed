@@ -67,7 +67,7 @@ test('import a Civitai LoRA, edit it and delete it', async ({ page }) => {
   await expect(card.getByRole('combobox', { name: /tone-a/ })).toHaveValue('fl,ref');
   await card.getByLabel('Enabled for Generate and Chat').uncheck();
   await card.getByRole('button', { name: 'Apply' }).click();
-  await expect(page.getByText('LoRA update started')).toBeVisible();
+  await expect(page.getByText('LoRA update started').first()).toBeVisible();
   await expect(card.getByText('Disabled', { exact: true })).toBeVisible({ timeout: 15_000 });
 
   await card.getByRole('button', { name: 'Delete' }).click();

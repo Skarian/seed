@@ -77,7 +77,6 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
     setEditing(!editing);
   };
   const verified = group.files.filter((file) => file.compatibility === 'verified').length;
-  const needsSource = group.files.some((file) => file.source_status === 'needs_source');
   return (
     <article className={cx(card, 'grid gap-4 p-4 sm:p-5')}>
       <header className="flex flex-wrap items-start gap-3">
@@ -152,7 +151,7 @@ function LoraCard(props: { group: LoraGroup; onSourceFiles: () => void }) {
           <p className={cx('whitespace-pre-wrap', group.description ? 'text-fg' : 'text-subtle')}>
             {group.description || 'Add a description to help Chat choose this LoRA.'}
           </p>
-          {needsSource && (
+          {group.files.some((file) => file.source_status === 'needs_source') && (
             <Notice role="status">
               This older import needs a pinned Civitai source. Choose source files to reimport it
               before starting a new worker.
