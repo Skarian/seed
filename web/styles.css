@@ -47,9 +47,8 @@
   }
 }
 
-/* Type scale: labels, secondary, body, then titles for a dialog or section, a screen that
-   stands alone, and a page. Phones read from closer to a thumb than a desk, so text is larger
-   and page titles smaller. */
+/* Type scale: labels, secondary, body, then titles for a section, a lone message and a page.
+   Phones get larger text and smaller page titles than desktops. */
 @theme {
   --text-xs: 12px;
   --text-xs--line-height: 16px;

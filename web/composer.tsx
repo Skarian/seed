@@ -357,7 +357,7 @@ export function Composer({ value, onChange, chip, commands = [], ...props }: Pro
           else replace(start, end, event.clipboardData.getData('text/plain'));
         }}
         className={cx(
-          'max-h-[40vh] min-h-12 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2.5 leading-relaxed outline-none empty:before:pointer-events-none empty:before:text-subtle empty:before:content-[attr(data-placeholder)] max-sm:text-base',
+          'max-h-[40vh] min-h-12 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2.5 leading-relaxed outline-none empty:before:pointer-events-none empty:before:text-subtle empty:before:content-[attr(data-placeholder)]',
           props.className,
         )}
       />
