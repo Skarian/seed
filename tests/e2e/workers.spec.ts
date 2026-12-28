@@ -279,12 +279,12 @@ test('GPU type filters and sort orders are kept for each provider', async ({ pag
   const sort = dialog.getByLabel('Sort by');
   const provider = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
   await expect(offers).toContainText(['RTX 5090', 'RTX PRO 6000']);
-  await sort.selectOption({ label: 'Highest reliability' });
+  await sort.selectOption({ label: 'Reliability' });
   await expect(offers).toContainText(['RTX PRO 6000', 'RTX 5090']);
   await provider('RunPod');
   await expect(sort).toHaveValue('price');
   await expect(offers).toContainText(['RTX 5090', 'RTX PRO 6000']);
-  await sort.selectOption({ label: 'Highest availability' });
+  await sort.selectOption({ label: 'Availability' });
   await expect(offers).toContainText(['RTX PRO 6000', 'RTX 5090']);
   await provider('Vast');
   await expect(sort).toHaveValue('reliability');

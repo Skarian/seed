@@ -22,9 +22,9 @@ export function SectionHeading(props: {
   action?: React.ReactNode;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="text-lg font-semibold tracking-[-0.01em]">{props.title}</h2>
+        <h2 className="text-lg font-semibold">{props.title}</h2>
         {props.description && <p className="mt-0.5 text-sm text-muted">{props.description}</p>}
       </div>
       {props.action}

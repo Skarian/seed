@@ -63,7 +63,7 @@ export function Button({ variant = 'secondary', size = 'md', className, ...props
       type="button"
       {...props}
       className={cx(
-        'select-none whitespace-nowrap font-medium disabled:pointer-events-none disabled:opacity-45',
+        'shrink-0 select-none whitespace-nowrap font-medium disabled:pointer-events-none disabled:opacity-45',
         compact ? 'group/compact inline-flex items-center rounded-md' : face,
         className,
       )}
@@ -282,7 +282,7 @@ export const TextArea = ({ className, ...props }: React.ComponentProps<'textarea
 export const Select = ({ className, ...props }: React.ComponentProps<'select'>) => (
   <span className={cx('relative block', className)}>
     <select {...props} {...useField(props)} className={cx(control, 'h-9 appearance-none pr-8')} />
-    <ChevronIcon className="pointer-events-none absolute right-2.5 top-2.5 text-subtle" />
+    <ChevronIcon className="pointer-events-none absolute inset-y-0 right-2.5 my-auto text-subtle" />
   </span>
 );
 
@@ -343,7 +343,7 @@ export function Empty(props: {
           {props.icon}
         </div>
       )}
-      <h2 className="text-lg font-semibold tracking-[-0.01em]">{props.title}</h2>
+      <h2 className="text-lg font-semibold">{props.title}</h2>
       {props.children && <p className="mt-1.5 max-w-sm text-muted">{props.children}</p>}
       {props.action && <div className="mt-5">{props.action}</div>}
     </div>

@@ -63,7 +63,7 @@ export function AddWorkers() {
             type="button"
             aria-pressed={role === value}
             onClick={() => setWorkers({ workerClass: value })}
-            className="grid gap-0.5 rounded-lg border border-line bg-surface px-3 py-2 text-left transition-colors hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-soft"
+            className="grid content-start gap-0.5 rounded-lg border border-line bg-surface px-3 py-2 text-left transition-colors hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-soft"
           >
             <span className="font-semibold">{roles[value].label}</span>
             <span className="text-sm text-muted">{roles[value].hint}</span>
@@ -244,11 +244,11 @@ function OfferFilters(props: {
   );
 }
 const sortLabels: Record<OfferSort, string> = {
-  price: 'Lowest hourly rate',
-  download_cost: 'Lowest download cost',
-  download_speed: 'Fastest download',
-  reliability: 'Highest reliability',
-  availability: 'Highest availability',
+  price: 'Price',
+  download_cost: 'Download cost',
+  download_speed: 'Download speed',
+  reliability: 'Reliability',
+  availability: 'Availability',
 };
 const sorts: Record<Provider, OfferSort[]> = {
   vast: ['price', 'download_cost', 'download_speed', 'reliability'],
