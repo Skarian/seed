@@ -104,7 +104,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
                 className={cx(
                   'text-lg font-semibold',
                   // As tall as the close button, so the two sit on one line.
-                  sheet && 'min-h-8 content-center pointer-coarse:min-h-11',
+                  sheet && 'min-h-8 content-center pointer-coarse:min-h-[44px]',
                 )}
               >
                 {title}

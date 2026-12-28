@@ -21,9 +21,9 @@
   --color-line-strong: light-dark(#d4d0c6, #3b3a35);
   --color-fg: light-dark(#1c1b18, #ecebe5);
   --color-muted: light-dark(#5f5c55, #a8a499);
-  --color-subtle: light-dark(#8e8a80, #77736a);
+  --color-subtle: light-dark(#67635a, #959186);
   --color-accent: light-dark(#2a5a40, #3b7553);
-  --color-accent-hover: light-dark(#224b35, #448660);
+  --color-accent-hover: light-dark(#224b35, #3f7c58);
   --color-on-accent: light-dark(#fbfcf9, #f4f8f3);
   --color-accent-soft: light-dark(#e4ece4, #1e2c23);
   --color-accent-ink: light-dark(#285639, #94c6a4);
@@ -48,32 +48,32 @@
 }
 
 /* Type scale: labels, secondary, body, then titles for a section, a lone message and a page.
-   Phones get larger text and smaller page titles than desktops. */
+   Larger text and smaller page titles on phones. In rem, to follow the browser’s font size. */
 @theme {
-  --text-xs: 12px;
-  --text-xs--line-height: 16px;
-  --text-sm: 14px;
-  --text-sm--line-height: 20px;
-  --text-base: 16px;
-  --text-base--line-height: 24px;
-  --text-lg: 18px;
-  --text-lg--line-height: 24px;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5rem;
   --text-lg--letter-spacing: -0.01em;
-  --text-xl: 20px;
-  --text-xl--line-height: 26px;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.625rem;
   --text-xl--letter-spacing: -0.015em;
-  --text-2xl: 24px;
-  --text-2xl--line-height: 30px;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 1.875rem;
   --text-2xl--letter-spacing: -0.02em;
 }
 @media (width >= 40rem) {
   :root {
-    --text-sm: 13px;
-    --text-sm--line-height: 18px;
-    --text-base: 15px;
-    --text-base--line-height: 22px;
-    --text-2xl: 28px;
-    --text-2xl--line-height: 34px;
+    --text-sm: 0.8125rem;
+    --text-sm--line-height: 1.125rem;
+    --text-base: 0.9375rem;
+    --text-base--line-height: 1.375rem;
+    --text-2xl: 1.75rem;
+    --text-2xl--line-height: 2.125rem;
   }
 }
 
