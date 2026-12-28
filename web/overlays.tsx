@@ -88,7 +88,7 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
             options.afterClose?.();
           }}
           className={cx(
-            'fixed z-50 flex animate-pop flex-col bg-surface text-fg outline-none',
+            'fixed z-50 flex animate-pop flex-col overflow-clip bg-surface text-fg outline-none',
             sizes[size],
             'sm:left-1/2 sm:top-1/2 sm:max-h-[min(88dvh,880px)] sm:w-[calc(100vw-48px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg sm:border sm:border-line sm:shadow-float',
             sheet === 'bottom'
@@ -98,9 +98,15 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
                 : 'left-1/2 top-1/2 w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line shadow-float',
           )}
         >
-          <header className="flex items-baseline gap-3 px-5 pb-3 pt-4">
+          <header className={cx('flex gap-3 px-5 wrap-anywhere', sheet ? 'py-2.5' : 'pb-3 pt-4')}>
             <div className="min-w-0 flex-1">
-              <Primitive.Title className="text-lg font-semibold tracking-[-0.01em]">
+              <Primitive.Title
+                className={cx(
+                  'text-lg font-semibold',
+                  // As tall as the close button, so the two sit on one line.
+                  sheet && 'min-h-8 content-center pointer-coarse:min-h-[44px]',
+                )}
+              >
                 {title}
               </Primitive.Title>
               {description && (
@@ -109,15 +115,13 @@ export function Dialog({ title, description, onClose, children, footer, ...optio
                 </Primitive.Description>
               )}
             </div>
-            {options.headerAction}
             {sheet && (
-              <IconButton
-                label={closeLabel}
-                className={options.headerAction ? '-mr-2 self-center' : '-mr-2 -mt-1 self-start'}
-                onClick={onClose}
-              >
-                <CloseIcon />
-              </IconButton>
+              <div className="-mr-2 flex items-center gap-3 self-start">
+                {options.headerAction}
+                <IconButton label={closeLabel} onClick={onClose}>
+                  <CloseIcon />
+                </IconButton>
+              </div>
             )}
           </header>
           <div {...fade} className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">

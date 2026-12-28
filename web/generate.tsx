@@ -155,7 +155,7 @@ function PromptArea(props: {
             value={props.value}
             placeholder={placeholders[props.workflow]}
             onChange={(event) => props.onChange(event.target.value)}
-            className="min-h-40 text-[15px]"
+            className="min-h-40"
           />
         )}
       </div>

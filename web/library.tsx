@@ -353,10 +353,12 @@ function LibraryHeader({
       ) : (
         <div className="flex items-center gap-3 max-sm:min-h-11">
           {drawerButton}
-          <h1 className="text-2xl font-semibold">{title}</h1>
-          {ready && total !== undefined && (
-            <span className="text-muted">{plural(total, 'item')}</span>
-          )}
+          <div className="flex min-w-0 items-baseline gap-3">
+            <h1 className="min-w-0 truncate text-2xl font-semibold">{title}</h1>
+            {ready && total !== undefined && (
+              <span className="shrink-0 text-muted">{plural(total, 'item')}</span>
+            )}
+          </div>
           {phone && selectButton}
           {collection && (
             <Menu

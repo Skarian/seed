@@ -150,7 +150,7 @@ function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' |
     >
       <Download media={media} className="mr-auto sm:hidden" />
       {(!media || id || media.file) && (
-        <Button disabled={!media} onClick={attach}>
+        <Button size="sm" disabled={!media} onClick={attach}>
           Attach
         </Button>
       )}
@@ -160,6 +160,7 @@ function FileActions({ media, job, close }: Pick<ToolbarProps, 'media' | 'job' |
         id &&
         media?.kind === 'image' && (
           <Button
+            size="sm"
             variant="primary"
             onClick={() => close(() => useStore.getState().editImage({ id, name: media.name }))}
           >

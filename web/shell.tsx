@@ -75,7 +75,7 @@ function Brand() {
       <span className="grid size-7 place-items-center rounded-[7px] bg-accent-soft text-accent-ink">
         {alternate ? '🌶️' : icons.seed}
       </span>
-      <span className="flex-1 text-[15px] font-semibold tracking-[-0.02em]">seed</span>
+      <span className="flex-1 font-semibold tracking-[-0.02em]">seed</span>
     </button>
   );
 }
@@ -326,10 +326,12 @@ export function Shell() {
           <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-canvas px-3 pb-3 pt-4 sm:px-6 sm:pt-6">
             <div className="flex items-center gap-3 max-sm:min-h-11">
               {drawerButton}
-              <h1 className="text-2xl font-semibold">{titles[route.page]}</h1>
-              {route.page === 'generate' && (
-                <span className="text-muted">{workflowNames[workflow]}</span>
-              )}
+              <div className="flex items-baseline gap-3">
+                <h1 className="text-2xl font-semibold">{titles[route.page]}</h1>
+                {route.page === 'generate' && (
+                  <span className="text-muted">{workflowNames[workflow]}</span>
+                )}
+              </div>
             </div>
           </header>
         )}
